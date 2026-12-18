@@ -359,7 +359,7 @@ fn open_sign_in(ctx: &mut dyn Ctx, client: ClientId, url: String) {
             |ctx, client, done: Result<(), String>| match done {
                 Ok(()) => ctx.say(
                     Some(client),
-                    "Sign in in the Chrome window that opened, then quit that Chrome (⌘Q, not only its window): the browser view uses its profile once it has quit",
+                    "Chrome is opening the sign-in window: sign in there, then quit that Chrome (⌘Q, not only its window): the browser view uses its profile once it has quit",
                 ),
                 Err(e) => ctx.say(Some(client), &e),
             },

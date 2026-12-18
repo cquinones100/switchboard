@@ -1126,7 +1126,8 @@ pub fn run() -> ExitCode {
     }
     // The view's page closed, and Chrome with the last view's, before the
     // view ends.
-    send(&asks, Ask::Close);
+    // Hung up, the pane may be starting another view in its place.
+    send(&asks, Ask::Close { grace: hung });
     let until = Instant::now() + Duration::from_secs(2);
     while let Ok(got) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
         if matches!(got, In::Done) {

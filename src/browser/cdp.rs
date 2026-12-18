@@ -438,7 +438,12 @@ pub enum Ask {
         x: f64,
         y: f64,
     },
-    Close,
+    Close {
+        /// Whether another view may be starting in its place (the pane hung
+        /// up, as switching its page does), so Chrome is left a moment
+        /// for it rather than closed with the last page at once.
+        grace: bool,
+    },
 }
 
 /// Whether a field of the page has the keys, set as `typing`.
@@ -1327,7 +1332,7 @@ pub async fn drive(
                     Ask::Ack(id) => conn.page("Page.screencastFrameAck", json!({ "sessionId": id })).await,
                     // Asked of the browser first, since closing the page
                     // ends the view's session.
-                    Ask::Close => conn.call("Target.getTargets", json!({}), false, Some(Waiting::Closing(false))).await,
+                    Ask::Close { grace } => conn.call("Target.getTargets", json!({}), false, Some(Waiting::Closing(!grace))).await,
                     Ask::Find(query) => {
                         conn.call("Runtime.evaluate", json!({ "expression": find(&query, false, true), "returnByValue": true }), true, Some(Waiting::Found(query))).await;
                     }
@@ -1548,7 +1553,7 @@ mod tests {
             );
             let close = async {
                 tab_closed.recv().await;
-                asks.send(Ask::Close).unwrap();
+                asks.send(Ask::Close { grace: false }).unwrap();
             };
             let _ =
                 tokio::time::timeout(Duration::from_secs(60), async { tokio::join!(view, close) })
