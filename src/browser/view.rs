@@ -812,10 +812,12 @@ pub fn run() -> ExitCode {
     let mut last_move = Instant::now();
     loop {
         let due = written + cdp::FRAME_GAP;
-        let wake = match &waiting {
-            Some(_) => Some(due),
-            None if rough => Some(last_move + SETTLE),
-            None => None,
+        // A frame's turn, and the sharp frames' once you stop scrolling,
+        // whichever is sooner.
+        let settle = rough.then(|| last_move + SETTLE);
+        let wake = match (waiting.is_some().then_some(due), settle) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
         };
         // What came while a frame was being folded in is taken first,
         // without waiting.
@@ -855,7 +857,9 @@ pub fn run() -> ExitCode {
             }
         }
         later = rest;
-        if rough && waiting.is_none() && Instant::now() >= last_move + SETTLE {
+        // Whether or not a frame waits, since a page that keeps changing
+        // (a spinner) always has one.
+        if rough && Instant::now() >= last_move + SETTLE {
             rough = false;
             send(&asks, Ask::Sharp(true));
         }
