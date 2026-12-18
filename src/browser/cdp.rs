@@ -1100,7 +1100,9 @@ pub async fn drive(
                         tell(Update::Gone);
                         return;
                     }
-                    "Inspector.detached" => {
+                    // The view's own page's session only: a new tab held and
+                    // closed says its render process is gone on its own.
+                    "Inspector.detached" if v["sessionId"].as_str() == conn.session.as_deref() => {
                         tell(Update::Gone);
                         return;
                     }
