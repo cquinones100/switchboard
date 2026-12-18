@@ -322,11 +322,10 @@ pub enum Ask {
     Hints {
         or_key: Option<KeyPress>,
     },
-    /// The page scrolled by this many CSS pixels, down, as the wheel would
-    /// over its middle, unless a field of it is being typed in, which then
-    /// gets the key as it was typed.
-    Scroll {
-        dy: f64,
+    /// What one of Vimium's keys does to the page, unless a field of it
+    /// is being typed in, which then gets the key as it was typed.
+    Vim {
+        key: Vim,
         or_key: KeyPress,
     },
     /// The text chosen on the page, for the clipboard (`Update::Chosen`),
@@ -405,6 +404,37 @@ const CHOSEN: &str = concat!(
 /// The script that says whether a field of the page has the keys.
 const TYPING: &str = concat!("(() => {", typing!(), " return typing; })()");
 
+/// What one of Vimium's keys does to the page.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Vim {
+    /// Nothing, a key that waits for the next (the first `g` of `gg`).
+    Nothing,
+    /// A scroll by this many CSS pixels, down, as the wheel would over the
+    /// page's middle.
+    By(f64),
+    /// Half the view's height, down or up.
+    HalfPage(bool),
+    /// To the bottom, or the top.
+    End(bool),
+    Reload,
+    Back,
+    Forward,
+}
+
+/// The script that scrolls to the top or the bottom what scrolls under a
+/// point, the page itself when nothing in it does: a page that scrolls a
+/// panel of its own (a web app) has the panel scrolled.
+fn to_end(x: f64, y: f64, bottom: bool) -> String {
+    format!(
+        "(() => {{ const root = document.scrollingElement || document.documentElement; \
+         let e = document.elementFromPoint({x}, {y}); \
+         while (e && e !== root) {{ const s = getComputedStyle(e).overflowY; \
+           if ((s === 'auto' || s === 'scroll') && e.scrollHeight > e.clientHeight) break; e = e.parentElement; }} \
+         (e || root).scrollTop = {to}; }})()",
+        to = if bottom { "1e9" } else { "0" }
+    )
+}
+
 /// The script that names the CSS cursor of what is at a point of the page,
 /// `auto` over a link counted as Chrome draws it, a hand.
 fn cursor_at(x: f64, y: f64) -> String {
@@ -474,9 +504,9 @@ enum Waiting {
     /// What can be clicked, or this key for the page when a field of it
     /// is being typed in.
     Hints(Option<KeyPress>),
-    /// A scroll by this much, or this key for the page when a field of it
-    /// is being typed in.
-    Scroll(f64, KeyPress),
+    /// What a Vimium key does, or this key for the page when a field of
+    /// it is being typed in.
+    Vim(Vim, KeyPress),
     /// The page's window.
     Window,
     /// The pages open as the view closes.
@@ -841,14 +871,26 @@ pub async fn drive(
                                 conn.sized(size).await;
                             }
                         }
-                        Waiting::Scroll(dy, k) => {
+                        Waiting::Vim(vim, k) => {
                             if result["result"]["value"].as_bool() == Some(true) {
                                 conn.key(&k).await;
                             } else {
                                 let (x, y) = (f64::from(size.css.0) / 2.0, f64::from(size.css.1) / 2.0);
-                                conn.page("Input.dispatchMouseEvent", json!({
-                                    "type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": dy,
-                                })).await;
+                                let wheel = |dy: f64| json!({ "type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": dy });
+                                match vim {
+                                    Vim::Nothing => {}
+                                    Vim::By(dy) => conn.page("Input.dispatchMouseEvent", wheel(dy)).await,
+                                    Vim::HalfPage(down) => {
+                                        let half = f64::from(size.css.1) / 2.0;
+                                        conn.page("Input.dispatchMouseEvent", wheel(if down { half } else { -half })).await;
+                                    }
+                                    Vim::End(bottom) => {
+                                        conn.page("Runtime.evaluate", json!({ "expression": to_end(x, y, bottom) })).await;
+                                    }
+                                    Vim::Reload => conn.page("Page.reload", json!({})).await,
+                                    Vim::Back => conn.call("Page.getNavigationHistory", json!({}), true, Some(Waiting::History(-1))).await,
+                                    Vim::Forward => conn.call("Page.getNavigationHistory", json!({}), true, Some(Waiting::History(1))).await,
+                                }
                             }
                         }
                         Waiting::Hints(or_key) => {
@@ -1062,8 +1104,8 @@ pub async fn drive(
                     Ask::Hints { or_key } => {
                         conn.call("Runtime.evaluate", json!({ "expression": HINTS, "returnByValue": true }), true, Some(Waiting::Hints(or_key))).await;
                     }
-                    Ask::Scroll { dy, or_key } => {
-                        conn.call("Runtime.evaluate", json!({ "expression": TYPING, "returnByValue": true }), true, Some(Waiting::Scroll(dy, or_key))).await;
+                    Ask::Vim { key, or_key } => {
+                        conn.call("Runtime.evaluate", json!({ "expression": TYPING, "returnByValue": true }), true, Some(Waiting::Vim(key, or_key))).await;
                     }
                     Ask::Click { x, y } => {
                         for (kind, buttons) in [("mouseMoved", 0), ("mousePressed", 1), ("mouseReleased", 0)] {

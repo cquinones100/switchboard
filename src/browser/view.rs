@@ -40,7 +40,7 @@ use crossterm::event::{
 use crossterm::terminal;
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::cdp::{self, Ask, KeyPress, Size, Update};
+use super::cdp::{self, Ask, KeyPress, Size, Update, Vim};
 use super::header::{Header, Press};
 use super::hints::{self, Hints};
 use crate::mux::graphics;
@@ -50,7 +50,8 @@ use crate::ui::pointer::Pointer;
 /// drag do, while which its frames come at half size.
 fn scrolls(ask: &Ask) -> bool {
     match ask {
-        Ask::Wheel { .. } | Ask::Scroll { .. } => true,
+        Ask::Wheel { .. } => true,
+        Ask::Vim { key, .. } => matches!(key, Vim::By(_) | Vim::HalfPage(_) | Vim::End(_)),
         Ask::Mouse { kind, button, .. } => *kind == "mouseMoved" && *button != "none",
         _ => false,
     }
@@ -152,6 +153,8 @@ pub struct Viewer {
     held: Option<MouseButton>,
     /// The link hints over the page, while they are up.
     pub hints: Option<Hints>,
+    /// Whether a `g` was typed, waiting for the second of `gg`.
+    g: bool,
 }
 
 /// A cell's size from the terminal's size in cells and pixels: none
@@ -176,6 +179,7 @@ impl Viewer {
             pointer: None,
             held: None,
             hints: None,
+            g: false,
         }
     }
 
@@ -305,9 +309,36 @@ impl Viewer {
                 _ => {}
             }
         }
-        // The link hints, and j and k scrolling, unless a field of the
-        // page is being typed in, which the page answers, and then gets
-        // the key.
+        let after_g = std::mem::take(&mut self.g);
+        // Vimium's keys, unless a field of the page is being typed in,
+        // which the page answers, and then gets the key.
+        let vim = |key: Vim, or_key: KeyPress| Act::Ask(Ask::Vim { key, or_key });
+        if key.modifiers == KeyModifiers::CONTROL
+            && let Some(k) = key_press(key)
+        {
+            match key.code {
+                KeyCode::Char('d') => return vim(Vim::HalfPage(true), k),
+                KeyCode::Char('u') => return vim(Vim::HalfPage(false), k),
+                _ => {}
+            }
+        }
+        if (key.modifiers - KeyModifiers::SHIFT).is_empty()
+            && let Some(k) = key_press(key)
+        {
+            match key.code {
+                // `gg` to the top: the first waits for the second.
+                KeyCode::Char('g') if after_g => return vim(Vim::End(false), k),
+                KeyCode::Char('g') => {
+                    self.g = true;
+                    return vim(Vim::Nothing, k);
+                }
+                KeyCode::Char('G') => return vim(Vim::End(true), k),
+                KeyCode::Char('r') => return vim(Vim::Reload, k),
+                KeyCode::Char('H') => return vim(Vim::Back, k),
+                KeyCode::Char('L') => return vim(Vim::Forward, k),
+                _ => {}
+            }
+        }
         if key.modifiers.is_empty()
             && let Some(k) = key_press(key)
         {
@@ -321,18 +352,8 @@ impl Viewer {
                     });
                 }
                 // As Vimium scrolls, a short way down or up.
-                KeyCode::Char('j') => {
-                    return Act::Ask(Ask::Scroll {
-                        dy: SCROLL,
-                        or_key: k,
-                    });
-                }
-                KeyCode::Char('k') => {
-                    return Act::Ask(Ask::Scroll {
-                        dy: -SCROLL,
-                        or_key: k,
-                    });
-                }
+                KeyCode::Char('j') => return vim(Vim::By(SCROLL), k),
+                KeyCode::Char('k') => return vim(Vim::By(-SCROLL), k),
                 _ => {}
             }
         }
@@ -1146,6 +1167,27 @@ mod tests {
     }
 
     #[test]
+    fn vimiums_keys_ask_the_page_first() {
+        let mut v = Viewer::new(80, 24, (8, 16), "https://example.com/".into());
+        let mut ask = |c: char, m: KeyModifiers| match v.key(key(KeyCode::Char(c), m)) {
+            Act::Ask(Ask::Vim { key, .. }) => Some(key),
+            _ => None,
+        };
+        assert_eq!(ask('r', KeyModifiers::NONE), Some(Vim::Reload));
+        assert_eq!(ask('d', KeyModifiers::CONTROL), Some(Vim::HalfPage(true)));
+        assert_eq!(ask('u', KeyModifiers::CONTROL), Some(Vim::HalfPage(false)));
+        assert_eq!(ask('G', KeyModifiers::SHIFT), Some(Vim::End(true)));
+        assert_eq!(ask('H', KeyModifiers::SHIFT), Some(Vim::Back));
+        assert_eq!(ask('L', KeyModifiers::SHIFT), Some(Vim::Forward));
+        // `gg`: the first waits, another key between starts it again.
+        assert_eq!(ask('g', KeyModifiers::NONE), Some(Vim::Nothing));
+        assert_eq!(ask('g', KeyModifiers::NONE), Some(Vim::End(false)));
+        assert_eq!(ask('g', KeyModifiers::NONE), Some(Vim::Nothing));
+        assert_eq!(ask('j', KeyModifiers::NONE), Some(Vim::By(SCROLL)));
+        assert_eq!(ask('g', KeyModifiers::NONE), Some(Vim::Nothing));
+    }
+
+    #[test]
     fn scrolling_and_dragging_move_the_page_and_a_hover_doesnt() {
         assert!(scrolls(&Ask::Wheel {
             x: 1.0,
@@ -1170,11 +1212,11 @@ mod tests {
         let ask = |v: &mut Viewer, c: char, m: KeyModifiers| v.key(key(KeyCode::Char(c), m));
         assert!(matches!(
             ask(&mut v, 'j', KeyModifiers::NONE),
-            Act::Ask(Ask::Scroll { dy, or_key }) if dy > 0.0 && or_key.text.as_deref() == Some("j")
+            Act::Ask(Ask::Vim { key: Vim::By(dy), or_key }) if dy > 0.0 && or_key.text.as_deref() == Some("j")
         ));
         assert!(matches!(
             ask(&mut v, 'k', KeyModifiers::NONE),
-            Act::Ask(Ask::Scroll { dy, .. }) if dy < 0.0
+            Act::Ask(Ask::Vim { key: Vim::By(dy), .. }) if dy < 0.0
         ));
         assert!(matches!(
             ask(&mut v, 'f', KeyModifiers::NONE),
