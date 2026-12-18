@@ -6,9 +6,10 @@
 //! At rest the address bar shows the page's address and title (or what
 //! went wrong); C-l, a click on it, or Enter on it after F6 edits it, in
 //! the kit's input atom with what Enter does at its right, going to an
-//! address or searching for words (`super::address`), and the keys on a
-//! line under the header, over the page's top row, until Enter, Esc or Tab
-//! ends the edit. It is drawn with the kit into cells and written as
+//! address or searching for words (`super::address`), typed with Vim's keys
+//! (`super::typing`), and the mode and its keys on a line under the header,
+//! over the page's top row, until Enter, Esc in Normal mode or Tab ends the
+//! edit. It is drawn with the kit into cells and written as
 //! escapes (`views::menu::ansi`), as the views' menus are.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -18,8 +19,8 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use super::address::{self, Go};
-use crate::mux::input::Key;
-use crate::ui::field::{Edit, Field};
+use super::typing::{Did, Typing};
+use crate::ui::field::Field;
 use crate::ui::kit::{self, Surface, Tone};
 
 /// The header's buttons, in their Tab order.
@@ -78,10 +79,7 @@ pub struct Header {
     /// Whether the mouse is on what Enter does, at the edited bar's right.
     pub hint_hover: bool,
     /// The address bar while it is edited.
-    pub editing: Option<Field>,
-    /// Whether the address it started with is still chosen whole, so the
-    /// first character typed or pasted replaces it.
-    pub fresh: bool,
+    pub editing: Option<Typing>,
     /// Why Enter in the address bar went nowhere.
     pub refused: Option<String>,
     /// Whether there is a page to go back to, and one forward.
@@ -104,7 +102,6 @@ impl Header {
             hover: None,
             hint_hover: false,
             editing: None,
-            fresh: false,
             refused: None,
             history: (false, false),
             zoom: 100,
@@ -182,14 +179,12 @@ impl Header {
         } else {
             &self.address
         };
-        self.editing = Some(Field::new().with_text(start.to_string()));
-        self.fresh = true;
+        self.editing = Some(Typing::new(start));
         Press::Repaint
     }
 
     fn stop_editing(&mut self) {
         self.editing = None;
-        self.fresh = false;
         self.hint_hover = false;
         self.refused = None;
     }
@@ -231,43 +226,26 @@ impl Header {
     /// A key while the address bar is edited or a button has the keys;
     /// `None` when the header doesn't take it (the page's).
     pub fn key(&mut self, key: KeyEvent) -> Option<Press> {
-        if let Some(field) = &mut self.editing {
+        if let Some(typing) = &mut self.editing {
             return Some(match key.code {
                 KeyCode::Enter => self.submit(),
-                KeyCode::Esc => {
-                    self.stop_editing();
-                    Press::Repaint
-                }
                 KeyCode::Tab | KeyCode::BackTab => {
                     self.stop_editing();
                     self.focus = Some(Button::Address);
                     self.step(if key.code == KeyCode::Tab { 1 } else { -1 });
                     Press::Repaint
                 }
-                _ => match Key::of_crossterm(&key).map(|k| {
-                    // The address chosen whole is replaced by what is typed,
-                    // and kept by a key that moves or deletes; a key the
-                    // field ignores leaves it chosen.
-                    let types = matches!(key.code, KeyCode::Char(_))
-                        && !key
-                            .modifiers
-                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
-                    if self.fresh && types {
-                        self.fresh = false;
-                        field.set("");
+                _ => match typing.key(key) {
+                    Did::Leave => {
+                        self.stop_editing();
+                        Press::Repaint
                     }
-                    let edit = field.key(k);
-                    if matches!(edit, Edit::Changed | Edit::Moved) {
-                        self.fresh = false;
-                    }
-                    edit
-                }) {
-                    Some(Edit::Changed) => {
+                    Did::Changed => {
                         self.refused = None;
                         Press::Redraw
                     }
-                    Some(Edit::Moved) => Press::Redraw,
-                    _ => Press::Same,
+                    Did::Moved => Press::Redraw,
+                    Did::Same => Press::Same,
                 },
             });
         }
@@ -289,11 +267,8 @@ impl Header {
     /// Text pasted while the address bar is edited.
     pub fn paste(&mut self, text: &str) -> Press {
         match &mut self.editing {
-            Some(field) => {
-                if std::mem::take(&mut self.fresh) {
-                    field.set("");
-                }
-                field.paste(text);
+            Some(typing) => {
+                typing.paste(text);
                 self.refused = None;
                 Press::Redraw
             }
@@ -319,9 +294,8 @@ impl Header {
                         return self.submit();
                     }
                     let room = kit::input_field_room("", usize::from(w), self.hint_width());
-                    self.fresh = false;
-                    if let Some(field) = &mut self.editing {
-                        field.click_one_row(room, usize::from(m.column.saturating_sub(x + 3)));
+                    if let Some(typing) = &mut self.editing {
+                        typing.click(room, usize::from(m.column.saturating_sub(x + 3)));
                     }
                     Press::Redraw
                 }
@@ -358,10 +332,10 @@ impl Header {
 
     /// Enter in the address bar: go, search, or say why neither.
     fn submit(&mut self) -> Press {
-        let Some(field) = &self.editing else {
+        let Some(typing) = &self.editing else {
             return Press::Same;
         };
-        match address::go(field.text(), &self.search) {
+        match address::go(&typing.text(), &self.search) {
             Ok(go) => {
                 self.stop_editing();
                 Press::Go(go.url().to_string())
@@ -390,7 +364,7 @@ impl Header {
         let what = match self
             .editing
             .as_ref()
-            .map(|f| address::go(f.text(), &self.search))
+            .map(|t| address::go(&t.text(), &self.search))
         {
             Some(Ok(Go::Search(_))) => format!("search {}", address::search_name(&self.search)),
             _ => "go".to_string(),
@@ -450,10 +424,10 @@ impl Header {
             let spans: Vec<Span<'static>> = match button {
                 Button::Address => {
                     let mut spans = match &self.editing {
-                        // The address chosen whole is drawn reversed, as a
-                        // chosen text is, until a key replaces or keeps it;
-                        // what Enter does lights under the mouse.
-                        Some(field) => {
+                        // What is chosen (the address chosen whole, or
+                        // Visual mode's) is drawn reversed; what Enter
+                        // does lights under the mouse.
+                        Some(typing) => {
                             let pairs = self.hint();
                             let hint: Vec<(&str, &str)> = pairs
                                 .iter()
@@ -466,24 +440,13 @@ impl Header {
                                         Tone::Needs.style(&theme).add_modifier(Modifier::BOLD);
                                 }
                             }
-                            let mut spans = kit::input_field(
-                                "",
-                                field,
-                                "",
+                            kit::input_field_chosen(
+                                &typing.field(),
                                 usize::from(w),
                                 right,
                                 &theme,
-                                false,
-                                !self.fresh,
-                            );
-                            if self.fresh {
-                                for s in &mut spans {
-                                    if s.content.as_ref() == field.text() {
-                                        s.style = s.style.add_modifier(Modifier::REVERSED);
-                                    }
-                                }
-                            }
-                            spans
+                                typing.chosen(),
+                            )
                         }
                         None => {
                             let (words, wrong) = self.at_rest();
@@ -546,19 +509,32 @@ impl Header {
             };
             buf.set_line(x, 0, &Line::from(spans), w);
         }
-        if self.editing.is_some() {
+        if let Some(typing) = &self.editing {
             let panel = Surface::Panel.color(&theme);
             buf.set_style(Rect::new(0, 1, area.width, 1), Style::new().bg(panel));
             let line = match &self.refused {
                 Some(why) => Line::from(Span::styled(why.clone(), Tone::Failed.style(&theme))),
-                None => Line::from(kit::hints(
-                    &[
-                        ("↵", "go"),
-                        ("Esc", "back to the page"),
-                        ("Tab", "next button"),
-                    ],
-                    &theme,
-                )),
+                None => {
+                    // The mode, then its keys.
+                    let keys: &[(&str, &str)] = if typing.is_typing() {
+                        &[("↵", "go"), ("Esc", "Normal mode"), ("Tab", "next button")]
+                    } else if typing.is_visual() {
+                        &[("c", "replace"), ("y", "copy"), ("Esc", "Normal mode")]
+                    } else {
+                        &[
+                            ("↵", "go"),
+                            ("cc", "replace it all"),
+                            ("i", "insert"),
+                            ("Esc", "back to the page"),
+                        ]
+                    };
+                    let mut spans = vec![Span::styled(
+                        format!("-- {} -- ", typing.mode()),
+                        Tone::Accent.bold(&theme),
+                    )];
+                    spans.extend(kit::hints(keys, &theme));
+                    Line::from(spans)
+                }
             };
             buf.set_line(2, 1, &line, area.width.saturating_sub(3));
         }

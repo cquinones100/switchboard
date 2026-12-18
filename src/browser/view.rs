@@ -869,12 +869,13 @@ mod tests {
             "a click on the address edits it"
         );
         assert!(v.head.editing.is_some());
-        assert!(v.head.fresh, "the first click chooses the whole address");
+        let fresh = |v: &Viewer| v.head.editing.as_ref().is_some_and(|t| t.fresh);
+        assert!(fresh(&v), "the first click chooses the whole address");
         v.key(key(KeyCode::F(6), KeyModifiers::NONE));
-        assert!(v.head.fresh, "a key the field ignores keeps it chosen");
+        assert!(fresh(&v), "a key the field ignores keeps it chosen");
         assert_eq!(v.mouse(click(30, 0)), Act::Redraw);
         assert!(
-            !v.head.fresh,
+            !fresh(&v),
             "a click in the edited address places the cursor"
         );
         assert_eq!(
@@ -953,8 +954,14 @@ mod tests {
             v.head.refused.is_some(),
             "a refused address is said, not searched"
         );
+        assert_eq!(
+            v.key(key(KeyCode::Esc, KeyModifiers::NONE)),
+            Act::Redraw,
+            "Esc goes to Normal mode"
+        );
+        assert_eq!(v.head.editing.as_ref().map(|t| t.mode()), Some("NORMAL"));
         assert_eq!(v.key(key(KeyCode::Esc, KeyModifiers::NONE)), Act::Repaint);
-        assert!(v.head.editing.is_none());
+        assert!(v.head.editing.is_none(), "and Esc there back to the page");
     }
 
     #[test]

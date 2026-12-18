@@ -556,6 +556,45 @@ impl Field {
         self.row_spans(&text[start..end], start, true, style, cursor_style)
     }
 
+    /// `one_row` with the bytes `chosen` covers drawn reversed, as a
+    /// chosen text is (Vim's Visual mode, an address chosen whole), the
+    /// cursor on them drawn plain so it still shows.
+    pub fn one_row_chosen(
+        &self,
+        cols: usize,
+        style: Style,
+        cursor_style: Style,
+        chosen: std::ops::Range<usize>,
+    ) -> Vec<Span<'static>> {
+        let room = cols.saturating_sub(1).max(1);
+        let text = self.text.replace(['\n', '\t'], " ");
+        let start = self.one_row_start(room);
+        let mut spans: Vec<Span<'static>> = Vec::new();
+        let mut used = 0;
+        let mut at = start;
+        for g in text[start..].graphemes(true) {
+            if used + width(g) > room {
+                break;
+            }
+            used += width(g);
+            let reversed = chosen.contains(&at) != (at == self.cursor);
+            let look = if reversed {
+                style.add_modifier(Modifier::REVERSED)
+            } else {
+                style
+            };
+            match spans.last_mut() {
+                Some(last) if last.style == look => last.content.to_mut().push_str(g),
+                _ => spans.push(Span::styled(g.to_string(), look)),
+            }
+            at += g.len();
+        }
+        if self.cursor >= text.len() {
+            spans.push(Span::styled("▏", cursor_style));
+        }
+        spans
+    }
+
     /// Where the row `one_row` shows in `room` columns starts.
     fn one_row_start(&self, room: usize) -> usize {
         let mut start = 0;

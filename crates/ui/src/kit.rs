@@ -1887,6 +1887,25 @@ pub fn input_field(
     )
 }
 
+/// `input_field` with the bytes `chosen` covers drawn reversed (Vim's
+/// Visual mode, an address chosen whole), the cursor always shown.
+pub fn input_field_chosen(
+    field: &crate::field::Field,
+    cols: usize,
+    right: Vec<Span<'static>>,
+    theme: &Theme,
+    chosen: std::ops::Range<usize>,
+) -> Vec<Span<'static>> {
+    let room = input_field_room("", cols, spans_width(&right));
+    let typed = field.one_row_chosen(
+        room,
+        Tone::Text.style(theme),
+        Tone::Accent.style(theme),
+        chosen,
+    );
+    chip_of("", typed, field.is_empty(), "", cols, right, theme, false)
+}
+
 /// The columns `input_field` gives a field's text, which starts
 /// `3 + width(prompt)` columns into the chip: what `Field::click_one_row`
 /// takes.
