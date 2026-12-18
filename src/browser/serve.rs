@@ -266,9 +266,13 @@ fn artifacts(ctx: &mut dyn Ctx, client: ClientId, choose: Choose) {
     ctx.off_task(
         client,
         move || {
-            std::fs::read_to_string(&file)
-                .map(|text| crate::agent::transcript::artifacts(&text))
-                .map_err(|e| format!("Couldn't read the tab's conversation: {e}"))
+            // A session that hasn't written its first turn has no file yet,
+            // and so no artifact.
+            match std::fs::read_to_string(&file) {
+                Ok(text) => Ok(crate::agent::transcript::artifacts(&text)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+                Err(e) => Err(format!("Couldn't read the tab's conversation: {e}")),
+            }
         },
         move |ctx, client, found| match (found_or_say(found), choose) {
             (Err(e), _) => ctx.say(Some(client), &e),
