@@ -149,6 +149,20 @@ impl Header {
             .map(|(b, _, _)| b)
     }
 
+    /// The mouse pointer over the header where the mouse last moved: a
+    /// hand on what a click presses, the beam in the address being edited.
+    pub fn pointer(&self) -> crate::ui::pointer::Pointer {
+        use crate::ui::pointer::Pointer;
+        match self.hover {
+            Some(Button::Address) if self.editing.is_some() && !self.hint_hover => Pointer::Text,
+            Some(Button::Back) if !self.history.0 => Pointer::Arrow,
+            Some(Button::Forward) if !self.history.1 => Pointer::Arrow,
+            Some(_) => Pointer::Hand,
+            None if self.hint_hover => Pointer::Hand,
+            None => Pointer::Arrow,
+        }
+    }
+
     /// The buttons Tab steps through: all but the zoom chip when it isn't
     /// shown.
     fn ring(&self) -> Vec<Button> {

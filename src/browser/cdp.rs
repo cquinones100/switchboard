@@ -70,7 +70,39 @@ fn make_profile(profile: &Path) -> Result<(), String> {
         .map_err(|e| format!("Couldn't make {}: {e}", profile.display()))?;
     use std::os::unix::fs::PermissionsExt;
     let _ = std::fs::set_permissions(profile, std::fs::Permissions::from_mode(0o700));
+    no_preloading(profile);
     Ok(())
+}
+
+/// The profile's network prediction set to never, as it is read before
+/// Chrome starts: a page's speculation rules otherwise prefetch and
+/// prerender the pages it names, requests made past the interception that
+/// holds the page to the addresses the view opens. Merged into the
+/// profile's own preferences, which nothing else of them changes; one that
+/// can't be read is left alone.
+fn no_preloading(profile: &Path) {
+    let file = profile.join("Default").join("Preferences");
+    let mut prefs: serde_json::Value = match std::fs::read_to_string(&file) {
+        Ok(text) => match serde_json::from_str(&text) {
+            Ok(v) => v,
+            Err(_) => return,
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
+        Err(_) => return,
+    };
+    let Some(root) = prefs.as_object_mut() else {
+        return;
+    };
+    let net = root.entry("net").or_insert_with(|| json!({}));
+    let Some(net) = net.as_object_mut() else {
+        return;
+    };
+    if net.get("network_prediction_options") == Some(&json!(2)) {
+        return;
+    }
+    net.insert("network_prediction_options".into(), json!(2));
+    let _ = std::fs::create_dir_all(profile.join("Default"));
+    let _ = crate::util::write_atomic(&file, prefs.to_string());
 }
 
 /// The DevTools WebSocket `DevToolsActivePort` names: its port on the first
@@ -246,9 +278,28 @@ pub enum Ask {
     Key(KeyPress),
     /// Text pasted into the page where its cursor is.
     Paste(String),
+    /// The CSS cursor of what is at this point, in CSS pixels, asked for
+    /// as the mouse moves over the page.
+    Hover {
+        x: f64,
+        y: f64,
+    },
     /// The frame with this screencast id drawn.
     Ack(i64),
     Close,
+}
+
+/// The script that names the CSS cursor of what is at a point of the page,
+/// `auto` over a link counted as Chrome draws it, a hand.
+fn cursor_at(x: f64, y: f64) -> String {
+    format!(
+        "(() => {{ const e = document.elementFromPoint({x}, {y}); if (!e) return 'default'; \
+         const c = getComputedStyle(e).cursor; \
+         if (c !== 'auto') return c; \
+         if (e.closest('a[href], button, [role=button], [role=link], summary, label, select')) return 'pointer'; \
+         if (e.closest('input, textarea, [contenteditable=\"\"], [contenteditable=true]')) return 'text'; \
+         return 'default'; }})()"
+    )
 }
 
 /// What the page tells the view.
@@ -268,6 +319,8 @@ pub enum Update {
     Failed(String),
     /// The page finished loading.
     Loaded,
+    /// The CSS cursor of what the mouse is over (`pointer` on a link).
+    Cursor(String),
     /// Chrome's connection closed.
     Gone,
 }
@@ -284,6 +337,7 @@ enum Waiting {
     /// the view where it stands.
     History(i64),
     Title,
+    Cursor,
 }
 
 /// The connection and the ids of the calls on it.
@@ -446,6 +500,9 @@ pub async fn drive(
     // None while it is being set up, when an address asked for waits.
     let mut guarded: Option<bool> = None;
     let mut asked: Option<String> = None;
+    // Whether a hover's cursor is being asked, and where the mouse went since.
+    let mut hovering = false;
+    let mut hover_next: Option<(f64, f64)> = None;
     loop {
         tokio::select! {
             msg = read.next() => {
@@ -518,6 +575,17 @@ pub async fn drive(
                         Waiting::Navigated => {
                             if let Some(e) = result["errorText"].as_str().filter(|e| !e.is_empty()) {
                                 tell(Update::Failed(format!("The page didn't load: {e}")));
+                            }
+                        }
+                        Waiting::Cursor => {
+                            hovering = false;
+                            if let Some(c) = result["result"]["value"].as_str() {
+                                tell(Update::Cursor(c.to_string()));
+                            }
+                            // Where the mouse went while this was asked.
+                            if let Some((x, y)) = hover_next.take() {
+                                hovering = true;
+                                conn.call("Runtime.evaluate", json!({ "expression": cursor_at(x, y), "returnByValue": true }), true, Some(Waiting::Cursor)).await;
                             }
                         }
                         Waiting::Title => {
@@ -645,6 +713,12 @@ pub async fn drive(
                     Ask::Navigate(u) if guarded.is_none() => asked = Some(u),
                     Ask::Navigate(_) if guarded == Some(false) => tell(Update::Failed("Chrome wouldn't let the view hold the page to its addresses, so it opens nothing".into())),
                     Ask::Navigate(u) => conn.call("Page.navigate", json!({ "url": u }), true, Some(Waiting::Navigated)).await,
+                    // One asked at a time, the newest point kept for next.
+                    Ask::Hover { x, y } if hovering => hover_next = Some((x, y)),
+                    Ask::Hover { x, y } => {
+                        hovering = true;
+                        conn.call("Runtime.evaluate", json!({ "expression": cursor_at(x, y), "returnByValue": true }), true, Some(Waiting::Cursor)).await;
+                    }
                     Ask::Paste(text) => conn.page("Input.insertText", json!({ "text": text })).await,
                     Ask::Back => conn.call("Page.getNavigationHistory", json!({}), true, Some(Waiting::History(-1))).await,
                     Ask::Forward => conn.call("Page.getNavigationHistory", json!({}), true, Some(Waiting::History(1))).await,
@@ -656,7 +730,10 @@ pub async fn drive(
                         }
                     }
                     Ask::Mouse { kind, x, y, button, modifiers } => {
-                        let buttons = if kind == "mouseMoved" && button == "left" { 1 } else { 0 };
+                        // The buttons held down as it happens: the one
+                        // pressed, or held through a move, none on release.
+                        let bit = match button { "left" => 1, "right" => 2, "middle" => 4, _ => 0 };
+                        let buttons = if kind == "mouseReleased" { 0 } else { bit };
                         conn.page("Input.dispatchMouseEvent", json!({
                             "type": kind, "x": x, "y": y, "button": button,
                             "buttons": buttons, "clickCount": if kind == "mouseMoved" { 0 } else { 1 },
@@ -724,5 +801,27 @@ mod tests {
         );
         assert_eq!(agent_for("Chromium\n"), None);
         assert_eq!(agent_for(""), None);
+    }
+}
+
+#[cfg(test)]
+mod preloading {
+    #[test]
+    fn the_profile_never_predicts_and_keeps_its_other_preferences() {
+        let dir = std::env::temp_dir().join(format!("sb-browser-prefs-{}", std::process::id()));
+        let file = dir.join("Default").join("Preferences");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, r#"{"profile":{"name":"x"},"net":{"other":1}}"#).unwrap();
+        super::no_preloading(&dir);
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(v["net"]["network_prediction_options"], 2);
+        assert_eq!(v["net"]["other"], 1);
+        assert_eq!(v["profile"]["name"], "x");
+        // One it can't read is left as it was.
+        std::fs::write(&file, "not json").unwrap();
+        super::no_preloading(&dir);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "not json");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

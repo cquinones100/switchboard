@@ -10,7 +10,8 @@
 //! comes, acked once it is written.
 //!
 //! The page has the keys while the view has them, Tab and Esc included,
-//! but for M-Esc, which closes the view, C-l, which edits the address, and
+//! but for M-Esc, which closes the view, M-[ and M-], which go back and
+//! forward, C-l, which edits the address, and
 //! F6, which moves the keys to the header's buttons, where Tab and the
 //! arrows step between them, Enter or Space presses one, and Esc or F6 go back to the page; each button
 //! takes a click and lights under the mouse. A click on the page lands in
@@ -39,6 +40,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use super::cdp::{self, Ask, KeyPress, Size, Update};
 use super::header::{Header, Press};
 use crate::mux::graphics;
+use crate::ui::pointer::Pointer;
 
 /// What the view waits on.
 enum In {
@@ -71,6 +73,13 @@ pub struct Viewer {
     pub cell: (u16, u16),
     /// The header line: its buttons and the address bar.
     pub head: Header,
+    /// The pointer the page's CSS gives what the mouse is over.
+    pub page_pointer: Pointer,
+    /// Where the mouse moved to on the page, whose cursor is asked next.
+    pub hover_at: Option<(f64, f64)>,
+    /// Whether the mouse is over the header, and the pointer last set.
+    pub over_header: bool,
+    pub pointer: Option<Pointer>,
     held: Option<MouseButton>,
 }
 
@@ -90,6 +99,10 @@ impl Viewer {
             rows,
             cell,
             head: Header::new(cols, address),
+            page_pointer: Pointer::Arrow,
+            hover_at: None,
+            over_header: false,
+            pointer: None,
             held: None,
         }
     }
@@ -170,6 +183,16 @@ impl Viewer {
         if key.code == KeyCode::Char('l') && key.modifiers == KeyModifiers::CONTROL {
             return Self::act(self.head.edit());
         }
+        // Back and forward, as ⌘[ and ⌘] are in a browser, with Alt, since
+        // ⌘ doesn't reach a terminal's programs (M-Left and M-Right move
+        // between the workspace's panes).
+        if key.modifiers == KeyModifiers::ALT {
+            match key.code {
+                KeyCode::Char('[') => return Act::Ask(Ask::Back),
+                KeyCode::Char(']') => return Act::Ask(Ask::Forward),
+                _ => {}
+            }
+        }
         key_press(key).map_or(Act::Same, |k| Act::Ask(Ask::Key(k)))
     }
 
@@ -197,6 +220,7 @@ impl Viewer {
 
     pub fn mouse(&mut self, m: MouseEvent) -> Act {
         let modifiers = modifiers_of(m.modifiers);
+        self.over_header = m.row < self.head.rows();
         if m.row < self.head.rows() {
             let was_editing = self.head.editing.is_some();
             let act = Self::act(self.head.mouse(m));
@@ -239,13 +263,16 @@ impl Viewer {
                 button: name(b),
                 modifiers,
             },
-            MouseEventKind::Moved => Ask::Mouse {
-                kind: "mouseMoved",
-                x,
-                y,
-                button: "none",
-                modifiers,
-            },
+            MouseEventKind::Moved => {
+                self.hover_at = Some((x, y));
+                Ask::Mouse {
+                    kind: "mouseMoved",
+                    x,
+                    y,
+                    button: "none",
+                    modifiers,
+                }
+            }
             MouseEventKind::ScrollDown => Ask::Wheel { x, y, dy: 120.0 },
             MouseEventKind::ScrollUp => Ask::Wheel { x, y, dy: -120.0 },
             _ => return if lit { Act::Redraw } else { Act::Same },
@@ -396,6 +423,30 @@ fn pane_size() -> (u16, u16, (u16, u16)) {
             let (c, r) = terminal::size().unwrap_or((80, 24));
             (c, r, (8, 16))
         }
+    }
+}
+
+/// The mouse pointer over the view, as the pane's option the workspace
+/// shows over it (`ui::pointer::PANE_OPTION`): the header's, or the one
+/// the page's CSS gives what the mouse is over. Set only as it changes.
+fn point(viewer: &mut Viewer) {
+    let shape = if viewer.over_header {
+        viewer.head.pointer()
+    } else {
+        viewer.page_pointer
+    };
+    if viewer.pointer == Some(shape) {
+        return;
+    }
+    viewer.pointer = Some(shape);
+    if let Ok(pane) = std::env::var("SWITCHBOARD_PANE") {
+        let _ = crate::mux::socket::ask(&[
+            "set",
+            "-t",
+            &pane,
+            crate::ui::pointer::PANE_OPTION,
+            shape.name(),
+        ]);
     }
 }
 
@@ -629,7 +680,14 @@ pub fn run() -> ExitCode {
         };
         let act = match got {
             In::Term(Event::Key(k)) => viewer.key(k),
-            In::Term(Event::Mouse(m)) => viewer.mouse(m),
+            In::Term(Event::Mouse(m)) => {
+                let act = viewer.mouse(m);
+                if let Some((x, y)) = viewer.hover_at.take() {
+                    send(&asks, Ask::Hover { x, y });
+                }
+                point(&mut viewer);
+                act
+            }
             In::Term(Event::Resize(..)) => {
                 let (c, r, cell) = pane_size();
                 let ask = viewer.resize(c, r, cell);
@@ -652,6 +710,11 @@ pub fn run() -> ExitCode {
             In::Page(Update::History { back, forward }) => {
                 viewer.head.history = (back, forward);
                 Act::Redraw
+            }
+            In::Page(Update::Cursor(c)) => {
+                viewer.page_pointer = Pointer::named(&c).unwrap_or(Pointer::Arrow);
+                point(&mut viewer);
+                Act::Same
             }
             In::Page(Update::Loaded) => {
                 if viewer.head.said.as_deref() == Some("Loading…") {
@@ -699,6 +762,10 @@ pub fn run() -> ExitCode {
         }
     }
     send(&asks, Ask::Close);
+    if let Ok(pane) = std::env::var("SWITCHBOARD_PANE") {
+        let _ =
+            crate::mux::socket::ask(&["set", "-t", &pane, "-u", crate::ui::pointer::PANE_OPTION]);
+    }
     let mut out = io::stdout().lock();
     for id in ids {
         let _ = out.write_all(&graphics::delete_placed(id));
@@ -829,6 +896,14 @@ mod tests {
             Act::Ask(Ask::Key(_))
         ));
         assert_eq!(v.key(key(KeyCode::Esc, KeyModifiers::ALT)), Act::Quit);
+        assert_eq!(
+            v.key(key(KeyCode::Char('['), KeyModifiers::ALT)),
+            Act::Ask(Ask::Back)
+        );
+        assert_eq!(
+            v.key(key(KeyCode::Char(']'), KeyModifiers::ALT)),
+            Act::Ask(Ask::Forward)
+        );
 
         assert_eq!(v.key(key(KeyCode::F(6), KeyModifiers::NONE)), Act::Redraw);
         assert_eq!(v.head.focus, Some(Button::Back));
