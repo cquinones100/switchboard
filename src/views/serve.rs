@@ -477,11 +477,22 @@ impl Views {
         }
     }
 
-    /// M-v: the PR view in Claude's place, or closed. Beside a narrow
+    /// Whether M-v and M-i open the browser view rather than the PR and
+    /// ticket views (Settings' `views_in_browser`, with the browser view on).
+    fn views_in_browser() -> bool {
+        crate::settings::is_on(crate::settings::Key::VIEWS_IN_BROWSER)
+            && crate::settings::is_on(crate::settings::Key::BROWSER_VIEW)
+    }
+
+    /// M-v: the PR view in Claude's place, or closed (or the PR in the browser
+    /// view, with `views_in_browser`). Beside a narrow
     /// lone pane, it takes the place of whatever is beside the pane
     /// (`open_beside`), the pane keeping its width (its cap after the diff
     /// or lazygit); closed, it leaves the columns empty.
     fn toggle_pr_view(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        if Self::views_in_browser() {
+            return self.open_on_github(ctx, client, false, true);
+        }
         let Some((pane, tab, _)) = Self::here(ctx, client) else {
             return;
         };
@@ -646,6 +657,9 @@ impl Views {
     /// M-i: the tab's ticket in Claude's place, or closed; with none
     /// found, yours to choose one from.
     fn toggle_ticket_view(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        if Self::views_in_browser() {
+            return self.open_ticket(ctx, client, true);
+        }
         let Some((pane, tab, _)) = Self::here(ctx, client) else {
             return;
         };
