@@ -2565,6 +2565,9 @@ impl Server {
         for pane in panes {
             self.send_focus(pane, focused);
         }
+        if focused {
+            self.beside_shown(tab);
+        }
     }
 
     fn send_focus(&mut self, pane: PaneId, focused: bool) {
@@ -2661,6 +2664,7 @@ impl Server {
         self.size_session_to(id);
         if let Some(tab) = self.session(&name).map(|s| s.current) {
             self.agent_focus(tab);
+            self.beside_shown(tab);
         }
         self.with(|u: &mut crate::update::Updates, ctx| u.attached(ctx, id));
         self.with(|p: &mut crate::extras::Extras, ctx| p.attached(ctx, id));
@@ -2858,6 +2862,7 @@ impl Server {
         self.size_session_to(id);
         self.client_left(&left);
         self.agent_focus(tab);
+        self.beside_shown(tab);
     }
 
     /// A terminal left a session: the session takes the size of the one

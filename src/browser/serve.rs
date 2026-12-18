@@ -300,7 +300,7 @@ fn sign_in(ctx: &mut dyn Ctx, client: ClientId) {
     });
 }
 
-/// The view on `url` beside `pane`; what to say, if anything.
+/// The view on `url` beside `pane`, giving its pane; else what to say.
 pub fn open(
     ctx: &mut dyn Ctx,
     client: Option<ClientId>,
@@ -308,7 +308,7 @@ pub fn open(
     pane: PaneId,
     url: &str,
     opening: Opening,
-) -> Result<(), String> {
+) -> Result<PaneId, String> {
     if !settings::is_on(Key::BROWSER_VIEW) {
         return Err(super::OFF.into());
     }
@@ -351,7 +351,7 @@ pub fn open(
         if opening == Opening::ByYou {
             ctx.focus_pane(old);
         }
-        return Ok(());
+        return Ok(old);
     }
     let taken = match opening {
         Opening::ByYou => ctx.take_side_panel(tab, "browse-view", command.clone(), client),
@@ -366,7 +366,7 @@ pub fn open(
     if opening == Opening::Beside {
         ctx.focus_pane(pane);
     }
-    Ok(())
+    Ok(view)
 }
 
 impl Server {
@@ -399,7 +399,7 @@ impl Server {
             self.beside_done(tab);
         }
         match opened {
-            Ok(()) => Reply::ok(""),
+            Ok(_) => Reply::ok(""),
             Err(e) => Reply::fail(e),
         }
     }

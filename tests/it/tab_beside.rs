@@ -1,4 +1,5 @@
-//! What a new tab opens beside its narrow lone pane: the first it has of its PR, its ticket and its
+//! What a new tab opens beside its narrow lone pane: the first it has of its PR, its ticket (in the
+//! browser view while M-v and M-i open them there) and its
 //! plan or note, the focus left in its pane, a PR found later taking the
 //! place of what comes after it, and nothing once you have closed it.
 
@@ -311,5 +312,116 @@ mod beside {
             "the first tab stays in front: {tabs}"
         );
         assert_eq!(tabs[1]["current"], false, "{tabs}");
+    }
+
+    /// The tab's option `name`.
+    fn tab_opt(server: &TestServer, name: &str) -> Value {
+        server.list()["sessions"][0]["tabs"][1]["options"][name].clone()
+    }
+
+    #[test]
+    fn with_the_views_in_the_browser_a_ticket_and_then_a_pr_open_there() {
+        let fake = github(false);
+        let server = server(
+            &fake,
+            json!({"browser_view": true, "views_in_browser": true}),
+        );
+        let work = widgets(&server);
+        let mut client = server.attach(240, 36);
+        client.wait_text("$");
+        let first = new_tab(&server, &work);
+
+        let shown = wait_until(&server, "the ticket's page beside", &|p| {
+            p.len() == 2 && marked(&p[1], "@browse_view")
+        });
+        assert_eq!(shown[0]["id"], first.as_str(), "{shown:?}");
+        assert_eq!(
+            shown[0]["active"], true,
+            "the keys stay in the pane: {shown:?}"
+        );
+        assert_eq!(
+            tab_opt(&server, "@tab_browse"),
+            "https://github.com/acme/widgets/issues/12"
+        );
+        let page = shown[1]["id"].clone();
+
+        // The PR its Claude opened takes the ticket page's place.
+        server.ok(&["set", "-t", &first, "@tab_prs_made", "acme/widgets#41"]);
+        server.ok(&["set", "-t", &first, "@tab_prs", "acme/widgets#41"]);
+        let deadline = common::deadline(Duration::from_secs(10));
+        while tab_opt(&server, "@tab_browse") != "https://github.com/acme/widgets/pull/41" {
+            assert!(
+                Instant::now() < deadline,
+                "waiting for the PR's page: {:?}",
+                panes(&server)
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let shown = wait_until(&server, "the PR's page beside", &|p| {
+            p.len() == 2 && marked(&p[1], "@browse_view") && p[1]["id"] != page
+        });
+        assert_eq!(shown[0]["active"], true, "{shown:?}");
+        assert!(
+            !shown
+                .iter()
+                .any(|p| marked(p, "@pr_view") || marked(p, "@ticket_view")),
+            "{shown:?}"
+        );
+    }
+
+    #[test]
+    fn a_tab_opened_behind_opens_its_page_once_it_is_shown() {
+        let fake = github(false);
+        let server = server(
+            &fake,
+            json!({"browser_view": true, "views_in_browser": true}),
+        );
+        let work = widgets(&server);
+        let mut client = server.attach(240, 36);
+        client.wait_text("$");
+        server.ok(&["new-tab", "-d", "-c", &work.to_string_lossy()]);
+        wait_until(&server, "the tab", &|p| !p.is_empty());
+        stays_alone(&server);
+
+        let tab = server.list()["sessions"][0]["tabs"][1]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        server.ok(&["select-tab", "-t", &tab]);
+        let shown = wait_until(&server, "the ticket's page beside", &|p| {
+            p.len() == 2 && marked(&p[1], "@browse_view")
+        });
+        assert_eq!(shown[0]["active"], true, "{shown:?}");
+    }
+
+    #[test]
+    fn a_tab_opened_with_nobody_looking_opens_its_page_as_a_terminal_attaches() {
+        let fake = github(false);
+        let server = server(
+            &fake,
+            json!({"browser_view": true, "views_in_browser": true}),
+        );
+        let work = widgets(&server);
+        let mut first = server.attach(240, 36);
+        first.wait_text("$");
+        drop(first);
+        let deadline = common::deadline(Duration::from_secs(10));
+        while server.list()["clients"]
+            .as_array()
+            .is_some_and(|c| !c.is_empty())
+        {
+            assert!(Instant::now() < deadline, "waiting for the terminal to go");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        server.ok(&["new-tab", "-c", &work.to_string_lossy()]);
+        wait_until(&server, "the tab", &|p| !p.is_empty());
+        stays_alone(&server);
+
+        let mut client = server.attach(240, 36);
+        client.wait_text("$");
+        let shown = wait_until(&server, "the ticket's page beside", &|p| {
+            p.len() == 2 && marked(&p[1], "@browse_view")
+        });
+        assert_eq!(shown[0]["active"], true, "{shown:?}");
     }
 }

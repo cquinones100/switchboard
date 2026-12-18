@@ -874,7 +874,7 @@
     "key": "views_in_browser",
     "category": "Appearance",
     "label": "M-v and M-i open the browser view",
-    "description": "M-v opens the branch's PR on GitHub, and M-i the tab's ticket where its service shows it, in the browser view in the side panel, as M-p's \"Open the branch's PR in a browser in the side panel\" and \"Open the tab's ticket in a browser in the side panel\" do, rather than in the PR and ticket views; M-Esc closes the page. Needs \"Browser view\" on, and does nothing without it. Off by default, the views being drawn from what the workspace already looked up",
+    "description": "M-v opens the branch's PR on GitHub, and M-i the tab's ticket where its service shows it, in the browser view in the side panel, as M-p's \"Open the branch's PR in a browser in the side panel\" and \"Open the tab's ticket in a browser in the side panel\" do, rather than in the PR and ticket views, and a new tab opens its PR or ticket beside its pane there too; M-Esc closes the page. Needs \"Browser view\" on, and does nothing without it. Off by default, the views being drawn from what the workspace already looked up",
     "default": false
   },
   {
