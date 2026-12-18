@@ -194,6 +194,23 @@ impl Server {
         let Some(kind) = wanted(&has, open).or(other_note.then_some(Kind::Note)) else {
             return;
         };
+        // The PR's and ticket's pages where M-v and M-i open them in the
+        // browser view, at an address known without asking; the views else.
+        let page = match kind {
+            Kind::Pr => self.tab_current_pr(tab).and_then(|pr| {
+                let repo = pr.repo?;
+                Some(format!("https://github.com/{repo}/pull/{}", pr.number))
+            }),
+            Kind::Ticket => ticket.as_ref().and_then(crate::tickets::Ticket::link_now),
+            Kind::Note => None,
+        }
+        .filter(|_| crate::views::Views::views_in_browser());
+        // A page takes the front of the views' one Chrome as it opens, which
+        // would freeze a browser view on screen in another tab, so a tab
+        // behind opens its page once it is shown (`tab_focus`).
+        if page.is_some() && !Ctx::tab_in_front(self, tab) {
+            return;
+        }
         if let Some(State::Opened(old, view)) = state {
             if old == Kind::Note {
                 self.set_tab_opt(tab, "@notes_beside", None);
@@ -207,16 +224,6 @@ impl Server {
         }
         // The view opens, and the keys stay with the tab's own pane,
         // Claude's or the shell's, without bringing the tab to the front.
-        // The PR's and ticket's pages where M-v and M-i open them in the
-        // browser view, at an address known without asking; the views else.
-        let page = match kind {
-            Kind::Pr => self.tab_current_pr(tab).and_then(|pr| {
-                let repo = pr.repo?;
-                Some(format!("https://github.com/{repo}/pull/{}", pr.number))
-            }),
-            Kind::Ticket => ticket.as_ref().and_then(crate::tickets::Ticket::link_now),
-            Kind::Note => None,
-        };
         self.opening_beside = true;
         let in_browser = page.and_then(|url| {
             self.with(|_: &mut crate::views::Views, ctx| page_beside(ctx, tab, pane, &url))

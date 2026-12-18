@@ -368,4 +368,29 @@ mod beside {
             "{shown:?}"
         );
     }
+
+    #[test]
+    fn a_tab_opened_behind_opens_its_page_once_it_is_shown() {
+        let fake = github(false);
+        let server = server(
+            &fake,
+            json!({"browser_view": true, "views_in_browser": true}),
+        );
+        let work = widgets(&server);
+        let mut client = server.attach(240, 36);
+        client.wait_text("$");
+        server.ok(&["new-tab", "-d", "-c", &work.to_string_lossy()]);
+        wait_until(&server, "the tab", &|p| !p.is_empty());
+        stays_alone(&server);
+
+        let tab = server.list()["sessions"][0]["tabs"][1]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        server.ok(&["select-tab", "-t", &tab]);
+        let shown = wait_until(&server, "the ticket's page beside", &|p| {
+            p.len() == 2 && marked(&p[1], "@browse_view")
+        });
+        assert_eq!(shown[0]["active"], true, "{shown:?}");
+    }
 }
