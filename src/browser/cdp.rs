@@ -329,6 +329,11 @@ pub enum Ask {
         dy: f64,
         or_key: KeyPress,
     },
+    /// The text chosen on the page, for the clipboard (`Update::Chosen`),
+    /// or, with none chosen, this key for the page as it was typed.
+    Copy {
+        or_key: KeyPress,
+    },
     /// The view's page brought to the front of Chrome's window, which
     /// paints only the page in front, and sized for the view again, as the
     /// view is shown.
@@ -378,6 +383,15 @@ const HINTS: &str = concat!(
 })()"#
 );
 
+/// The script that gives the text chosen on the page, in a field of it
+/// or out of one, empty when none is.
+const CHOSEN: &str = r#"(() => {
+  const a = document.activeElement;
+  if (a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT') && typeof a.selectionStart === 'number' && a.type !== 'password')
+    return a.value.slice(a.selectionStart, a.selectionEnd);
+  return String(getSelection() || '');
+})()"#;
+
 /// The script that says whether a field of the page has the keys.
 const TYPING: &str = concat!("(() => {", typing!(), " return typing; })()");
 
@@ -421,6 +435,8 @@ pub enum Update {
     /// and is in sight takes a click, and its top left corner, for the
     /// link hints.
     Hints(Vec<Clickable>),
+    /// The text chosen on the page, asked for to copy.
+    Chosen(String),
     /// Chrome's connection closed.
     Gone,
 }
@@ -448,6 +464,8 @@ enum Waiting {
     Window,
     /// The pages open as the view closes.
     Closing,
+    /// The text chosen, or this key for the page when none is.
+    Chosen(KeyPress),
 }
 
 /// The connection and the ids of the calls on it.
@@ -767,6 +785,10 @@ pub async fn drive(
                                 conn.call("Runtime.evaluate", json!({ "expression": cursor_at(x, y), "returnByValue": true }), true, Some(Waiting::Cursor)).await;
                             }
                         }
+                        Waiting::Chosen(k) => match result["result"]["value"].as_str().filter(|t| !t.is_empty()) {
+                            Some(text) => tell(Update::Chosen(text.to_string())),
+                            None => conn.key(&k).await,
+                        },
                         Waiting::Closing => {
                             // Chrome closed with the last view's page, else
                             // only this view's.
@@ -1028,6 +1050,9 @@ pub async fn drive(
                     // Asked of the browser first, since closing the page
                     // ends the view's session.
                     Ask::Close => conn.call("Target.getTargets", json!({}), false, Some(Waiting::Closing)).await,
+                    Ask::Copy { or_key } => {
+                        conn.call("Runtime.evaluate", json!({ "expression": CHOSEN, "returnByValue": true }), true, Some(Waiting::Chosen(or_key))).await;
+                    }
                     Ask::Front => {
                         if let Some(id) = &target {
                             conn.call("Target.activateTarget", json!({ "targetId": id }), false, None).await;

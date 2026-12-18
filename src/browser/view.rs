@@ -11,7 +11,8 @@
 //!
 //! The page has the keys while the view has them, Tab and Esc included,
 //! but for M-Esc, which closes the view, M-[ and M-], which go back and
-//! forward, C-l, which edits the address, j and k, which scroll, f and M-;,
+//! forward, C-l, which edits the address, C-c, which copies what is chosen,
+//! j and k, which scroll, f and M-;,
 //! which label what can be clicked (`super::hints`), j, k and f the page's
 //! while a field of it is being typed in, and
 //! F6, which moves the keys to the header's buttons, where Tab and the
@@ -224,6 +225,20 @@ impl Viewer {
     }
 
     pub fn key(&mut self, key: KeyEvent) -> Act {
+        // What was said of a copy goes with the next key.
+        let said = self.hints.is_none() && self.head.note.take().is_some();
+        let act = self.key_on(key);
+        if !said {
+            return act;
+        }
+        match act {
+            Act::Ask(a) => Act::RedrawAsk(a),
+            Act::Same => Act::Redraw,
+            act => act,
+        }
+    }
+
+    fn key_on(&mut self, key: KeyEvent) -> Act {
         if key.kind == KeyEventKind::Release {
             return Act::Same;
         }
@@ -253,6 +268,14 @@ impl Viewer {
         }
         if key.code == KeyCode::Char('l') && key.modifiers == KeyModifiers::CONTROL {
             return Self::act(self.head.edit());
+        }
+        // What the drag chose, copied, as ⌘C does in a browser (⌘ doesn't
+        // reach a terminal's programs); with nothing chosen the page gets it.
+        if key.code == KeyCode::Char('c')
+            && key.modifiers == KeyModifiers::CONTROL
+            && let Some(k) = key_press(key)
+        {
+            return Act::Ask(Ask::Copy { or_key: k });
         }
         // Back and forward, as ⌘[ and ⌘] are in a browser, with Alt, since
         // ⌘ doesn't reach a terminal's programs (M-Left and M-Right move
@@ -860,6 +883,13 @@ pub fn run() -> ExitCode {
                 Act::Redraw
             }
             In::Page(Update::Hints(at)) => viewer.show_hints(&at),
+            In::Page(Update::Chosen(text)) => {
+                viewer.head.note = Some(match crate::platform::copy(&text) {
+                    Ok(()) => format!("Copied {} characters", text.chars().count()),
+                    Err(e) => format!("Couldn't copy: {e:#}"),
+                });
+                Act::Redraw
+            }
             In::Page(Update::Address(a)) => {
                 went_to(&a);
                 viewer.put_hints_away();
@@ -1079,6 +1109,17 @@ mod tests {
             ask(&mut v, ';', KeyModifiers::ALT),
             Act::Ask(Ask::Hints { or_key: None })
         );
+        assert!(matches!(
+            ask(&mut v, 'c', KeyModifiers::CONTROL),
+            Act::Ask(Ask::Copy { or_key }) if or_key.modifiers == 2
+        ));
+        // What was said of the copy goes with the next key.
+        v.head.note = Some("Copied 3 characters".into());
+        assert!(matches!(
+            ask(&mut v, 'a', KeyModifiers::NONE),
+            Act::RedrawAsk(Ask::Key(_))
+        ));
+        assert_eq!(v.head.note, None);
         // A capital J is the page's.
         assert!(matches!(
             ask(&mut v, 'J', KeyModifiers::SHIFT),
