@@ -863,9 +863,6 @@ pub fn run() -> ExitCode {
             && let Some((png, frame)) = waiting.take()
         {
             let next = 1 - shown;
-            // The gap counted from when the write starts, so a frame
-            // that takes long to write doesn't also wait the whole gap.
-            written = Instant::now();
             let mut out = io::stdout().lock();
             let _ = out.write_all(&graphics::png_placed(
                 ids[next],
@@ -881,6 +878,11 @@ pub fn run() -> ExitCode {
             let _ = out.write_all(switch.as_bytes());
             let _ = out.flush();
             shown = next;
+            // The gap counted from when the write ends: a large frame
+            // takes tens of milliseconds to pass, and the next written
+            // sooner replaces an image before the workspace has drawn the
+            // cells pointing at it, which flickers.
+            written = Instant::now();
             send(&asks, Ask::Ack(frame));
             if !viewer.head.drawn {
                 viewer.head.drawn = true;
