@@ -69,11 +69,12 @@ pub fn labels(n: usize) -> Vec<String> {
 }
 
 impl Hints {
-    /// The labels for these points, on a page of `cols` by `rows` cells,
+    /// The labels for these points (where each takes a click, and the
+    /// corner its label is drawn at), on a page of `cols` by `rows` cells,
     /// `cell` device pixels each, `scale` device pixels to a CSS pixel;
     /// none when nothing on the page can be clicked.
     pub fn new(
-        at: &[(f64, f64)],
+        at: &[super::cdp::Clickable],
         cell: (u16, u16),
         scale: f64,
         cols: u16,
@@ -81,9 +82,9 @@ impl Hints {
     ) -> Option<Hints> {
         let cells: Vec<_> = at
             .iter()
-            .filter_map(|&(x, y)| {
-                let col = (x * scale / f64::from(cell.0.max(1))).floor();
-                let row = (y * scale / f64::from(cell.1.max(1))).floor();
+            .filter_map(|&((x, y), (left, top))| {
+                let col = (left * scale / f64::from(cell.0.max(1))).floor();
+                let row = (top * scale / f64::from(cell.1.max(1))).floor();
                 let inside =
                     col >= 0.0 && row >= 0.0 && col < f64::from(cols) && row < f64::from(rows);
                 inside.then_some(((x, y), (col as u16, row as u16)))
@@ -175,9 +176,14 @@ mod tests {
 
     #[test]
     fn points_land_on_their_cells_and_those_off_the_page_are_left_out() {
-        // 16 by 32 device pixels a cell, 2 to a CSS pixel: 8 by 16 CSS.
+        // 16 by 32 device pixels a cell, 2 to a CSS pixel: 8 by 16 CSS; a
+        // label goes at its corner, a click at its point.
         let h = Hints::new(
-            &[(4.0, 4.0), (20.0, 40.0), (900.0, 4.0)],
+            &[
+                ((10.0, 10.0), (4.0, 4.0)),
+                ((30.0, 50.0), (20.0, 40.0)),
+                ((910.0, 10.0), (900.0, 4.0)),
+            ],
             (16, 32),
             2.0,
             80,
@@ -186,13 +192,16 @@ mod tests {
         .unwrap();
         assert_eq!(h.targets.len(), 2);
         assert_eq!(h.targets[0].cell, (0, 0));
+        assert_eq!(h.targets[0].at, (10.0, 10.0));
         assert_eq!(h.targets[1].cell, (2, 2));
         assert!(Hints::new(&[], (16, 32), 2.0, 80, 24).is_none());
     }
 
     #[test]
     fn typing_a_label_clicks_it_and_a_wrong_letter_puts_them_away() {
-        let at: Vec<_> = (0..20).map(|i| (f64::from(i) * 8.0, 4.0)).collect();
+        let at: Vec<_> = (0..20)
+            .map(|i| ((f64::from(i) * 8.0 + 2.0, 6.0), (f64::from(i) * 8.0, 4.0)))
+            .collect();
         let mut h = Hints::new(&at, (8, 16), 1.0, 200, 24).unwrap();
         let Target {
             label, at: (x, y), ..

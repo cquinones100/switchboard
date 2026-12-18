@@ -302,7 +302,8 @@ pub enum Ask {
 
 /// The script that finds what on the page can be clicked and is in sight:
 /// whether a field has the keys, and the point of each that takes a click
-/// (the middle of its first box, when that is what is on top there).
+/// (the middle of its first box, when that is what is on top there) and
+/// that box's top left corner, where its label goes.
 const HINTS: &str = r#"(() => {
   const a = document.activeElement;
   const typing = !!a && (a.isContentEditable || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' ||
@@ -320,7 +321,7 @@ const HINTS: &str = r#"(() => {
     const key = Math.round(x) + ',' + Math.round(y);
     if (seen.has(key)) continue;
     seen.add(key);
-    at.push([x, y]);
+    at.push([x, y, Math.max(r.left, 0), Math.max(r.top, 0)]);
   }
   return { typing, at };
 })()"#;
@@ -337,6 +338,10 @@ fn cursor_at(x: f64, y: f64) -> String {
          return 'default'; }})()"
     )
 }
+
+/// Where something that can be clicked takes a click, and its top left
+/// corner, where its label goes, in CSS pixels.
+pub type Clickable = ((f64, f64), (f64, f64));
 
 /// What the page tells the view.
 #[derive(Clone, Debug, PartialEq)]
@@ -358,8 +363,9 @@ pub enum Update {
     /// The CSS cursor of what the mouse is over (`pointer` on a link).
     Cursor(String),
     /// Where on the page, in CSS pixels, each thing that can be clicked
-    /// and is in sight takes a click, for the link hints.
-    Hints(Vec<(f64, f64)>),
+    /// and is in sight takes a click, and its top left corner, for the
+    /// link hints.
+    Hints(Vec<Clickable>),
     /// Chrome's connection closed.
     Gone,
 }
@@ -380,6 +386,8 @@ enum Waiting {
     /// What can be clicked, or this key for the page when a field of it
     /// is being typed in.
     Hints(Option<KeyPress>),
+    /// The page's window.
+    Window,
 }
 
 /// The connection and the ids of the calls on it.
@@ -388,6 +396,8 @@ struct Conn<S> {
     next: i64,
     session: Option<String>,
     waiting: Vec<(i64, Waiting)>,
+    /// The page's window, whose contents are sized to the page.
+    window: Option<i64>,
 }
 
 impl<S> Conn<S>
@@ -443,6 +453,19 @@ where
     }
 
     async fn sized(&mut self, size: Size) {
+        // Chrome paints its window, less the frame a window has even
+        // headless, not the size the page is given: a window of another
+        // size sends frames of that size, which the view would draw
+        // letterboxed, its labels and clicks off the page.
+        if let Some(w) = self.window {
+            self.call(
+                "Browser.setContentsSize",
+                json!({ "windowId": w, "width": size.css.0, "height": size.css.1 }),
+                false,
+                None,
+            )
+            .await;
+        }
         self.page(
             "Emulation.setDeviceMetricsOverride",
             json!({
@@ -551,6 +574,7 @@ pub async fn drive(
         next: 0,
         session: None,
         waiting: Vec::new(),
+        window: None,
     };
     let mut size = size;
     let mut target: Option<String> = None;
@@ -633,6 +657,7 @@ pub async fn drive(
                             // sends the screencast no frames.
                             if let Some(id) = &target {
                                 conn.call("Target.activateTarget", json!({ "targetId": id }), false, None).await;
+                                conn.call("Browser.getWindowForTarget", json!({ "targetId": id }), false, Some(Waiting::Window)).await;
                             }
                             // Every document the page asks for, redirects
                             // included, held until it passes the address
@@ -675,6 +700,12 @@ pub async fn drive(
                                 conn.call("Runtime.evaluate", json!({ "expression": cursor_at(x, y), "returnByValue": true }), true, Some(Waiting::Cursor)).await;
                             }
                         }
+                        Waiting::Window => {
+                            conn.window = result["windowId"].as_i64();
+                            if conn.window.is_some() {
+                                conn.sized(size).await;
+                            }
+                        }
                         Waiting::Hints(or_key) => {
                             let value = &result["result"]["value"];
                             match or_key {
@@ -682,7 +713,7 @@ pub async fn drive(
                                 Some(k) if value["typing"].as_bool() == Some(true) => conn.key(&k).await,
                                 _ => {
                                     let at = value["at"].as_array().map(|a| {
-                                        a.iter().filter_map(|p| Some((p[0].as_f64()?, p[1].as_f64()?))).collect()
+                                        a.iter().filter_map(|p| Some(((p[0].as_f64()?, p[1].as_f64()?), (p[2].as_f64()?, p[3].as_f64()?)))).collect()
                                     });
                                     tell(Update::Hints(at.unwrap_or_default()));
                                 }

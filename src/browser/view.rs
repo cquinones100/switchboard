@@ -225,7 +225,7 @@ impl Viewer {
 
     /// The labels for what the page said can be clicked, or why there are
     /// none.
-    pub fn show_hints(&mut self, at: &[(f64, f64)]) -> Act {
+    pub fn show_hints(&mut self, at: &[cdp::Clickable]) -> Act {
         self.hints = Hints::new(
             at,
             self.cell,
