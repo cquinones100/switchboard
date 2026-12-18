@@ -244,6 +244,8 @@ pub enum Ask {
         dy: f64,
     },
     Key(KeyPress),
+    /// Text pasted into the page where its cursor is.
+    Paste(String),
     /// The frame with this screencast id drawn.
     Ack(i64),
     Close,
@@ -439,6 +441,9 @@ pub async fn drive(
         Some(Waiting::Targets),
     )
     .await;
+    // Whether Chrome holds the page to the addresses the view may open;
+    // nothing is navigated to once it wouldn't.
+    let mut guarded = true;
     loop {
         tokio::select! {
             msg = read.next() => {
@@ -493,6 +498,7 @@ pub async fn drive(
                             conn.call("Fetch.enable", json!({ "patterns": [{ "resourceType": "Document", "requestStage": "Request" }] }), true, Some(Waiting::Intercepting)).await;
                         }
                         Waiting::Intercepting | Waiting::Popups if v.get("error").is_some() => {
+                            guarded = false;
                             tell(Update::Failed("Chrome wouldn't let the view hold the page to its addresses, so it opens nothing".into()));
                         }
                         Waiting::Intercepting => {
@@ -631,7 +637,10 @@ pub async fn drive(
             ask = asks.recv() => {
                 let Some(ask) = ask else { return };
                 match ask {
+                    // Only while every address the page goes to is checked.
+                    Ask::Navigate(_) if !guarded => tell(Update::Failed("Chrome wouldn't let the view hold the page to its addresses, so it opens nothing".into())),
                     Ask::Navigate(u) => conn.call("Page.navigate", json!({ "url": u }), true, Some(Waiting::Navigated)).await,
+                    Ask::Paste(text) => conn.page("Input.insertText", json!({ "text": text })).await,
                     Ask::Back => conn.call("Page.getNavigationHistory", json!({}), true, Some(Waiting::History(-1))).await,
                     Ask::Forward => conn.call("Page.getNavigationHistory", json!({}), true, Some(Waiting::History(1))).await,
                     Ask::Reload => conn.page("Page.reload", json!({})).await,

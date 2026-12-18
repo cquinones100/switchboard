@@ -187,7 +187,7 @@ say(H - 1, '  ⏵⏵ auto mode on', 'd');
 const SX = X0 + PW + 1, SW = W - SX;
 vl(X0 + PW, 0, H);
 // A header button: its mark on the panel's surface, lit under the mouse, reversed with the keys.
-const btn = (x, ch, state) => put(x, 0, ch, state === 'off' ? 'f' : state === 'hover' ? 'y' : 'a', state === 'hover' ? 'b' : '', state === 'keys' ? '4' : '3');
+const btn = (x, ch, state, y = 0) => put(x, y, ch, state === 'off' ? 'f' : state === 'hover' ? 'y' : 'a', state === 'hover' ? 'b' : '', state === 'keys' ? '4' : '3');
 const page = (top) => {
   // The page Chrome draws: one picture on the cells under the header, drawn here as cells so what the view
   // puts over it (the keys line, a box) replaces it in those cells, as its placeholders are replaced there.
@@ -216,7 +216,7 @@ const NY = H - 9;
 fill(SX, NY, SW, 9, '1'); rule(SX, NY, SW);
 T(SX + 2, NY + 1, ['At rest', 't', 'b']);
 fill(SX + 2, NY + 3, SW - 4, 1, '3');
-btn(SX + 3, '←'); btn(SX + 5, '→', 'off'); btn(SX + 7, '↻');
+btn(SX + 3, '←', '', NY + 3); btn(SX + 5, '→', 'off', NY + 3); btn(SX + 7, '↻', '', NY + 3);
 put(SX + 9, NY + 3, '\uE0B6', '2'); fill(SX + 10, NY + 3, SW - 24, 1, '2'); put(SX + SW - 15, NY + 3, '\uE0B4', '2');
 put(SX + 11, NY + 3, clip('github.com/acme/switchboard · GitHub', SW - 27), 't', '', '2');
 chip(SX + SW - 13, NY + 3, '125%', 'd');

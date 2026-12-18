@@ -161,8 +161,9 @@ impl Viewer {
         if key.code == KeyCode::F(6) && self.head.editing.is_none() {
             return Self::act(self.head.toggle_focus());
         }
+        let was_editing = self.head.editing.is_some();
         if let Some(press) = self.head.key(key) {
-            return Self::act(press);
+            return Self::ended(was_editing, self.head.editing.is_some(), Self::act(press));
         }
         if key.code == KeyCode::Char('l') && key.modifiers == KeyModifiers::CONTROL {
             return Self::act(self.head.edit());
@@ -170,15 +171,34 @@ impl Viewer {
         key_press(key).map_or(Act::Same, |k| Act::Ask(Ask::Key(k)))
     }
 
-    /// Text pasted: into the address bar while it is edited.
+    /// Text pasted: into the address bar while it is edited, else into
+    /// the page, unless a button has the keys.
     pub fn paste(&mut self, text: &str) -> Act {
-        Self::act(self.head.paste(text))
+        if self.head.editing.is_some() {
+            Self::act(self.head.paste(text))
+        } else if self.head.focus.is_some() || text.is_empty() {
+            Act::Same
+        } else {
+            Act::Ask(Ask::Paste(text.to_string()))
+        }
+    }
+
+    /// An act that ended the address bar's edit draws the page again too,
+    /// so its keys line goes whatever the page answers.
+    fn ended(was_editing: bool, still: bool, act: Act) -> Act {
+        match act {
+            Act::Ask(ask) if was_editing && !still => Act::RepaintAsk(ask),
+            Act::Redraw if was_editing && !still => Act::Repaint,
+            act => act,
+        }
     }
 
     pub fn mouse(&mut self, m: MouseEvent) -> Act {
         let modifiers = modifiers_of(m.modifiers);
         if m.row < self.head.rows() {
-            return Self::act(self.head.mouse(m));
+            let was_editing = self.head.editing.is_some();
+            let act = Self::act(self.head.mouse(m));
+            return Self::ended(was_editing, self.head.editing.is_some(), act);
         }
         let lit = self.head.hover.take().is_some();
         let ended = matches!(m.kind, MouseEventKind::Down(_)) && self.head.page_clicked();
@@ -520,28 +540,46 @@ pub fn run() -> ExitCode {
     let mut written = Instant::now()
         .checked_sub(cdp::FRAME_GAP)
         .unwrap_or_else(Instant::now);
+    let mut later = std::collections::VecDeque::new();
     loop {
         let due = written + cdp::FRAME_GAP;
-        let got = match &waiting {
-            Some(_) => match rx.recv_timeout(due.saturating_duration_since(Instant::now())) {
-                Ok(got) => Some(got),
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-            },
-            None => match rx.recv() {
-                Ok(got) => Some(got),
-                Err(_) => break,
-            },
+        // What came while a frame was being folded in is taken first,
+        // without waiting.
+        let got = if !later.is_empty() {
+            None
+        } else {
+            match &waiting {
+                Some(_) => match rx.recv_timeout(due.saturating_duration_since(Instant::now())) {
+                    Ok(got) => Some(got),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                },
+                None => match rx.recv() {
+                    Ok(got) => Some(got),
+                    Err(_) => break,
+                },
+            }
         };
         // The frames already come take their turn together, the newest
         // kept, so a frame newer than the one written never waits behind it.
-        let mut got = got;
-        while let Some(In::Page(Update::Frame(png, frame))) = got {
-            if let Some((_, older)) = waiting.replace((png, frame)) {
-                send(&asks, Ask::Ack(older));
-            }
-            got = rx.try_recv().ok();
+        // Everything already queued, other updates among them, kept in
+        // order but for the frames.
+        later.extend(got);
+        while let Ok(more) = rx.try_recv() {
+            later.push_back(more);
         }
+        let mut rest = std::collections::VecDeque::with_capacity(later.len());
+        for item in later.drain(..) {
+            match item {
+                In::Page(Update::Frame(png, frame)) => {
+                    if let Some((_, older)) = waiting.replace((png, frame)) {
+                        send(&asks, Ask::Ack(older));
+                    }
+                }
+                other => rest.push_back(other),
+            }
+        }
+        later = rest;
         if Instant::now() >= due
             && let Some((png, frame)) = waiting.take()
         {
@@ -573,7 +611,9 @@ pub fn run() -> ExitCode {
                 let _ = out.flush();
             }
         }
-        let Some(got) = got else { continue };
+        let Some(got) = later.pop_front() else {
+            continue;
+        };
         let act = match got {
             In::Term(Event::Key(k)) => viewer.key(k),
             In::Term(Event::Mouse(m)) => viewer.mouse(m),
@@ -787,20 +827,18 @@ mod tests {
             Act::Repaint
         );
         assert_eq!(v.head.rows(), 2, "its keys line comes under the header");
-        v.key(key(KeyCode::Char('u'), KeyModifiers::CONTROL));
         for c in "rust docs".chars() {
             v.key(key(KeyCode::Char(c), KeyModifiers::NONE));
         }
         assert!(v.header().contains("search DuckDuckGo"));
         assert_eq!(
             v.key(key(KeyCode::Enter, KeyModifiers::NONE)),
-            Act::Ask(Ask::Navigate("https://duckduckgo.com/?q=rust+docs".into()))
+            Act::RepaintAsk(Ask::Navigate("https://duckduckgo.com/?q=rust+docs".into())),
+            "what is typed replaces the address, and the keys line goes"
         );
         assert!(v.head.editing.is_none());
 
         v.key(key(KeyCode::Char('l'), KeyModifiers::CONTROL));
-        v.paste("file:///etc/passwd");
-        v.key(key(KeyCode::Char('u'), KeyModifiers::CONTROL));
         v.paste("file:///etc/passwd");
         assert_eq!(v.key(key(KeyCode::Enter, KeyModifiers::NONE)), Act::Redraw);
         assert!(

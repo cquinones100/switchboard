@@ -30,6 +30,15 @@ impl Go {
 /// Whether `text` reads as an address rather than words: one word, with a
 /// scheme, a dot or a port, or `localhost`.
 fn looks_like_address(text: &str) -> bool {
+    // With a scheme it is an address whatever it holds, so a refused one
+    // is said rather than sent to the search page.
+    if text.contains("://")
+        || text
+            .split_once(':')
+            .is_some_and(|(s, _)| matches!(s, "file" | "chrome" | "javascript" | "data" | "about"))
+    {
+        return true;
+    }
     if text.split_whitespace().nth(1).is_some() {
         return false;
     }
@@ -63,21 +72,25 @@ pub fn go(text: &str, search: &str) -> Result<Go, String> {
         };
         return super::check_address(&text).map(Go::Address);
     }
-    let template = if search.contains("%s") {
-        search
-    } else {
-        DUCKDUCKGO
-    };
+    if !search.contains("%s") {
+        return Err(format!(
+            "Settings' browser_search ({search}) needs %s where the words go"
+        ));
+    }
     let words: String = url::form_urlencoded::byte_serialize(text.as_bytes()).collect();
-    let url = template.replacen("%s", &words, 1);
-    super::check_address(&url).map(Go::Search)
+    let url = search.replacen("%s", &words, 1);
+    super::check_address(&url)
+        .map(Go::Search)
+        .map_err(|e| format!("Settings' browser_search can't be used: {e}"))
 }
 
-/// The search page Settings' `browser_search` names.
+/// The search page Settings' `browser_search` names, as it is now; one
+/// without `%s` is kept as written, so searching says what is wrong with
+/// it rather than going elsewhere.
 pub fn search_page() -> String {
     settings::setting(Key::BROWSER_SEARCH)
-        .and_then(|v| v.as_str().map(str::to_string))
-        .filter(|s| s.contains("%s"))
+        .and_then(|v| v.as_str().map(|s| s.trim().to_string()))
+        .filter(|s| !s.is_empty())
         .unwrap_or_else(|| DUCKDUCKGO.to_string())
 }
 
@@ -124,10 +137,14 @@ mod tests {
             go("rust", "https://www.google.com/search?q=%s"),
             Ok(Go::Search("https://www.google.com/search?q=rust".into()))
         );
-        // A search page without %s falls back to DuckDuckGo's.
         assert_eq!(
-            go("a&b", "https://example.com/"),
+            go("a&b", DUCKDUCKGO),
             Ok(Go::Search("https://duckduckgo.com/?q=a%26b".into()))
+        );
+        // An address with a space is still an address.
+        assert_eq!(
+            go("https://example.com/release notes", DUCKDUCKGO),
+            Ok(Go::Address("https://example.com/release%20notes".into()))
         );
     }
 
@@ -136,6 +153,10 @@ mod tests {
         assert!(go("file:///etc/passwd", DUCKDUCKGO).is_err());
         assert!(go("http://example.com", DUCKDUCKGO).is_err());
         assert!(go("   ", DUCKDUCKGO).is_err());
+        assert!(go("http://example.com/a b", DUCKDUCKGO).is_err());
+        // A search page that can't take the words is said, not replaced.
+        assert!(go("rust", "https://example.com/").is_err());
+        assert!(go("rust", "http://example.com/?q=%s").is_err());
     }
 
     #[test]

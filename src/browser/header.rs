@@ -77,6 +77,9 @@ pub struct Header {
     pub hover: Option<Button>,
     /// The address bar while it is edited.
     pub editing: Option<Field>,
+    /// Whether the address it started with is still chosen whole, so the
+    /// first character typed or pasted replaces it.
+    pub fresh: bool,
     /// Why Enter in the address bar went nowhere.
     pub refused: Option<String>,
     /// Whether there is a page to go back to, and one forward.
@@ -98,6 +101,7 @@ impl Header {
             focus: None,
             hover: None,
             editing: None,
+            fresh: false,
             refused: None,
             history: (false, false),
             zoom: 100,
@@ -155,12 +159,15 @@ impl Header {
     pub fn edit(&mut self) -> Press {
         self.focus = None;
         self.refused = None;
+        self.search = address::search_page();
         self.editing = Some(Field::new().with_text(self.address.clone()));
+        self.fresh = true;
         Press::Repaint
     }
 
     fn stop_editing(&mut self) {
         self.editing = None;
+        self.fresh = false;
         self.refused = None;
     }
 
@@ -223,7 +230,18 @@ impl Header {
                     self.step(if key.code == KeyCode::Tab { 1 } else { -1 });
                     Press::Repaint
                 }
-                _ => match Key::of_crossterm(&key).map(|k| field.key(k)) {
+                _ => match Key::of_crossterm(&key).map(|k| {
+                    // The address chosen whole is replaced by what is typed,
+                    // and kept by a key that moves or deletes.
+                    let types = matches!(key.code, KeyCode::Char(_))
+                        && !key
+                            .modifiers
+                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+                    if std::mem::take(&mut self.fresh) && types {
+                        field.set("");
+                    }
+                    field.key(k)
+                }) {
                     Some(Edit::Changed) => {
                         self.refused = None;
                         Press::Redraw
@@ -242,7 +260,8 @@ impl Header {
                 self.focus = None;
                 Press::Redraw
             }
-            _ if key.modifiers.contains(KeyModifiers::CONTROL) => return None,
+            KeyCode::Char('l') if key.modifiers == KeyModifiers::CONTROL => self.edit(),
+            // The header has the keys: nothing reaches the page.
             _ => Press::Same,
         })
     }
@@ -251,6 +270,9 @@ impl Header {
     pub fn paste(&mut self, text: &str) -> Press {
         match &mut self.editing {
             Some(field) => {
+                if std::mem::take(&mut self.fresh) {
+                    field.set("");
+                }
                 field.paste(text);
                 self.refused = None;
                 Press::Redraw
@@ -272,6 +294,8 @@ impl Header {
                     let first = self.editing.is_none();
                     if first {
                         self.edit();
+                        // A click places the cursor: the address is kept.
+                        self.fresh = false;
                     }
                     let room = kit::input_field_room("", usize::from(w), self.hint_width());
                     if let Some(field) = &mut self.editing {
@@ -372,6 +396,31 @@ impl Header {
             let spans: Vec<Span<'static>> = match button {
                 Button::Address => {
                     let mut spans = match &self.editing {
+                        // The address chosen whole: drawn reversed, as a
+                        // chosen text is, until a key replaces or keeps it.
+                        Some(field) if self.fresh => {
+                            let pairs = self.hint();
+                            let hint: Vec<(&str, &str)> = pairs
+                                .iter()
+                                .map(|(k, w)| (k.as_str(), w.as_str()))
+                                .collect();
+                            let mut spans = kit::input_field(
+                                "",
+                                field,
+                                "",
+                                usize::from(w),
+                                kit::hints(&hint, &theme),
+                                &theme,
+                                false,
+                                false,
+                            );
+                            for s in &mut spans {
+                                if s.content.as_ref() == field.text() {
+                                    s.style = s.style.add_modifier(Modifier::REVERSED);
+                                }
+                            }
+                            spans
+                        }
                         Some(field) => {
                             let pairs = self.hint();
                             let hint: Vec<(&str, &str)> = pairs
@@ -437,7 +486,7 @@ impl Header {
                     } else {
                         Tone::Accent.style(&theme)
                     };
-                    if self.hover == Some(button) {
+                    if self.hover == Some(button) && !off {
                         style = Tone::Needs.style(&theme).add_modifier(Modifier::BOLD);
                     }
                     style = style.bg(if self.focus == Some(button) {
