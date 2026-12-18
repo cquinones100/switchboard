@@ -52,6 +52,54 @@ const SCROLL: f64 = 80.0;
 enum In {
     Term(Event),
     Page(Update),
+    /// The workspace hung the pane up or ended it (SIGHUP, SIGTERM).
+    Hangup,
+    /// The page's task ended.
+    Done,
+}
+
+/// Where the hangup handler writes, to wake the view.
+static WAKE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+extern "C" fn on_hangup(_signal: libc::c_int) {
+    let fd = WAKE.load(std::sync::atomic::Ordering::SeqCst);
+    if fd >= 0 {
+        // SAFETY: write is async-signal-safe, the byte a static.
+        unsafe {
+            libc::write(fd, b"h".as_ptr().cast(), 1);
+        }
+    }
+}
+
+/// The workspace hanging the pane up or ending it caught, rather than
+/// ending the view at once, so it closes its page in the views' Chrome
+/// (and Chrome, with the last) as M-Esc does: the end of a pipe that says
+/// so, read once the view waits.
+fn catch_hangup() -> Option<i32> {
+    let mut fds = [0; 2];
+    // SAFETY: a pipe of two descriptors, and handlers that only write to it.
+    unsafe {
+        if libc::pipe(fds.as_mut_ptr()) != 0 {
+            return None;
+        }
+        WAKE.store(fds[1], std::sync::atomic::Ordering::SeqCst);
+        for signal in [libc::SIGHUP, libc::SIGTERM] {
+            libc::signal(signal, on_hangup as *const () as libc::sighandler_t);
+        }
+    }
+    Some(fds[0])
+}
+
+/// The hangup told to the view as it comes.
+fn start_hangup(fd: i32, tx: Sender<In>) {
+    std::thread::spawn(move || {
+        let mut byte = 0u8;
+        // SAFETY: a read of one byte into a local.
+        let read = unsafe { libc::read(fd, (&raw mut byte).cast(), 1) };
+        if read == 1 {
+            let _ = tx.send(In::Hangup);
+        }
+    });
 }
 
 /// What came of a key or the mouse.
@@ -493,7 +541,7 @@ impl Screen {
     fn enter() -> io::Result<Screen> {
         terminal::enable_raw_mode()?;
         let mut out = io::stdout();
-        out.write_all(b"\x1b[?1049h\x1b[?25l\x1b[?1003h\x1b[?1006h\x1b[?2004h\x1b[>1u")?;
+        out.write_all(b"\x1b[?1049h\x1b[?25l\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[>1u")?;
         out.flush()?;
         Ok(Screen)
     }
@@ -502,8 +550,9 @@ impl Screen {
 impl Drop for Screen {
     fn drop(&mut self) {
         let mut out = io::stdout();
-        let _ =
-            out.write_all(b"\x1b[<u\x1b[?2004l\x1b[?1006l\x1b[?1003l\x1b[0m\x1b[?25h\x1b[?1049l");
+        let _ = out.write_all(
+            b"\x1b[<u\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1003l\x1b[0m\x1b[?25h\x1b[?1049l",
+        );
         let _ = out.flush();
         let _ = terminal::disable_raw_mode();
     }
@@ -641,7 +690,7 @@ pub fn run() -> ExitCode {
     if address == super::BLANK {
         viewer.head.edit();
     }
-    crate::views::image::render::stop_on_hangup();
+    let hangup = catch_hangup();
     // The terminal taken first, so Ctrl-C while Chrome starts is a key
     // rather than a signal that would leave Chrome holding the profile.
     let screen = match Screen::enter() {
@@ -651,7 +700,7 @@ pub fn run() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let mut launched = match cdp::launch(
+    let launched = match cdp::launch(
         &chrome,
         &super::profile_dir(),
         viewer.size().css,
@@ -668,12 +717,17 @@ pub fn run() -> ExitCode {
     let (asks, asks_rx) = tokio::sync::mpsc::unbounded_channel::<Ask>();
     start_page(
         launched.ws.clone(),
+        launched.launched,
         address,
         viewer.size(),
         asks_rx,
         tx.clone(),
     );
+    if let Some(fd) = hangup {
+        start_hangup(fd, tx.clone());
+    }
     start_input(tx);
+    let mut hung = false;
     // Two images taken in turn: each frame replaces the one the cells
     // aren't showing, then the cells are pointed at it, so the picture never
     // blanks while a frame loads. Neither is deleted until the view closes,
@@ -791,6 +845,14 @@ pub fn run() -> ExitCode {
                 Act::Ask(ask)
             }
             In::Term(Event::Paste(text)) => viewer.paste(&text),
+            // Shown again (the workspace tells the view as its tab comes
+            // to the front): its page back in front of the other views'.
+            In::Term(Event::FocusGained) => Act::Ask(Ask::Front),
+            In::Hangup => {
+                hung = true;
+                Act::Quit
+            }
+            In::Done => Act::Same,
             In::Term(_) => Act::Same,
             In::Page(Update::Frame(..)) => Act::Same,
             In::Page(Update::Title(t)) => {
@@ -859,7 +921,20 @@ pub fn run() -> ExitCode {
             Act::Same => {}
         }
     }
+    // The view's page closed, and Chrome with the last view's, before the
+    // view ends.
     send(&asks, Ask::Close);
+    let until = Instant::now() + Duration::from_secs(2);
+    while let Ok(got) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+        if matches!(got, In::Done) {
+            break;
+        }
+    }
+    // Hung up, the pane and maybe the workspace are gone, and the tab keeps
+    // its page for the next view.
+    if hung {
+        return ExitCode::SUCCESS;
+    }
     if let Ok(pane) = std::env::var("SWITCHBOARD_PANE") {
         let _ =
             crate::mux::socket::ask(&["set", "-t", &pane, "-u", crate::ui::pointer::PANE_OPTION]);
@@ -874,13 +949,13 @@ pub fn run() -> ExitCode {
     // Closed by you (the loop's one way out): the tab's page goes with it.
     let _ = crate::mux::socket::ask(&["set", "-u", super::TAB_BROWSE]);
     drop(screen);
-    cdp::stop(&mut launched.child);
     ExitCode::SUCCESS
 }
 
 /// The page driven on a runtime of its own, its updates sent to the view.
 fn start_page(
     ws: String,
+    launched: bool,
     address: String,
     size: Size,
     asks: tokio::sync::mpsc::UnboundedReceiver<Ask>,
@@ -896,9 +971,10 @@ fn start_page(
             )));
             return;
         };
-        rt.block_on(cdp::drive(ws, address, size, asks, |u| {
+        rt.block_on(cdp::drive(ws, launched, address, size, asks, |u| {
             let _ = tx.send(In::Page(u));
         }));
+        let _ = tx.send(In::Done);
     });
 }
 

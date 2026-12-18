@@ -4,9 +4,12 @@
 //! view's pane is marked `@browse_view`, and the page it shows is the tab's
 //! `@tab_browse`, set here before the view starts, which the view reads.
 //!
-//! Chrome lets one Chrome at a time use a profile, so one browser view is
-//! open at a time: opening one closes any other tab's, and signing in
-//! closes every one before the visible window opens on the profile.
+//! Every tab may have a browser view, each a page of the one Chrome they
+//! share (`super::cdp`), so they share its cookies; the pane is marked
+//! `FOCUS_WITH_TAB` too, told as its tab is shown, to bring its page to the
+//! front of that Chrome. Chrome lets one Chrome at a time use a profile, so
+//! signing in closes every view, and Chrome with the last, before the
+//! visible window opens on the profile.
 //! Everything that reads a file or starts Chrome runs off the server's
 //! task.
 
@@ -314,6 +317,10 @@ pub fn open(
     let mark = |ctx: &mut dyn Ctx, view: PaneId| {
         if let Some(slot) = ctx.pane_mut(view) {
             slot.opts.insert(BROWSE_VIEW.into(), "1".into());
+            // Told as its tab is shown, to bring its page to the front of
+            // the views' one Chrome.
+            slot.opts
+                .insert(crate::mux::server::FOCUS_WITH_TAB.into(), "1".into());
         }
     };
     // The side panel alone: the view already in the tab, an empty side
@@ -328,12 +335,6 @@ pub fn open(
             Opening::ByYou => "No room beside the pane for the browser view, which opens in the side panel beside a narrow lone pane: close the split or narrow the pane".into(),
             Opening::Beside => "No empty room beside the pane for the browser view, which leaves a view there open: M-p's \"Open a page in the side panel\" replaces it".into(),
         });
-    }
-    // One Chrome at a time on the profile.
-    for other in every_view(ctx) {
-        if ctx.pane_tab(other) != Some(tab) {
-            crate::views::Views::close_view(ctx, other);
-        }
     }
     let before = ctx
         .tab(tab)

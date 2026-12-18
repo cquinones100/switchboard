@@ -1243,6 +1243,10 @@ fn shut_write(stream: &tokio::net::UnixStream) {
 
 // ── The state ───────────────────────────────────────────────────────────────
 
+/// The option marking a pane told focus in and out as its tab comes to the
+/// front and leaves it, whichever pane of the tab has the focus.
+pub const FOCUS_WITH_TAB: &str = "@focus_with_tab";
+
 impl Server {
     pub fn new(
         tx: mpsc::UnboundedSender<Event>,
@@ -2542,8 +2546,23 @@ impl Server {
     /// to it as it does, told to its active pane as tmux told a window's
     /// with focus-events on: a program that asked hears it, as it does
     /// between a tab's panes.
+    /// A tab coming to the front or leaving it, told to its active pane,
+    /// and to the panes marked `FOCUS_WITH_TAB` (the browser view, which
+    /// needs to know it is shown), as focus in and out.
     fn tab_focus(&mut self, tab: TabId, focused: bool) {
-        if let Some(pane) = self.tabs.get(&tab).map(|t| t.active) {
+        let Some(t) = self.tabs.get(&tab) else {
+            return;
+        };
+        let active = t.active;
+        let mut panes = t.layout.panes();
+        panes.retain(|p| {
+            *p == active
+                || self
+                    .panes
+                    .get(p)
+                    .is_some_and(|s| s.opts.get(FOCUS_WITH_TAB).is_some_and(|v| v == "1"))
+        });
+        for pane in panes {
             self.send_focus(pane, focused);
         }
     }

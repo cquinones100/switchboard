@@ -18,9 +18,15 @@
 //! Chrome starts with the image views' switches (`--use-mock-keychain`,
 //! `--password-store=basic`), the visible window `sign_in` opens on the same
 //! profile too, so the cookies a sign-in keeps read back headless, and no
-//! keychain is asked for. Chrome lets one Chrome at a time use a profile:
-//! one started while another has it (the sign-in window still open) hands
-//! its address to that one and ends, which `launch` says.
+//! keychain is asked for. Chrome lets one Chrome at a time use a profile,
+//! so the views share one: the first starts it, the others find it by its
+//! `DevToolsActivePort`, each opens a page of its own (a tab of Chrome's
+//! one window, since a headless window paints only the page in front, which
+//! a view takes as it is shown, `Ask::Front`), and the last view to close
+//! closes Chrome. Every view is told of every new tab, so each holds only
+//! those its own page opened and lets the others go. One started while
+//! another Chrome has the profile (the sign-in window still open) hands its
+//! address to that one and ends, which `launch` says.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -52,11 +58,11 @@ pub const PROFILE_BUSY: &str = "Chrome ended as it started: the browser view's p
 pub const NEEDS_CHROME: &str =
     "The browser view needs Google Chrome or Chromium, and neither is installed";
 
-/// The view's Chrome as started: the process, which leads a group of its
-/// own, and the WebSocket its DevTools listen on.
+/// The views' Chrome: the WebSocket its DevTools listen on, and whether
+/// this view started it.
 pub struct Launched {
-    pub child: Child,
     pub ws: String,
+    pub launched: bool,
 }
 
 /// Chrome on this computer, found as the image views find it.
@@ -115,8 +121,21 @@ pub fn ws_of(active_port: &str) -> Option<String> {
         .then(|| format!("ws://127.0.0.1:{port}{path}"))
 }
 
-/// Starts Chrome headless on the view's profile, its window `css` CSS
-/// pixels, and waits for its DevTools to listen.
+/// The Chrome another view started on the profile, when its DevTools
+/// still listen: `DevToolsActivePort`'s socket, its port answering.
+fn running(active: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(active).ok()?;
+    let ws = ws_of(&text)?;
+    let port: u16 = text.lines().next()?.trim().parse().ok()?;
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(300)).ok()?;
+    Some(ws)
+}
+
+/// The views' one Chrome, headless on the profile: the one another view
+/// started, or one started here, its window `css` CSS pixels, once its
+/// DevTools listen. It outlives the view that started it, so it is closed
+/// with the last view's page (`drive`) rather than with this process.
 pub fn launch(
     chrome: &Path,
     profile: &Path,
@@ -126,6 +145,12 @@ pub fn launch(
     use std::os::unix::process::CommandExt;
     make_profile(profile)?;
     let active = profile.join("DevToolsActivePort");
+    if let Some(ws) = running(&active) {
+        return Ok(Launched {
+            ws,
+            launched: false,
+        });
+    }
     let _ = std::fs::remove_file(&active);
     let mut child = Command::new(chrome)
         .args(SWITCHES)
@@ -149,7 +174,6 @@ pub fn launch(
         .process_group(0)
         .spawn()
         .map_err(|e| format!("Couldn't start Chrome ({}): {e}", chrome.display()))?;
-    crate::views::image::render::track(child.id() as i32);
     let started = Instant::now();
     loop {
         if let Some(ws) = std::fs::read_to_string(&active)
@@ -157,11 +181,19 @@ pub fn launch(
             .as_deref()
             .and_then(ws_of)
         {
-            return Ok(Launched { child, ws });
+            // Reaped as it ends, while this view lasts.
+            std::thread::spawn(move || child.wait());
+            return Ok(Launched { ws, launched: true });
         }
         if let Ok(Some(_)) = child.try_wait() {
-            crate::views::image::render::untrack(child.id() as i32);
-            return Err(PROFILE_BUSY.into());
+            // Another view's Chrome, started as this one was, has the
+            // profile.
+            return running(&active)
+                .map(|ws| Launched {
+                    ws,
+                    launched: false,
+                })
+                .ok_or_else(|| PROFILE_BUSY.into());
         }
         if started.elapsed() > START_TIMEOUT {
             stop(&mut child);
@@ -171,8 +203,8 @@ pub fn launch(
     }
 }
 
-/// Ends the view's Chrome and what it started, and waits for it.
-pub fn stop(child: &mut Child) {
+/// Ends a Chrome that didn't start in time, and what it started.
+fn stop(child: &mut Child) {
     let pid = child.id() as i32;
     // SAFETY: a signal to the group the view's Chrome leads.
     unsafe {
@@ -181,7 +213,6 @@ pub fn stop(child: &mut Child) {
     let until = Instant::now() + Duration::from_secs(2);
     while Instant::now() < until {
         if let Ok(Some(_)) = child.try_wait() {
-            crate::views::image::render::untrack(pid);
             return;
         }
         std::thread::sleep(Duration::from_millis(25));
@@ -191,7 +222,6 @@ pub fn stop(child: &mut Child) {
         libc::kill(-pid, libc::SIGKILL);
     }
     let _ = child.wait();
-    crate::views::image::render::untrack(pid);
 }
 
 /// Counts a request to an address the view opens, in the request audit,
@@ -299,6 +329,10 @@ pub enum Ask {
         dy: f64,
         or_key: KeyPress,
     },
+    /// The view's page brought to the front of Chrome's window, which
+    /// paints only the page in front, and sized for the view again, as the
+    /// view is shown.
+    Front,
     /// A left click, at this point in CSS pixels.
     Click {
         x: f64,
@@ -412,6 +446,8 @@ enum Waiting {
     Scroll(f64, KeyPress),
     /// The page's window.
     Window,
+    /// The pages open as the view closes.
+    Closing,
 }
 
 /// The connection and the ids of the calls on it.
@@ -577,6 +613,7 @@ pub fn agent_for(version: &str) -> Option<String> {
 /// opened at `size`, each update handed to `tell`, each ask passed on.
 pub async fn drive(
     ws: String,
+    launched: bool,
     url: String,
     size: Size,
     mut asks: UnboundedReceiver<Ask>,
@@ -602,6 +639,7 @@ pub async fn drive(
     };
     let mut size = size;
     let mut target: Option<String> = None;
+    let mut startup: Vec<String> = Vec::new();
     let mut main_frame: Option<String> = None;
     conn.call(
         "Target.setDiscoverTargets",
@@ -645,22 +683,27 @@ pub async fn drive(
                     let result = &v["result"];
                     match what {
                         Waiting::Targets => {
-                            let page = result["targetInfos"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .find(|t| t["type"] == "page")
-                                .and_then(|t| t["targetId"].as_str())
-                                .map(str::to_string);
-                            match page {
-                                Some(id) => {
-                                    conn.call("Target.attachToTarget", json!({ "targetId": id, "flatten": true }), false, Some(Waiting::Attached)).await;
-                                    target = Some(id);
-                                }
-                                None => conn.call("Target.createTarget", json!({ "url": "about:blank" }), false, Some(Waiting::Created)).await,
+                            // The page Chrome started with, when this view
+                            // started Chrome, closed once the view's own is
+                            // open, so a Chrome left with no view's page is
+                            // one no view uses.
+                            if launched {
+                                startup = result["targetInfos"]
+                                    .as_array()
+                                    .into_iter()
+                                    .flatten()
+                                    .filter(|t| t["type"] == "page")
+                                    .filter_map(|t| t["targetId"].as_str().map(str::to_string))
+                                    .collect();
                             }
+                            // A page of the view's own, a tab beside the other
+                            // views' in Chrome's one window.
+                            conn.call("Target.createTarget", json!({ "url": "about:blank" }), false, Some(Waiting::Created)).await;
                         }
                         Waiting::Created => {
+                            for id in std::mem::take(&mut startup) {
+                                conn.call("Target.closeTarget", json!({ "targetId": id }), false, None).await;
+                            }
                             if let Some(id) = result["targetId"].as_str() {
                                 conn.call("Target.attachToTarget", json!({ "targetId": id, "flatten": true }), false, Some(Waiting::Attached)).await;
                                 target = Some(id.to_string());
@@ -723,6 +766,24 @@ pub async fn drive(
                                 hovering = true;
                                 conn.call("Runtime.evaluate", json!({ "expression": cursor_at(x, y), "returnByValue": true }), true, Some(Waiting::Cursor)).await;
                             }
+                        }
+                        Waiting::Closing => {
+                            // Chrome closed with the last view's page, else
+                            // only this view's.
+                            let others = result["targetInfos"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter(|t| t["type"] == "page" && t["targetId"].as_str() != target.as_deref())
+                                .filter(|t| !t["url"].as_str().is_some_and(|u| u.starts_with("chrome")))
+                                .filter(|t| !t["targetId"].as_str().is_some_and(|id| held.values().any(|h| h == id)))
+                                .count();
+                            if others == 0 {
+                                conn.call("Browser.close", json!({}), false, None).await;
+                            } else if let Some(id) = &target {
+                                conn.call("Target.closeTarget", json!({ "targetId": id }), false, None).await;
+                            }
+                            return;
                         }
                         Waiting::Window => {
                             conn.window = result["windowId"].as_i64();
@@ -817,13 +878,25 @@ pub async fn drive(
                             && params["targetInfo"]["targetId"].as_str() != target.as_deref() =>
                     {
                         let id = params["targetInfo"]["targetId"].as_str().unwrap_or("").to_string();
+                        // Opened from this view's page (a link names its
+                        // opener even with noopener), or another view's
+                        // page or new tab, every view being told of each.
+                        let ours = target.is_some() && params["targetInfo"]["openerId"].as_str() == target.as_deref();
                         match params["sessionId"].as_str() {
-                            Some(tab) if params["waitingForDebugger"] == true => {
+                            Some(tab) if ours && params["waitingForDebugger"] == true => {
                                 held.insert(tab.to_string(), id);
                                 conn.on(tab, "Fetch.enable", json!({ "patterns": [{ "resourceType": "Document", "requestStage": "Request" }] })).await;
                                 conn.on(tab, "Runtime.runIfWaitingForDebugger", json!({})).await;
                             }
-                            _ => conn.call("Target.closeTarget", json!({ "targetId": id }), false, None).await,
+                            None if ours => conn.call("Target.closeTarget", json!({ "targetId": id }), false, None).await,
+                            // Another's, let go as it was.
+                            Some(tab) => {
+                                if params["waitingForDebugger"] == true {
+                                    conn.on(tab, "Runtime.runIfWaitingForDebugger", json!({})).await;
+                                }
+                                conn.call("Target.detachFromTarget", json!({ "sessionId": tab }), false, None).await;
+                            }
+                            None => {}
                         }
                     }
                     "Fetch.requestPaused"
@@ -840,11 +913,15 @@ pub async fn drive(
                             Err(e) => tell(Update::Failed(e)),
                         }
                     }
-                    // Another page opened in front takes the frames away
-                    // from the view's, which is put back in front.
+                    // A page the view's opened, or Chrome itself (its
+                    // chrome:// pages), in front takes the frames away from
+                    // the view's, which is put back in front; another view's
+                    // new page is its own to bring forward.
                     "Target.targetCreated"
                         if params["targetInfo"]["type"] == "page"
-                            && params["targetInfo"]["targetId"].as_str() != target.as_deref() =>
+                            && params["targetInfo"]["targetId"].as_str() != target.as_deref()
+                            && (target.is_some() && params["targetInfo"]["openerId"].as_str() == target.as_deref()
+                                || params["targetInfo"]["url"].as_str().is_some_and(|u| u.starts_with("chrome"))) =>
                     {
                         if let Some(id) = &target {
                             conn.call("Target.activateTarget", json!({ "targetId": id }), false, None).await;
@@ -948,9 +1025,16 @@ pub async fn drive(
                         }
                     }
                     Ask::Ack(id) => conn.page("Page.screencastFrameAck", json!({ "sessionId": id })).await,
-                    Ask::Close => {
-                        conn.call("Browser.close", json!({}), false, None).await;
-                        return;
+                    // Asked of the browser first, since closing the page
+                    // ends the view's session.
+                    Ask::Close => conn.call("Target.getTargets", json!({}), false, Some(Waiting::Closing)).await,
+                    Ask::Front => {
+                        if let Some(id) = &target {
+                            conn.call("Target.activateTarget", json!({ "targetId": id }), false, None).await;
+                        }
+                        if conn.session.is_some() {
+                            conn.sized(size).await;
+                        }
                     }
                 }
             }
