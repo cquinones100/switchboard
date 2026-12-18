@@ -71,6 +71,9 @@ pub struct Header {
     pub address: String,
     /// What went wrong, or "Loading…", shown in the address bar's place.
     pub said: Option<String>,
+    /// How to use what is over the page (the link hints), shown in the
+    /// address bar's place while it is there.
+    pub note: Option<String>,
     /// Whether a frame has been drawn yet.
     pub drawn: bool,
     /// The button with the keys, after F6.
@@ -97,6 +100,7 @@ impl Header {
             title: String::new(),
             address,
             said: Some("Loading…".into()),
+            note: None,
             drawn: false,
             focus: None,
             hover: None,
@@ -382,6 +386,9 @@ impl Header {
     /// The address bar's words at rest: the address without its scheme and
     /// the page's title, or what was said.
     fn at_rest(&self) -> (String, bool) {
+        if let Some(n) = &self.note {
+            return (n.clone(), false);
+        }
         match &self.said {
             Some(s) if !self.drawn || s != "Loading…" => (s.clone(), true),
             _ => {

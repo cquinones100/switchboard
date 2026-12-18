@@ -30,6 +30,7 @@ use crate::settings::{self, Key};
 pub mod address;
 pub mod cdp;
 pub mod header;
+pub mod hints;
 pub mod serve;
 pub mod typing;
 pub mod view;

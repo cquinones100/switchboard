@@ -11,7 +11,8 @@
 //!
 //! The page has the keys while the view has them, Tab and Esc included,
 //! but for M-Esc, which closes the view, M-[ and M-], which go back and
-//! forward, C-l, which edits the address, and
+//! forward, C-l, which edits the address, f (unless a field of the page is
+//! being typed in) and M-;, which label what can be clicked (`super::hints`), and
 //! F6, which moves the keys to the header's buttons, where Tab and the
 //! arrows step between them, Enter or Space presses one, and Esc or F6 go back to the page; each button
 //! takes a click and lights under the mouse. A click on the page lands in
@@ -39,6 +40,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::cdp::{self, Ask, KeyPress, Size, Update};
 use super::header::{Header, Press};
+use super::hints::{self, Hints};
 use crate::mux::graphics;
 use crate::ui::pointer::Pointer;
 
@@ -81,6 +83,8 @@ pub struct Viewer {
     pub over_header: bool,
     pub pointer: Option<Pointer>,
     held: Option<MouseButton>,
+    /// The link hints over the page, while they are up.
+    pub hints: Option<Hints>,
 }
 
 /// A cell's size from the terminal's size in cells and pixels: none
@@ -104,6 +108,7 @@ impl Viewer {
             over_header: false,
             pointer: None,
             held: None,
+            hints: None,
         }
     }
 
@@ -173,6 +178,20 @@ impl Viewer {
         if key.code == KeyCode::Esc && key.modifiers.contains(KeyModifiers::ALT) {
             return Act::Quit;
         }
+        if let Some(hints) = &mut self.hints {
+            return match hints.key(key) {
+                hints::Did::Narrowed => Act::Repaint,
+                hints::Did::Gone => {
+                    self.put_hints_away();
+                    Act::Repaint
+                }
+                hints::Did::Click(x, y) => {
+                    self.put_hints_away();
+                    Act::RepaintAsk(Ask::Click { x, y })
+                }
+                hints::Did::Same => Act::Same,
+            };
+        }
         if key.code == KeyCode::F(6) && self.head.editing.is_none() {
             return Self::act(self.head.toggle_focus());
         }
@@ -188,12 +207,57 @@ impl Viewer {
         // between the workspace's panes).
         if key.modifiers == KeyModifiers::ALT {
             match key.code {
+                KeyCode::Char(';') => return Act::Ask(Ask::Hints { or_key: None }),
                 KeyCode::Char('[') => return Act::Ask(Ask::Back),
                 KeyCode::Char(']') => return Act::Ask(Ask::Forward),
                 _ => {}
             }
         }
+        // The link hints, unless a field of the page is being typed in,
+        // which the page answers, and then gets the f.
+        if key.code == KeyCode::Char('f') && key.modifiers.is_empty() {
+            return Act::Ask(Ask::Hints {
+                or_key: key_press(key),
+            });
+        }
         key_press(key).map_or(Act::Same, |k| Act::Ask(Ask::Key(k)))
+    }
+
+    /// The labels for what the page said can be clicked, or why there are
+    /// none.
+    pub fn show_hints(&mut self, at: &[(f64, f64)]) -> Act {
+        self.hints = Hints::new(
+            at,
+            self.cell,
+            self.scale(),
+            self.page_cols(),
+            self.page_rows(),
+        );
+        if self.hints.is_some() {
+            self.head.note = Some(hints::NOTE.into());
+        } else {
+            self.head.said = Some("Nothing on the page in sight can be clicked".into());
+        }
+        Act::Repaint
+    }
+
+    pub fn put_hints_away(&mut self) {
+        self.hints = None;
+        self.head.note = None;
+    }
+
+    /// What is drawn over the page: the labels, and the address bar's
+    /// keys line while it is edited.
+    pub fn over(&self) -> String {
+        let mut out = self
+            .hints
+            .as_ref()
+            .map(|h| h.draw(self.page_cols()))
+            .unwrap_or_default();
+        if self.head.editing.is_some() {
+            out.push_str(&self.header());
+        }
+        out
     }
 
     /// Text pasted: into the address bar while it is edited, else into
@@ -219,6 +283,19 @@ impl Viewer {
     }
 
     pub fn mouse(&mut self, m: MouseEvent) -> Act {
+        // A click or the wheel puts the labels away, and still acts.
+        let away = matches!(
+            m.kind,
+            MouseEventKind::Down(_) | MouseEventKind::ScrollDown | MouseEventKind::ScrollUp
+        );
+        if away && self.hints.is_some() {
+            self.put_hints_away();
+            return match self.mouse(m) {
+                Act::Ask(a) | Act::RedrawAsk(a) | Act::RepaintAsk(a) => Act::RepaintAsk(a),
+                Act::Quit => Act::Quit,
+                _ => Act::Repaint,
+            };
+        }
         let modifiers = modifiers_of(m.modifiers);
         self.over_header = m.row < self.head.rows();
         if m.row < self.head.rows() {
@@ -589,6 +666,7 @@ pub fn run() -> ExitCode {
         let mut out = io::stdout().lock();
         let _ = out.write_all(b"\x1b[2J");
         let _ = out.write_all(v.body(id).as_bytes());
+        let _ = out.write_all(v.over().as_bytes());
         let _ = out.write_all(v.header().as_bytes());
         let _ = out.flush();
     };
@@ -658,11 +736,7 @@ pub fn run() -> ExitCode {
             // The cells switched in one synchronized update, written at
             // once, so the workspace draws them together.
             // The address bar's keys line, over the page's top row, stays.
-            let over = if viewer.head.editing.is_some() {
-                viewer.header()
-            } else {
-                String::new()
-            };
+            let over = viewer.over();
             let switch = format!("\x1b[?2026h{}{over}\x1b[?2026l", viewer.body(ids[next]));
             let _ = out.write_all(switch.as_bytes());
             let _ = out.flush();
@@ -690,6 +764,7 @@ pub fn run() -> ExitCode {
             }
             In::Term(Event::Resize(..)) => {
                 let (c, r, cell) = pane_size();
+                viewer.put_hints_away();
                 let ask = viewer.resize(c, r, cell);
                 draw_all(&viewer, ids[shown]);
                 Act::Ask(ask)
@@ -701,8 +776,10 @@ pub fn run() -> ExitCode {
                 viewer.head.title = t;
                 Act::Redraw
             }
+            In::Page(Update::Hints(at)) => viewer.show_hints(&at),
             In::Page(Update::Address(a)) => {
                 went_to(&a);
+                viewer.put_hints_away();
                 viewer.head.address = a;
                 viewer.head.said = None;
                 Act::Redraw

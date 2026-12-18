@@ -286,8 +286,44 @@ pub enum Ask {
     },
     /// The frame with this screencast id drawn.
     Ack(i64),
+    /// What can be clicked, for the link hints (`Update::Hints`), unless
+    /// a field of the page is being typed in and a key is given, which
+    /// then goes to the page as it was typed.
+    Hints {
+        or_key: Option<KeyPress>,
+    },
+    /// A left click, at this point in CSS pixels.
+    Click {
+        x: f64,
+        y: f64,
+    },
     Close,
 }
+
+/// The script that finds what on the page can be clicked and is in sight:
+/// whether a field has the keys, and the point of each that takes a click
+/// (the middle of its first box, when that is what is on top there).
+const HINTS: &str = r#"(() => {
+  const a = document.activeElement;
+  const typing = !!a && (a.isContentEditable || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' ||
+    (a.tagName === 'INPUT' && !['button', 'submit', 'reset', 'checkbox', 'radio', 'image', 'file', 'color', 'range'].includes(a.type)));
+  const sel = 'a[href], button, input:not([type=hidden]), textarea, select, summary, label, [role=button], [role=link], [role=tab], [role=checkbox], [role=menuitem], [role=option], [onclick], [tabindex]:not([tabindex="-1"]), [contenteditable=""], [contenteditable=true]';
+  const w = innerWidth, h = innerHeight, at = [], seen = new Set();
+  for (const e of document.querySelectorAll(sel)) {
+    if (e.disabled) continue;
+    const r = [...e.getClientRects()].find(r => r.width > 2 && r.height > 2 && r.bottom > 0 && r.right > 0 && r.top < h && r.left < w);
+    if (!r) continue;
+    const x = Math.min(Math.max((Math.max(r.left, 0) + Math.min(r.right, w)) / 2, 0), w - 1);
+    const y = Math.min(Math.max((Math.max(r.top, 0) + Math.min(r.bottom, h)) / 2, 0), h - 1);
+    const top = document.elementFromPoint(x, y);
+    if (!top || !(e === top || e.contains(top) || top.contains(e))) continue;
+    const key = Math.round(x) + ',' + Math.round(y);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    at.push([x, y]);
+  }
+  return { typing, at };
+})()"#;
 
 /// The script that names the CSS cursor of what is at a point of the page,
 /// `auto` over a link counted as Chrome draws it, a hand.
@@ -321,6 +357,9 @@ pub enum Update {
     Loaded,
     /// The CSS cursor of what the mouse is over (`pointer` on a link).
     Cursor(String),
+    /// Where on the page, in CSS pixels, each thing that can be clicked
+    /// and is in sight takes a click, for the link hints.
+    Hints(Vec<(f64, f64)>),
     /// Chrome's connection closed.
     Gone,
 }
@@ -338,6 +377,9 @@ enum Waiting {
     History(i64),
     Title,
     Cursor,
+    /// What can be clicked, or this key for the page when a field of it
+    /// is being typed in.
+    Hints(Option<KeyPress>),
 }
 
 /// The connection and the ids of the calls on it.
@@ -374,6 +416,30 @@ where
 
     async fn page(&mut self, method: &str, params: Value) {
         self.call(method, params, true, None).await;
+    }
+
+    /// A key pressed and let go on the page.
+    async fn key(&mut self, k: &KeyPress) {
+        let mut down = json!({
+            "type": if k.text.is_some() { "keyDown" } else { "rawKeyDown" },
+            "key": k.key, "code": k.code,
+            "windowsVirtualKeyCode": k.vk, "nativeVirtualKeyCode": k.vk,
+            "modifiers": k.modifiers,
+        });
+        if let Some(t) = &k.text {
+            down["text"] = Value::String(t.clone());
+            down["unmodifiedText"] = Value::String(t.clone());
+        }
+        self.page("Input.dispatchKeyEvent", down).await;
+        self.page(
+            "Input.dispatchKeyEvent",
+            json!({
+                "type": "keyUp", "key": k.key, "code": k.code,
+                "windowsVirtualKeyCode": k.vk, "nativeVirtualKeyCode": k.vk,
+                "modifiers": k.modifiers,
+            }),
+        )
+        .await;
     }
 
     async fn sized(&mut self, size: Size) {
@@ -609,6 +675,19 @@ pub async fn drive(
                                 conn.call("Runtime.evaluate", json!({ "expression": cursor_at(x, y), "returnByValue": true }), true, Some(Waiting::Cursor)).await;
                             }
                         }
+                        Waiting::Hints(or_key) => {
+                            let value = &result["result"]["value"];
+                            match or_key {
+                                // `f` typed into the page's field, as it was meant.
+                                Some(k) if value["typing"].as_bool() == Some(true) => conn.key(&k).await,
+                                _ => {
+                                    let at = value["at"].as_array().map(|a| {
+                                        a.iter().filter_map(|p| Some((p[0].as_f64()?, p[1].as_f64()?))).collect()
+                                    });
+                                    tell(Update::Hints(at.unwrap_or_default()));
+                                }
+                            }
+                        }
                         Waiting::Title => {
                             if let Some(t) = result["result"]["value"].as_str().filter(|t| !t.is_empty()) {
                                 tell(Update::Title(t.to_string()));
@@ -787,23 +866,18 @@ pub async fn drive(
                             "type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": dy,
                         })).await;
                     }
-                    Ask::Key(k) => {
-                        let mut down = json!({
-                            "type": if k.text.is_some() { "keyDown" } else { "rawKeyDown" },
-                            "key": k.key, "code": k.code,
-                            "windowsVirtualKeyCode": k.vk, "nativeVirtualKeyCode": k.vk,
-                            "modifiers": k.modifiers,
-                        });
-                        if let Some(t) = &k.text {
-                            down["text"] = Value::String(t.clone());
-                            down["unmodifiedText"] = Value::String(t.clone());
+                    Ask::Key(k) => conn.key(&k).await,
+                    Ask::Hints { or_key } => {
+                        conn.call("Runtime.evaluate", json!({ "expression": HINTS, "returnByValue": true }), true, Some(Waiting::Hints(or_key))).await;
+                    }
+                    Ask::Click { x, y } => {
+                        for (kind, buttons) in [("mouseMoved", 0), ("mousePressed", 1), ("mouseReleased", 0)] {
+                            conn.page("Input.dispatchMouseEvent", json!({
+                                "type": kind, "x": x, "y": y,
+                                "button": if kind == "mouseMoved" { "none" } else { "left" },
+                                "buttons": buttons, "clickCount": if kind == "mouseMoved" { 0 } else { 1 },
+                            })).await;
                         }
-                        conn.page("Input.dispatchKeyEvent", down).await;
-                        conn.page("Input.dispatchKeyEvent", json!({
-                            "type": "keyUp", "key": k.key, "code": k.code,
-                            "windowsVirtualKeyCode": k.vk, "nativeVirtualKeyCode": k.vk,
-                            "modifiers": k.modifiers,
-                        })).await;
                     }
                     Ask::Ack(id) => conn.page("Page.screencastFrameAck", json!({ "sessionId": id })).await,
                     Ask::Close => {
