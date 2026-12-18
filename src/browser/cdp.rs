@@ -273,6 +273,10 @@ pub fn sign_in(chrome: &Path, profile: &Path, url: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// How long a view closing with no other page open waits before it
+/// closes Chrome, for a view starting in its place to open its page.
+const CLOSE_GRACE: Duration = Duration::from_millis(1000);
+
 /// What sign-in says when the views' Chrome won't let go of the profile.
 pub const PROFILE_HELD: &str = "The browser view's Chrome didn't quit, so its profile can't open in a window: try again in a moment";
 
@@ -597,7 +601,9 @@ enum Waiting {
     /// The page's window.
     Window,
     /// The pages open as the view closes.
-    Closing,
+    /// The pages open as the view closes, asked once more a moment after
+    /// the first found none but its own (`true`).
+    Closing(bool),
     /// The text chosen, or this key for the page when none is.
     Chosen(KeyPress, bool),
 }
@@ -951,9 +957,12 @@ pub async fn drive(
                             Some(text) => tell(Update::Chosen(text.to_string())),
                             None => conn.key(&k).await,
                         },
-                        Waiting::Closing => {
+                        Waiting::Closing(again) => {
                             // Chrome closed with the last view's page, else
-                            // only this view's.
+                            // only this view's. A view whose page is being
+                            // switched closes as its new one starts, which
+                            // may not have its page yet: a moment later it
+                            // has, and Chrome is left running for it.
                             let others = result["targetInfos"]
                                 .as_array()
                                 .into_iter()
@@ -962,6 +971,11 @@ pub async fn drive(
                                 .filter(|t| !t["url"].as_str().is_some_and(|u| u.starts_with("chrome")))
                                 .filter(|t| !t["targetId"].as_str().is_some_and(|id| held.values().any(|h| h == id)))
                                 .count();
+                            if others == 0 && !again {
+                                tokio::time::sleep(CLOSE_GRACE).await;
+                                conn.call("Target.getTargets", json!({}), false, Some(Waiting::Closing(true))).await;
+                                continue;
+                            }
                             if others == 0 {
                                 conn.call("Browser.close", json!({}), false, None).await;
                             } else if let Some(id) = &target {
@@ -1276,7 +1290,7 @@ pub async fn drive(
                     Ask::Ack(id) => conn.page("Page.screencastFrameAck", json!({ "sessionId": id })).await,
                     // Asked of the browser first, since closing the page
                     // ends the view's session.
-                    Ask::Close => conn.call("Target.getTargets", json!({}), false, Some(Waiting::Closing)).await,
+                    Ask::Close => conn.call("Target.getTargets", json!({}), false, Some(Waiting::Closing(false))).await,
                     Ask::Find(query) => {
                         conn.call("Runtime.evaluate", json!({ "expression": find(&query, false, true), "returnByValue": true }), true, Some(Waiting::Found(query))).await;
                     }
