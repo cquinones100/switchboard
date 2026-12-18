@@ -321,14 +321,13 @@ fn sign_in(ctx: &mut dyn Ctx, client: ClientId) {
             Ok(u) => u,
             Err(e) => return ctx.say(Some(client), &e),
         };
+        // With no view open, a Chrome of theirs still running has nothing
+        // left to lose, and is asked to quit without a question.
         let views = every_view(ctx);
-        let held = super::cdp::profile_held(&super::profile_dir());
-        if views.is_empty() && !held {
+        if views.is_empty() {
             return open_sign_in(ctx, client, url);
         }
         let question = match views.len() {
-            0 => "Quit the browser view's Chrome, still running with no view open, to sign in?"
-                .to_string(),
             1 => "Close the open browser view and quit its Chrome to sign in?".to_string(),
             n => format!("Close the {n} open browser views and quit their Chrome to sign in?"),
         };

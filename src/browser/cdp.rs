@@ -247,13 +247,20 @@ pub fn sign_in(chrome: &Path, profile: &Path, url: &str) -> Result<(), String> {
     // profile a moment, or have none left to close it (a view that ended
     // without its page): asked to quit, then given as long again. A
     // Chrome started on a held profile hands its window to the one
-    // holding it, headless, so nothing would open.
+    // holding it, which for the headless one opens nothing; a sign-in
+    // Chrome still open (no DevTools) opens the window itself.
+    let mut handed = false;
     if !profile_free(profile, Duration::from_secs(5)) {
-        if let Some(ws) = running(&profile.join("DevToolsActivePort")) {
-            crate::util::block_on(quit(&ws));
-        }
-        if !profile_free(profile, Duration::from_secs(5)) {
-            return Err(PROFILE_HELD.into());
+        match running(&profile.join("DevToolsActivePort")) {
+            Some(ws) => {
+                crate::util::block_on(async {
+                    let _ = tokio::time::timeout(Duration::from_secs(3), quit(&ws)).await;
+                });
+                if !profile_free(profile, Duration::from_secs(5)) {
+                    return Err(PROFILE_HELD.into());
+                }
+            }
+            None => handed = true,
         }
     }
     let mut child = Command::new(chrome)
@@ -268,10 +275,30 @@ pub fn sign_in(chrome: &Path, profile: &Path, url: &str) -> Result<(), String> {
         .spawn()
         .map_err(|e| format!("Couldn't start Chrome ({}): {e}", chrome.display()))?;
     count(url);
+    // A Chrome that ends as it starts opened no window of its own: one
+    // that couldn't start, or one that handed its window to another.
+    let until = Instant::now() + SIGN_IN_SETTLE;
+    while Instant::now() < until {
+        if let Ok(Some(_)) = child.try_wait() {
+            return if handed {
+                Ok(())
+            } else {
+                Err(SIGN_IN_ENDED.into())
+            };
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
     // Reaped once you quit it, so it leaves no zombie behind.
     std::thread::spawn(move || child.wait());
     Ok(())
 }
+
+/// How long the sign-in Chrome must keep running to count as having
+/// opened its window.
+const SIGN_IN_SETTLE: Duration = Duration::from_millis(1500);
+
+/// What sign-in says when its Chrome ended as it started.
+const SIGN_IN_ENDED: &str = "Chrome ended as it started, so no sign-in window opened: try again, and quit any Chrome using the browser view's profile first";
 
 /// How long a view closing with no other page open waits before it
 /// closes Chrome, for a view starting in its place to open its page.
@@ -296,7 +323,7 @@ pub fn profile_free(profile: &Path, wait: Duration) -> bool {
 /// Whether a running Chrome holds the profile: its lock names
 /// `<host>-<pid>`, and a lock whose Chrome has gone (one killed) is left
 /// behind, which Chrome takes over as it starts, so it doesn't count.
-pub fn profile_held(profile: &Path) -> bool {
+fn profile_held(profile: &Path) -> bool {
     let Ok(to) = std::fs::read_link(profile.join("SingletonLock")) else {
         return false;
     };
@@ -314,7 +341,8 @@ pub fn profile_held(profile: &Path) -> bool {
     }
 }
 
-/// Asks the Chrome whose DevTools listen at `ws` to quit.
+/// Asks the Chrome whose DevTools listen at `ws` to quit; the caller
+/// bounds how long it may take.
 async fn quit(ws: &str) {
     if let Ok((mut stream, _)) = tokio_tungstenite::connect_async(ws).await {
         let close = json!({ "id": 1, "method": "Browser.close" }).to_string();
@@ -957,6 +985,14 @@ pub async fn drive(
                             Some(text) => tell(Update::Chosen(text.to_string())),
                             None => conn.key(&k).await,
                         },
+                        // A failed listing counts no page, so it closes
+                        // only this view's, never Chrome under another.
+                        Waiting::Closing(_) if result.get("targetInfos").is_none() => {
+                            if let Some(id) = &target {
+                                conn.call("Target.closeTarget", json!({ "targetId": id }), false, None).await;
+                            }
+                            return;
+                        }
                         Waiting::Closing(again) => {
                             // Chrome closed with the last view's page, else
                             // only this view's. A view whose page is being
