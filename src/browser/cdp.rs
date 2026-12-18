@@ -279,8 +279,9 @@ pub fn sign_in(chrome: &Path, profile: &Path, url: &str) -> Result<(), String> {
     // that couldn't start, or one that handed its window to another.
     let until = Instant::now() + SIGN_IN_SETTLE;
     while Instant::now() < until {
-        if let Ok(Some(_)) = child.try_wait() {
-            return if handed {
+        // A hand-off ends at once and well; anything else is no window.
+        if let Ok(Some(status)) = child.try_wait() {
+            return if handed && status.success() {
                 Ok(())
             } else {
                 Err(SIGN_IN_ENDED.into())
@@ -987,7 +988,7 @@ pub async fn drive(
                         },
                         // A failed listing counts no page, so it closes
                         // only this view's, never Chrome under another.
-                        Waiting::Closing(_) if result.get("targetInfos").is_none() => {
+                        Waiting::Closing(_) if !result["targetInfos"].is_array() => {
                             if let Some(id) = &target {
                                 conn.call("Target.closeTarget", json!({ "targetId": id }), false, None).await;
                             }
