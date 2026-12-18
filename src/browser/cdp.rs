@@ -716,6 +716,11 @@ pub fn agent_for(version: &str) -> Option<String> {
     ))
 }
 
+/// How long a blank tab the view's page opened has to be sent to an
+/// address before it is closed: `window.open()` and then an address set
+/// once the page has it.
+const BLANK_GRACE: Duration = Duration::from_secs(3);
+
 /// `Target.createTarget`'s options for a view's page: a window of its own,
 /// so its page is always the one in front that gets the frames, opened in
 /// the background, so Chrome isn't brought forward.
@@ -778,6 +783,9 @@ pub async fn drive(
     // New tabs held before they load, by their session: their target, till
     // their first document says where they were going.
     let mut held: std::collections::HashMap<String, String> = Default::default();
+    // Held tabs that committed a blank document, by their session: when
+    // they're closed unless they ask for an address first.
+    let mut blank: std::collections::HashMap<String, tokio::time::Instant> = Default::default();
     // Whether a hover's cursor is being asked, and where the mouse went since.
     let mut hovering = false;
     let mut hover_next: Option<(f64, f64)> = None;
@@ -985,19 +993,28 @@ pub async fn drive(
                             Err(_) => conn.page("Page.screencastFrameAck", json!({ "sessionId": id })).await,
                         }
                     }
-                    // A new tab held that commits a blank document with no
-                    // request to refuse (`window.open()` with no address),
-                    // which would stay in front of the view's page in its
-                    // window and take its frames, closed.
+                    // A new tab held that commits a document with no request
+                    // to refuse, which would stay in front of the view's page
+                    // in its window and take its frames: a blank one
+                    // (`window.open()` with no address) given `BLANK_GRACE`
+                    // to be sent somewhere, as a script may do, before it is
+                    // closed; any other (a `blob:` or `data:` document)
+                    // closed at once, its address taken as a link's.
                     "Page.frameNavigated"
-                        if v["sessionId"].as_str().is_some_and(|t| held.contains_key(t)) =>
+                        if v["sessionId"].as_str().is_some_and(|t| held.contains_key(t))
+                            && params["frame"].get("parentId").is_none() =>
                     {
-                        let tab = v["sessionId"].as_str().unwrap_or("");
-                        if params["frame"].get("parentId").is_none()
-                            && params["frame"]["url"].as_str().is_some_and(|u| u.starts_with("about:"))
-                            && let Some(t) = held.remove(tab)
-                        {
+                        let tab = v["sessionId"].as_str().unwrap_or("").to_string();
+                        let url = params["frame"]["url"].as_str().unwrap_or("");
+                        if url.starts_with("about:") {
+                            blank.entry(tab).or_insert_with(|| tokio::time::Instant::now() + BLANK_GRACE);
+                        } else if let Some(t) = held.remove(&tab) {
+                            blank.remove(&tab);
                             conn.call("Target.closeTarget", json!({ "targetId": t }), false, None).await;
+                            match super::check_address(url) {
+                                Ok(ok) => conn.call("Page.navigate", json!({ "url": ok }), true, Some(Waiting::Navigated)).await,
+                                Err(e) => tell(Update::Failed(e)),
+                            }
                         }
                     }
                     "Page.frameNavigated" if v["sessionId"].as_str() == conn.session.as_deref() => {
@@ -1058,6 +1075,7 @@ pub async fn drive(
                         let tab = v["sessionId"].as_str().unwrap_or("").to_string();
                         let id = params["requestId"].as_str().unwrap_or("");
                         conn.on(&tab, "Fetch.failRequest", json!({ "requestId": id, "errorReason": "Aborted" })).await;
+                        blank.remove(&tab);
                         if let Some(t) = held.remove(&tab) {
                             conn.call("Target.closeTarget", json!({ "targetId": t }), false, None).await;
                         }
@@ -1122,6 +1140,17 @@ pub async fn drive(
                         return;
                     }
                     _ => {}
+                }
+            }
+            // A blank tab whose grace is over, closed.
+            () = tokio::time::sleep_until(blank.values().min().copied().unwrap_or_else(tokio::time::Instant::now)), if !blank.is_empty() => {
+                let now = tokio::time::Instant::now();
+                let due: Vec<String> = blank.iter().filter(|(_, at)| **at <= now).map(|(tab, _)| tab.clone()).collect();
+                for tab in due {
+                    blank.remove(&tab);
+                    if let Some(t) = held.remove(&tab) {
+                        conn.call("Target.closeTarget", json!({ "targetId": t }), false, None).await;
+                    }
                 }
             }
             ask = asks.recv() => {
@@ -1241,6 +1270,7 @@ mod tests {
         let (tcp, _) = listener.accept().await.unwrap();
         let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
         let mut sent = Vec::new();
+        let mut closed = std::collections::HashSet::new();
         let page = |id: &str, url: &str, opener: Option<&str>| json!({ "targetId": id, "type": "page", "url": url, "openerId": opener });
         while let Some(Ok(Message::Text(text))) = ws.next().await {
             let v: Value = serde_json::from_str(&text).unwrap();
@@ -1279,17 +1309,63 @@ mod tests {
                             json!({ "targetInfo": page("tab", "about:blank", Some("view")) }),
                         ))
                         .await;
-                    // A blank popup, which commits about:blank with no
-                    // document asked for, then a link's tab.
-                    let _ = ws.send(event("Target.attachedToTarget", json!({ "sessionId": "s-blank", "targetInfo": page("blank", "", Some("view")), "waitingForDebugger": true }))).await;
-                    let blank = json!({ "method": "Page.frameNavigated", "sessionId": "s-blank", "params": { "frame": { "id": "blank", "url": "about:blank" } } });
-                    let _ = ws.send(Message::Text(blank.to_string().into())).await;
-                    let _ = ws.send(event("Target.attachedToTarget", json!({ "sessionId": "s-tab", "targetInfo": page("tab", "about:blank", Some("view")), "waitingForDebugger": true }))).await;
-                    let paused = json!({ "method": "Fetch.requestPaused", "sessionId": "s-tab", "params": { "requestId": "r", "request": { "url": "https://example.com/" } } });
-                    let _ = ws.send(Message::Text(paused.to_string().into())).await;
+                    // The tabs the page opens: a link's, which asks for its
+                    // document; a blank popup sent somewhere later; one left
+                    // blank; and a `blob:` one, which asks for nothing.
+                    let attached = |tab: &str| {
+                        event(
+                            "Target.attachedToTarget",
+                            json!({ "sessionId": format!("s-{tab}"), "targetInfo": page(tab, "", Some("view")), "waitingForDebugger": true }),
+                        )
+                    };
+                    let on = |tab: &str, m: &str, p: Value| {
+                        Message::Text(
+                            json!({ "method": m, "sessionId": format!("s-{tab}"), "params": p })
+                                .to_string()
+                                .into(),
+                        )
+                    };
+                    let committed = |tab: &str, url: &str| {
+                        on(
+                            tab,
+                            "Page.frameNavigated",
+                            json!({ "frame": { "id": tab, "url": url } }),
+                        )
+                    };
+                    let paused = |tab: &str, url: &str| {
+                        on(
+                            tab,
+                            "Fetch.requestPaused",
+                            json!({ "requestId": tab, "request": { "url": url } }),
+                        )
+                    };
+                    let _ = ws
+                        .send(event(
+                            "Target.targetCreated",
+                            json!({ "targetInfo": page("tab", "about:blank", Some("view")) }),
+                        ))
+                        .await;
+                    for tab in ["tab", "later", "stale", "blob"] {
+                        let _ = ws.send(attached(tab)).await;
+                    }
+                    for tab in ["later", "stale"] {
+                        let _ = ws.send(committed(tab, "about:blank")).await;
+                    }
+                    let _ = ws
+                        .send(committed("blob", "blob:https://example.com/1"))
+                        .await;
+                    let _ = ws.send(paused("tab", "https://example.com/tab")).await;
+                    let _ = ws.send(paused("later", "https://example.com/later")).await;
                 }
-                "Target.closeTarget" if v["params"]["targetId"] == "tab" => {
-                    let _ = done.send(());
+                "Target.closeTarget" => {
+                    let id = v["params"]["targetId"].as_str().unwrap_or("").to_string();
+                    closed.insert(id);
+                    if ["tab", "later", "stale", "blob"]
+                        .iter()
+                        .all(|t| closed.contains(*t))
+                    {
+                        let _ = done.send(());
+                    }
                 }
                 "Browser.close" => break,
                 _ => {}
@@ -1304,7 +1380,7 @@ mod tests {
             .enable_all()
             .build()
             .unwrap();
-        // The addresses the view was told its page went to.
+        // The addresses the view was told its page went to, and what failed.
         let told = std::sync::Mutex::new(Vec::<String>::new());
         let sent = rt.block_on(async {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1317,11 +1393,18 @@ mod tests {
                 scale: 1.0,
                 device: (800, 600),
             };
-            let view = drive(ws, false, "https://example.com/".into(), size, rx, |u| {
-                if let Update::Address(a) = u {
-                    told.lock().unwrap().push(a);
-                }
-            });
+            let view = drive(
+                ws,
+                false,
+                "https://example.com/".into(),
+                size,
+                rx,
+                |u| match u {
+                    Update::Address(a) => told.lock().unwrap().push(a),
+                    Update::Failed(e) => told.lock().unwrap().push(format!("failed: {e}")),
+                    _ => {}
+                },
+            );
             let close = async {
                 tab_closed.recv().await;
                 asks.send(Ask::Close).unwrap();
@@ -1349,16 +1432,30 @@ mod tests {
                 .any(|v| v["method"] == "Target.closeTarget" && v["params"]["targetId"] == id)
         };
         assert!(closed("help"), "Chrome's own page left open: {methods:?}");
-        assert!(closed("tab"), "the page's new tab left open: {methods:?}");
+        // Every tab the page opened closed, the addresses asked for opened
+        // in the view instead, and the blob refused.
+        for tab in ["tab", "later", "stale", "blob"] {
+            assert!(closed(tab), "the page's {tab} tab left open: {methods:?}");
+        }
+        let navigated: Vec<&str> = sent
+            .iter()
+            .filter(|v| v["method"] == "Page.navigate")
+            .filter_map(|v| v["params"]["url"].as_str())
+            .collect();
         assert!(
-            closed("blank"),
-            "the page's blank popup left open: {methods:?}"
+            navigated.contains(&"https://example.com/tab"),
+            "{navigated:?}"
         );
-        let addresses = told.lock().unwrap();
         assert!(
-            !addresses.contains(&"about:blank".to_string()),
-            "{addresses:?}"
+            navigated.contains(&"https://example.com/later"),
+            "{navigated:?}"
         );
+        let told = told.lock().unwrap();
+        assert!(
+            told.iter().any(|u| u.starts_with("failed:")),
+            "the blob wasn't refused: {told:?}"
+        );
+        assert!(!told.iter().any(|u| u == "about:blank"), "{told:?}");
         assert!(methods.contains(&"Browser.close"), "{methods:?}");
     }
 }
