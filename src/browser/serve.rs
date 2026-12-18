@@ -5,9 +5,8 @@
 //! `@tab_browse`, set here before the view starts, which the view reads.
 //!
 //! Every tab may have a browser view, each a page of the one Chrome they
-//! share (`super::cdp`), so they share its cookies; the pane is marked
-//! `FOCUS_WITH_TAB` too, told as its tab is shown, to bring its page to the
-//! front of that Chrome. Chrome lets one Chrome at a time use a profile, so
+//! share (`super::cdp`), so they share its cookies, each in a window of its
+//! own. Chrome lets one Chrome at a time use a profile, so
 //! signing in closes every view, and Chrome with the last, before the
 //! visible window opens on the profile.
 //! Everything that reads a file or starts Chrome runs off the server's
@@ -353,10 +352,6 @@ pub fn open(
     let mark = |ctx: &mut dyn Ctx, view: PaneId| {
         if let Some(slot) = ctx.pane_mut(view) {
             slot.opts.insert(BROWSE_VIEW.into(), "1".into());
-            // Told as its tab is shown, to bring its page to the front of
-            // the views' one Chrome.
-            slot.opts
-                .insert(crate::mux::server::FOCUS_WITH_TAB.into(), "1".into());
         }
     };
     // The side panel alone: the view already in the tab, an empty side

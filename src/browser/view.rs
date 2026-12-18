@@ -1029,9 +1029,6 @@ pub fn run() -> ExitCode {
                 Act::Ask(ask)
             }
             In::Term(Event::Paste(text)) => viewer.paste(&text),
-            // Shown again (the workspace tells the view as its tab comes
-            // to the front): its page back in front of the other views'.
-            In::Term(Event::FocusGained) => Act::Ask(Ask::Front),
             In::Hangup => {
                 hung = true;
                 Act::Quit
