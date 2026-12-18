@@ -58,6 +58,8 @@ pub enum Act {
     Ask(Ask),
     /// The header and the page drawn again, and this asked of the page.
     RepaintAsk(Ask),
+    /// The header drawn again, and this asked of the page.
+    RedrawAsk(Ask),
     Quit,
 }
 
@@ -200,7 +202,7 @@ impl Viewer {
             let act = Self::act(self.head.mouse(m));
             return Self::ended(was_editing, self.head.editing.is_some(), act);
         }
-        let lit = self.head.hover.take().is_some();
+        let lit = self.head.hover.take().is_some() | std::mem::take(&mut self.head.hint_hover);
         let ended = matches!(m.kind, MouseEventKind::Down(_)) && self.head.page_clicked();
         let (col, row) = (m.column, m.row - 1);
         let (x, y) = super::click_point(col, row, self.cell, self.scale());
@@ -251,6 +253,10 @@ impl Viewer {
         if ended {
             // The keys line goes, and the click still reaches the page.
             return Act::RepaintAsk(ask);
+        }
+        if lit {
+            // The button the mouse left goes dark as the page gets it.
+            return Act::RedrawAsk(ask);
         }
         Act::Ask(ask)
     }
@@ -674,6 +680,13 @@ pub fn run() -> ExitCode {
                 draw_all(&viewer, ids[shown]);
                 send(&asks, ask);
             }
+            Act::RedrawAsk(ask) => {
+                let mut out = io::stdout().lock();
+                let _ = out.write_all(viewer.header().as_bytes());
+                let _ = out.flush();
+                drop(out);
+                send(&asks, ask);
+            }
             Act::Ask(ask) => send(&asks, ask),
             Act::Same => {}
         }
@@ -782,6 +795,19 @@ mod tests {
             "a click on the address edits it"
         );
         assert!(v.head.editing.is_some());
+        assert!(v.head.fresh, "the first click chooses the whole address");
+        v.key(key(KeyCode::F(6), KeyModifiers::NONE));
+        assert!(v.head.fresh, "a key the field ignores keeps it chosen");
+        assert_eq!(v.mouse(click(30, 0)), Act::Redraw);
+        assert!(
+            !v.head.fresh,
+            "a click in the edited address places the cursor"
+        );
+        assert_eq!(
+            v.mouse(click(74, 0)),
+            Act::RepaintAsk(Ask::Navigate("https://example.com/".into())),
+            "a click on what Enter does does it"
+        );
     }
 
     #[test]

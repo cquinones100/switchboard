@@ -443,7 +443,9 @@ pub async fn drive(
     .await;
     // Whether Chrome holds the page to the addresses the view may open;
     // nothing is navigated to once it wouldn't.
-    let mut guarded = true;
+    // None while it is being set up, when an address asked for waits.
+    let mut guarded: Option<bool> = None;
+    let mut asked: Option<String> = None;
     loop {
         tokio::select! {
             msg = read.next() => {
@@ -498,7 +500,7 @@ pub async fn drive(
                             conn.call("Fetch.enable", json!({ "patterns": [{ "resourceType": "Document", "requestStage": "Request" }] }), true, Some(Waiting::Intercepting)).await;
                         }
                         Waiting::Intercepting | Waiting::Popups if v.get("error").is_some() => {
-                            guarded = false;
+                            guarded = Some(false);
                             tell(Update::Failed("Chrome wouldn't let the view hold the page to its addresses, so it opens nothing".into()));
                         }
                         Waiting::Intercepting => {
@@ -508,8 +510,10 @@ pub async fn drive(
                             conn.call("Target.setAutoAttach", json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true, "filter": [{ "type": "page" }] }), true, Some(Waiting::Popups)).await;
                         }
                         Waiting::Popups => {
+                            guarded = Some(true);
                             conn.sized(size).await;
-                            conn.call("Page.navigate", json!({ "url": url }), true, Some(Waiting::Navigated)).await;
+                            let to = asked.take().unwrap_or_else(|| url.clone());
+                            conn.call("Page.navigate", json!({ "url": to }), true, Some(Waiting::Navigated)).await;
                         }
                         Waiting::Navigated => {
                             if let Some(e) = result["errorText"].as_str().filter(|e| !e.is_empty()) {
@@ -638,7 +642,8 @@ pub async fn drive(
                 let Some(ask) = ask else { return };
                 match ask {
                     // Only while every address the page goes to is checked.
-                    Ask::Navigate(_) if !guarded => tell(Update::Failed("Chrome wouldn't let the view hold the page to its addresses, so it opens nothing".into())),
+                    Ask::Navigate(u) if guarded.is_none() => asked = Some(u),
+                    Ask::Navigate(_) if guarded == Some(false) => tell(Update::Failed("Chrome wouldn't let the view hold the page to its addresses, so it opens nothing".into())),
                     Ask::Navigate(u) => conn.call("Page.navigate", json!({ "url": u }), true, Some(Waiting::Navigated)).await,
                     Ask::Paste(text) => conn.page("Input.insertText", json!({ "text": text })).await,
                     Ask::Back => conn.call("Page.getNavigationHistory", json!({}), true, Some(Waiting::History(-1))).await,

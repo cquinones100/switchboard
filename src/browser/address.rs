@@ -32,11 +32,7 @@ impl Go {
 fn looks_like_address(text: &str) -> bool {
     // With a scheme it is an address whatever it holds, so a refused one
     // is said rather than sent to the search page.
-    if text.contains("://")
-        || text
-            .split_once(':')
-            .is_some_and(|(s, _)| matches!(s, "file" | "chrome" | "javascript" | "data" | "about"))
-    {
+    if text.contains("://") || has_scheme(text) {
         return true;
     }
     if text.split_whitespace().nth(1).is_some() {
@@ -52,12 +48,38 @@ fn looks_like_address(text: &str) -> bool {
             .is_some_and(|(_, p)| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Whether `text` starts with a URI's scheme (`tel:`, `mailto:`), as
+/// RFC 3986 spells one, and not a host's port (`localhost:3000`).
+fn has_scheme(text: &str) -> bool {
+    let Some((scheme, rest)) = text.split_once(':') else {
+        return false;
+    };
+    let is_scheme = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    let port = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let is_port = !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit());
+    is_scheme && rest.starts_with(|c: char| !c.is_whitespace()) && !is_port
+}
+
 /// Where `text` goes with `search` the search page's address: an address,
 /// a search for words, or why neither.
 pub fn go(text: &str, search: &str) -> Result<Go, String> {
     let text = text.trim();
     if text.is_empty() {
         return Err("Type an address or words to search for".into());
+    }
+    // A scheme without // (mailto:, tel:) is refused here, since an
+    // address without one is taken as https:// and would read it as a
+    // user's name.
+    if !text.contains("://")
+        && has_scheme(text)
+        && let Some((scheme, _)) = text.split_once(':')
+    {
+        return Err(format!(
+            "{text} isn't opened: the browser view opens only https:// addresses and http://localhost, not {scheme}:"
+        ));
     }
     if looks_like_address(text) {
         // This computer is reached over http://, as a browser takes it.
@@ -154,6 +176,17 @@ mod tests {
         assert!(go("http://example.com", DUCKDUCKGO).is_err());
         assert!(go("   ", DUCKDUCKGO).is_err());
         assert!(go("http://example.com/a b", DUCKDUCKGO).is_err());
+        assert!(
+            go("tel:555-1234", DUCKDUCKGO).is_err(),
+            "a scheme is refused, not searched"
+        );
+        assert!(go("mailto:a@example.com", DUCKDUCKGO).is_err());
+        assert_eq!(
+            go("note: buy milk", DUCKDUCKGO),
+            Ok(Go::Search(
+                "https://duckduckgo.com/?q=note%3A+buy+milk".into()
+            ))
+        );
         // A search page that can't take the words is said, not replaced.
         assert!(go("rust", "https://example.com/").is_err());
         assert!(go("rust", "http://example.com/?q=%s").is_err());

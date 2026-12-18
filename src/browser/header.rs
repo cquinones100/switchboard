@@ -75,6 +75,8 @@ pub struct Header {
     /// The button with the keys, after F6.
     pub focus: Option<Button>,
     pub hover: Option<Button>,
+    /// Whether the mouse is on what Enter does, at the edited bar's right.
+    pub hint_hover: bool,
     /// The address bar while it is edited.
     pub editing: Option<Field>,
     /// Whether the address it started with is still chosen whole, so the
@@ -100,6 +102,7 @@ impl Header {
             drawn: false,
             focus: None,
             hover: None,
+            hint_hover: false,
             editing: None,
             fresh: false,
             refused: None,
@@ -168,6 +171,7 @@ impl Header {
     fn stop_editing(&mut self) {
         self.editing = None;
         self.fresh = false;
+        self.hint_hover = false;
         self.refused = None;
     }
 
@@ -210,16 +214,7 @@ impl Header {
     pub fn key(&mut self, key: KeyEvent) -> Option<Press> {
         if let Some(field) = &mut self.editing {
             return Some(match key.code {
-                KeyCode::Enter => match address::go(field.text(), &self.search) {
-                    Ok(go) => {
-                        self.stop_editing();
-                        Press::Go(go.url().to_string())
-                    }
-                    Err(why) => {
-                        self.refused = Some(why);
-                        Press::Redraw
-                    }
-                },
+                KeyCode::Enter => self.submit(),
                 KeyCode::Esc => {
                     self.stop_editing();
                     Press::Repaint
@@ -232,15 +227,21 @@ impl Header {
                 }
                 _ => match Key::of_crossterm(&key).map(|k| {
                     // The address chosen whole is replaced by what is typed,
-                    // and kept by a key that moves or deletes.
+                    // and kept by a key that moves or deletes; a key the
+                    // field ignores leaves it chosen.
                     let types = matches!(key.code, KeyCode::Char(_))
                         && !key
                             .modifiers
                             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
-                    if std::mem::take(&mut self.fresh) && types {
+                    if self.fresh && types {
+                        self.fresh = false;
                         field.set("");
                     }
-                    field.key(k)
+                    let edit = field.key(k);
+                    if matches!(edit, Edit::Changed | Edit::Moved) {
+                        self.fresh = false;
+                    }
+                    edit
                 }) {
                     Some(Edit::Changed) => {
                         self.refused = None;
@@ -289,19 +290,21 @@ impl Header {
         let over = self.at(m.column);
         match m.kind {
             MouseEventKind::Down(MouseButton::Left) => match over {
+                // The first click chooses the whole address, as C-l does;
+                // one in the address being edited places the cursor, and
+                // one on what Enter does at its right does it.
+                Some(Button::Address) if self.editing.is_none() => self.edit(),
                 Some(Button::Address) => {
                     let (_, x, w) = self.spots()[3];
-                    let first = self.editing.is_none();
-                    if first {
-                        self.edit();
-                        // A click places the cursor: the address is kept.
-                        self.fresh = false;
+                    if self.over_hint(m.column) {
+                        return self.submit();
                     }
                     let room = kit::input_field_room("", usize::from(w), self.hint_width());
+                    self.fresh = false;
                     if let Some(field) = &mut self.editing {
                         field.click_one_row(room, usize::from(m.column.saturating_sub(x + 3)));
                     }
-                    if first { Press::Repaint } else { Press::Redraw }
+                    Press::Redraw
                 }
                 Some(b) => {
                     let was_editing = self.editing.is_some();
@@ -315,8 +318,11 @@ impl Header {
                 }
                 None => Press::Same,
             },
-            MouseEventKind::Moved if over != self.hover => {
+            MouseEventKind::Moved
+                if over != self.hover || self.over_hint(m.column) != self.hint_hover =>
+            {
                 self.hover = over;
+                self.hint_hover = self.over_hint(m.column);
                 Press::Redraw
             }
             _ => Press::Same,
@@ -329,6 +335,35 @@ impl Header {
         self.stop_editing();
         self.focus = None;
         editing
+    }
+
+    /// Enter in the address bar: go, search, or say why neither.
+    fn submit(&mut self) -> Press {
+        let Some(field) = &self.editing else {
+            return Press::Same;
+        };
+        match address::go(field.text(), &self.search) {
+            Ok(go) => {
+                self.stop_editing();
+                Press::Go(go.url().to_string())
+            }
+            Err(why) => {
+                self.refused = Some(why);
+                Press::Redraw
+            }
+        }
+    }
+
+    /// Whether a column is on what Enter does, at the edited address
+    /// bar's right.
+    fn over_hint(&self, col: u16) -> bool {
+        if self.editing.is_none() {
+            return false;
+        }
+        let (_, x, w) = self.spots()[3];
+        let end = x + w;
+        let start = end.saturating_sub(self.hint_width() as u16 + 2);
+        col >= start && col < end
     }
 
     /// What Enter does with what is typed, at the address bar's right.
@@ -396,47 +431,40 @@ impl Header {
             let spans: Vec<Span<'static>> = match button {
                 Button::Address => {
                     let mut spans = match &self.editing {
-                        // The address chosen whole: drawn reversed, as a
-                        // chosen text is, until a key replaces or keeps it.
-                        Some(field) if self.fresh => {
-                            let pairs = self.hint();
-                            let hint: Vec<(&str, &str)> = pairs
-                                .iter()
-                                .map(|(k, w)| (k.as_str(), w.as_str()))
-                                .collect();
-                            let mut spans = kit::input_field(
-                                "",
-                                field,
-                                "",
-                                usize::from(w),
-                                kit::hints(&hint, &theme),
-                                &theme,
-                                false,
-                                false,
-                            );
-                            for s in &mut spans {
-                                if s.content.as_ref() == field.text() {
-                                    s.style = s.style.add_modifier(Modifier::REVERSED);
-                                }
-                            }
-                            spans
-                        }
+                        // The address chosen whole is drawn reversed, as a
+                        // chosen text is, until a key replaces or keeps it;
+                        // what Enter does lights under the mouse.
                         Some(field) => {
                             let pairs = self.hint();
                             let hint: Vec<(&str, &str)> = pairs
                                 .iter()
                                 .map(|(k, w)| (k.as_str(), w.as_str()))
                                 .collect();
-                            kit::input_field(
+                            let mut right = kit::hints(&hint, &theme);
+                            if self.hint_hover {
+                                for s in &mut right {
+                                    s.style =
+                                        Tone::Needs.style(&theme).add_modifier(Modifier::BOLD);
+                                }
+                            }
+                            let mut spans = kit::input_field(
                                 "",
                                 field,
                                 "",
                                 usize::from(w),
-                                kit::hints(&hint, &theme),
+                                right,
                                 &theme,
                                 false,
-                                true,
-                            )
+                                !self.fresh,
+                            );
+                            if self.fresh {
+                                for s in &mut spans {
+                                    if s.content.as_ref() == field.text() {
+                                        s.style = s.style.add_modifier(Modifier::REVERSED);
+                                    }
+                                }
+                            }
+                            spans
                         }
                         None => {
                             let (words, wrong) = self.at_rest();
