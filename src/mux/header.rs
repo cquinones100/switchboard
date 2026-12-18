@@ -179,9 +179,9 @@ impl Button {
             Button::Show(shown) => shown.action(),
             Button::History => Action::History,
             Button::Map => Action::part(crate::views::commands::BEHAVIOR_MAP_TOGGLE),
-            // src/browser/serve.rs's NEWEST_ARTIFACT, named here since the
+            // src/browser/serve.rs's ARTIFACTS, named here since the
             // browser view is a feature a build may leave out.
-            Button::Artifact => Action::part("browse-newest-artifact"),
+            Button::Artifact => Action::part("browse-artifacts"),
             Button::Commands => Action::Palette,
             Button::Health => Action::Part(crate::health::BOX.into()),
             Button::Beside(beside) => beside.action(),
@@ -270,7 +270,7 @@ const HISTORY: (&str, &str) = ("M-h", "History");
 const MAP: (&str, &str) = ("M-m", "Map");
 
 /// The tab's newest artifact's key and what it shows.
-const ARTIFACT: (&str, &str) = ("M-k", "Artifact");
+const ARTIFACT: (&str, &str) = ("M-k", "Artifacts");
 
 /// Draws the header into `area` (its full width, `ROWS` high), and gives
 /// where each key and the button went.
@@ -658,16 +658,13 @@ mod tests {
             (text(&buf, 2), at.map(|r| buf[(r.x + 1, r.y)].bg))
         };
         let (row, shut) = drawn(Some(false));
-        assert!(row.contains("M-m  Map   M-k  Artifact"), "{row}");
+        assert!(row.contains("M-m  Map   M-k  Artifacts"), "{row}");
         let (_, open) = drawn(Some(true));
         assert_ne!(open, shut, "lit while a browser view is open");
         let (row, at) = drawn(None);
         assert!(!row.contains("M-k"), "{row}");
         assert!(at.is_none());
-        assert_eq!(
-            Button::Artifact.action(),
-            Action::part("browse-newest-artifact")
-        );
+        assert_eq!(Button::Artifact.action(), Action::part("browse-artifacts"));
     }
 
     #[test]

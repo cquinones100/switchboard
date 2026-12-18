@@ -74,16 +74,16 @@ impl Part for Browser {
             .palette(
                 ARTIFACTS,
                 "Show this tab's artifacts",
-                "The claude.ai artifacts the tab's Claude linked to or published, newest first, with their titles; the one chosen opens in the browser view beside the pane (Settings' browser_view; sign in to claude.ai once with \"Sign in to a site for the browser view\").",
+                "The claude.ai artifacts the tab's Claude linked to or published, newest first and chosen, with their titles; the one chosen opens in the browser view beside the pane, and a tab with one opens it with no list (Settings' browser_view; sign in to claude.ai once with \"Sign in to a site for the browser view\").",
                 &["browser", "artifact", "claude"],
-                None,
+                Some("M-k"),
             )
             .palette(
                 NEWEST_ARTIFACT,
                 "Open the tab's newest artifact",
-                "The newest claude.ai artifact the tab's Claude linked to or published, opened in the browser view beside the pane with no list to pick from, or shown in the tab's browser view when one is open; \"Show this tab's artifacts\" lists the older ones (Settings' browser_view).",
+                "The newest claude.ai artifact the tab's Claude linked to or published, opened in the browser view beside the pane with no list to pick from, or shown in the tab's browser view when one is open; \"Show this tab's artifacts\" (M-k) lists them all (Settings' browser_view).",
                 &["browser", "artifact", "claude", "newest"],
-                Some("M-k"),
+                None,
             )
             .palette(
                 SIGN_IN,
@@ -221,9 +221,10 @@ fn ask_address(ctx: &mut dyn Ctx, client: ClientId) {
 /// Which of the tab's artifacts opens.
 #[derive(Clone, Copy)]
 enum Choose {
-    /// M-p's "Show this tab's artifacts": the one picked from them all.
+    /// M-k's "Show this tab's artifacts": the one picked from them all,
+    /// or the only one.
     FromList,
-    /// M-k: the newest, with no list.
+    /// "Open the tab's newest artifact": the newest, with no list.
     Newest,
 }
 
@@ -276,6 +277,9 @@ fn artifacts(ctx: &mut dyn Ctx, client: ClientId, choose: Choose) {
         move |ctx, client, found| match (found_or_say(found), choose) {
             (Err(e), _) => ctx.say(Some(client), &e),
             (Ok(found), Choose::Newest) => open_artifact(ctx, client, tab, pane, &found[0].url),
+            (Ok(found), Choose::FromList) if found.len() == 1 => {
+                open_artifact(ctx, client, tab, pane, &found[0].url)
+            }
             (Ok(found), Choose::FromList) => {
                 let items = found
                     .into_iter()
@@ -475,20 +479,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_palette_lists_the_five_commands_newest_artifact_on_m_k() {
+    fn the_palette_lists_the_five_commands_the_artifacts_on_m_k() {
         let names: Vec<String> = Browser::manifest()
             .palette
             .into_iter()
             .map(|c| c.name)
             .collect();
         assert_eq!(names, [NEW, OPEN, ARTIFACTS, NEWEST_ARTIFACT, SIGN_IN]);
-        let newest = Browser::manifest()
+        let list = Browser::manifest()
             .palette
             .into_iter()
-            .find(|c| c.name == NEWEST_ARTIFACT)
+            .find(|c| c.name == ARTIFACTS)
             .unwrap();
-        assert_eq!(newest.about, "Open the tab's newest artifact");
-        assert_eq!(newest.key.as_deref(), Some("M-k"));
+        assert_eq!(list.about, "Show this tab's artifacts");
+        assert_eq!(list.key.as_deref(), Some("M-k"));
     }
 
     #[test]
