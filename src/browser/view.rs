@@ -46,6 +46,10 @@ use super::hints::{self, Hints};
 use crate::mux::graphics;
 use crate::ui::pointer::Pointer;
 
+/// How long the page goes without a new frame before it counts as still,
+/// and its frames come at full size again.
+const SETTLE: Duration = Duration::from_millis(250);
+
 /// How far j and k scroll the page, in CSS pixels.
 const SCROLL: f64 = 80.0;
 
@@ -791,15 +795,26 @@ pub fn run() -> ExitCode {
         .checked_sub(cdp::FRAME_GAP)
         .unwrap_or_else(Instant::now);
     let mut later = std::collections::VecDeque::new();
+    // Whether frames come at half size, the page moving faster than they
+    // are drawn, and when the last came: once none has for SETTLE, the
+    // page has stopped, and a sharp frame of it is asked for.
+    let mut rough = false;
+    let mut last_frame = Instant::now();
     loop {
         let due = written + cdp::FRAME_GAP;
+        let wake = match &waiting {
+            Some(_) => Some(due),
+            None if rough => Some(last_frame + SETTLE),
+            None => None,
+        };
         // What came while a frame was being folded in is taken first,
         // without waiting.
         let got = if !later.is_empty() {
             None
         } else {
-            match &waiting {
-                Some(_) => match rx.recv_timeout(due.saturating_duration_since(Instant::now())) {
+            match wake {
+                Some(wake) => match rx.recv_timeout(wake.saturating_duration_since(Instant::now()))
+                {
                     Ok(got) => Some(got),
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
@@ -822,18 +837,32 @@ pub fn run() -> ExitCode {
         for item in later.drain(..) {
             match item {
                 In::Page(Update::Frame(png, frame)) => {
+                    last_frame = Instant::now();
                     if let Some((_, older)) = waiting.replace((png, frame)) {
                         send(&asks, Ask::Ack(older));
+                        // A frame came before the last was drawn: the page
+                        // is moving.
+                        if !rough {
+                            rough = true;
+                            send(&asks, Ask::Sharp(false));
+                        }
                     }
                 }
                 other => rest.push_back(other),
             }
         }
         later = rest;
+        if rough && waiting.is_none() && Instant::now() >= last_frame + SETTLE {
+            rough = false;
+            send(&asks, Ask::Sharp(true));
+        }
         if Instant::now() >= due
             && let Some((png, frame)) = waiting.take()
         {
             let next = 1 - shown;
+            // The gap counted from when the write starts, so a frame
+            // that takes long to write doesn't also wait the whole gap.
+            written = Instant::now();
             let mut out = io::stdout().lock();
             let _ = out.write_all(&graphics::png_placed(
                 ids[next],
@@ -849,7 +878,6 @@ pub fn run() -> ExitCode {
             let _ = out.write_all(switch.as_bytes());
             let _ = out.flush();
             shown = next;
-            written = Instant::now();
             send(&asks, Ask::Ack(frame));
             if !viewer.head.drawn {
                 viewer.head.drawn = true;

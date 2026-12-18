@@ -343,6 +343,8 @@ pub enum Ask {
     /// paints only the page in front, and sized for the view again, as the
     /// view is shown.
     Front,
+    /// Frames at the view's full size, or at half while the page moves.
+    Sharp(bool),
     /// A left click, at this point in CSS pixels.
     Click {
         x: f64,
@@ -491,6 +493,8 @@ struct Conn<S> {
     waiting: Vec<(i64, Waiting)>,
     /// The page's window, whose contents are sized to the page.
     window: Option<i64>,
+    /// Whether frames come at the view's full size (`Ask::Sharp`).
+    sharp: bool,
 }
 
 impl<S> Conn<S>
@@ -569,15 +573,22 @@ where
             }),
         )
         .await;
+        self.screencast(size).await;
+    }
+
+    /// The screencast started again, its frames the view's size in device
+    /// pixels, or half that while the page moves (`Ask::Sharp`): a quarter
+    /// of the bytes to encode, send and draw, stretched over the same cells.
+    async fn screencast(&mut self, size: Size) {
+        let (w, h) = if self.sharp {
+            size.device
+        } else {
+            (size.device.0.div_ceil(2), size.device.1.div_ceil(2))
+        };
         self.page("Page.stopScreencast", json!({})).await;
         self.page(
             "Page.startScreencast",
-            json!({
-                "format": "png",
-                "maxWidth": size.device.0,
-                "maxHeight": size.device.1,
-                "everyNthFrame": 1,
-            }),
+            json!({ "format": "png", "maxWidth": w, "maxHeight": h, "everyNthFrame": 1 }),
         )
         .await;
     }
@@ -669,6 +680,7 @@ pub async fn drive(
         session: None,
         waiting: Vec::new(),
         window: None,
+        sharp: true,
     };
     let mut size = size;
     let mut target: Option<String> = None;
@@ -1069,6 +1081,13 @@ pub async fn drive(
                     Ask::Copy { or_key, typed } => {
                         conn.call("Runtime.evaluate", json!({ "expression": CHOSEN, "returnByValue": true }), true, Some(Waiting::Chosen(or_key, typed))).await;
                     }
+                    Ask::Sharp(sharp) if sharp != conn.sharp => {
+                        conn.sharp = sharp;
+                        if conn.session.is_some() {
+                            conn.screencast(size).await;
+                        }
+                    }
+                    Ask::Sharp(_) => {}
                     Ask::Front => {
                         if let Some(id) = &target {
                             conn.call("Target.activateTarget", json!({ "targetId": id }), false, None).await;
