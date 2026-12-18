@@ -318,7 +318,7 @@ fn sign_in(ctx: &mut dyn Ctx, client: ClientId) {
             Err(e) => return ctx.say(Some(client), &e),
         };
         let views = every_view(ctx);
-        let held = std::fs::symlink_metadata(super::profile_dir().join("SingletonLock")).is_ok();
+        let held = super::cdp::profile_held(&super::profile_dir());
         if views.is_empty() && !held {
             return open_sign_in(ctx, client, url);
         }

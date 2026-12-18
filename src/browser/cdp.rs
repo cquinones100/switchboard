@@ -279,15 +279,35 @@ pub const PROFILE_HELD: &str = "The browser view's Chrome didn't quit, so its pr
 /// Whether the profile is free of a Chrome holding it, waiting up to
 /// `wait` for one to let go.
 pub fn profile_free(profile: &Path, wait: Duration) -> bool {
-    let lock = profile.join("SingletonLock");
     let until = Instant::now() + wait;
-    while std::fs::symlink_metadata(&lock).is_ok() {
+    while profile_held(profile) {
         if Instant::now() >= until {
             return false;
         }
         std::thread::sleep(Duration::from_millis(100));
     }
     true
+}
+
+/// Whether a running Chrome holds the profile: its lock names
+/// `<host>-<pid>`, and a lock whose Chrome has gone (one killed) is left
+/// behind, which Chrome takes over as it starts, so it doesn't count.
+pub fn profile_held(profile: &Path) -> bool {
+    let Ok(to) = std::fs::read_link(profile.join("SingletonLock")) else {
+        return false;
+    };
+    let pid = to
+        .to_string_lossy()
+        .rsplit_once('-')
+        .and_then(|(_, pid)| pid.parse::<i32>().ok());
+    match pid {
+        // SAFETY: signal 0 only asks whether the process is there.
+        Some(pid) if pid > 0 => {
+            let alive = unsafe { libc::kill(pid, 0) } == 0;
+            alive || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+        }
+        _ => true,
+    }
 }
 
 /// Asks the Chrome whose DevTools listen at `ws` to quit.
@@ -1286,8 +1306,13 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let lock = dir.join("SingletonLock");
         assert!(profile_free(&dir, Duration::ZERO));
-        std::os::unix::fs::symlink("host-1", &lock).unwrap();
+        // A lock whose Chrome is running, this process standing in.
+        std::os::unix::fs::symlink(format!("host-{}", std::process::id()), &lock).unwrap();
         assert!(!profile_free(&dir, Duration::from_millis(150)));
+        std::fs::remove_file(&lock).unwrap();
+        // One left by a Chrome that has gone.
+        std::os::unix::fs::symlink(format!("host-{}", i32::MAX), &lock).unwrap();
+        assert!(profile_free(&dir, Duration::ZERO));
         std::fs::remove_file(&lock).unwrap();
         assert!(profile_free(&dir, Duration::ZERO));
         std::fs::remove_dir_all(&dir).unwrap();
