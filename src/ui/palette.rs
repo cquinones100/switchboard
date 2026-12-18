@@ -450,10 +450,11 @@ pub use switchboard_ui::rank::{normalize, rank};
 /// Orders the rows that matched `query` (each its value and the text it is
 /// matched on): a row picked after exactly this query first, by how often
 /// (`picks`, what was typed before each pick and what was picked), then the
-/// commands of the app in front (by their values, `front`), then the rest;
-/// within the app's and the rest, those picked before by their place in
-/// `recent`, newest first, then the ones never picked by how well they
-/// fit. Nothing typed keeps the list's order.
+/// rows whose text holds the query as one phrase, then those holding its
+/// words only apart; within each, the commands of the app in front (by their
+/// values, `front`), then the rest, and within those, the rows picked before
+/// by their place in `recent`, newest first, then the ones never picked by
+/// how well they fit. Nothing typed keeps the list's order.
 pub fn order(
     query: &str,
     rows: &[(String, String)],
@@ -471,8 +472,9 @@ pub fn order(
     ordered.sort_by_key(|&i| {
         let value = rows[i].0.as_str();
         if exact.iter().any(|(_, v)| v == value) {
-            return (0, 0);
+            return (0, 0, 0);
         }
+        let holds_the_phrase = normalize(&rows[i].1).contains(&typed);
         let tier = if front.iter().any(|f| f == value) {
             1
         } else {
@@ -482,7 +484,7 @@ pub fn order(
             .iter()
             .position(|r| r == value)
             .map_or(usize::MAX, |at| at + 1);
-        (tier, at)
+        (if holds_the_phrase { 1 } else { 2 }, tier, at)
     });
     ordered
 }
@@ -772,6 +774,57 @@ mod tests {
             order("pa", &list, &recent, &picks, &[]),
             vec![1, 0],
             "a pick after longer words is only recency"
+        );
+    }
+
+    #[test]
+    fn the_rows_holding_the_typed_phrase_lead_the_rest() {
+        let list = rows(&[
+            ("side-page", "Open a page in the side panel"),
+            ("side-browser", "Open the link in a browser"),
+            (
+                "pr-browser",
+                "Open the branch's PR in a browser in the side panel",
+            ),
+            ("browser-in", "Browser: Open in a tab"),
+        ]);
+        let recent = strings(&["browser-in", "side-page", "pr-browser"]);
+        let values = |order: Vec<usize>| -> Vec<&str> {
+            order.into_iter().map(|i| list[i].0.as_str()).collect()
+        };
+        let phrase_first = ["pr-browser", "side-browser", "browser-in", "side-page"];
+        assert_eq!(
+            values(order("in a browser", &list, &recent, &[], &[])),
+            phrase_first,
+            "the phrase over the words apart, a recent pick before one never picked"
+        );
+        assert_eq!(
+            values(order("In A  Browser", &list, &recent, &[], &[])),
+            phrase_first,
+            "case and spacing don't matter"
+        );
+        let picks = vec![("in a browser".to_string(), "side-page".to_string())];
+        assert_eq!(
+            values(order("in a browser", &list, &recent, &picks, &[]))[0],
+            "side-page",
+            "a pick after exactly this query still leads"
+        );
+        let matched = rows(&[
+            ("side-browser", "Open the link in a browser"),
+            (
+                "pr-browser",
+                "Open the branch's PR in a browser in the side panel",
+            ),
+            ("browser-in", "Browser: Open in a tab"),
+        ]);
+        let picked: Vec<&str> = order("browser", &matched, &recent, &[], &[])
+            .into_iter()
+            .map(|i| matched[i].0.as_str())
+            .collect();
+        assert_eq!(
+            picked,
+            ["browser-in", "pr-browser", "side-browser"],
+            "one word orders as before: by recency, then fit"
         );
     }
 

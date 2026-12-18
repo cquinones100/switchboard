@@ -482,7 +482,7 @@ fn reviewing_a_contributors_pr_lists_forks_prs_and_starts_review_pr_in_the_main_
     in_front_at(&server, &mut client, "▌○ 3 w", &worktree);
     client.type_text("\x1bp");
     client.wait_text("╭─ Actions");
-    client.type_text("a PR in a new tab");
+    client.type_text("contributor's PR in a new tab");
     client.wait_text("› Review a contributor's PR");
     client.type_text("\x1b");
     client.wait_for("the palette to close", |s| {
