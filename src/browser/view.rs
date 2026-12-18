@@ -11,8 +11,9 @@
 //!
 //! The page has the keys while the view has them, Tab and Esc included,
 //! but for M-Esc, which closes the view, M-[ and M-], which go back and
-//! forward, C-l, which edits the address, f (unless a field of the page is
-//! being typed in) and M-;, which label what can be clicked (`super::hints`), and
+//! forward, C-l, which edits the address, j and k, which scroll, f and M-;,
+//! which label what can be clicked (`super::hints`), j, k and f the page's
+//! while a field of it is being typed in, and
 //! F6, which moves the keys to the header's buttons, where Tab and the
 //! arrows step between them, Enter or Space presses one, and Esc or F6 go back to the page; each button
 //! takes a click and lights under the mouse. A click on the page lands in
@@ -43,6 +44,9 @@ use super::header::{Header, Press};
 use super::hints::{self, Hints};
 use crate::mux::graphics;
 use crate::ui::pointer::Pointer;
+
+/// How far j and k scroll the page, in CSS pixels.
+const SCROLL: f64 = 80.0;
 
 /// What the view waits on.
 enum In {
@@ -213,12 +217,29 @@ impl Viewer {
                 _ => {}
             }
         }
-        // The link hints, unless a field of the page is being typed in,
-        // which the page answers, and then gets the f.
-        if key.code == KeyCode::Char('f') && key.modifiers.is_empty() {
-            return Act::Ask(Ask::Hints {
-                or_key: key_press(key),
-            });
+        // The link hints, and j and k scrolling, unless a field of the
+        // page is being typed in, which the page answers, and then gets
+        // the key.
+        if key.modifiers.is_empty()
+            && let Some(k) = key_press(key)
+        {
+            match key.code {
+                KeyCode::Char('f') => return Act::Ask(Ask::Hints { or_key: Some(k) }),
+                // As Vimium scrolls, a short way down or up.
+                KeyCode::Char('j') => {
+                    return Act::Ask(Ask::Scroll {
+                        dy: SCROLL,
+                        or_key: k,
+                    });
+                }
+                KeyCode::Char('k') => {
+                    return Act::Ask(Ask::Scroll {
+                        dy: -SCROLL,
+                        or_key: k,
+                    });
+                }
+                _ => {}
+            }
         }
         key_press(key).map_or(Act::Same, |k| Act::Ask(Ask::Key(k)))
     }
@@ -960,6 +981,33 @@ mod tests {
             Act::RepaintAsk(Ask::Navigate("https://example.com/".into())),
             "a click on what Enter does does it"
         );
+    }
+
+    #[test]
+    fn f_j_and_k_ask_the_page_first_and_m_semicolon_labels_at_once() {
+        let mut v = Viewer::new(80, 24, (8, 16), "https://example.com/".into());
+        let ask = |v: &mut Viewer, c: char, m: KeyModifiers| v.key(key(KeyCode::Char(c), m));
+        assert!(matches!(
+            ask(&mut v, 'j', KeyModifiers::NONE),
+            Act::Ask(Ask::Scroll { dy, or_key }) if dy > 0.0 && or_key.text.as_deref() == Some("j")
+        ));
+        assert!(matches!(
+            ask(&mut v, 'k', KeyModifiers::NONE),
+            Act::Ask(Ask::Scroll { dy, .. }) if dy < 0.0
+        ));
+        assert!(matches!(
+            ask(&mut v, 'f', KeyModifiers::NONE),
+            Act::Ask(Ask::Hints { or_key: Some(_) })
+        ));
+        assert_eq!(
+            ask(&mut v, ';', KeyModifiers::ALT),
+            Act::Ask(Ask::Hints { or_key: None })
+        );
+        // A capital J is the page's.
+        assert!(matches!(
+            ask(&mut v, 'J', KeyModifiers::SHIFT),
+            Act::Ask(Ask::Key(_))
+        ));
     }
 
     #[test]

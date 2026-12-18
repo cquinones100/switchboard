@@ -292,6 +292,13 @@ pub enum Ask {
     Hints {
         or_key: Option<KeyPress>,
     },
+    /// The page scrolled by this many CSS pixels, down, as the wheel would
+    /// over its middle, unless a field of it is being typed in, which then
+    /// gets the key as it was typed.
+    Scroll {
+        dy: f64,
+        or_key: KeyPress,
+    },
     /// A left click, at this point in CSS pixels.
     Click {
         x: f64,
@@ -300,14 +307,24 @@ pub enum Ask {
     Close,
 }
 
+/// Whether a field of the page has the keys, set as `typing`.
+macro_rules! typing {
+    () => {
+        r#"
+  const a = document.activeElement;
+  const typing = !!a && (a.isContentEditable || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' ||
+    (a.tagName === 'INPUT' && !['button', 'submit', 'reset', 'checkbox', 'radio', 'image', 'file', 'color', 'range'].includes(a.type)));"#
+    };
+}
+
 /// The script that finds what on the page can be clicked and is in sight:
 /// whether a field has the keys, and the point of each that takes a click
 /// (the middle of its first box, when that is what is on top there) and
 /// that box's top left corner, where its label goes.
-const HINTS: &str = r#"(() => {
-  const a = document.activeElement;
-  const typing = !!a && (a.isContentEditable || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' ||
-    (a.tagName === 'INPUT' && !['button', 'submit', 'reset', 'checkbox', 'radio', 'image', 'file', 'color', 'range'].includes(a.type)));
+const HINTS: &str = concat!(
+    "(() => {",
+    typing!(),
+    r#"
   const sel = 'a[href], button, input:not([type=hidden]), textarea, select, summary, label, [role=button], [role=link], [role=tab], [role=checkbox], [role=menuitem], [role=option], [onclick], [tabindex]:not([tabindex="-1"]), [contenteditable=""], [contenteditable=true]';
   const w = innerWidth, h = innerHeight, at = [], seen = new Set();
   for (const e of document.querySelectorAll(sel)) {
@@ -324,7 +341,11 @@ const HINTS: &str = r#"(() => {
     at.push([x, y, Math.max(r.left, 0), Math.max(r.top, 0)]);
   }
   return { typing, at };
-})()"#;
+})()"#
+);
+
+/// The script that says whether a field of the page has the keys.
+const TYPING: &str = concat!("(() => {", typing!(), " return typing; })()");
 
 /// The script that names the CSS cursor of what is at a point of the page,
 /// `auto` over a link counted as Chrome draws it, a hand.
@@ -386,6 +407,9 @@ enum Waiting {
     /// What can be clicked, or this key for the page when a field of it
     /// is being typed in.
     Hints(Option<KeyPress>),
+    /// A scroll by this much, or this key for the page when a field of it
+    /// is being typed in.
+    Scroll(f64, KeyPress),
     /// The page's window.
     Window,
 }
@@ -706,6 +730,16 @@ pub async fn drive(
                                 conn.sized(size).await;
                             }
                         }
+                        Waiting::Scroll(dy, k) => {
+                            if result["result"]["value"].as_bool() == Some(true) {
+                                conn.key(&k).await;
+                            } else {
+                                let (x, y) = (f64::from(size.css.0) / 2.0, f64::from(size.css.1) / 2.0);
+                                conn.page("Input.dispatchMouseEvent", json!({
+                                    "type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": dy,
+                                })).await;
+                            }
+                        }
                         Waiting::Hints(or_key) => {
                             let value = &result["result"]["value"];
                             match or_key {
@@ -900,6 +934,9 @@ pub async fn drive(
                     Ask::Key(k) => conn.key(&k).await,
                     Ask::Hints { or_key } => {
                         conn.call("Runtime.evaluate", json!({ "expression": HINTS, "returnByValue": true }), true, Some(Waiting::Hints(or_key))).await;
+                    }
+                    Ask::Scroll { dy, or_key } => {
+                        conn.call("Runtime.evaluate", json!({ "expression": TYPING, "returnByValue": true }), true, Some(Waiting::Scroll(dy, or_key))).await;
                     }
                     Ask::Click { x, y } => {
                         for (kind, buttons) in [("mouseMoved", 0), ("mousePressed", 1), ("mouseReleased", 0)] {
