@@ -4952,6 +4952,10 @@ impl Server {
             history: crate::settings::is_on(settings::Key::TAB_HISTORY),
             history_open: false,
             map: self.tab_map(tab),
+            #[cfg(feature = "browser")]
+            artifact: self.tab_artifact(tab),
+            #[cfg(not(feature = "browser"))]
+            artifact: None,
             viewing: None,
             context: self.tab_context(tab).map(|c| c.used),
             prs: self.tab_pr_place(tab),

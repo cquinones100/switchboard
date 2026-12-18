@@ -402,6 +402,12 @@ pub fn open(
 }
 
 impl Server {
+    /// Whether the tab header's `M-k Artifact` is lit, a browser view open
+    /// in the tab; `None` with the browser view off, which hides the key.
+    pub fn tab_artifact(&self, tab: TabId) -> Option<bool> {
+        settings::is_on(Key::BROWSER_VIEW).then(|| open_in(self, tab).is_some())
+    }
+
     /// `browse-open <url>`: the page beside the caller's pane, the keys left
     /// with it (`switchboard browse`).
     pub(crate) fn cmd_browse(&mut self, args: &[String], caller: Option<PaneId>) -> Reply {
