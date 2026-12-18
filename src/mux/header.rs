@@ -24,7 +24,9 @@
 //! (M-c Claude, M-d its diff, M-v its PR, M-i its ticket, M-e its note), the
 //! one it shows now highlighted, then M-h for the tab's history (src/history),
 //! lit while it is up, then M-m for its behavior map while it has one
-//! (src/behavior_map, board 226), lit while it is open, and at the row's right end the ⌘ Commands
+//! (src/behavior_map, board 226), lit while it is open, then M-k for the
+//! tab's newest artifact in the browser view (src/browser) while that view
+//! is on, lit while the tab's browser view is open, and at the row's right end the ⌘ Commands
 //! button, lit while the palette is open, which
 //! gives way where the header is too narrow for both; and a rule under them. What it shows is read
 //! from the tab's focused pane: a tool in Claude's place (`@in_place`), a
@@ -155,6 +157,8 @@ pub enum Button {
     History,
     /// M-m, the tab's behavior map (src/behavior_map).
     Map,
+    /// M-k, the tab's newest artifact in the browser view (src/browser).
+    Artifact,
     Commands,
     /// The health light at the first row's right end, with the sidebar
     /// hidden.
@@ -175,6 +179,9 @@ impl Button {
             Button::Show(shown) => shown.action(),
             Button::History => Action::History,
             Button::Map => Action::part(crate::views::commands::BEHAVIOR_MAP_TOGGLE),
+            // src/browser/serve.rs's NEWEST_ARTIFACT, named here since the
+            // browser view is a feature a build may leave out.
+            Button::Artifact => Action::part("browse-newest-artifact"),
             Button::Commands => Action::Palette,
             Button::Health => Action::Part(crate::health::BOX.into()),
             Button::Beside(beside) => beside.action(),
@@ -210,6 +217,9 @@ pub struct Header {
     /// M-m's key is shown (`Server::tab_map`), and lit while a behavior map
     /// is open in the tab.
     pub map: Option<bool>,
+    /// M-k's key is shown (Settings' `browser_view` on), and lit while a
+    /// browser view is open in the tab.
+    pub artifact: Option<bool>,
     /// The moment the history shows, as "viewing 1:41 PM, 51m ago".
     pub viewing: Option<String>,
     /// How full its Claude's context is, in percent, once its statusline
@@ -258,6 +268,9 @@ const HISTORY: (&str, &str) = ("M-h", "History");
 
 /// The tab's behavior map's key and what it shows.
 const MAP: (&str, &str) = ("M-m", "Map");
+
+/// The tab's newest artifact's key and what it shows.
+const ARTIFACT: (&str, &str) = ("M-k", "Artifact");
 
 /// Draws the header into `area` (its full width, `ROWS` high), and gives
 /// where each key and the button went.
@@ -548,7 +561,8 @@ pub fn draw(
         .history
         .then_some((HISTORY, h.history_open, Button::History));
     let map = h.map.map(|open| (MAP, open, Button::Map));
-    for ((key, label), open, button) in [history, map].into_iter().flatten() {
+    let artifact = h.artifact.map(|open| (ARTIFACT, open, Button::Artifact));
+    for ((key, label), open, button) in [history, map, artifact].into_iter().flatten() {
         let mut cap = kit::keycap(key, label, open, caps, &theme);
         if hover == Some(button) {
             cap[1].style = cap[1].style.add_modifier(Modifier::REVERSED);
@@ -617,11 +631,43 @@ mod tests {
             history: false,
             history_open: false,
             map: None,
+            artifact: None,
             viewing: None,
             context: None,
             prs: None,
             nav: None,
         }
+    }
+
+    #[test]
+    fn the_newest_artifacts_key_comes_after_the_maps_and_lights_while_a_browser_view_is_open() {
+        let area = Rect::new(0, 0, 140, ROWS);
+        let drawn = |artifact: Option<bool>| {
+            let mut buf = Buffer::empty(area);
+            let h = Header {
+                history: true,
+                map: Some(false),
+                artifact,
+                ..header(Shown::Claude)
+            };
+            let keys = draw(&mut buf, area, &h, None, &Palette::DARK, false, false);
+            let at = keys
+                .iter()
+                .find(|(_, b)| *b == Button::Artifact)
+                .map(|k| k.0);
+            (text(&buf, 2), at.map(|r| buf[(r.x + 1, r.y)].bg))
+        };
+        let (row, shut) = drawn(Some(false));
+        assert!(row.contains("M-m  Map   M-k  Artifact"), "{row}");
+        let (_, open) = drawn(Some(true));
+        assert_ne!(open, shut, "lit while a browser view is open");
+        let (row, at) = drawn(None);
+        assert!(!row.contains("M-k"), "{row}");
+        assert!(at.is_none());
+        assert_eq!(
+            Button::Artifact.action(),
+            Action::part("browse-newest-artifact")
+        );
     }
 
     #[test]
@@ -1151,6 +1197,7 @@ mod history_tests {
             history: true,
             history_open: true,
             map: None,
+            artifact: None,
             viewing: Some("viewing 1:41 PM, 51m ago".into()),
             context: None,
             prs: None,
@@ -1189,6 +1236,7 @@ mod viewing_tests {
             history: true,
             history_open: true,
             map: None,
+            artifact: None,
             viewing: Some("viewing 1:41 PM, 51m ago".into()),
             context: None,
             prs: None,
