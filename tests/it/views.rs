@@ -1012,15 +1012,18 @@ fn esc_in_the_link_list_goes_back_to_m_p_only_when_m_p_opened_it() {
     client.type_text("link");
     client.wait_text("› ");
     // Its row chosen, wherever 'link' ranks it.
+    // Its row, not the one opening a link in the side panel's browser,
+    // which reads the same until it is cut short.
     const OPEN: &str = "› Open a link from this pane in";
+    let chosen = |s: &[String]| s.iter().any(|l| l.contains(OPEN) && !l.contains("#side"));
     for _ in 0..12 {
-        if client.screen().iter().any(|l| l.contains(OPEN)) {
+        if chosen(&client.screen()) {
             break;
         }
         client.type_text("\x1b[B");
         std::thread::sleep(Duration::from_millis(100) * common::patience());
     }
-    client.wait_text(OPEN);
+    client.wait_for("its row chosen", chosen);
     client.type_text("\r");
     client.wait_text("ctrl-o read it beside");
     client.type_text("\x1b");
@@ -1032,7 +1035,7 @@ fn esc_in_the_link_list_goes_back_to_m_p_only_when_m_p_opened_it() {
         "what was typed kept:\n{}",
         screen.join("\n")
     );
-    client.wait_text(OPEN);
+    client.wait_for("its row chosen", chosen);
     client.type_text("\x1b");
     client.wait_for("M-p closed", |s| !palette_up(s));
 
