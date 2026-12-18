@@ -57,6 +57,17 @@ fn scrolls(ask: &Ask) -> bool {
     }
 }
 
+/// The find field's words: what is typed after a `/`, and once the page
+/// answers, how many matches it has.
+fn find_note(typed: &str, answer: Option<(bool, usize)>) -> String {
+    match answer {
+        _ if typed.is_empty() => "/ Find on the page: type, Enter to keep, Esc to close".into(),
+        Some((true, n)) => format!("/{typed}▏ {n} matches"),
+        Some((false, _)) => format!("/{typed}▏ no matches"),
+        None => format!("/{typed}▏"),
+    }
+}
+
 /// How long after you last scrolled the page's frames come at full size
 /// again.
 const SETTLE: Duration = Duration::from_millis(250);
@@ -155,6 +166,10 @@ pub struct Viewer {
     pub hints: Option<Hints>,
     /// Whether a `g` was typed, waiting for the second of `gg`.
     g: bool,
+    /// What is typed in the find field (`/`), while it is open.
+    pub find: Option<String>,
+    /// What was last found, for `n` and `N`.
+    pub found: Option<String>,
 }
 
 /// A cell's size from the terminal's size in cells and pixels: none
@@ -180,6 +195,8 @@ impl Viewer {
             held: None,
             hints: None,
             g: false,
+            find: None,
+            found: None,
         }
     }
 
@@ -277,6 +294,9 @@ impl Viewer {
                 hints::Did::Same => Act::Same,
             };
         }
+        if self.find.is_some() {
+            return self.find_key(key);
+        }
         if key.code == KeyCode::F(6) && self.head.editing.is_none() {
             return Self::act(self.head.toggle_focus());
         }
@@ -334,6 +354,12 @@ impl Viewer {
                 }
                 KeyCode::Char('G') => return vim(Vim::End(true), k),
                 KeyCode::Char('r') => return vim(Vim::Reload, k),
+                KeyCode::Char('/') => return vim(Vim::Find, k),
+                // The next match and the one before, once something was
+                // found.
+                KeyCode::Char(c @ ('n' | 'N')) if let Some(q) = self.found.clone() => {
+                    return vim(Vim::Again(q, c == 'N'), k);
+                }
                 KeyCode::Char('H') => return vim(Vim::Back, k),
                 KeyCode::Char('L') => return vim(Vim::Forward, k),
                 _ => {}
@@ -358,6 +384,73 @@ impl Viewer {
             }
         }
         key_press(key).map_or(Act::Same, |k| Act::Ask(Ask::Key(k)))
+    }
+
+    /// `/` reached the page: the find field opens in the address bar's
+    /// place.
+    pub fn open_find(&mut self) -> Act {
+        self.find = Some(String::new());
+        self.head.note = Some(find_note("", None));
+        Act::Redraw
+    }
+
+    /// A key in the find field: typing searches as it goes, Enter keeps
+    /// the match for `n` and `N`, Esc (or Backspace with nothing typed)
+    /// closes it.
+    fn find_key(&mut self, key: KeyEvent) -> Act {
+        let Some(query) = &mut self.find else {
+            return Act::Same;
+        };
+        let typed = match key.code {
+            KeyCode::Esc => {
+                self.find = None;
+                self.head.note = None;
+                return Act::Redraw;
+            }
+            KeyCode::Enter => {
+                let query = self.find.take().unwrap_or_default();
+                self.head.note =
+                    (!query.is_empty()).then(|| format!("/{query} · n next, N previous"));
+                self.found = Some(query).filter(|q| !q.is_empty());
+                return Act::Redraw;
+            }
+            KeyCode::Backspace if query.is_empty() => {
+                self.find = None;
+                self.head.note = None;
+                return Act::Redraw;
+            }
+            KeyCode::Backspace => {
+                query.pop();
+                query.clone()
+            }
+            KeyCode::Char(c)
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                query.push(c);
+                query.clone()
+            }
+            _ => return Act::Same,
+        };
+        self.head.note = Some(find_note(&typed, None));
+        Act::RedrawAsk(Ask::Find(typed))
+    }
+
+    /// What finding found, said in the find field while it is open, else
+    /// in the address bar's place.
+    pub fn found(&mut self, query: &str, found: bool, matches: usize) -> Act {
+        match &self.find {
+            Some(typed) if typed == query => {
+                self.head.note = Some(find_note(query, Some((found, matches))));
+            }
+            Some(_) => return Act::Same,
+            None if found => {
+                self.head.note = Some(format!("/{query} · {matches} matches · n next, N previous"));
+            }
+            None => self.head.note = Some(format!("No matches for {query}")),
+        }
+        Act::Redraw
     }
 
     /// The labels for what the page said can be clicked, or why there are
@@ -951,6 +1044,12 @@ pub fn run() -> ExitCode {
                 Act::Redraw
             }
             In::Page(Update::Hints(at)) => viewer.show_hints(&at),
+            In::Page(Update::Find) => viewer.open_find(),
+            In::Page(Update::Found {
+                query,
+                found,
+                matches,
+            }) => viewer.found(&query, found, matches),
             In::Page(Update::Chosen(text)) => {
                 viewer.head.note = Some(match crate::platform::copy(&text) {
                     Ok(()) => format!("Copied {} characters", text.chars().count()),
@@ -1185,6 +1284,39 @@ mod tests {
         assert_eq!(ask('g', KeyModifiers::NONE), Some(Vim::Nothing));
         assert_eq!(ask('j', KeyModifiers::NONE), Some(Vim::By(SCROLL)));
         assert_eq!(ask('g', KeyModifiers::NONE), Some(Vim::Nothing));
+    }
+
+    #[test]
+    fn slash_finds_as_you_type_and_n_goes_on() {
+        let mut v = Viewer::new(80, 24, (8, 16), "https://example.com/".into());
+        let plain = |c| key(KeyCode::Char(c), KeyModifiers::NONE);
+        assert!(matches!(
+            v.key(plain('/')),
+            Act::Ask(Ask::Vim { key: Vim::Find, .. })
+        ));
+        // n types itself until something is found.
+        assert!(matches!(v.key(plain('n')), Act::Ask(Ask::Key(_))));
+        v.open_find();
+        assert_eq!(v.key(plain('h')), Act::RedrawAsk(Ask::Find("h".into())));
+        assert_eq!(v.key(plain('i')), Act::RedrawAsk(Ask::Find("hi".into())));
+        v.found("hi", true, 3);
+        assert_eq!(v.head.note.as_deref(), Some("/hi▏ 3 matches"));
+        assert_eq!(v.key(key(KeyCode::Enter, KeyModifiers::NONE)), Act::Redraw);
+        assert_eq!(v.find, None);
+        assert!(matches!(
+            v.key(plain('n')),
+            Act::RedrawAsk(Ask::Vim { key: Vim::Again(q, false), .. }) if q == "hi"
+        ));
+        assert!(matches!(
+            v.key(key(KeyCode::Char('N'), KeyModifiers::SHIFT)),
+            Act::Ask(Ask::Vim {
+                key: Vim::Again(_, true),
+                ..
+            })
+        ));
+        v.open_find();
+        assert_eq!(v.key(key(KeyCode::Esc, KeyModifiers::NONE)), Act::Redraw);
+        assert_eq!(v.head.note, None);
     }
 
     #[test]

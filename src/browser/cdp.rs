@@ -328,6 +328,9 @@ pub enum Ask {
         key: Vim,
         or_key: KeyPress,
     },
+    /// This text found on the page from its top, as it is typed in the
+    /// find field (`Update::Found`).
+    Find(String),
     /// The text chosen on the page, for the clipboard (`Update::Chosen`),
     /// or, with none chosen (or, when `typed`, a field being typed in),
     /// this key for the page as it was typed.
@@ -405,7 +408,7 @@ const CHOSEN: &str = concat!(
 const TYPING: &str = concat!("(() => {", typing!(), " return typing; })()");
 
 /// What one of Vimium's keys does to the page.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Vim {
     /// Nothing, a key that waits for the next (the first `g` of `gg`).
     Nothing,
@@ -419,6 +422,25 @@ pub enum Vim {
     Reload,
     Back,
     Forward,
+    /// The find field opened (`/`), with `Update::Find`.
+    Find,
+    /// The next match of this, or the one before (`n`, `N`).
+    Again(String, bool),
+}
+
+/// The script that finds text on the page as Chrome's find bar does,
+/// choosing the match and scrolling it into sight, going round at the
+/// end, from the top when `fresh` (a search being typed), and counts the
+/// matches: `{found, matches}`.
+fn find(query: &str, back: bool, fresh: bool) -> String {
+    let q = serde_json::to_string(query).unwrap_or_else(|_| "''".into());
+    format!(
+        "(() => {{ const q = {q}; if ({fresh}) getSelection().removeAllRanges(); \
+         const found = q !== '' && window.find(q, false, {back}, true, false, false, false); \
+         const t = (document.body ? document.body.innerText : '').toLowerCase(), l = q.toLowerCase(); \
+         let matches = 0, i = 0; if (l) while ((i = t.indexOf(l, i)) !== -1) {{ matches++; i += l.length; }} \
+         return {{ found, matches }}; }})()"
+    )
 }
 
 /// The script that scrolls to the top or the bottom what scrolls under a
@@ -484,6 +506,16 @@ pub enum Update {
     Hints(Vec<Clickable>),
     /// The text chosen on the page, asked for to copy.
     Chosen(String),
+    /// `/` reached the page with no field being typed in: the find field
+    /// opens.
+    Find,
+    /// What finding this text found: whether a match is chosen, and how
+    /// many there are.
+    Found {
+        query: String,
+        found: bool,
+        matches: usize,
+    },
     /// Chrome's connection closed.
     Gone,
 }
@@ -504,6 +536,8 @@ enum Waiting {
     /// What can be clicked, or this key for the page when a field of it
     /// is being typed in.
     Hints(Option<KeyPress>),
+    /// What finding this text found.
+    Found(String),
     /// What a Vimium key does, or this key for the page when a field of
     /// it is being typed in.
     Vim(Vim, KeyPress),
@@ -842,6 +876,14 @@ pub async fn drive(
                                 conn.call("Runtime.evaluate", json!({ "expression": cursor_at(x, y), "returnByValue": true }), true, Some(Waiting::Cursor)).await;
                             }
                         }
+                        Waiting::Found(query) => {
+                            let v = &result["result"]["value"];
+                            tell(Update::Found {
+                                query,
+                                found: v["found"].as_bool() == Some(true),
+                                matches: v["matches"].as_u64().unwrap_or(0) as usize,
+                            });
+                        }
                         Waiting::Chosen(k, typed) => match result["result"]["value"]["text"].as_str().filter(|t| !t.is_empty()) {
                             _ if typed && result["result"]["value"]["typing"].as_bool() == Some(true) => conn.key(&k).await,
                             Some(text) => tell(Update::Chosen(text.to_string())),
@@ -888,6 +930,10 @@ pub async fn drive(
                                         conn.page("Runtime.evaluate", json!({ "expression": to_end(x, y, bottom) })).await;
                                     }
                                     Vim::Reload => conn.page("Page.reload", json!({})).await,
+                                    Vim::Find => tell(Update::Find),
+                                    Vim::Again(q, back) => {
+                                        conn.call("Runtime.evaluate", json!({ "expression": find(&q, back, false), "returnByValue": true }), true, Some(Waiting::Found(q))).await;
+                                    }
                                     Vim::Back => conn.call("Page.getNavigationHistory", json!({}), true, Some(Waiting::History(-1))).await,
                                     Vim::Forward => conn.call("Page.getNavigationHistory", json!({}), true, Some(Waiting::History(1))).await,
                                 }
@@ -1120,6 +1166,9 @@ pub async fn drive(
                     // Asked of the browser first, since closing the page
                     // ends the view's session.
                     Ask::Close => conn.call("Target.getTargets", json!({}), false, Some(Waiting::Closing)).await,
+                    Ask::Find(query) => {
+                        conn.call("Runtime.evaluate", json!({ "expression": find(&query, false, true), "returnByValue": true }), true, Some(Waiting::Found(query))).await;
+                    }
                     Ask::Copy { or_key, typed } => {
                         conn.call("Runtime.evaluate", json!({ "expression": CHOSEN, "returnByValue": true }), true, Some(Waiting::Chosen(or_key, typed))).await;
                     }
