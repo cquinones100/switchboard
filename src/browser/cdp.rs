@@ -330,9 +330,14 @@ pub enum Ask {
         or_key: KeyPress,
     },
     /// The text chosen on the page, for the clipboard (`Update::Chosen`),
-    /// or, with none chosen, this key for the page as it was typed.
+    /// or, with none chosen (or, when `typed`, a field being typed in),
+    /// this key for the page as it was typed.
     Copy {
         or_key: KeyPress,
+        /// Whether a field of the page being typed in gets the key
+        /// whatever is chosen (y), rather than only with nothing chosen
+        /// (C-c).
+        typed: bool,
     },
     /// The view's page brought to the front of Chrome's window, which
     /// paints only the page in front, and sized for the view again, as the
@@ -385,12 +390,15 @@ const HINTS: &str = concat!(
 
 /// The script that gives the text chosen on the page, in a field of it
 /// or out of one, empty when none is.
-const CHOSEN: &str = r#"(() => {
-  const a = document.activeElement;
+const CHOSEN: &str = concat!(
+    "(() => {",
+    typing!(),
+    r#"
   if (a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT') && typeof a.selectionStart === 'number' && a.type !== 'password')
-    return a.value.slice(a.selectionStart, a.selectionEnd);
-  return String(getSelection() || '');
-})()"#;
+    return { typing, text: a.value.slice(a.selectionStart, a.selectionEnd) };
+  return { typing, text: String(getSelection() || '') };
+})()"#
+);
 
 /// The script that says whether a field of the page has the keys.
 const TYPING: &str = concat!("(() => {", typing!(), " return typing; })()");
@@ -404,6 +412,13 @@ fn cursor_at(x: f64, y: f64) -> String {
          if (c !== 'auto') return c; \
          if (e.closest('a[href], button, [role=button], [role=link], summary, label, select')) return 'pointer'; \
          if (e.closest('input, textarea, [contenteditable=\"\"], [contenteditable=true]')) return 'text'; \
+         if (getComputedStyle(e).userSelect === 'none') return 'default'; \
+         const at = document.caretRangeFromPoint({x}, {y}); \
+         const t = at && at.startContainer; \
+         if (!t || t.nodeType !== 3 || !t.textContent.trim()) return 'default'; \
+         const r = document.createRange(); r.selectNodeContents(t); \
+         for (const b of r.getClientRects()) \
+           if ({x} >= b.left && {x} <= b.right && {y} >= b.top && {y} <= b.bottom) return 'text'; \
          return 'default'; }})()"
     )
 }
@@ -465,7 +480,7 @@ enum Waiting {
     /// The pages open as the view closes.
     Closing,
     /// The text chosen, or this key for the page when none is.
-    Chosen(KeyPress),
+    Chosen(KeyPress, bool),
 }
 
 /// The connection and the ids of the calls on it.
@@ -785,7 +800,8 @@ pub async fn drive(
                                 conn.call("Runtime.evaluate", json!({ "expression": cursor_at(x, y), "returnByValue": true }), true, Some(Waiting::Cursor)).await;
                             }
                         }
-                        Waiting::Chosen(k) => match result["result"]["value"].as_str().filter(|t| !t.is_empty()) {
+                        Waiting::Chosen(k, typed) => match result["result"]["value"]["text"].as_str().filter(|t| !t.is_empty()) {
+                            _ if typed && result["result"]["value"]["typing"].as_bool() == Some(true) => conn.key(&k).await,
                             Some(text) => tell(Update::Chosen(text.to_string())),
                             None => conn.key(&k).await,
                         },
@@ -1050,8 +1066,8 @@ pub async fn drive(
                     // Asked of the browser first, since closing the page
                     // ends the view's session.
                     Ask::Close => conn.call("Target.getTargets", json!({}), false, Some(Waiting::Closing)).await,
-                    Ask::Copy { or_key } => {
-                        conn.call("Runtime.evaluate", json!({ "expression": CHOSEN, "returnByValue": true }), true, Some(Waiting::Chosen(or_key))).await;
+                    Ask::Copy { or_key, typed } => {
+                        conn.call("Runtime.evaluate", json!({ "expression": CHOSEN, "returnByValue": true }), true, Some(Waiting::Chosen(or_key, typed))).await;
                     }
                     Ask::Front => {
                         if let Some(id) = &target {

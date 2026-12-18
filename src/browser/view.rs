@@ -11,9 +11,9 @@
 //!
 //! The page has the keys while the view has them, Tab and Esc included,
 //! but for M-Esc, which closes the view, M-[ and M-], which go back and
-//! forward, C-l, which edits the address, C-c, which copies what is chosen,
+//! forward, C-l, which edits the address, C-c and y, which copy what is chosen,
 //! j and k, which scroll, f and M-;,
-//! which label what can be clicked (`super::hints`), j, k and f the page's
+//! which label what can be clicked (`super::hints`), j, k, f and y the page's
 //! while a field of it is being typed in, and
 //! F6, which moves the keys to the header's buttons, where Tab and the
 //! arrows step between them, Enter or Space presses one, and Esc or F6 go back to the page; each button
@@ -275,7 +275,10 @@ impl Viewer {
             && key.modifiers == KeyModifiers::CONTROL
             && let Some(k) = key_press(key)
         {
-            return Act::Ask(Ask::Copy { or_key: k });
+            return Act::Ask(Ask::Copy {
+                or_key: k,
+                typed: false,
+            });
         }
         // Back and forward, as ⌘[ and ⌘] are in a browser, with Alt, since
         // ⌘ doesn't reach a terminal's programs (M-Left and M-Right move
@@ -296,6 +299,13 @@ impl Viewer {
         {
             match key.code {
                 KeyCode::Char('f') => return Act::Ask(Ask::Hints { or_key: Some(k) }),
+                // Copied as Vim yanks, as C-c copies.
+                KeyCode::Char('y') => {
+                    return Act::Ask(Ask::Copy {
+                        or_key: k,
+                        typed: true,
+                    });
+                }
                 // As Vimium scrolls, a short way down or up.
                 KeyCode::Char('j') => {
                     return Act::Ask(Ask::Scroll {
@@ -1111,7 +1121,11 @@ mod tests {
         );
         assert!(matches!(
             ask(&mut v, 'c', KeyModifiers::CONTROL),
-            Act::Ask(Ask::Copy { or_key }) if or_key.modifiers == 2
+            Act::Ask(Ask::Copy { or_key, typed: false }) if or_key.modifiers == 2
+        ));
+        assert!(matches!(
+            ask(&mut v, 'y', KeyModifiers::NONE),
+            Act::Ask(Ask::Copy { typed: true, .. })
         ));
         // What was said of the copy goes with the next key.
         v.head.note = Some("Copied 3 characters".into());
