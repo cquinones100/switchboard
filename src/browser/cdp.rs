@@ -1127,6 +1127,15 @@ pub async fn drive(
                             tell(Update::Title(t.to_string()));
                         }
                     }
+                    // A new tab held that went by itself (a page closing the
+                    // window it opened), let go of without a word.
+                    "Target.detachedFromTarget"
+                        if params["sessionId"].as_str().is_some_and(|t| held.contains_key(t)) =>
+                    {
+                        let tab = params["sessionId"].as_str().unwrap_or("");
+                        held.remove(tab);
+                        blank.remove(tab);
+                    }
                     // The view's own page going, not a closed new window's.
                     "Target.detachedFromTarget"
                         if params["sessionId"].as_str() == conn.session.as_deref() =>
@@ -1347,12 +1356,19 @@ mod tests {
                             json!({ "targetInfo": page("tab", "about:blank", Some("view")) }),
                         ))
                         .await;
-                    for tab in ["tab", "later", "stale", "blob"] {
+                    for tab in ["tab", "later", "stale", "blob", "gone"] {
                         let _ = ws.send(attached(tab)).await;
                     }
-                    for tab in ["later", "stale"] {
+                    for tab in ["later", "stale", "gone"] {
                         let _ = ws.send(committed(tab, "about:blank")).await;
                     }
+                    // One the page closes itself.
+                    let _ = ws
+                        .send(event(
+                            "Target.detachedFromTarget",
+                            json!({ "sessionId": "s-gone", "targetId": "gone" }),
+                        ))
+                        .await;
                     let _ = ws
                         .send(committed("blob", "blob:https://example.com/1"))
                         .await;
@@ -1458,10 +1474,15 @@ mod tests {
                 .any(|u| u.starts_with("failed:") && u.contains("blob")),
             "the blob wasn't refused: {told:?}"
         );
-        assert!(
-            told.iter().any(|u| u.contains("wasn't sent anywhere")),
-            "the blank window's closing wasn't said: {told:?}"
+        // Said once, for the one left blank, not the one the page closed.
+        assert_eq!(
+            told.iter()
+                .filter(|u| u.contains("wasn't sent anywhere"))
+                .count(),
+            1,
+            "{told:?}"
         );
+        assert!(!closed("gone"), "{methods:?}");
         assert!(!told.iter().any(|u| u == "about:blank"), "{told:?}");
         assert!(methods.contains(&"Browser.close"), "{methods:?}");
     }
