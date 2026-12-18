@@ -298,8 +298,10 @@ fn artifacts(ctx: &mut dyn Ctx, client: ClientId, choose: Choose) {
     );
 }
 
-/// M-p's "Sign in to a site for the browser view": every view closed, and
-/// the profile opened in a visible window at the site picked.
+/// M-p's "Sign in to a site for the browser view": the profile opened in
+/// a visible window at the site picked, once every view is closed and their
+/// Chrome has quit, which is asked first while either is open, since Chrome
+/// opens a profile in one Chrome at a time.
 fn sign_in(ctx: &mut dyn Ctx, client: ClientId) {
     let picker = Picker::new(
         "Sign in to a site for the browser view",
@@ -315,10 +317,37 @@ fn sign_in(ctx: &mut dyn Ctx, client: ClientId) {
             Ok(u) => u,
             Err(e) => return ctx.say(Some(client), &e),
         };
-        for view in every_view(ctx) {
-            crate::views::Views::close_view(ctx, view);
+        let views = every_view(ctx);
+        let held = std::fs::symlink_metadata(super::profile_dir().join("SingletonLock")).is_ok();
+        if views.is_empty() && !held {
+            return open_sign_in(ctx, client, url);
         }
-        ctx.off_task(
+        let question = match views.len() {
+            0 => "Quit the browser view's Chrome, still running with no view open, to sign in?"
+                .to_string(),
+            1 => "Close the open browser view and quit its Chrome to sign in?".to_string(),
+            n => format!("Close the {n} open browser views and quit their Chrome to sign in?"),
+        };
+        ctx.ask(
+            client,
+            crate::ui::Confirm::new(question),
+            move |ctx, client, yes| {
+                if !yes {
+                    return;
+                }
+                for view in every_view(ctx) {
+                    crate::views::Views::close_view(ctx, view);
+                }
+                open_sign_in(ctx, client, url);
+            },
+        );
+    });
+}
+
+/// The sign-in window opened on `url`, off the server's task, since it
+/// waits for the views' Chrome to let go of the profile.
+fn open_sign_in(ctx: &mut dyn Ctx, client: ClientId, url: String) {
+    ctx.off_task(
             client,
             move || {
                 let chrome = super::cdp::find_chrome().ok_or(super::cdp::NEEDS_CHROME)?;
@@ -332,7 +361,6 @@ fn sign_in(ctx: &mut dyn Ctx, client: ClientId) {
                 Err(e) => ctx.say(Some(client), &e),
             },
         );
-    });
 }
 
 /// The view on `url` beside `pane`, giving its pane; else what to say.

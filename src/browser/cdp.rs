@@ -243,11 +243,18 @@ pub fn count(url: &str) {
 pub fn sign_in(chrome: &Path, profile: &Path, url: &str) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
     make_profile(profile)?;
-    // A view's Chrome just closed may still hold the profile a moment.
-    let lock = profile.join("SingletonLock");
-    let until = Instant::now() + Duration::from_secs(5);
-    while std::fs::symlink_metadata(&lock).is_ok() && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(100));
+    // The views' Chrome, closing with their pages, may still hold the
+    // profile a moment, or have none left to close it (a view that ended
+    // without its page): asked to quit, then given as long again. A
+    // Chrome started on a held profile hands its window to the one
+    // holding it, headless, so nothing would open.
+    if !profile_free(profile, Duration::from_secs(5)) {
+        if let Some(ws) = running(&profile.join("DevToolsActivePort")) {
+            crate::util::block_on(quit(&ws));
+        }
+        if !profile_free(profile, Duration::from_secs(5)) {
+            return Err(PROFILE_HELD.into());
+        }
     }
     let mut child = Command::new(chrome)
         .args(SWITCHES)
@@ -264,6 +271,33 @@ pub fn sign_in(chrome: &Path, profile: &Path, url: &str) -> Result<(), String> {
     // Reaped once you quit it, so it leaves no zombie behind.
     std::thread::spawn(move || child.wait());
     Ok(())
+}
+
+/// What sign-in says when the views' Chrome won't let go of the profile.
+pub const PROFILE_HELD: &str = "The browser view's Chrome didn't quit, so its profile can't open in a window: try again in a moment";
+
+/// Whether the profile is free of a Chrome holding it, waiting up to
+/// `wait` for one to let go.
+pub fn profile_free(profile: &Path, wait: Duration) -> bool {
+    let lock = profile.join("SingletonLock");
+    let until = Instant::now() + wait;
+    while std::fs::symlink_metadata(&lock).is_ok() {
+        if Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    true
+}
+
+/// Asks the Chrome whose DevTools listen at `ws` to quit.
+async fn quit(ws: &str) {
+    if let Ok((mut stream, _)) = tokio_tungstenite::connect_async(ws).await {
+        let close = json!({ "id": 1, "method": "Browser.close" }).to_string();
+        let _ = stream.send(Message::Text(close.into())).await;
+        // Its answer, or the connection closing as it quits.
+        let _ = tokio::time::timeout(Duration::from_secs(2), stream.next()).await;
+    }
 }
 
 /// The page's size: CSS pixels, device pixels to one, and the most device
@@ -1245,6 +1279,19 @@ pub async fn drive(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_profile_is_free_once_its_lock_is_gone() {
+        let dir = std::env::temp_dir().join(format!("sb-profile-free-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let lock = dir.join("SingletonLock");
+        assert!(profile_free(&dir, Duration::ZERO));
+        std::os::unix::fs::symlink("host-1", &lock).unwrap();
+        assert!(!profile_free(&dir, Duration::from_millis(150)));
+        std::fs::remove_file(&lock).unwrap();
+        assert!(profile_free(&dir, Duration::ZERO));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn the_devtools_socket_is_read_from_its_file() {
