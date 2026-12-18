@@ -718,8 +718,9 @@ pub fn agent_for(version: &str) -> Option<String> {
 
 /// How long a blank tab the view's page opened has to be sent to an
 /// address before it is closed: `window.open()` and then an address set
-/// once the page has it.
-const BLANK_GRACE: Duration = Duration::from_secs(3);
+/// once the page has it (from a server, as a checkout or sign-in does),
+/// the view's page getting no frames meanwhile. A second in the tests.
+const BLANK_GRACE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 
 /// `Target.createTarget`'s options for a view's page: a window of its own,
 /// so its page is always the one in front that gets the frames, opened in
@@ -1142,7 +1143,7 @@ pub async fn drive(
                     _ => {}
                 }
             }
-            // A blank tab whose grace is over, closed.
+            // A blank tab whose grace is over, closed, which the view says.
             () = tokio::time::sleep_until(blank.values().min().copied().unwrap_or_else(tokio::time::Instant::now)), if !blank.is_empty() => {
                 let now = tokio::time::Instant::now();
                 let due: Vec<String> = blank.iter().filter(|(_, at)| **at <= now).map(|(tab, _)| tab.clone()).collect();
@@ -1150,6 +1151,7 @@ pub async fn drive(
                     blank.remove(&tab);
                     if let Some(t) = held.remove(&tab) {
                         conn.call("Target.closeTarget", json!({ "targetId": t }), false, None).await;
+                        tell(Update::Failed(format!("A window the page opened wasn't sent anywhere within {} seconds, so it was closed", BLANK_GRACE.as_secs())));
                     }
                 }
             }
@@ -1410,7 +1412,7 @@ mod tests {
                 asks.send(Ask::Close).unwrap();
             };
             let _ =
-                tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(view, close) })
+                tokio::time::timeout(Duration::from_secs(60), async { tokio::join!(view, close) })
                     .await;
             chrome.await.unwrap()
         });
@@ -1452,8 +1454,13 @@ mod tests {
         );
         let told = told.lock().unwrap();
         assert!(
-            told.iter().any(|u| u.starts_with("failed:")),
+            told.iter()
+                .any(|u| u.starts_with("failed:") && u.contains("blob")),
             "the blob wasn't refused: {told:?}"
+        );
+        assert!(
+            told.iter().any(|u| u.contains("wasn't sent anywhere")),
+            "the blank window's closing wasn't said: {told:?}"
         );
         assert!(!told.iter().any(|u| u == "about:blank"), "{told:?}");
         assert!(methods.contains(&"Browser.close"), "{methods:?}");
