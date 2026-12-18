@@ -98,6 +98,18 @@ impl Server {
         self.soon(move |server| server.beside_check(tab));
     }
 
+    /// A tab shown (come to the front, or a terminal attached to its
+    /// session): a page held while nobody saw it opens now.
+    pub(crate) fn beside_shown(&mut self, tab: TabId) {
+        if self
+            .tabs
+            .get(&tab)
+            .is_some_and(|t| t.opts.contains_key(OPTION))
+        {
+            self.soon(move |server| server.beside_check(tab));
+        }
+    }
+
     /// A tab left as you set it: nothing more opens beside its pane.
     pub(crate) fn beside_done(&mut self, tab: TabId) {
         if let Some(t) = self.tabs.get_mut(&tab) {
@@ -207,7 +219,7 @@ impl Server {
         .filter(|_| crate::views::Views::views_in_browser());
         // A page takes the front of the views' one Chrome as it opens, which
         // would freeze a browser view on screen in another tab, so a tab
-        // behind opens its page once it is shown (`tab_focus`).
+        // behind opens its page once it is shown (`beside_shown`).
         if page.is_some() && !Ctx::tab_in_front(self, tab) {
             return;
         }

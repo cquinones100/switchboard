@@ -393,4 +393,35 @@ mod beside {
         });
         assert_eq!(shown[0]["active"], true, "{shown:?}");
     }
+
+    #[test]
+    fn a_tab_opened_with_nobody_looking_opens_its_page_as_a_terminal_attaches() {
+        let fake = github(false);
+        let server = server(
+            &fake,
+            json!({"browser_view": true, "views_in_browser": true}),
+        );
+        let work = widgets(&server);
+        let mut first = server.attach(240, 36);
+        first.wait_text("$");
+        drop(first);
+        let deadline = common::deadline(Duration::from_secs(10));
+        while server.list()["clients"]
+            .as_array()
+            .is_some_and(|c| !c.is_empty())
+        {
+            assert!(Instant::now() < deadline, "waiting for the terminal to go");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        server.ok(&["new-tab", "-c", &work.to_string_lossy()]);
+        wait_until(&server, "the tab", &|p| !p.is_empty());
+        stays_alone(&server);
+
+        let mut client = server.attach(240, 36);
+        client.wait_text("$");
+        let shown = wait_until(&server, "the ticket's page beside", &|p| {
+            p.len() == 2 && marked(&p[1], "@browse_view")
+        });
+        assert_eq!(shown[0]["active"], true, "{shown:?}");
+    }
 }

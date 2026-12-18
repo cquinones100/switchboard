@@ -2554,7 +2554,6 @@ impl Server {
             return;
         };
         let active = t.active;
-        let page_held = focused && t.opts.contains_key(crate::tabs::beside::OPTION);
         let mut panes = t.layout.panes();
         panes.retain(|p| {
             *p == active
@@ -2566,9 +2565,8 @@ impl Server {
         for pane in panes {
             self.send_focus(pane, focused);
         }
-        // A new tab's page held while it was behind opens as it is shown.
-        if page_held {
-            crate::mux::part::CtxExt::soon(self, move |server| server.beside_check(tab));
+        if focused {
+            self.beside_shown(tab);
         }
     }
 
@@ -2666,6 +2664,7 @@ impl Server {
         self.size_session_to(id);
         if let Some(tab) = self.session(&name).map(|s| s.current) {
             self.agent_focus(tab);
+            self.beside_shown(tab);
         }
         self.with(|u: &mut crate::update::Updates, ctx| u.attached(ctx, id));
         self.with(|p: &mut crate::extras::Extras, ctx| p.attached(ctx, id));
@@ -2863,6 +2862,7 @@ impl Server {
         self.size_session_to(id);
         self.client_left(&left);
         self.agent_focus(tab);
+        self.beside_shown(tab);
     }
 
     /// A terminal left a session: the session takes the size of the one
