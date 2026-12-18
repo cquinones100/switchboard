@@ -46,8 +46,18 @@ use super::hints::{self, Hints};
 use crate::mux::graphics;
 use crate::ui::pointer::Pointer;
 
-/// How long the page goes without a new frame before it counts as still,
-/// and its frames come at full size again.
+/// Whether an ask moves the page under you, as the wheel, j and k and a
+/// drag do, while which its frames come at half size.
+fn scrolls(ask: &Ask) -> bool {
+    match ask {
+        Ask::Wheel { .. } | Ask::Scroll { .. } => true,
+        Ask::Mouse { kind, button, .. } => *kind == "mouseMoved" && *button != "none",
+        _ => false,
+    }
+}
+
+/// How long after you last scrolled the page's frames come at full size
+/// again.
 const SETTLE: Duration = Duration::from_millis(250);
 
 /// How far j and k scroll the page, in CSS pixels.
@@ -795,16 +805,16 @@ pub fn run() -> ExitCode {
         .checked_sub(cdp::FRAME_GAP)
         .unwrap_or_else(Instant::now);
     let mut later = std::collections::VecDeque::new();
-    // Whether frames come at half size, the page moving faster than they
-    // are drawn, and when the last came: once none has for SETTLE, the
-    // page has stopped, and a sharp frame of it is asked for.
+    // Whether frames come at half size, as you scroll, and when you last
+    // did: once SETTLE has passed, a sharp frame is asked for. An animation
+    // alone keeps its frames sharp.
     let mut rough = false;
-    let mut last_frame = Instant::now();
+    let mut last_move = Instant::now();
     loop {
         let due = written + cdp::FRAME_GAP;
         let wake = match &waiting {
             Some(_) => Some(due),
-            None if rough => Some(last_frame + SETTLE),
+            None if rough => Some(last_move + SETTLE),
             None => None,
         };
         // What came while a frame was being folded in is taken first,
@@ -837,22 +847,15 @@ pub fn run() -> ExitCode {
         for item in later.drain(..) {
             match item {
                 In::Page(Update::Frame(png, frame)) => {
-                    last_frame = Instant::now();
                     if let Some((_, older)) = waiting.replace((png, frame)) {
                         send(&asks, Ask::Ack(older));
-                        // A frame came before the last was drawn: the page
-                        // is moving.
-                        if !rough {
-                            rough = true;
-                            send(&asks, Ask::Sharp(false));
-                        }
                     }
                 }
                 other => rest.push_back(other),
             }
         }
         later = rest;
-        if rough && waiting.is_none() && Instant::now() >= last_frame + SETTLE {
+        if rough && waiting.is_none() && Instant::now() >= last_move + SETTLE {
             rough = false;
             send(&asks, Ask::Sharp(true));
         }
@@ -966,6 +969,15 @@ pub fn run() -> ExitCode {
                 Act::Redraw
             }
         };
+        if let Act::Ask(a) | Act::RedrawAsk(a) | Act::RepaintAsk(a) = &act
+            && scrolls(a)
+        {
+            last_move = Instant::now();
+            if !rough {
+                rough = true;
+                send(&asks, Ask::Sharp(false));
+            }
+        }
         match act {
             Act::Quit => break,
             Act::Redraw => {
@@ -1125,6 +1137,25 @@ mod tests {
             Act::RepaintAsk(Ask::Navigate("https://example.com/".into())),
             "a click on what Enter does does it"
         );
+    }
+
+    #[test]
+    fn scrolling_and_dragging_move_the_page_and_a_hover_doesnt() {
+        assert!(scrolls(&Ask::Wheel {
+            x: 1.0,
+            y: 1.0,
+            dy: 120.0
+        }));
+        let mouse = |button| Ask::Mouse {
+            kind: "mouseMoved",
+            x: 1.0,
+            y: 1.0,
+            button,
+            modifiers: 0,
+        };
+        assert!(scrolls(&mouse("left")));
+        assert!(!scrolls(&mouse("none")));
+        assert!(!scrolls(&Ask::Reload));
     }
 
     #[test]

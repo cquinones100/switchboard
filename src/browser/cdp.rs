@@ -343,7 +343,7 @@ pub enum Ask {
     /// paints only the page in front, and sized for the view again, as the
     /// view is shown.
     Front,
-    /// Frames at the view's full size, or at half while the page moves.
+    /// Frames at the view's full size, or at half while you scroll.
     Sharp(bool),
     /// A left click, at this point in CSS pixels.
     Click {
@@ -577,7 +577,7 @@ where
     }
 
     /// The screencast started again, its frames the view's size in device
-    /// pixels, or half that while the page moves (`Ask::Sharp`): a quarter
+    /// pixels, or half that while you scroll (`Ask::Sharp`): a quarter
     /// of the bytes to encode, send and draw, stretched over the same cells.
     async fn screencast(&mut self, size: Size) {
         let (w, h) = if self.sharp {
