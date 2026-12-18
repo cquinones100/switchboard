@@ -279,6 +279,10 @@ fn the_calendar_views_join_and_event_open_in_the_calendars_chrome_profile() {
     client.wait_text("Planning");
     client.type_text("\r");
     pick(&mut client, "Join its call");
+    // The busy box seen before it is waited out: the link can open before
+    // the client draws the box, and an Enter sent then goes to the box
+    // rather than the view.
+    client.wait_text("Opening ");
     opened_in_calendar(join);
 
     // Mission control stays open on the view once the link has opened.
