@@ -473,9 +473,12 @@ pub fn run() -> ExitCode {
     // Chrome stays the rule, while it waits for a terminal (after a restart).
     crate::notes::app::mark_pane(super::serve::BROWSE_VIEW, true);
     let said = crate::mux::socket::ask_ok(&["show", super::TAB_BROWSE]).unwrap_or_default();
-    let address = match super::check_address(said.trim()) {
-        Ok(a) => a,
-        Err(e) => return say_and_wait(&e),
+    let address = match said.trim() {
+        super::BLANK => super::BLANK.to_string(),
+        said => match super::check_address(said) {
+            Ok(a) => a,
+            Err(e) => return say_and_wait(&e),
+        },
     };
     if !graphics::apps_draw() && !wait_for_graphics() {
         return ExitCode::FAILURE;
@@ -485,6 +488,10 @@ pub fn run() -> ExitCode {
     };
     let (cols, rows, cell) = pane_size();
     let mut viewer = Viewer::new(cols, rows, cell, address.clone());
+    // A blank page opens with its address bar edited, for where to go.
+    if address == super::BLANK {
+        viewer.head.edit();
+    }
     crate::views::image::render::stop_on_hangup();
     // The terminal taken first, so Ctrl-C while Chrome starts is a key
     // rather than a signal that would leave Chrome holding the profile.

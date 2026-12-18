@@ -163,7 +163,12 @@ impl Header {
         self.focus = None;
         self.refused = None;
         self.search = address::search_page();
-        self.editing = Some(Field::new().with_text(self.address.clone()));
+        let start = if self.address == super::BLANK {
+            ""
+        } else {
+            &self.address
+        };
+        self.editing = Some(Field::new().with_text(start.to_string()));
         self.fresh = true;
         Press::Repaint
     }

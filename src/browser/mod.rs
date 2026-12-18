@@ -49,6 +49,10 @@ pub fn profile_dir() -> PathBuf {
     crate::paths::state_dir().join("browser")
 }
 
+/// The page "Open a browser in the side panel" starts on, which only it
+/// opens: the view's address bar is edited on it.
+pub const BLANK: &str = "about:blank";
+
 /// An address the view may open, as Chrome is handed it: `https://` to any
 /// host, or `http://` to this computer (`localhost`, `127.0.0.1`), an
 /// address with no scheme taken as `https://`; anything else (`file://`,
