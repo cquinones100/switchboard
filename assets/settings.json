@@ -871,6 +871,31 @@
     "default": false
   },
   {
+    "key": "browser_search",
+    "category": "Appearance",
+    "label": "Browser view search",
+    "description": "Where words typed in the browser view's address bar that aren't an address are searched for: the search page's address, %s standing for the words. Besides these, Address… takes any https:// search page typed in",
+    "choices": [
+      {
+        "value": "https://duckduckgo.com/?q=%s",
+        "label": "DuckDuckGo"
+      },
+      {
+        "value": "https://www.google.com/search?q=%s",
+        "label": "Google"
+      },
+      {
+        "value": "https://kagi.com/search?q=%s",
+        "label": "Kagi"
+      }
+    ],
+    "typed": {
+      "kind": "text",
+      "label": "Address…"
+    },
+    "default": "https://duckduckgo.com/?q=%s"
+  },
+  {
     "key": "behavior_map_tdd",
     "category": "Appearance",
     "label": "Test first with the behavior map",

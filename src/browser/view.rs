@@ -1,6 +1,6 @@
 //! The browser view, `switchboard browse-view`, in the side panel: a
-//! header line holding ← (back), ↻ (reload) and × (close) and the page's
-//! title and address, and under it the page, each frame Chrome's
+//! header line (`super::header`: back, forward, reload, the address bar
+//! and close), and under it the page, each frame Chrome's
 //! screencast sends drawn as a kitty picture on the pane's cells.
 //!
 //! Nothing here looks at anything on a timer: one channel brings the
@@ -10,9 +10,9 @@
 //! comes, acked once it is written.
 //!
 //! The page has the keys while the view has them, Tab and Esc included,
-//! but for M-Esc, which closes the view, and F6, which moves the keys to
-//! the header's buttons, where Tab and the arrows step between them, Enter
-//! or Space presses one, and Esc or F6 go back to the page; each button
+//! but for M-Esc, which closes the view, C-l, which edits the address, and
+//! F6, which moves the keys to the header's buttons, where Tab and the
+//! arrows step between them, Enter or Space presses one, and Esc or F6 go back to the page; each button
 //! takes a click and lights under the mouse. A click on the page lands in
 //! the middle of its cell (`super::click_point`), the wheel scrolls it, and
 //! the workspace's M-g gives the keys back to the tab's pane.
@@ -37,6 +37,7 @@ use crossterm::terminal;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::cdp::{self, Ask, KeyPress, Size, Update};
+use super::header::{Header, Press};
 use crate::mux::graphics;
 
 /// What the view waits on.
@@ -45,41 +46,18 @@ enum In {
     Page(Update),
 }
 
-/// The header's buttons, in their Tab order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Button {
-    Back,
-    Reload,
-    Close,
-}
-
-const BUTTONS: [Button; 3] = [Button::Back, Button::Reload, Button::Close];
-
-impl Button {
-    fn mark(self) -> &'static str {
-        match self {
-            Button::Back => "←",
-            Button::Reload => "↻",
-            Button::Close => "×",
-        }
-    }
-
-    /// Its column on the header: ` ← ↻ × `.
-    fn col(self) -> u16 {
-        match self {
-            Button::Back => 1,
-            Button::Reload => 3,
-            Button::Close => 5,
-        }
-    }
-}
-
 /// What came of a key or the mouse.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
     Same,
+    /// The header drawn again.
     Redraw,
+    /// The header and the page drawn again (the keys line under the
+    /// header came or went).
+    Repaint,
     Ask(Ask),
+    /// The header and the page drawn again, and this asked of the page.
+    RepaintAsk(Ask),
     Quit,
 }
 
@@ -89,14 +67,8 @@ pub struct Viewer {
     pub rows: u16,
     /// A cell's size in device pixels.
     pub cell: (u16, u16),
-    pub title: String,
-    pub address: String,
-    pub said: Option<String>,
-    /// The button with the keys, when the header has them.
-    pub focus: Option<Button>,
-    pub hover: Option<Button>,
-    /// Whether a frame has been drawn yet.
-    pub drawn: bool,
+    /// The header line: its buttons and the address bar.
+    pub head: Header,
     held: Option<MouseButton>,
 }
 
@@ -115,12 +87,7 @@ impl Viewer {
             cols,
             rows,
             cell,
-            title: String::new(),
-            address,
-            said: Some("Loading…".into()),
-            focus: None,
-            hover: None,
-            drawn: false,
+            head: Header::new(cols, address),
             held: None,
         }
     }
@@ -164,29 +131,24 @@ impl Viewer {
         self.cols = cols;
         self.rows = rows;
         self.cell = cell;
+        self.head.cols = cols;
         Ask::Resize(self.size())
     }
 
-    fn press(&self, button: Button) -> Act {
-        match button {
-            Button::Back => Act::Ask(Ask::Back),
-            Button::Reload => Act::Ask(Ask::Reload),
-            Button::Close => Act::Quit,
+    /// What the header asked, as the view's act.
+    fn act(press: Press) -> Act {
+        match press {
+            Press::Back => Act::Ask(Ask::Back),
+            Press::Forward => Act::Ask(Ask::Forward),
+            Press::Reload => Act::Ask(Ask::Reload),
+            Press::Go(url) => Act::Ask(Ask::Navigate(url)),
+            // The zoom arrives with the next commit; until then 100% stays.
+            Press::ZoomReset => Act::Same,
+            Press::Close => Act::Quit,
+            Press::Redraw => Act::Redraw,
+            Press::Repaint => Act::Repaint,
+            Press::Same => Act::Same,
         }
-    }
-
-    fn step(&mut self, by: isize) -> Act {
-        let at = self
-            .focus
-            .and_then(|f| BUTTONS.iter().position(|b| *b == f))
-            .unwrap_or(0) as isize;
-        let next = at + by;
-        // Past either end goes back to the page.
-        self.focus = usize::try_from(next)
-            .ok()
-            .and_then(|i| BUTTONS.get(i))
-            .copied();
-        Act::Redraw
     }
 
     pub fn key(&mut self, key: KeyEvent) -> Act {
@@ -196,49 +158,30 @@ impl Viewer {
         if key.code == KeyCode::Esc && key.modifiers.contains(KeyModifiers::ALT) {
             return Act::Quit;
         }
-        if key.code == KeyCode::F(6) {
-            self.focus = match self.focus {
-                Some(_) => None,
-                None => Some(Button::Back),
-            };
-            return Act::Redraw;
+        if key.code == KeyCode::F(6) && self.head.editing.is_none() {
+            return Self::act(self.head.toggle_focus());
         }
-        if let Some(button) = self.focus {
-            return match key.code {
-                KeyCode::Tab | KeyCode::Right => self.step(1),
-                KeyCode::BackTab | KeyCode::Left => self.step(-1),
-                KeyCode::Enter | KeyCode::Char(' ') => self.press(button),
-                KeyCode::Esc => {
-                    self.focus = None;
-                    Act::Redraw
-                }
-                _ => Act::Same,
-            };
+        if let Some(press) = self.head.key(key) {
+            return Self::act(press);
+        }
+        if key.code == KeyCode::Char('l') && key.modifiers == KeyModifiers::CONTROL {
+            return Self::act(self.head.edit());
         }
         key_press(key).map_or(Act::Same, |k| Act::Ask(Ask::Key(k)))
     }
 
-    /// The header's button at a column.
-    fn button_at(col: u16) -> Option<Button> {
-        BUTTONS.iter().copied().find(|b| b.col() == col)
+    /// Text pasted: into the address bar while it is edited.
+    pub fn paste(&mut self, text: &str) -> Act {
+        Self::act(self.head.paste(text))
     }
 
     pub fn mouse(&mut self, m: MouseEvent) -> Act {
         let modifiers = modifiers_of(m.modifiers);
-        if m.row == 0 {
-            let over = Self::button_at(m.column);
-            return match m.kind {
-                MouseEventKind::Down(MouseButton::Left) => {
-                    over.map_or(Act::Same, |b| self.press(b))
-                }
-                MouseEventKind::Moved if over != self.hover => {
-                    self.hover = over;
-                    Act::Redraw
-                }
-                _ => Act::Same,
-            };
+        if m.row < self.head.rows() {
+            return Self::act(self.head.mouse(m));
         }
-        let lit = self.hover.take().is_some();
+        let lit = self.head.hover.take().is_some();
+        let ended = matches!(m.kind, MouseEventKind::Down(_)) && self.head.page_clicked();
         let (col, row) = (m.column, m.row - 1);
         let (x, y) = super::click_point(col, row, self.cell, self.scale());
         let name = |b: MouseButton| match b {
@@ -249,7 +192,6 @@ impl Viewer {
         let ask = match m.kind {
             MouseEventKind::Down(b) => {
                 self.held = Some(b);
-                self.focus = None;
                 Ask::Mouse {
                     kind: "mousePressed",
                     x,
@@ -286,55 +228,16 @@ impl Viewer {
             MouseEventKind::ScrollUp => Ask::Wheel { x, y, dy: -120.0 },
             _ => return if lit { Act::Redraw } else { Act::Same },
         };
+        if ended {
+            // The keys line goes, and the click still reaches the page.
+            return Act::RepaintAsk(ask);
+        }
         Act::Ask(ask)
     }
 
-    /// The header line as it is drawn: the buttons, the one with the keys
-    /// reversed and the one under the mouse bold, then the title and the
-    /// address, or what was said, cut to the width.
+    /// The header as it is drawn.
     pub fn header(&self) -> String {
-        let mut out = String::from("\x1b[1;1H\x1b[0;48;5;236;38;5;252m\x1b[2K ");
-        for b in BUTTONS {
-            let style = if self.focus == Some(b) {
-                "\x1b[7m"
-            } else if self.hover == Some(b) {
-                "\x1b[1;38;5;220m"
-            } else {
-                ""
-            };
-            out.push_str(&format!("{style}{}\x1b[0;48;5;236;38;5;252m ", b.mark()));
-        }
-        let room = usize::from(self.cols).saturating_sub(8);
-        let (words, color) = match &self.said {
-            Some(s) if !self.drawn || s != "Loading…" => (s.clone(), "38;5;203"),
-            _ => {
-                let host = url::Url::parse(&self.address)
-                    .ok()
-                    .map(|u| {
-                        let port = u.port().map(|p| format!(":{p}")).unwrap_or_default();
-                        let query = u.query().map(|q| format!("?{q}")).unwrap_or_default();
-                        let part = u.fragment().map(|p| format!("#{p}")).unwrap_or_default();
-                        format!(
-                            "{}{port}{}{query}{part}",
-                            u.host_str().unwrap_or(""),
-                            u.path()
-                        )
-                    })
-                    .unwrap_or_else(|| self.address.clone());
-                let words = if self.title.is_empty() {
-                    host
-                } else {
-                    format!("{host} · {}", self.title)
-                };
-                (words, "38;5;252")
-            }
-        };
-        let words: String = words.chars().filter(|c| !c.is_control()).collect();
-        out.push_str(&format!(
-            " \x1b[{color}m{}\x1b[0m",
-            switchboard_ui::text::cut(&words, room)
-        ));
-        out
+        self.head.draw()
     }
 
     /// The page's cells as kitty's placeholders for image `id`, or what was
@@ -439,7 +342,7 @@ impl Screen {
     fn enter() -> io::Result<Screen> {
         terminal::enable_raw_mode()?;
         let mut out = io::stdout();
-        out.write_all(b"\x1b[?1049h\x1b[?25l\x1b[?1003h\x1b[?1006h\x1b[>1u")?;
+        out.write_all(b"\x1b[?1049h\x1b[?25l\x1b[?1003h\x1b[?1006h\x1b[?2004h\x1b[>1u")?;
         out.flush()?;
         Ok(Screen)
     }
@@ -448,7 +351,8 @@ impl Screen {
 impl Drop for Screen {
     fn drop(&mut self) {
         let mut out = io::stdout();
-        let _ = out.write_all(b"\x1b[<u\x1b[?1006l\x1b[?1003l\x1b[0m\x1b[?25h\x1b[?1049l");
+        let _ =
+            out.write_all(b"\x1b[<u\x1b[?2004l\x1b[?1006l\x1b[?1003l\x1b[0m\x1b[?25h\x1b[?1049l");
         let _ = out.flush();
         let _ = terminal::disable_raw_mode();
     }
@@ -651,14 +555,20 @@ pub fn run() -> ExitCode {
             ));
             // The cells switched in one synchronized update, written at
             // once, so the workspace draws them together.
-            let switch = format!("\x1b[?2026h{}\x1b[?2026l", viewer.body(ids[next]));
+            // The address bar's keys line, over the page's top row, stays.
+            let over = if viewer.head.editing.is_some() {
+                viewer.header()
+            } else {
+                String::new()
+            };
+            let switch = format!("\x1b[?2026h{}{over}\x1b[?2026l", viewer.body(ids[next]));
             let _ = out.write_all(switch.as_bytes());
             let _ = out.flush();
             shown = next;
             written = Instant::now();
             send(&asks, Ask::Ack(frame));
-            if !viewer.drawn {
-                viewer.drawn = true;
+            if !viewer.head.drawn {
+                viewer.head.drawn = true;
                 let _ = out.write_all(viewer.header().as_bytes());
                 let _ = out.flush();
             }
@@ -673,34 +583,41 @@ pub fn run() -> ExitCode {
                 draw_all(&viewer, ids[shown]);
                 Act::Ask(ask)
             }
+            In::Term(Event::Paste(text)) => viewer.paste(&text),
             In::Term(_) => Act::Same,
             In::Page(Update::Frame(..)) => Act::Same,
             In::Page(Update::Title(t)) => {
-                viewer.title = t;
+                viewer.head.title = t;
                 Act::Redraw
             }
             In::Page(Update::Address(a)) => {
                 went_to(&a);
-                viewer.address = a;
-                viewer.said = None;
+                viewer.head.address = a;
+                viewer.head.said = None;
+                Act::Redraw
+            }
+            In::Page(Update::History { back, forward }) => {
+                viewer.head.history = (back, forward);
                 Act::Redraw
             }
             In::Page(Update::Loaded) => {
-                if viewer.said.as_deref() == Some("Loading…") {
-                    viewer.said = None;
+                if viewer.head.said.as_deref() == Some("Loading…") {
+                    viewer.head.said = None;
                 }
                 Act::Redraw
             }
             In::Page(Update::Failed(e)) => {
-                viewer.said = Some(e);
+                viewer.head.said = Some(e);
                 Act::Redraw
             }
             // The page is left as it was drawn, with why, until you close
             // the view, and the tab keeps its address for the next one.
             In::Page(Update::Gone) => {
                 // What went wrong before it had a page stays said.
-                if viewer.drawn || matches!(viewer.said.as_deref(), None | Some("Loading…")) {
-                    viewer.said = Some(LOST.into());
+                if viewer.head.drawn
+                    || matches!(viewer.head.said.as_deref(), None | Some("Loading…"))
+                {
+                    viewer.head.said = Some(LOST.into());
                 }
                 Act::Redraw
             }
@@ -711,6 +628,11 @@ pub fn run() -> ExitCode {
                 let mut out = io::stdout().lock();
                 let _ = out.write_all(viewer.header().as_bytes());
                 let _ = out.flush();
+            }
+            Act::Repaint => draw_all(&viewer, ids[shown]),
+            Act::RepaintAsk(ask) => {
+                draw_all(&viewer, ids[shown]);
+                send(&asks, ask);
             }
             Act::Ask(ask) => send(&asks, ask),
             Act::Same => {}
@@ -769,6 +691,7 @@ fn start_input(tx: Sender<In>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::browser::header::Button;
 
     fn key(code: KeyCode, m: KeyModifiers) -> KeyEvent {
         KeyEvent::new(code, m)
@@ -810,9 +733,15 @@ mod tests {
             })
         );
         assert_eq!(v.mouse(click(1, 0)), Act::Ask(Ask::Back));
-        assert_eq!(v.mouse(click(3, 0)), Act::Ask(Ask::Reload));
-        assert_eq!(v.mouse(click(5, 0)), Act::Quit);
-        assert_eq!(v.mouse(click(30, 0)), Act::Same);
+        assert_eq!(v.mouse(click(3, 0)), Act::Ask(Ask::Forward));
+        assert_eq!(v.mouse(click(5, 0)), Act::Ask(Ask::Reload));
+        assert_eq!(v.mouse(click(78, 0)), Act::Quit);
+        assert_eq!(
+            v.mouse(click(30, 0)),
+            Act::Repaint,
+            "a click on the address edits it"
+        );
+        assert!(v.head.editing.is_some());
     }
 
     #[test]
@@ -829,16 +758,57 @@ mod tests {
         assert_eq!(v.key(key(KeyCode::Esc, KeyModifiers::ALT)), Act::Quit);
 
         assert_eq!(v.key(key(KeyCode::F(6), KeyModifiers::NONE)), Act::Redraw);
-        assert_eq!(v.focus, Some(Button::Back));
+        assert_eq!(v.head.focus, Some(Button::Back));
         v.key(key(KeyCode::Tab, KeyModifiers::NONE));
-        assert_eq!(v.focus, Some(Button::Reload));
+        assert_eq!(v.head.focus, Some(Button::Forward));
+        v.key(key(KeyCode::Tab, KeyModifiers::NONE));
         assert_eq!(
             v.key(key(KeyCode::Enter, KeyModifiers::NONE)),
             Act::Ask(Ask::Reload)
         );
         v.key(key(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(v.head.focus, Some(Button::Address));
         v.key(key(KeyCode::Tab, KeyModifiers::NONE));
-        assert_eq!(v.focus, None, "Tab past × goes back to the page");
+        assert_eq!(
+            v.head.focus,
+            Some(Button::Close),
+            "the zoom chip is passed over at 100%"
+        );
+        v.key(key(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(v.head.focus, None, "Tab past × goes back to the page");
+    }
+
+    #[test]
+    fn c_l_edits_the_address_and_enter_goes_or_searches() {
+        let mut v = Viewer::new(80, 24, (8, 16), "https://example.com/".into());
+        v.head.search = super::super::address::DUCKDUCKGO.into();
+        assert_eq!(
+            v.key(key(KeyCode::Char('l'), KeyModifiers::CONTROL)),
+            Act::Repaint
+        );
+        assert_eq!(v.head.rows(), 2, "its keys line comes under the header");
+        v.key(key(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        for c in "rust docs".chars() {
+            v.key(key(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        assert!(v.header().contains("search DuckDuckGo"));
+        assert_eq!(
+            v.key(key(KeyCode::Enter, KeyModifiers::NONE)),
+            Act::Ask(Ask::Navigate("https://duckduckgo.com/?q=rust+docs".into()))
+        );
+        assert!(v.head.editing.is_none());
+
+        v.key(key(KeyCode::Char('l'), KeyModifiers::CONTROL));
+        v.paste("file:///etc/passwd");
+        v.key(key(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        v.paste("file:///etc/passwd");
+        assert_eq!(v.key(key(KeyCode::Enter, KeyModifiers::NONE)), Act::Redraw);
+        assert!(
+            v.head.refused.is_some(),
+            "a refused address is said, not searched"
+        );
+        assert_eq!(v.key(key(KeyCode::Esc, KeyModifiers::NONE)), Act::Repaint);
+        assert!(v.head.editing.is_none());
     }
 
     #[test]
@@ -852,11 +822,11 @@ mod tests {
     #[test]
     fn the_header_names_the_page_and_says_what_failed() {
         let mut v = Viewer::new(80, 24, (8, 16), "https://example.com/a".into());
-        v.drawn = true;
-        v.said = None;
-        v.title = "Example".into();
+        v.head.drawn = true;
+        v.head.said = None;
+        v.head.title = "Example".into();
         assert!(v.header().contains("example.com/a · Example"));
-        v.said = Some("The page didn't load: net::ERR_NAME_NOT_RESOLVED".into());
+        v.head.said = Some("The page didn't load: net::ERR_NAME_NOT_RESOLVED".into());
         assert!(v.header().contains("ERR_NAME_NOT_RESOLVED"));
     }
 }

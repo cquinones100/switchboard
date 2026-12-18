@@ -226,6 +226,7 @@ pub struct KeyPress {
 pub enum Ask {
     Navigate(String),
     Back,
+    Forward,
     Reload,
     Resize(Size),
     /// A mouse event in CSS pixels: `mousePressed`, `mouseReleased` or
@@ -256,6 +257,11 @@ pub enum Update {
     Title(String),
     /// The main frame went to this address.
     Address(String),
+    /// Whether there is a page to go back to, and one to go forward to.
+    History {
+        back: bool,
+        forward: bool,
+    },
     /// What went wrong, for the view to say.
     Failed(String),
     /// The page finished loading.
@@ -272,7 +278,9 @@ enum Waiting {
     Intercepting,
     Popups,
     Navigated,
-    History,
+    /// The history, to step through by this many entries, or 0 to tell
+    /// the view where it stands.
+    History(i64),
     Title,
 }
 
@@ -507,14 +515,19 @@ pub async fn drive(
                                 tell(Update::Title(t.to_string()));
                             }
                         }
-                        Waiting::History => {
+                        Waiting::History(by) => {
                             let at = result["currentIndex"].as_i64().unwrap_or(0);
-                            let entry = result["entries"]
-                                .as_array()
-                                .and_then(|e| e.get(usize::try_from(at - 1).ok()?))
-                                .and_then(|e| e["id"].as_i64());
-                            if let Some(entry) = entry {
-                                conn.page("Page.navigateToHistoryEntry", json!({ "entryId": entry })).await;
+                            let entries = result["entries"].as_array().map_or(0, Vec::len) as i64;
+                            if by == 0 {
+                                tell(Update::History { back: at > 0, forward: at + 1 < entries });
+                            } else {
+                                let entry = result["entries"]
+                                    .as_array()
+                                    .and_then(|e| e.get(usize::try_from(at + by).ok()?))
+                                    .and_then(|e| e["id"].as_i64());
+                                if let Some(entry) = entry {
+                                    conn.page("Page.navigateToHistoryEntry", json!({ "entryId": entry })).await;
+                                }
                             }
                         }
                     }
@@ -539,6 +552,7 @@ pub async fn drive(
                             main_frame = frame["id"].as_str().map(str::to_string);
                             let part = frame["urlFragment"].as_str().unwrap_or("");
                             tell(Update::Address(format!("{u}{part}")));
+                            conn.call("Page.getNavigationHistory", json!({}), true, Some(Waiting::History(0))).await;
                         }
                     }
                     // A route the page changes to itself (the History API).
@@ -547,6 +561,7 @@ pub async fn drive(
                             && let Some(u) = params["url"].as_str()
                         {
                             tell(Update::Address(u.to_string()));
+                            conn.call("Page.getNavigationHistory", json!({}), true, Some(Waiting::History(0))).await;
                         }
                     }
                     // A new window is closed before it loads, and its address
@@ -617,7 +632,8 @@ pub async fn drive(
                 let Some(ask) = ask else { return };
                 match ask {
                     Ask::Navigate(u) => conn.call("Page.navigate", json!({ "url": u }), true, Some(Waiting::Navigated)).await,
-                    Ask::Back => conn.call("Page.getNavigationHistory", json!({}), true, Some(Waiting::History)).await,
+                    Ask::Back => conn.call("Page.getNavigationHistory", json!({}), true, Some(Waiting::History(-1))).await,
+                    Ask::Forward => conn.call("Page.getNavigationHistory", json!({}), true, Some(Waiting::History(1))).await,
                     Ask::Reload => conn.page("Page.reload", json!({})).await,
                     Ask::Resize(s) => {
                         size = s;
