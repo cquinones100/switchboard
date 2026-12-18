@@ -20,10 +20,13 @@
 //! profile too, so the cookies a sign-in keeps read back headless, and no
 //! keychain is asked for. Chrome lets one Chrome at a time use a profile,
 //! so the views share one: the first starts it, the others find it by its
-//! `DevToolsActivePort`, each opens a page of its own (a tab of Chrome's
-//! one window, since a headless window paints only the page in front, which
-//! a view takes as it is shown, `Ask::Front`), and the last view to close
-//! closes Chrome. Every view is told of every new tab, so each holds only
+//! `DevToolsActivePort`, each opens a page of its own in a window of its
+//! own, opened in the background (`new_page`), since a headless window
+//! paints only the page in front and a page alone in its window always is,
+//! so nothing is brought forward: activating a page (`Target.activateTarget`
+//! or `Page.bringToFront`) brings Chrome to the front of the desktop on
+//! macOS, taking the keys from the terminal. A `chrome://` page Chrome opens
+//! itself is closed, and the last view to close closes Chrome. Every view is told of every new tab, so each holds only
 //! those its own page opened and lets the others go. One started while
 //! another Chrome has the profile (the sign-in window still open) hands its
 //! address to that one and ends, which `launch` says.
@@ -341,10 +344,6 @@ pub enum Ask {
         /// (C-c).
         typed: bool,
     },
-    /// The view's page brought to the front of Chrome's window, which
-    /// paints only the page in front, and sized for the view again, as the
-    /// view is shown.
-    Front,
     /// Frames at the view's full size, or at half while you scroll.
     Sharp(bool),
     /// A left click, at this point in CSS pixels.
@@ -717,6 +716,13 @@ pub fn agent_for(version: &str) -> Option<String> {
     ))
 }
 
+/// `Target.createTarget`'s options for a view's page: a window of its own,
+/// so its page is always the one in front that gets the frames, opened in
+/// the background, so Chrome isn't brought forward.
+fn new_page() -> Value {
+    json!({ "url": "about:blank", "newWindow": true, "background": true })
+}
+
 /// Drives the page at `ws` until the view closes or Chrome goes: `url`
 /// opened at `size`, each update handed to `tell`, each ask passed on.
 pub async fn drive(
@@ -805,9 +811,7 @@ pub async fn drive(
                                     .filter_map(|t| t["targetId"].as_str().map(str::to_string))
                                     .collect();
                             }
-                            // A page of the view's own, a tab beside the other
-                            // views' in Chrome's one window.
-                            conn.call("Target.createTarget", json!({ "url": "about:blank" }), false, Some(Waiting::Created)).await;
+                            conn.call("Target.createTarget", new_page(), false, Some(Waiting::Created)).await;
                         }
                         Waiting::Created => {
                             for id in std::mem::take(&mut startup) {
@@ -827,12 +831,7 @@ pub async fn drive(
                             };
                             conn.session = Some(session.to_string());
                             conn.page("Page.enable", json!({})).await;
-                            // Chrome paints only the page in front, so a
-                            // headless Chrome with another tab in front (one
-                            // it opened itself, as chrome://settings/help)
-                            // sends the screencast no frames.
                             if let Some(id) = &target {
-                                conn.call("Target.activateTarget", json!({ "targetId": id }), false, None).await;
                                 conn.call("Browser.getWindowForTarget", json!({ "targetId": id }), false, Some(Waiting::Window)).await;
                             }
                             // Every document the page asks for, redirects
@@ -1051,18 +1050,17 @@ pub async fn drive(
                             Err(e) => tell(Update::Failed(e)),
                         }
                     }
-                    // A page the view's opened, or Chrome itself (its
-                    // chrome:// pages), in front takes the frames away from
-                    // the view's, which is put back in front; another view's
-                    // new page is its own to bring forward.
+                    // A page Chrome opens itself (chrome://settings/help),
+                    // which would take the frames from the view's page in
+                    // the window it opens in, closed; a page the view's own
+                    // opens is held and closed above.
                     "Target.targetCreated"
                         if params["targetInfo"]["type"] == "page"
                             && params["targetInfo"]["targetId"].as_str() != target.as_deref()
-                            && (target.is_some() && params["targetInfo"]["openerId"].as_str() == target.as_deref()
-                                || params["targetInfo"]["url"].as_str().is_some_and(|u| u.starts_with("chrome"))) =>
+                            && params["targetInfo"]["url"].as_str().is_some_and(|u| u.starts_with("chrome://")) =>
                     {
-                        if let Some(id) = &target {
-                            conn.call("Target.activateTarget", json!({ "targetId": id }), false, None).await;
+                        if let Some(id) = params["targetInfo"]["targetId"].as_str() {
+                            conn.call("Target.closeTarget", json!({ "targetId": id }), false, None).await;
                         }
                     }
                     "Fetch.requestPaused" => {
@@ -1181,14 +1179,6 @@ pub async fn drive(
                         }
                     }
                     Ask::Sharp(_) => {}
-                    Ask::Front => {
-                        if let Some(id) = &target {
-                            conn.call("Target.activateTarget", json!({ "targetId": id }), false, None).await;
-                        }
-                        if conn.session.is_some() {
-                            conn.sized(size).await;
-                        }
-                    }
                 }
             }
         }
@@ -1222,6 +1212,117 @@ mod tests {
         );
         assert_eq!(agent_for("Chromium\n"), None);
         assert_eq!(agent_for(""), None);
+    }
+
+    /// A stand-in for Chrome's DevTools: answers what `drive` asks, opens a
+    /// `chrome://` page of its own and, once the page is set up, a new tab
+    /// from it, and hands back every call it was sent.
+    async fn stand_in(
+        listener: tokio::net::TcpListener,
+        done: tokio::sync::mpsc::UnboundedSender<()>,
+    ) -> Vec<Value> {
+        let (tcp, _) = listener.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+        let mut sent = Vec::new();
+        let page = |id: &str, url: &str, opener: Option<&str>| json!({ "targetId": id, "type": "page", "url": url, "openerId": opener });
+        while let Some(Ok(Message::Text(text))) = ws.next().await {
+            let v: Value = serde_json::from_str(&text).unwrap();
+            let method = v["method"].as_str().unwrap_or("").to_string();
+            let result = match method.as_str() {
+                "Target.getTargets" => json!({ "targetInfos": [] }),
+                "Target.createTarget" => json!({ "targetId": "view" }),
+                "Target.attachToTarget" => json!({ "sessionId": "s-view" }),
+                "Browser.getWindowForTarget" => json!({ "windowId": 1 }),
+                _ => json!({}),
+            };
+            sent.push(v.clone());
+            let _ = ws
+                .send(Message::Text(
+                    json!({ "id": v["id"], "result": result })
+                        .to_string()
+                        .into(),
+                ))
+                .await;
+            let event = |m: &str, p: Value| {
+                Message::Text(json!({ "method": m, "params": p }).to_string().into())
+            };
+            match method.as_str() {
+                "Target.setDiscoverTargets" => {
+                    let _ = ws
+                        .send(event(
+                            "Target.targetCreated",
+                            json!({ "targetInfo": page("help", "chrome://settings/help", None) }),
+                        ))
+                        .await;
+                }
+                "Target.setAutoAttach" => {
+                    let _ = ws
+                        .send(event(
+                            "Target.targetCreated",
+                            json!({ "targetInfo": page("tab", "about:blank", Some("view")) }),
+                        ))
+                        .await;
+                    let _ = ws.send(event("Target.attachedToTarget", json!({ "sessionId": "s-tab", "targetInfo": page("tab", "about:blank", Some("view")), "waitingForDebugger": true }))).await;
+                    let paused = json!({ "method": "Fetch.requestPaused", "sessionId": "s-tab", "params": { "requestId": "r", "request": { "url": "https://example.com/" } } });
+                    let _ = ws.send(Message::Text(paused.to_string().into())).await;
+                }
+                "Target.closeTarget" if v["params"]["targetId"] == "tab" => {
+                    let _ = done.send(());
+                }
+                "Browser.close" => break,
+                _ => {}
+            }
+        }
+        sent
+    }
+
+    #[test]
+    fn a_page_opens_in_a_background_window_and_nothing_brings_chrome_forward() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let sent = rt.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let ws = format!("ws://{}", listener.local_addr().unwrap());
+            let (done, mut tab_closed) = tokio::sync::mpsc::unbounded_channel();
+            let chrome = tokio::spawn(stand_in(listener, done));
+            let (asks, rx) = tokio::sync::mpsc::unbounded_channel();
+            let size = Size {
+                css: (800, 600),
+                scale: 1.0,
+                device: (800, 600),
+            };
+            let view = drive(ws, false, "https://example.com/".into(), size, rx, |_| {});
+            let close = async {
+                tab_closed.recv().await;
+                asks.send(Ask::Close).unwrap();
+            };
+            let _ =
+                tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(view, close) })
+                    .await;
+            chrome.await.unwrap()
+        });
+        let methods: Vec<&str> = sent.iter().filter_map(|v| v["method"].as_str()).collect();
+        let created = sent
+            .iter()
+            .find(|v| v["method"] == "Target.createTarget")
+            .unwrap();
+        assert_eq!(created["params"]["newWindow"], true);
+        assert_eq!(created["params"]["background"], true);
+        for activating in ["Target.activateTarget", "Page.bringToFront"] {
+            assert!(
+                !methods.contains(&activating),
+                "{activating} sent: {methods:?}"
+            );
+        }
+        let closed = |id: &str| {
+            sent.iter()
+                .any(|v| v["method"] == "Target.closeTarget" && v["params"]["targetId"] == id)
+        };
+        assert!(closed("help"), "Chrome's own page left open: {methods:?}");
+        assert!(closed("tab"), "the page's new tab left open: {methods:?}");
+        assert!(methods.contains(&"Browser.close"), "{methods:?}");
     }
 }
 
