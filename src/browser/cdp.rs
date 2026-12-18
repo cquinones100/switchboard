@@ -364,6 +364,14 @@ where
         let _ = self.ws.send(Message::Text(msg.to_string().into())).await;
     }
 
+    /// A call on another page's session (a new tab held before it loads).
+    async fn on(&mut self, session: &str, method: &str, params: Value) {
+        self.next += 1;
+        let msg =
+            json!({ "id": self.next, "method": method, "params": params, "sessionId": session });
+        let _ = self.ws.send(Message::Text(msg.to_string().into())).await;
+    }
+
     async fn page(&mut self, method: &str, params: Value) {
         self.call(method, params, true, None).await;
     }
@@ -500,6 +508,9 @@ pub async fn drive(
     // None while it is being set up, when an address asked for waits.
     let mut guarded: Option<bool> = None;
     let mut asked: Option<String> = None;
+    // New tabs held before they load, by their session: their target, till
+    // their first document says where they were going.
+    let mut held: std::collections::HashMap<String, String> = Default::default();
     // Whether a hover's cursor is being asked, and where the mouse went since.
     let mut hovering = false;
     let mut hover_next: Option<(f64, f64)> = None;
@@ -568,10 +579,13 @@ pub async fn drive(
                             tell(Update::Failed("Chrome wouldn't let the view hold the page to its addresses, so it opens nothing".into()));
                         }
                         Waiting::Intercepting => {
-                            // A window the page opens (a link to a new tab)
-                            // held before it loads, to be opened here; only
-                            // pages, so frames inside it never wait.
-                            conn.call("Target.setAutoAttach", json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true, "filter": [{ "type": "page" }] }), true, Some(Waiting::Popups)).await;
+                            // Every new tab (a link to one, a window the
+                            // page opens, with its opener or without) held
+                            // before it loads, to be opened here; asked of
+                            // the browser, since a tab opened without its
+                            // opener isn't the page's to attach; only pages,
+                            // so frames inside one never wait.
+                            conn.call("Target.setAutoAttach", json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true, "filter": [{ "type": "page" }] }), false, Some(Waiting::Popups)).await;
                         }
                         Waiting::Popups => {
                             guarded = Some(true);
@@ -649,26 +663,37 @@ pub async fn drive(
                             conn.call("Page.getNavigationHistory", json!({}), true, Some(Waiting::History(0))).await;
                         }
                     }
-                    // A new window is closed before it loads, and its address
-                    // opened in this page instead, when the view may open it.
-                    // Only a window the page opened, attached on its own
-                    // session, never the page the view attached to itself.
+                    // A new tab is held before it loads and let go only to
+                    // ask for its first document, which is refused, the tab
+                    // closed and the address opened here instead, when the
+                    // view may open it. A tab already open when the view
+                    // started (one Chrome opened itself) is closed.
                     "Target.attachedToTarget"
-                        if v["sessionId"].as_str().is_some()
-                            && v["sessionId"].as_str() == conn.session.as_deref()
-                            && params["targetInfo"]["type"] == "page"
+                        if params["targetInfo"]["type"] == "page"
                             && params["targetInfo"]["targetId"].as_str() != target.as_deref() =>
                     {
-                        let info = &params["targetInfo"];
-                        if let Some(id) = info["targetId"].as_str() {
-                            conn.call("Target.closeTarget", json!({ "targetId": id }), false, None).await;
-                        }
-                        let asked = info["url"].as_str().unwrap_or("");
-                        if !asked.is_empty() && asked != "about:blank" {
-                            match super::check_address(asked) {
-                                Ok(ok) => conn.call("Page.navigate", json!({ "url": ok }), true, Some(Waiting::Navigated)).await,
-                                Err(e) => tell(Update::Failed(e)),
+                        let id = params["targetInfo"]["targetId"].as_str().unwrap_or("").to_string();
+                        match params["sessionId"].as_str() {
+                            Some(tab) if params["waitingForDebugger"] == true => {
+                                held.insert(tab.to_string(), id);
+                                conn.on(tab, "Fetch.enable", json!({ "patterns": [{ "resourceType": "Document", "requestStage": "Request" }] })).await;
+                                conn.on(tab, "Runtime.runIfWaitingForDebugger", json!({})).await;
                             }
+                            _ => conn.call("Target.closeTarget", json!({ "targetId": id }), false, None).await,
+                        }
+                    }
+                    "Fetch.requestPaused"
+                        if v["sessionId"].as_str().is_some_and(|t| held.contains_key(t)) =>
+                    {
+                        let tab = v["sessionId"].as_str().unwrap_or("").to_string();
+                        let id = params["requestId"].as_str().unwrap_or("");
+                        conn.on(&tab, "Fetch.failRequest", json!({ "requestId": id, "errorReason": "Aborted" })).await;
+                        if let Some(t) = held.remove(&tab) {
+                            conn.call("Target.closeTarget", json!({ "targetId": t }), false, None).await;
+                        }
+                        match super::check_address(params["request"]["url"].as_str().unwrap_or("")) {
+                            Ok(ok) => conn.call("Page.navigate", json!({ "url": ok }), true, Some(Waiting::Navigated)).await,
+                            Err(e) => tell(Update::Failed(e)),
                         }
                     }
                     // Another page opened in front takes the frames away
