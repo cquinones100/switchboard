@@ -2,7 +2,8 @@
 //! with its lone pane narrow enough to leave room beside it, as the views
 //! beside a narrow pane need (`Server::spare_beside`), the first it has of
 //! its PR (the PR view, as M-v opens it), its ticket (the ticket view, as
-//! M-i opens it) and what M-e opens for it (its plan or note, in the tab's own Notes), the focus left in its pane. New with the lone pane's cap, with no
+//! M-i opens it; both in the browser view while M-v and M-i open them
+//! there, `Views::views_in_browser`) and what M-e opens for it (its plan or note, in the tab's own Notes), the focus left in its pane. New with the lone pane's cap, with no
 //! tmux-version file behind it.
 //!
 //! A tab's PR and ticket are known a moment after it opens, once its name
@@ -20,7 +21,7 @@
 //! The choice reads what the server holds, the tab's ticket from its
 //! branch as M-i finds it, never on the drawing path.
 
-use crate::mux::part::CtxExt;
+use crate::mux::part::{Ctx, CtxExt};
 use crate::mux::server::Server;
 use crate::mux::{PaneId, TabId};
 use crate::settings::Key;
@@ -206,8 +207,22 @@ impl Server {
         }
         // The view opens, and the keys stay with the tab's own pane,
         // Claude's or the shell's, without bringing the tab to the front.
+        // The PR's and ticket's pages where M-v and M-i open them in the
+        // browser view, at an address known without asking; the views else.
+        let page = match kind {
+            Kind::Pr => self.tab_current_pr(tab).and_then(|pr| {
+                let repo = pr.repo?;
+                Some(format!("https://github.com/{repo}/pull/{}", pr.number))
+            }),
+            Kind::Ticket => ticket.as_ref().and_then(crate::tickets::Ticket::link_now),
+            Kind::Note => None,
+        };
         self.opening_beside = true;
+        let in_browser = page.and_then(|url| {
+            self.with(|_: &mut crate::views::Views, ctx| page_beside(ctx, tab, pane, &url))
+        });
         let view = match kind {
+            _ if in_browser.is_some() => in_browser,
             Kind::Pr => self.with(|p: &mut crate::views::Views, ctx| {
                 p.open_pr_view(
                     ctx,
@@ -230,6 +245,29 @@ impl Server {
             let shown = note.filter(|_| kind == Kind::Note);
             self.set_tab_opt(tab, NOTE_OPTION, shown.as_deref());
         }
+    }
+}
+
+/// A new tab's PR or ticket at `url` in the browser view beside `pane`
+/// of `tab`, as M-v and M-i open them with `views_in_browser`, the keys
+/// left with the pane and no client told; gives its pane. `None` while
+/// M-v and M-i open the PR and ticket views, or when it couldn't open,
+/// which nobody asked to see, so the view opens instead.
+fn page_beside(ctx: &mut dyn Ctx, tab: TabId, pane: PaneId, url: &str) -> Option<PaneId> {
+    if !crate::views::Views::views_in_browser() {
+        return None;
+    }
+    #[cfg(feature = "browser")]
+    return crate::browser::check_address(url)
+        .and_then(|u| {
+            use crate::browser::serve::{Opening, open};
+            open(ctx, None, tab, pane, &u, Opening::Beside)
+        })
+        .ok();
+    #[cfg(not(feature = "browser"))]
+    {
+        let _ = (ctx, tab, pane, url);
+        None
     }
 }
 

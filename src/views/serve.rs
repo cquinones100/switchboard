@@ -479,7 +479,7 @@ impl Views {
 
     /// Whether M-v and M-i open the browser view rather than the PR and
     /// ticket views (Settings' `views_in_browser`, with the browser view on).
-    fn views_in_browser() -> bool {
+    pub(crate) fn views_in_browser() -> bool {
         crate::settings::is_on(crate::settings::Key::VIEWS_IN_BROWSER)
             && crate::settings::is_on(crate::settings::Key::BROWSER_VIEW)
     }
