@@ -550,6 +550,13 @@ pub async fn drive(
                             };
                             conn.session = Some(session.to_string());
                             conn.page("Page.enable", json!({})).await;
+                            // Chrome paints only the page in front, so a
+                            // headless Chrome with another tab in front (one
+                            // it opened itself, as chrome://settings/help)
+                            // sends the screencast no frames.
+                            if let Some(id) = &target {
+                                conn.call("Target.activateTarget", json!({ "targetId": id }), false, None).await;
+                            }
                             // Every document the page asks for, redirects
                             // included, held until it passes the address
                             // check, and counted.
@@ -662,6 +669,16 @@ pub async fn drive(
                                 Ok(ok) => conn.call("Page.navigate", json!({ "url": ok }), true, Some(Waiting::Navigated)).await,
                                 Err(e) => tell(Update::Failed(e)),
                             }
+                        }
+                    }
+                    // Another page opened in front takes the frames away
+                    // from the view's, which is put back in front.
+                    "Target.targetCreated"
+                        if params["targetInfo"]["type"] == "page"
+                            && params["targetInfo"]["targetId"].as_str() != target.as_deref() =>
+                    {
+                        if let Some(id) = &target {
+                            conn.call("Target.activateTarget", json!({ "targetId": id }), false, None).await;
                         }
                     }
                     "Fetch.requestPaused" => {
