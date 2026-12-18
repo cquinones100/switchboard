@@ -985,7 +985,22 @@ pub async fn drive(
                             Err(_) => conn.page("Page.screencastFrameAck", json!({ "sessionId": id })).await,
                         }
                     }
-                    "Page.frameNavigated" => {
+                    // A new tab held that commits a blank document with no
+                    // request to refuse (`window.open()` with no address),
+                    // which would stay in front of the view's page in its
+                    // window and take its frames, closed.
+                    "Page.frameNavigated"
+                        if v["sessionId"].as_str().is_some_and(|t| held.contains_key(t)) =>
+                    {
+                        let tab = v["sessionId"].as_str().unwrap_or("");
+                        if params["frame"].get("parentId").is_none()
+                            && params["frame"]["url"].as_str().is_some_and(|u| u.starts_with("about:"))
+                            && let Some(t) = held.remove(tab)
+                        {
+                            conn.call("Target.closeTarget", json!({ "targetId": t }), false, None).await;
+                        }
+                    }
+                    "Page.frameNavigated" if v["sessionId"].as_str() == conn.session.as_deref() => {
                         let frame = &params["frame"];
                         if frame.get("parentId").is_none()
                             && let Some(u) = frame["url"].as_str()
@@ -1023,6 +1038,7 @@ pub async fn drive(
                             Some(tab) if ours && params["waitingForDebugger"] == true => {
                                 held.insert(tab.to_string(), id);
                                 conn.on(tab, "Fetch.enable", json!({ "patterns": [{ "resourceType": "Document", "requestStage": "Request" }] })).await;
+                                conn.on(tab, "Page.enable", json!({})).await;
                                 conn.on(tab, "Runtime.runIfWaitingForDebugger", json!({})).await;
                             }
                             None if ours => conn.call("Target.closeTarget", json!({ "targetId": id }), false, None).await,
@@ -1077,7 +1093,8 @@ pub async fn drive(
                             }
                         }
                     }
-                    "Page.loadEventFired" => {
+                    // The view's own page only, not a new tab held.
+                    "Page.loadEventFired" if v["sessionId"].as_str() == conn.session.as_deref() => {
                         tell(Update::Loaded);
                         // The title the page set, which the target's info
                         // may not carry yet.
@@ -1262,6 +1279,11 @@ mod tests {
                             json!({ "targetInfo": page("tab", "about:blank", Some("view")) }),
                         ))
                         .await;
+                    // A blank popup, which commits about:blank with no
+                    // document asked for, then a link's tab.
+                    let _ = ws.send(event("Target.attachedToTarget", json!({ "sessionId": "s-blank", "targetInfo": page("blank", "", Some("view")), "waitingForDebugger": true }))).await;
+                    let blank = json!({ "method": "Page.frameNavigated", "sessionId": "s-blank", "params": { "frame": { "id": "blank", "url": "about:blank" } } });
+                    let _ = ws.send(Message::Text(blank.to_string().into())).await;
                     let _ = ws.send(event("Target.attachedToTarget", json!({ "sessionId": "s-tab", "targetInfo": page("tab", "about:blank", Some("view")), "waitingForDebugger": true }))).await;
                     let paused = json!({ "method": "Fetch.requestPaused", "sessionId": "s-tab", "params": { "requestId": "r", "request": { "url": "https://example.com/" } } });
                     let _ = ws.send(Message::Text(paused.to_string().into())).await;
@@ -1282,6 +1304,8 @@ mod tests {
             .enable_all()
             .build()
             .unwrap();
+        // The addresses the view was told its page went to.
+        let told = std::sync::Mutex::new(Vec::<String>::new());
         let sent = rt.block_on(async {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let ws = format!("ws://{}", listener.local_addr().unwrap());
@@ -1293,7 +1317,11 @@ mod tests {
                 scale: 1.0,
                 device: (800, 600),
             };
-            let view = drive(ws, false, "https://example.com/".into(), size, rx, |_| {});
+            let view = drive(ws, false, "https://example.com/".into(), size, rx, |u| {
+                if let Update::Address(a) = u {
+                    told.lock().unwrap().push(a);
+                }
+            });
             let close = async {
                 tab_closed.recv().await;
                 asks.send(Ask::Close).unwrap();
@@ -1322,6 +1350,15 @@ mod tests {
         };
         assert!(closed("help"), "Chrome's own page left open: {methods:?}");
         assert!(closed("tab"), "the page's new tab left open: {methods:?}");
+        assert!(
+            closed("blank"),
+            "the page's blank popup left open: {methods:?}"
+        );
+        let addresses = told.lock().unwrap();
+        assert!(
+            !addresses.contains(&"about:blank".to_string()),
+            "{addresses:?}"
+        );
         assert!(methods.contains(&"Browser.close"), "{methods:?}");
     }
 }
