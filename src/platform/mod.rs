@@ -187,6 +187,12 @@ pub fn chrome_local_state() -> Option<PathBuf> {
     os::chrome_local_state()
 }
 
+/// What Chrome names this system in its user agent (the reduced one it
+/// sends every site), for the browser view to say it is Chrome.
+pub fn chrome_agent_system() -> &'static str {
+    os::CHROME_AGENT_SYSTEM
+}
+
 /// The app in front, by name, or `None` when it can't be told (always on
 /// Linux): for waiting until a link handed to the browser has opened.
 pub fn front_app() -> Option<String> {

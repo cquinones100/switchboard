@@ -89,6 +89,12 @@ pub mod commands {
     pub const OPEN_PR: &str = "open-pr";
     pub const OPEN_REPO: &str = "open-repo";
     pub const OPEN_TICKET: &str = "open-ticket";
+    /// The same three, and a link from the pane, in the browser view
+    /// beside the pane rather than the desktop's browser.
+    pub const OPEN_PR_BESIDE: &str = "open-pr-beside";
+    pub const OPEN_REPO_BESIDE: &str = "open-repo-beside";
+    pub const OPEN_TICKET_BESIDE: &str = "open-ticket-beside";
+    pub const OPEN_LINK_BESIDE: &str = "open-link-beside";
     pub const CHOOSE_TICKET: &str = "choose-ticket";
     pub const FAILING_CHECKS: &str = "failing-checks";
     pub const RESOLVE_CONFLICTS: &str = "resolve-conflicts";
@@ -176,6 +182,27 @@ pub fn manifest() -> switchboard_plugin_api::Manifest {
             Some("M-l"),
         )
         .palette(
+            OPEN_PR_BESIDE,
+            "Open the branch's PR in a browser in the side panel",
+            "The PR M-r opens, shown in the browser view beside the pane rather than the desktop's browser (Settings' browser_view; sign in to GitHub once with \"Sign in to a site for the browser view\").",
+            &["github", "pr", "browser", "side"],
+            None,
+        )
+        .palette(
+            OPEN_REPO_BESIDE,
+            "Open the repository in a browser in the side panel",
+            "The repository \"Open the repository in the browser\" opens, shown in the browser view beside the pane (Settings' browser_view).",
+            &["github", "repo", "browser", "side"],
+            None,
+        )
+        .palette(
+            OPEN_TICKET_BESIDE,
+            "Open the tab's ticket in a browser in the side panel",
+            "The ticket M-l opens (its Linear ticket or project, or its GitHub issue), shown in the browser view beside the pane rather than the desktop's browser (Settings' browser_view; sign in to Linear once with \"Sign in to a site for the browser view\").",
+            &["linear", "github", "ticket", "browser", "side"],
+            None,
+        )
+        .palette(
             CHOOSE_TICKET,
             "Choose this tab's ticket or project…",
             "Lists your Linear tickets and projects, most recently created first, and keeps the one chosen as the tab's ticket, which M-i and M-l then open, through a restart too. Esc changes nothing.",
@@ -258,6 +285,13 @@ pub fn manifest() -> switchboard_plugin_api::Manifest {
             "Open the tab's Slack message in the browser",
             "The message is the one last handed to the tab from mission control (Open a tab for it, Send it to a tab, Paste it into a tab or Ask Claude where to send this), or set with switchboard set @tab_slack <link>, kept through a restart. It opens in the Chrome profile browser.json gives slack.com. With none, a box says so.",
             &["slack", "links", "browser"],
+            None,
+        )
+        .palette(
+            OPEN_LINK_BESIDE,
+            "Open a link from this pane in a browser in the side panel",
+            "The list is the links \"Open a link from this pane in the browser\" lists, and the one chosen opens in the browser view beside the pane (https:// and http://localhost alone; Settings' browser_view).",
+            &["links", "browser", "side"],
             None,
         )
         .palette(
@@ -446,7 +480,12 @@ pub enum ViewsEvent {
     /// failed.
     Maps(Option<std::collections::HashSet<crate::mux::TabId>>),
     /// A link to open on a client, from a task that found it.
-    Open { client: ClientId, url: String },
+    /// A link to open, in the browser view beside the pane when `beside`.
+    Open {
+        client: ClientId,
+        url: String,
+        beside: bool,
+    },
     /// Where a link is opening, read off the server's task: said until
     /// the browser comes to the front.
     Opening { client: ClientId, words: String },

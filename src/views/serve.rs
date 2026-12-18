@@ -149,9 +149,13 @@ impl Views {
         match name {
             commands::PR_VIEW => self.toggle_pr_view(ctx, client),
             commands::TICKET_VIEW => self.toggle_ticket_view(ctx, client),
-            commands::OPEN_PR => self.open_on_github(ctx, client, false),
-            commands::OPEN_REPO => self.open_on_github(ctx, client, true),
-            commands::OPEN_TICKET => self.open_ticket(ctx, client),
+            commands::OPEN_PR => self.open_on_github(ctx, client, false, false),
+            commands::OPEN_REPO => self.open_on_github(ctx, client, true, false),
+            commands::OPEN_TICKET => self.open_ticket(ctx, client, false),
+            commands::OPEN_PR_BESIDE => self.open_on_github(ctx, client, false, true),
+            commands::OPEN_REPO_BESIDE => self.open_on_github(ctx, client, true, true),
+            commands::OPEN_TICKET_BESIDE => self.open_ticket(ctx, client, true),
+            commands::OPEN_LINK_BESIDE => self.pick_link_beside(ctx, client),
             commands::CHOOSE_TICKET => {
                 if let Some(tab) = Self::here(ctx, client).map(|(_, tab, _)| tab) {
                     self.choose_ticket(ctx, client, tab, false);
@@ -197,7 +201,11 @@ impl Views {
         match event {
             ViewsEvent::Say { client, text } => ctx.say(Some(client), &text),
             ViewsEvent::Maps(has) => self.maps.answer(ctx, has),
-            ViewsEvent::Open { client, url } => self.open_link(ctx, client, url),
+            ViewsEvent::Open {
+                client,
+                url,
+                beside,
+            } => self.open_link_where(ctx, client, url, beside),
             ViewsEvent::Opening { client, words } => {
                 // Never on another client, where nothing would close it.
                 if !ctx.clients().contains_key(&client) {
@@ -469,11 +477,22 @@ impl Views {
         }
     }
 
-    /// M-v: the PR view in Claude's place, or closed. Beside a narrow
+    /// Whether M-v and M-i open the browser view rather than the PR and
+    /// ticket views (Settings' `views_in_browser`, with the browser view on).
+    fn views_in_browser() -> bool {
+        crate::settings::is_on(crate::settings::Key::VIEWS_IN_BROWSER)
+            && crate::settings::is_on(crate::settings::Key::BROWSER_VIEW)
+    }
+
+    /// M-v: the PR view in Claude's place, or closed (or the PR in the browser
+    /// view, with `views_in_browser`). Beside a narrow
     /// lone pane, it takes the place of whatever is beside the pane
     /// (`open_beside`), the pane keeping its width (its cap after the diff
     /// or lazygit); closed, it leaves the columns empty.
     fn toggle_pr_view(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        if Self::views_in_browser() {
+            return self.open_on_github(ctx, client, false, true);
+        }
         let Some((pane, tab, _)) = Self::here(ctx, client) else {
             return;
         };
@@ -638,6 +657,9 @@ impl Views {
     /// M-i: the tab's ticket in Claude's place, or closed; with none
     /// found, yours to choose one from.
     fn toggle_ticket_view(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        if Self::views_in_browser() {
+            return self.open_ticket(ctx, client, true);
+        }
         let Some((pane, tab, _)) = Self::here(ctx, client) else {
             return;
         };
@@ -948,7 +970,76 @@ impl Views {
         client: ClientId,
         url: String,
     ) {
-        let _ = tx.send(Event::to::<Views>(ViewsEvent::Open { client, url }));
+        Self::open_where_later(tx, client, url, false);
+    }
+
+    /// A link opened later, in the browser view beside the client's pane
+    /// when `beside`, else as `open_link` opens one.
+    fn open_where_later(
+        tx: &tokio::sync::mpsc::UnboundedSender<Event>,
+        client: ClientId,
+        url: String,
+        beside: bool,
+    ) {
+        let _ = tx.send(Event::to::<Views>(ViewsEvent::Open {
+            client,
+            url,
+            beside,
+        }));
+    }
+
+    /// A link in the browser view beside the client's pane when `beside`
+    /// (`browser::serve::open`, which says why it can't), else in the
+    /// desktop's browser as `open_link` opens it.
+    fn open_link_where(&mut self, ctx: &mut dyn Ctx, client: ClientId, url: String, beside: bool) {
+        #[cfg(feature = "browser")]
+        if beside {
+            let Some((pane, tab, _)) = Self::here(ctx, client) else {
+                return;
+            };
+            let opened = crate::browser::check_address(&url).and_then(|u| {
+                crate::browser::serve::open(
+                    ctx,
+                    Some(client),
+                    tab,
+                    pane,
+                    &u,
+                    crate::browser::serve::Opening::ByYou,
+                )
+            });
+            if let Err(e) = opened {
+                ctx.say(Some(client), &e);
+            }
+            return;
+        }
+        let _ = beside;
+        self.open_link(ctx, client, url);
+    }
+
+    /// M-p's "Open a link from this pane in a browser in the side panel":
+    /// the links `pick_link` lists, the one chosen in the browser view.
+    fn pick_link_beside(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        let Some((pane, tab, _)) = Self::here(ctx, client) else {
+            return;
+        };
+        let shown = match self.links_in_front(ctx, client, pane) {
+            Ok(found) => found,
+            Err(why) => return ctx.say(Some(client), &why),
+        };
+        let picker = Picker::new("Open a link in the side panel", rows(&shown))
+            .named("links")
+            .prompt("Open: ")
+            .exact();
+        self.about_here(ctx, client, tab, move |s| {
+            s.pick_also(client, picker, move |server, client, picked| {
+                let Some((picked, _)) = picked else {
+                    return;
+                };
+                server.with(|this: &mut crate::views::Views, ctx| {
+                    this.open_link_where(ctx, client, picked.value, true)
+                })
+            })
+        });
     }
 
     /// The one way the server opens a link (src/links.rs): where it is going
@@ -1017,7 +1108,7 @@ impl Views {
     /// M-r: the branch's PR in the browser, else its repository when the
     /// branch has no PR yet; with `repo`, the repository (M-p's "Open the
     /// repository in the browser"). Why it can't, said.
-    fn open_on_github(&mut self, ctx: &mut dyn Ctx, client: ClientId, repo: bool) {
+    fn open_on_github(&mut self, ctx: &mut dyn Ctx, client: ClientId, repo: bool, beside: bool) {
         let Some((_, _, dir)) = Self::here(ctx, client) else {
             return;
         };
@@ -1065,7 +1156,7 @@ impl Views {
                 }
             };
             match url {
-                Ok(url) => Self::open_link_later(&tx, client, url),
+                Ok(url) => Self::open_where_later(&tx, client, url, beside),
                 Err(why) => Self::say_later(&tx, client, format!("Can't open {what}.\n\n{why}")),
             }
         });
@@ -1073,7 +1164,7 @@ impl Views {
 
     /// M-l: the tab's ticket in the browser: its GitHub issue at once, its
     /// Linear ticket or project where Linear says it is.
-    fn open_ticket(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+    fn open_ticket(&mut self, ctx: &mut dyn Ctx, client: ClientId, beside: bool) {
         let Some((pane, tab, _)) = Self::here(ctx, client) else {
             return;
         };
@@ -1094,7 +1185,7 @@ impl Views {
             && shown_in(pane).is_some()
             && let Some(url) = ctx.pane(pane).and_then(|s| s.opts.get(LINK_URL)).cloned()
         {
-            self.open_link(ctx, client, url);
+            self.open_link_where(ctx, client, url, beside);
             return;
         }
         // The tab's ticket view counts only while it is on screen: a
@@ -1115,26 +1206,32 @@ impl Views {
             self.service_off(ctx, client, found.source().key());
             return;
         }
-        self.open_ticket_link(ctx, client, found);
+        self.open_ticket_link(ctx, client, found, beside);
     }
 
     /// A Linear ticket by its ID in the browser (M-p's "Open a Linear
     /// ticket in the browser by ID"), as M-l opens one.
     pub(crate) fn open_ticket_id(&mut self, ctx: &mut dyn Ctx, client: ClientId, id: String) {
-        self.open_ticket_link(ctx, client, Ticket::Linear(id));
+        self.open_ticket_link(ctx, client, Ticket::Linear(id), false);
     }
 
     /// A ticket in the browser: at its link when it is known without
     /// asking (`Ticket::link_now`), else where its source says it is.
-    fn open_ticket_link(&mut self, ctx: &mut dyn Ctx, client: ClientId, found: Ticket) {
+    fn open_ticket_link(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        found: Ticket,
+        beside: bool,
+    ) {
         if let Some(url) = found.link_now() {
-            self.open_link(ctx, client, url);
+            self.open_link_where(ctx, client, url, beside);
             return;
         }
         let tx = ctx.queue();
         tokio::spawn(async move {
             match found.link("M-l open ticket").await {
-                Ok(Some(url)) => Self::open_link_later(&tx, client, url),
+                Ok(Some(url)) => Self::open_where_later(&tx, client, url, beside),
                 Ok(None) => Self::say_later(&tx, client, found.no_link_words()),
                 Err(e) => {
                     let id = found.shown();

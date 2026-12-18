@@ -27,8 +27,12 @@ use std::process::ExitCode;
 
 use crate::settings::{self, Key};
 
+pub mod address;
 pub mod cdp;
+pub mod header;
+pub mod hints;
 pub mod serve;
+pub mod typing;
 pub mod view;
 
 /// What the setting being off says.
@@ -46,6 +50,10 @@ const USAGE: &str = "Usage: switchboard browse <https://â€¦ | http://localhostâ€
 pub fn profile_dir() -> PathBuf {
     crate::paths::state_dir().join("browser")
 }
+
+/// The page "Open a browser in the side panel" starts on, which only it
+/// opens: the view's address bar is edited on it.
+pub const BLANK: &str = "about:blank";
 
 /// An address the view may open, as Chrome is handed it: `https://` to any
 /// host, or `http://` to this computer (`localhost`, `127.0.0.1`), an

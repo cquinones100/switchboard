@@ -108,7 +108,7 @@ const LONG_FILES: &[(&str, usize)] = &[
     ("crates/diff/src/story.rs", 2289),
     ("crates/notes/src/app.rs", 5782),
     ("crates/ui/src/input.rs", 1505),
-    ("crates/ui/src/kit.rs", 2223),
+    ("crates/ui/src/kit.rs", 2242),
     ("crates/ui/src/markdown.rs", 1893),
     ("crates/ui/src/mermaid.rs", 1515),
     ("crates/vim/src/editor.rs", 4038),
@@ -131,7 +131,7 @@ const LONG_FILES: &[(&str, usize)] = &[
     ("src/ui/images.rs", 1640),
     ("src/ui/serve.rs", 2230),
     ("src/views/pager.rs", 2570),
-    ("src/views/serve.rs", 2338),
+    ("src/views/serve.rs", 2403),
     ("src/work/serve.rs", 2109),
 ];
 

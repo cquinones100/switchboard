@@ -4,9 +4,12 @@
 //! view's pane is marked `@browse_view`, and the page it shows is the tab's
 //! `@tab_browse`, set here before the view starts, which the view reads.
 //!
-//! Chrome lets one Chrome at a time use a profile, so one browser view is
-//! open at a time: opening one closes any other tab's, and signing in
-//! closes every one before the visible window opens on the profile.
+//! Every tab may have a browser view, each a page of the one Chrome they
+//! share (`super::cdp`), so they share its cookies; the pane is marked
+//! `FOCUS_WITH_TAB` too, told as its tab is shown, to bring its page to the
+//! front of that Chrome. Chrome lets one Chrome at a time use a profile, so
+//! signing in closes every view, and Chrome with the last, before the
+//! visible window opens on the profile.
 //! Everything that reads a file or starts Chrome runs off the server's
 //! task.
 
@@ -22,6 +25,7 @@ pub const BROWSE_VIEW: &str = "@browse_view";
 
 /// The palette's commands.
 pub const OPEN: &str = "browse-open";
+pub const NEW: &str = "browse-new";
 pub const ARTIFACTS: &str = "browse-artifacts";
 pub const SIGN_IN: &str = "browse-sign-in";
 
@@ -54,6 +58,13 @@ impl Part for Browser {
     fn manifest() -> Manifest {
         Manifest::new("browser", "")
             .palette(
+                NEW,
+                "Open a browser in the side panel",
+                "The browser view beside the pane on a blank page, its address bar ready for an address or words to search for (Settings' browser_search); with a browser view already in the tab, the keys go to it (Settings' browser_view).",
+                &["browser", "web", "new", "blank"],
+                None,
+            )
+            .palette(
                 OPEN,
                 "Open a page in the side panel",
                 "Asks for an address (https://, or http://localhost) and shows the page beside the pane in the browser view, a headless Chrome in a profile of Switchboard's own, clickable, scrolled with the wheel and typed into while it has the keys; M-Esc closes it, M-g gives the keys back (Settings' browser_view).",
@@ -82,6 +93,7 @@ impl Part for Browser {
             return;
         }
         match name {
+            NEW => new_browser(ctx, client),
             OPEN => ask_address(ctx, client),
             ARTIFACTS => artifacts(ctx, client),
             SIGN_IN => sign_in(ctx, client),
@@ -155,6 +167,21 @@ pub fn give_keys_back(ctx: &mut dyn Ctx, client: ClientId) -> bool {
 fn here(ctx: &dyn Ctx, client: ClientId) -> Option<(PaneId, TabId)> {
     let pane = ctx.current_pane(client)?;
     Some((pane, ctx.pane_tab(pane)?))
+}
+
+/// M-p's "Open a browser in the side panel": the view on a blank page, its
+/// address bar edited, or the keys to the tab's view when one is open.
+fn new_browser(ctx: &mut dyn Ctx, client: ClientId) {
+    let Some((pane, tab)) = here(ctx, client) else {
+        return;
+    };
+    if let Some(view) = open_in(ctx, tab) {
+        ctx.focus_pane(view);
+        return;
+    }
+    if let Err(e) = open(ctx, Some(client), tab, pane, super::BLANK, Opening::ByYou) {
+        ctx.say(Some(client), &e);
+    }
 }
 
 /// M-p's "Open a page in the side panel": an address asked for, the tab's
@@ -290,6 +317,10 @@ pub fn open(
     let mark = |ctx: &mut dyn Ctx, view: PaneId| {
         if let Some(slot) = ctx.pane_mut(view) {
             slot.opts.insert(BROWSE_VIEW.into(), "1".into());
+            // Told as its tab is shown, to bring its page to the front of
+            // the views' one Chrome.
+            slot.opts
+                .insert(crate::mux::server::FOCUS_WITH_TAB.into(), "1".into());
         }
     };
     // The side panel alone: the view already in the tab, an empty side
@@ -304,12 +335,6 @@ pub fn open(
             Opening::ByYou => "No room beside the pane for the browser view, which opens in the side panel beside a narrow lone pane: close the split or narrow the pane".into(),
             Opening::Beside => "No empty room beside the pane for the browser view, which leaves a view there open: M-p's \"Open a page in the side panel\" replaces it".into(),
         });
-    }
-    // One Chrome at a time on the profile.
-    for other in every_view(ctx) {
-        if ctx.pane_tab(other) != Some(tab) {
-            crate::views::Views::close_view(ctx, other);
-        }
     }
     let before = ctx
         .tab(tab)
@@ -385,12 +410,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_palette_lists_the_three_commands() {
+    fn the_palette_lists_the_four_commands() {
         let names: Vec<String> = Browser::manifest()
             .palette
             .into_iter()
             .map(|c| c.name)
             .collect();
-        assert_eq!(names, [OPEN, ARTIFACTS, SIGN_IN]);
+        assert_eq!(names, [NEW, OPEN, ARTIFACTS, SIGN_IN]);
     }
 }

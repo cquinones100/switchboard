@@ -18,9 +18,15 @@
 //! Chrome starts with the image views' switches (`--use-mock-keychain`,
 //! `--password-store=basic`), the visible window `sign_in` opens on the same
 //! profile too, so the cookies a sign-in keeps read back headless, and no
-//! keychain is asked for. Chrome lets one Chrome at a time use a profile:
-//! one started while another has it (the sign-in window still open) hands
-//! its address to that one and ends, which `launch` says.
+//! keychain is asked for. Chrome lets one Chrome at a time use a profile,
+//! so the views share one: the first starts it, the others find it by its
+//! `DevToolsActivePort`, each opens a page of its own (a tab of Chrome's
+//! one window, since a headless window paints only the page in front, which
+//! a view takes as it is shown, `Ask::Front`), and the last view to close
+//! closes Chrome. Every view is told of every new tab, so each holds only
+//! those its own page opened and lets the others go. One started while
+//! another Chrome has the profile (the sign-in window still open) hands its
+//! address to that one and ends, which `launch` says.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -52,11 +58,11 @@ pub const PROFILE_BUSY: &str = "Chrome ended as it started: the browser view's p
 pub const NEEDS_CHROME: &str =
     "The browser view needs Google Chrome or Chromium, and neither is installed";
 
-/// The view's Chrome as started: the process, which leads a group of its
-/// own, and the WebSocket its DevTools listen on.
+/// The views' Chrome: the WebSocket its DevTools listen on, and whether
+/// this view started it.
 pub struct Launched {
-    pub child: Child,
     pub ws: String,
+    pub launched: bool,
 }
 
 /// Chrome on this computer, found as the image views find it.
@@ -70,7 +76,39 @@ fn make_profile(profile: &Path) -> Result<(), String> {
         .map_err(|e| format!("Couldn't make {}: {e}", profile.display()))?;
     use std::os::unix::fs::PermissionsExt;
     let _ = std::fs::set_permissions(profile, std::fs::Permissions::from_mode(0o700));
+    no_preloading(profile);
     Ok(())
+}
+
+/// The profile's network prediction set to never, as it is read before
+/// Chrome starts: a page's speculation rules otherwise prefetch and
+/// prerender the pages it names, requests made past the interception that
+/// holds the page to the addresses the view opens. Merged into the
+/// profile's own preferences, which nothing else of them changes; one that
+/// can't be read is left alone.
+fn no_preloading(profile: &Path) {
+    let file = profile.join("Default").join("Preferences");
+    let mut prefs: serde_json::Value = match std::fs::read_to_string(&file) {
+        Ok(text) => match serde_json::from_str(&text) {
+            Ok(v) => v,
+            Err(_) => return,
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
+        Err(_) => return,
+    };
+    let Some(root) = prefs.as_object_mut() else {
+        return;
+    };
+    let net = root.entry("net").or_insert_with(|| json!({}));
+    let Some(net) = net.as_object_mut() else {
+        return;
+    };
+    if net.get("network_prediction_options") == Some(&json!(2)) {
+        return;
+    }
+    net.insert("network_prediction_options".into(), json!(2));
+    let _ = std::fs::create_dir_all(profile.join("Default"));
+    let _ = crate::util::write_atomic(&file, prefs.to_string());
 }
 
 /// The DevTools WebSocket `DevToolsActivePort` names: its port on the first
@@ -83,12 +121,36 @@ pub fn ws_of(active_port: &str) -> Option<String> {
         .then(|| format!("ws://127.0.0.1:{port}{path}"))
 }
 
-/// Starts Chrome headless on the view's profile, its window `css` CSS
-/// pixels, and waits for its DevTools to listen.
-pub fn launch(chrome: &Path, profile: &Path, css: (u32, u32)) -> Result<Launched, String> {
+/// The Chrome another view started on the profile, when its DevTools
+/// still listen: `DevToolsActivePort`'s socket, its port answering.
+fn running(active: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(active).ok()?;
+    let ws = ws_of(&text)?;
+    let port: u16 = text.lines().next()?.trim().parse().ok()?;
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(300)).ok()?;
+    Some(ws)
+}
+
+/// The views' one Chrome, headless on the profile: the one another view
+/// started, or one started here, its window `css` CSS pixels, once its
+/// DevTools listen. It outlives the view that started it, so it is closed
+/// with the last view's page (`drive`) rather than with this process.
+pub fn launch(
+    chrome: &Path,
+    profile: &Path,
+    css: (u32, u32),
+    scale: f64,
+) -> Result<Launched, String> {
     use std::os::unix::process::CommandExt;
     make_profile(profile)?;
     let active = profile.join("DevToolsActivePort");
+    if let Some(ws) = running(&active) {
+        return Ok(Launched {
+            ws,
+            launched: false,
+        });
+    }
     let _ = std::fs::remove_file(&active);
     let mut child = Command::new(chrome)
         .args(SWITCHES)
@@ -97,6 +159,12 @@ pub fn launch(chrome: &Path, profile: &Path, css: (u32, u32)) -> Result<Launched
             "--hide-scrollbars",
             "--remote-debugging-port=0",
         ])
+        // The screencast sends frames at Chrome's own scale, whatever the
+        // page is told, so Chrome starts at the one the view draws at.
+        .arg(format!("--force-device-scale-factor={scale}"))
+        // Every frame the page holds says it is Chrome, the bot check's own
+        // among them, which the page's override alone doesn't reach.
+        .args(agent_of(chrome).map(|a| format!("--user-agent={a}")))
         .arg(format!("--user-data-dir={}", profile.display()))
         .arg(format!("--window-size={},{}", css.0.max(1), css.1.max(1)))
         .arg("about:blank")
@@ -106,7 +174,6 @@ pub fn launch(chrome: &Path, profile: &Path, css: (u32, u32)) -> Result<Launched
         .process_group(0)
         .spawn()
         .map_err(|e| format!("Couldn't start Chrome ({}): {e}", chrome.display()))?;
-    crate::views::image::render::track(child.id() as i32);
     let started = Instant::now();
     loop {
         if let Some(ws) = std::fs::read_to_string(&active)
@@ -114,11 +181,19 @@ pub fn launch(chrome: &Path, profile: &Path, css: (u32, u32)) -> Result<Launched
             .as_deref()
             .and_then(ws_of)
         {
-            return Ok(Launched { child, ws });
+            // Reaped as it ends, while this view lasts.
+            std::thread::spawn(move || child.wait());
+            return Ok(Launched { ws, launched: true });
         }
         if let Ok(Some(_)) = child.try_wait() {
-            crate::views::image::render::untrack(child.id() as i32);
-            return Err(PROFILE_BUSY.into());
+            // Another view's Chrome, started as this one was, has the
+            // profile.
+            return running(&active)
+                .map(|ws| Launched {
+                    ws,
+                    launched: false,
+                })
+                .ok_or_else(|| PROFILE_BUSY.into());
         }
         if started.elapsed() > START_TIMEOUT {
             stop(&mut child);
@@ -128,8 +203,8 @@ pub fn launch(chrome: &Path, profile: &Path, css: (u32, u32)) -> Result<Launched
     }
 }
 
-/// Ends the view's Chrome and what it started, and waits for it.
-pub fn stop(child: &mut Child) {
+/// Ends a Chrome that didn't start in time, and what it started.
+fn stop(child: &mut Child) {
     let pid = child.id() as i32;
     // SAFETY: a signal to the group the view's Chrome leads.
     unsafe {
@@ -138,7 +213,6 @@ pub fn stop(child: &mut Child) {
     let until = Instant::now() + Duration::from_secs(2);
     while Instant::now() < until {
         if let Ok(Some(_)) = child.try_wait() {
-            crate::views::image::render::untrack(pid);
             return;
         }
         std::thread::sleep(Duration::from_millis(25));
@@ -148,7 +222,6 @@ pub fn stop(child: &mut Child) {
         libc::kill(-pid, libc::SIGKILL);
     }
     let _ = child.wait();
-    crate::views::image::render::untrack(pid);
 }
 
 /// Counts a request to an address the view opens, in the request audit,
@@ -215,6 +288,7 @@ pub struct KeyPress {
 pub enum Ask {
     Navigate(String),
     Back,
+    Forward,
     Reload,
     Resize(Size),
     /// A mouse event in CSS pixels: `mousePressed`, `mouseReleased` or
@@ -232,10 +306,180 @@ pub enum Ask {
         dy: f64,
     },
     Key(KeyPress),
+    /// Text pasted into the page where its cursor is.
+    Paste(String),
+    /// The CSS cursor of what is at this point, in CSS pixels, asked for
+    /// as the mouse moves over the page.
+    Hover {
+        x: f64,
+        y: f64,
+    },
     /// The frame with this screencast id drawn.
     Ack(i64),
+    /// What can be clicked, for the link hints (`Update::Hints`), unless
+    /// a field of the page is being typed in and a key is given, which
+    /// then goes to the page as it was typed.
+    Hints {
+        or_key: Option<KeyPress>,
+    },
+    /// What one of Vimium's keys does to the page, unless a field of it
+    /// is being typed in, which then gets the key as it was typed.
+    Vim {
+        key: Vim,
+        or_key: KeyPress,
+    },
+    /// This text found on the page from its top, as it is typed in the
+    /// find field (`Update::Found`).
+    Find(String),
+    /// The text chosen on the page, for the clipboard (`Update::Chosen`),
+    /// or, with none chosen (or, when `typed`, a field being typed in),
+    /// this key for the page as it was typed.
+    Copy {
+        or_key: KeyPress,
+        /// Whether a field of the page being typed in gets the key
+        /// whatever is chosen (y), rather than only with nothing chosen
+        /// (C-c).
+        typed: bool,
+    },
+    /// The view's page brought to the front of Chrome's window, which
+    /// paints only the page in front, and sized for the view again, as the
+    /// view is shown.
+    Front,
+    /// Frames at the view's full size, or at half while you scroll.
+    Sharp(bool),
+    /// A left click, at this point in CSS pixels.
+    Click {
+        x: f64,
+        y: f64,
+    },
     Close,
 }
+
+/// Whether a field of the page has the keys, set as `typing`.
+macro_rules! typing {
+    () => {
+        r#"
+  const a = document.activeElement;
+  const typing = !!a && (a.isContentEditable || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' ||
+    (a.tagName === 'INPUT' && !['button', 'submit', 'reset', 'checkbox', 'radio', 'image', 'file', 'color', 'range'].includes(a.type)));"#
+    };
+}
+
+/// The script that finds what on the page can be clicked and is in sight:
+/// whether a field has the keys, and the point of each that takes a click
+/// (the middle of its first box, when that is what is on top there) and
+/// that box's top left corner, where its label goes.
+const HINTS: &str = concat!(
+    "(() => {",
+    typing!(),
+    r#"
+  const sel = 'a[href], button, input:not([type=hidden]), textarea, select, summary, label, [role=button], [role=link], [role=tab], [role=checkbox], [role=menuitem], [role=option], [onclick], [tabindex]:not([tabindex="-1"]), [contenteditable=""], [contenteditable=true]';
+  const w = innerWidth, h = innerHeight, at = [], seen = new Set();
+  for (const e of document.querySelectorAll(sel)) {
+    if (e.disabled) continue;
+    const r = [...e.getClientRects()].find(r => r.width > 2 && r.height > 2 && r.bottom > 0 && r.right > 0 && r.top < h && r.left < w);
+    if (!r) continue;
+    const x = Math.min(Math.max((Math.max(r.left, 0) + Math.min(r.right, w)) / 2, 0), w - 1);
+    const y = Math.min(Math.max((Math.max(r.top, 0) + Math.min(r.bottom, h)) / 2, 0), h - 1);
+    const top = document.elementFromPoint(x, y);
+    if (!top || !(e === top || e.contains(top) || top.contains(e))) continue;
+    const key = Math.round(x) + ',' + Math.round(y);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    at.push([x, y, Math.max(r.left, 0), Math.max(r.top, 0)]);
+  }
+  return { typing, at };
+})()"#
+);
+
+/// The script that gives the text chosen on the page, in a field of it
+/// or out of one, empty when none is.
+const CHOSEN: &str = concat!(
+    "(() => {",
+    typing!(),
+    r#"
+  if (a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT') && typeof a.selectionStart === 'number' && a.type !== 'password')
+    return { typing, text: a.value.slice(a.selectionStart, a.selectionEnd) };
+  return { typing, text: String(getSelection() || '') };
+})()"#
+);
+
+/// The script that says whether a field of the page has the keys.
+const TYPING: &str = concat!("(() => {", typing!(), " return typing; })()");
+
+/// What one of Vimium's keys does to the page.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Vim {
+    /// Nothing, a key that waits for the next (the first `g` of `gg`).
+    Nothing,
+    /// A scroll by this many CSS pixels, down, as the wheel would over the
+    /// page's middle.
+    By(f64),
+    /// Half the view's height, down or up.
+    HalfPage(bool),
+    /// To the bottom, or the top.
+    End(bool),
+    Reload,
+    Back,
+    Forward,
+    /// The find field opened (`/`), with `Update::Find`.
+    Find,
+    /// The next match of this, or the one before (`n`, `N`).
+    Again(String, bool),
+}
+
+/// The script that finds text on the page as Chrome's find bar does,
+/// choosing the match and scrolling it into sight, going round at the
+/// end, from the top when `fresh` (a search being typed), and counts the
+/// matches: `{found, matches}`.
+fn find(query: &str, back: bool, fresh: bool) -> String {
+    let q = serde_json::to_string(query).unwrap_or_else(|_| "''".into());
+    format!(
+        "(() => {{ const q = {q}; if ({fresh}) getSelection().removeAllRanges(); \
+         const found = q !== '' && window.find(q, false, {back}, true, false, false, false); \
+         const t = (document.body ? document.body.innerText : '').toLowerCase(), l = q.toLowerCase(); \
+         let matches = 0, i = 0; if (l) while ((i = t.indexOf(l, i)) !== -1) {{ matches++; i += l.length; }} \
+         return {{ found, matches }}; }})()"
+    )
+}
+
+/// The script that scrolls to the top or the bottom what scrolls under a
+/// point, the page itself when nothing in it does: a page that scrolls a
+/// panel of its own (a web app) has the panel scrolled.
+fn to_end(x: f64, y: f64, bottom: bool) -> String {
+    format!(
+        "(() => {{ const root = document.scrollingElement || document.documentElement; \
+         let e = document.elementFromPoint({x}, {y}); \
+         while (e && e !== root) {{ const s = getComputedStyle(e).overflowY; \
+           if ((s === 'auto' || s === 'scroll') && e.scrollHeight > e.clientHeight) break; e = e.parentElement; }} \
+         (e || root).scrollTop = {to}; }})()",
+        to = if bottom { "1e9" } else { "0" }
+    )
+}
+
+/// The script that names the CSS cursor of what is at a point of the page,
+/// `auto` over a link counted as Chrome draws it, a hand.
+fn cursor_at(x: f64, y: f64) -> String {
+    format!(
+        "(() => {{ const e = document.elementFromPoint({x}, {y}); if (!e) return 'default'; \
+         const c = getComputedStyle(e).cursor; \
+         if (c !== 'auto') return c; \
+         if (e.closest('a[href], button, [role=button], [role=link], summary, label, select')) return 'pointer'; \
+         if (e.closest('input, textarea, [contenteditable=\"\"], [contenteditable=true]')) return 'text'; \
+         if (getComputedStyle(e).userSelect === 'none') return 'default'; \
+         const at = document.caretRangeFromPoint({x}, {y}); \
+         const t = at && at.startContainer; \
+         if (!t || t.nodeType !== 3 || !t.textContent.trim()) return 'default'; \
+         const r = document.createRange(); r.selectNodeContents(t); \
+         for (const b of r.getClientRects()) \
+           if ({x} >= b.left && {x} <= b.right && {y} >= b.top && {y} <= b.bottom) return 'text'; \
+         return 'default'; }})()"
+    )
+}
+
+/// Where something that can be clicked takes a click, and its top left
+/// corner, where its label goes, in CSS pixels.
+pub type Clickable = ((f64, f64), (f64, f64));
 
 /// What the page tells the view.
 #[derive(Clone, Debug, PartialEq)]
@@ -245,10 +489,33 @@ pub enum Update {
     Title(String),
     /// The main frame went to this address.
     Address(String),
+    /// Whether there is a page to go back to, and one to go forward to.
+    History {
+        back: bool,
+        forward: bool,
+    },
     /// What went wrong, for the view to say.
     Failed(String),
     /// The page finished loading.
     Loaded,
+    /// The CSS cursor of what the mouse is over (`pointer` on a link).
+    Cursor(String),
+    /// Where on the page, in CSS pixels, each thing that can be clicked
+    /// and is in sight takes a click, and its top left corner, for the
+    /// link hints.
+    Hints(Vec<Clickable>),
+    /// The text chosen on the page, asked for to copy.
+    Chosen(String),
+    /// `/` reached the page with no field being typed in: the find field
+    /// opens.
+    Find,
+    /// What finding this text found: whether a match is chosen, and how
+    /// many there are.
+    Found {
+        query: String,
+        found: bool,
+        matches: usize,
+    },
     /// Chrome's connection closed.
     Gone,
 }
@@ -261,8 +528,25 @@ enum Waiting {
     Intercepting,
     Popups,
     Navigated,
-    History,
+    /// The history, to step through by this many entries, or 0 to tell
+    /// the view where it stands.
+    History(i64),
     Title,
+    Cursor,
+    /// What can be clicked, or this key for the page when a field of it
+    /// is being typed in.
+    Hints(Option<KeyPress>),
+    /// What finding this text found.
+    Found(String),
+    /// What a Vimium key does, or this key for the page when a field of
+    /// it is being typed in.
+    Vim(Vim, KeyPress),
+    /// The page's window.
+    Window,
+    /// The pages open as the view closes.
+    Closing,
+    /// The text chosen, or this key for the page when none is.
+    Chosen(KeyPress, bool),
 }
 
 /// The connection and the ids of the calls on it.
@@ -271,6 +555,10 @@ struct Conn<S> {
     next: i64,
     session: Option<String>,
     waiting: Vec<(i64, Waiting)>,
+    /// The page's window, whose contents are sized to the page.
+    window: Option<i64>,
+    /// Whether frames come at the view's full size (`Ask::Sharp`).
+    sharp: bool,
 }
 
 impl<S> Conn<S>
@@ -289,11 +577,56 @@ where
         let _ = self.ws.send(Message::Text(msg.to_string().into())).await;
     }
 
+    /// A call on another page's session (a new tab held before it loads).
+    async fn on(&mut self, session: &str, method: &str, params: Value) {
+        self.next += 1;
+        let msg =
+            json!({ "id": self.next, "method": method, "params": params, "sessionId": session });
+        let _ = self.ws.send(Message::Text(msg.to_string().into())).await;
+    }
+
     async fn page(&mut self, method: &str, params: Value) {
         self.call(method, params, true, None).await;
     }
 
+    /// A key pressed and let go on the page.
+    async fn key(&mut self, k: &KeyPress) {
+        let mut down = json!({
+            "type": if k.text.is_some() { "keyDown" } else { "rawKeyDown" },
+            "key": k.key, "code": k.code,
+            "windowsVirtualKeyCode": k.vk, "nativeVirtualKeyCode": k.vk,
+            "modifiers": k.modifiers,
+        });
+        if let Some(t) = &k.text {
+            down["text"] = Value::String(t.clone());
+            down["unmodifiedText"] = Value::String(t.clone());
+        }
+        self.page("Input.dispatchKeyEvent", down).await;
+        self.page(
+            "Input.dispatchKeyEvent",
+            json!({
+                "type": "keyUp", "key": k.key, "code": k.code,
+                "windowsVirtualKeyCode": k.vk, "nativeVirtualKeyCode": k.vk,
+                "modifiers": k.modifiers,
+            }),
+        )
+        .await;
+    }
+
     async fn sized(&mut self, size: Size) {
+        // Chrome paints its window, less the frame a window has even
+        // headless, not the size the page is given: a window of another
+        // size sends frames of that size, which the view would draw
+        // letterboxed, its labels and clicks off the page.
+        if let Some(w) = self.window {
+            self.call(
+                "Browser.setContentsSize",
+                json!({ "windowId": w, "width": size.css.0, "height": size.css.1 }),
+                false,
+                None,
+            )
+            .await;
+        }
         self.page(
             "Emulation.setDeviceMetricsOverride",
             json!({
@@ -304,24 +637,91 @@ where
             }),
         )
         .await;
+        self.screencast(size).await;
+    }
+
+    /// The screencast started again, its frames the view's size in device
+    /// pixels, or half that while you scroll (`Ask::Sharp`): a quarter
+    /// of the bytes to encode, send and draw, stretched over the same cells.
+    async fn screencast(&mut self, size: Size) {
+        let (w, h) = if self.sharp {
+            size.device
+        } else {
+            (size.device.0.div_ceil(2), size.device.1.div_ceil(2))
+        };
         self.page("Page.stopScreencast", json!({})).await;
         self.page(
             "Page.startScreencast",
-            json!({
-                "format": "png",
-                "maxWidth": size.device.0,
-                "maxHeight": size.device.1,
-                "everyNthFrame": 1,
-            }),
+            json!({ "format": "png", "maxWidth": w, "maxHeight": h, "everyNthFrame": 1 }),
         )
         .await;
     }
+}
+
+/// The least time between two frames, longer than the workspace takes to
+/// draw a pane's output, so a page that changes all the time costs it
+/// twenty frames a second at most.
+pub const FRAME_GAP: Duration = Duration::from_millis(50);
+
+/// The user agent a Chrome with a window sends, from the version
+/// `chrome --version` prints (`Google Chrome 159.0.8154.108`).
+/// Waits two seconds at most, so a Chrome that doesn't answer starts with
+/// its own user agent rather than holding the view.
+fn agent_of(chrome: &Path) -> Option<String> {
+    let mut child = Command::new(chrome)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    // Read on a thread of its own, so a helper Chrome leaves holding its
+    // output open can't hold the read past the deadline either.
+    let mut out = child.stdout.take()?;
+    let (send, read) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        // Each line sent as it ends, the first holding a version settling
+        // it, so a helper keeping the output open after it doesn't lose it;
+        // 4096 bytes at most are read.
+        let mut reader = std::io::BufReader::new(std::io::Read::take(&mut out, 4096));
+        let mut line = String::new();
+        while matches!(std::io::BufRead::read_line(&mut reader, &mut line), Ok(1..)) {
+            if let Some(agent) = agent_for(&line) {
+                let _ = send.send(agent);
+                return;
+            }
+            line.clear();
+        }
+    });
+    let agent = read.recv_timeout(Duration::from_secs(2));
+    let _ = child.kill();
+    // Reaped off the view's way too, since even a killed probe may take
+    // its time to end.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    agent.ok()
+}
+
+/// The reduced user agent Chrome sends, for what `--version` printed.
+pub fn agent_for(version: &str) -> Option<String> {
+    // The first word shaped as a version (Chromium may add words after it).
+    let major = version
+        .split_whitespace()
+        .find(|w| w.contains('.') && w.split('.').all(|p| p.parse::<u32>().is_ok()))?
+        .split('.')
+        .next()?;
+    Some(format!(
+        "Mozilla/5.0 ({}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36",
+        crate::platform::chrome_agent_system()
+    ))
 }
 
 /// Drives the page at `ws` until the view closes or Chrome goes: `url`
 /// opened at `size`, each update handed to `tell`, each ask passed on.
 pub async fn drive(
     ws: String,
+    launched: bool,
     url: String,
     size: Size,
     mut asks: UnboundedReceiver<Ask>,
@@ -343,9 +743,12 @@ pub async fn drive(
         next: 0,
         session: None,
         waiting: Vec::new(),
+        window: None,
+        sharp: true,
     };
     let mut size = size;
     let mut target: Option<String> = None;
+    let mut startup: Vec<String> = Vec::new();
     let mut main_frame: Option<String> = None;
     conn.call(
         "Target.setDiscoverTargets",
@@ -361,6 +764,17 @@ pub async fn drive(
         Some(Waiting::Targets),
     )
     .await;
+    // Whether Chrome holds the page to the addresses the view may open;
+    // nothing is navigated to once it wouldn't.
+    // None while it is being set up, when an address asked for waits.
+    let mut guarded: Option<bool> = None;
+    let mut asked: Option<String> = None;
+    // New tabs held before they load, by their session: their target, till
+    // their first document says where they were going.
+    let mut held: std::collections::HashMap<String, String> = Default::default();
+    // Whether a hover's cursor is being asked, and where the mouse went since.
+    let mut hovering = false;
+    let mut hover_next: Option<(f64, f64)> = None;
     loop {
         tokio::select! {
             msg = read.next() => {
@@ -378,22 +792,27 @@ pub async fn drive(
                     let result = &v["result"];
                     match what {
                         Waiting::Targets => {
-                            let page = result["targetInfos"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .find(|t| t["type"] == "page")
-                                .and_then(|t| t["targetId"].as_str())
-                                .map(str::to_string);
-                            match page {
-                                Some(id) => {
-                                    conn.call("Target.attachToTarget", json!({ "targetId": id, "flatten": true }), false, Some(Waiting::Attached)).await;
-                                    target = Some(id);
-                                }
-                                None => conn.call("Target.createTarget", json!({ "url": "about:blank" }), false, Some(Waiting::Created)).await,
+                            // The page Chrome started with, when this view
+                            // started Chrome, closed once the view's own is
+                            // open, so a Chrome left with no view's page is
+                            // one no view uses.
+                            if launched {
+                                startup = result["targetInfos"]
+                                    .as_array()
+                                    .into_iter()
+                                    .flatten()
+                                    .filter(|t| t["type"] == "page")
+                                    .filter_map(|t| t["targetId"].as_str().map(str::to_string))
+                                    .collect();
                             }
+                            // A page of the view's own, a tab beside the other
+                            // views' in Chrome's one window.
+                            conn.call("Target.createTarget", json!({ "url": "about:blank" }), false, Some(Waiting::Created)).await;
                         }
                         Waiting::Created => {
+                            for id in std::mem::take(&mut startup) {
+                                conn.call("Target.closeTarget", json!({ "targetId": id }), false, None).await;
+                            }
                             if let Some(id) = result["targetId"].as_str() {
                                 conn.call("Target.attachToTarget", json!({ "targetId": id, "flatten": true }), false, Some(Waiting::Attached)).await;
                                 target = Some(id.to_string());
@@ -408,6 +827,14 @@ pub async fn drive(
                             };
                             conn.session = Some(session.to_string());
                             conn.page("Page.enable", json!({})).await;
+                            // Chrome paints only the page in front, so a
+                            // headless Chrome with another tab in front (one
+                            // it opened itself, as chrome://settings/help)
+                            // sends the screencast no frames.
+                            if let Some(id) = &target {
+                                conn.call("Target.activateTarget", json!({ "targetId": id }), false, None).await;
+                                conn.call("Browser.getWindowForTarget", json!({ "targetId": id }), false, Some(Waiting::Window)).await;
+                            }
                             // Every document the page asks for, redirects
                             // included, held until it passes the address
                             // check, and counted.
@@ -415,21 +842,114 @@ pub async fn drive(
                             conn.call("Fetch.enable", json!({ "patterns": [{ "resourceType": "Document", "requestStage": "Request" }] }), true, Some(Waiting::Intercepting)).await;
                         }
                         Waiting::Intercepting | Waiting::Popups if v.get("error").is_some() => {
+                            guarded = Some(false);
                             tell(Update::Failed("Chrome wouldn't let the view hold the page to its addresses, so it opens nothing".into()));
                         }
                         Waiting::Intercepting => {
-                            // A window the page opens (a link to a new tab)
-                            // held before it loads, to be opened here; only
-                            // pages, so frames inside it never wait.
-                            conn.call("Target.setAutoAttach", json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true, "filter": [{ "type": "page" }] }), true, Some(Waiting::Popups)).await;
+                            // Every new tab (a link to one, a window the
+                            // page opens, with its opener or without) held
+                            // before it loads, to be opened here; asked of
+                            // the browser, since a tab opened without its
+                            // opener isn't the page's to attach; only pages,
+                            // so frames inside one never wait.
+                            conn.call("Target.setAutoAttach", json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true, "filter": [{ "type": "page" }] }), false, Some(Waiting::Popups)).await;
                         }
                         Waiting::Popups => {
+                            guarded = Some(true);
                             conn.sized(size).await;
-                            conn.call("Page.navigate", json!({ "url": url }), true, Some(Waiting::Navigated)).await;
+                            let to = asked.take().unwrap_or_else(|| url.clone());
+                            conn.call("Page.navigate", json!({ "url": to }), true, Some(Waiting::Navigated)).await;
                         }
                         Waiting::Navigated => {
                             if let Some(e) = result["errorText"].as_str().filter(|e| !e.is_empty()) {
                                 tell(Update::Failed(format!("The page didn't load: {e}")));
+                            }
+                        }
+                        Waiting::Cursor => {
+                            hovering = false;
+                            if let Some(c) = result["result"]["value"].as_str() {
+                                tell(Update::Cursor(c.to_string()));
+                            }
+                            // Where the mouse went while this was asked.
+                            if let Some((x, y)) = hover_next.take() {
+                                hovering = true;
+                                conn.call("Runtime.evaluate", json!({ "expression": cursor_at(x, y), "returnByValue": true }), true, Some(Waiting::Cursor)).await;
+                            }
+                        }
+                        Waiting::Found(query) => {
+                            let v = &result["result"]["value"];
+                            tell(Update::Found {
+                                query,
+                                found: v["found"].as_bool() == Some(true),
+                                matches: v["matches"].as_u64().unwrap_or(0) as usize,
+                            });
+                        }
+                        Waiting::Chosen(k, typed) => match result["result"]["value"]["text"].as_str().filter(|t| !t.is_empty()) {
+                            _ if typed && result["result"]["value"]["typing"].as_bool() == Some(true) => conn.key(&k).await,
+                            Some(text) => tell(Update::Chosen(text.to_string())),
+                            None => conn.key(&k).await,
+                        },
+                        Waiting::Closing => {
+                            // Chrome closed with the last view's page, else
+                            // only this view's.
+                            let others = result["targetInfos"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter(|t| t["type"] == "page" && t["targetId"].as_str() != target.as_deref())
+                                .filter(|t| !t["url"].as_str().is_some_and(|u| u.starts_with("chrome")))
+                                .filter(|t| !t["targetId"].as_str().is_some_and(|id| held.values().any(|h| h == id)))
+                                .count();
+                            if others == 0 {
+                                conn.call("Browser.close", json!({}), false, None).await;
+                            } else if let Some(id) = &target {
+                                conn.call("Target.closeTarget", json!({ "targetId": id }), false, None).await;
+                            }
+                            return;
+                        }
+                        Waiting::Window => {
+                            conn.window = result["windowId"].as_i64();
+                            if conn.window.is_some() {
+                                conn.sized(size).await;
+                            }
+                        }
+                        Waiting::Vim(vim, k) => {
+                            if result["result"]["value"].as_bool() == Some(true) {
+                                conn.key(&k).await;
+                            } else {
+                                let (x, y) = (f64::from(size.css.0) / 2.0, f64::from(size.css.1) / 2.0);
+                                let wheel = |dy: f64| json!({ "type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": dy });
+                                match vim {
+                                    Vim::Nothing => {}
+                                    Vim::By(dy) => conn.page("Input.dispatchMouseEvent", wheel(dy)).await,
+                                    Vim::HalfPage(down) => {
+                                        let half = f64::from(size.css.1) / 2.0;
+                                        conn.page("Input.dispatchMouseEvent", wheel(if down { half } else { -half })).await;
+                                    }
+                                    Vim::End(bottom) => {
+                                        conn.page("Runtime.evaluate", json!({ "expression": to_end(x, y, bottom) })).await;
+                                    }
+                                    Vim::Reload => conn.page("Page.reload", json!({})).await,
+                                    Vim::Find => tell(Update::Find),
+                                    Vim::Again(q, back) => {
+                                        conn.call("Runtime.evaluate", json!({ "expression": find(&q, back, false), "returnByValue": true }), true, Some(Waiting::Found(q))).await;
+                                    }
+                                    Vim::Back => conn.call("Page.getNavigationHistory", json!({}), true, Some(Waiting::History(-1))).await,
+                                    Vim::Forward => conn.call("Page.getNavigationHistory", json!({}), true, Some(Waiting::History(1))).await,
+                                }
+                            }
+                        }
+                        Waiting::Hints(or_key) => {
+                            let value = &result["result"]["value"];
+                            match or_key {
+                                // `f` typed into the page's field, as it was meant.
+                                Some(k) if value["typing"].as_bool() == Some(true) => conn.key(&k).await,
+                                _ => {
+                                    let at = value["at"].as_array().map(|a| {
+                                        a.iter().filter_map(|p| Some(((p[0].as_f64()?, p[1].as_f64()?), (p[2].as_f64()?, p[3].as_f64()?)))).collect()
+                                    });
+                                    tell(Update::Hints(at.unwrap_or_default()));
+                                }
                             }
                         }
                         Waiting::Title => {
@@ -437,14 +957,19 @@ pub async fn drive(
                                 tell(Update::Title(t.to_string()));
                             }
                         }
-                        Waiting::History => {
+                        Waiting::History(by) => {
                             let at = result["currentIndex"].as_i64().unwrap_or(0);
-                            let entry = result["entries"]
-                                .as_array()
-                                .and_then(|e| e.get(usize::try_from(at - 1).ok()?))
-                                .and_then(|e| e["id"].as_i64());
-                            if let Some(entry) = entry {
-                                conn.page("Page.navigateToHistoryEntry", json!({ "entryId": entry })).await;
+                            let entries = result["entries"].as_array().map_or(0, Vec::len) as i64;
+                            if by == 0 {
+                                tell(Update::History { back: at > 0, forward: at + 1 < entries });
+                            } else {
+                                let entry = result["entries"]
+                                    .as_array()
+                                    .and_then(|e| e.get(usize::try_from(at + by).ok()?))
+                                    .and_then(|e| e["id"].as_i64());
+                                if let Some(entry) = entry {
+                                    conn.page("Page.navigateToHistoryEntry", json!({ "entryId": entry })).await;
+                                }
                             }
                         }
                     }
@@ -469,6 +994,7 @@ pub async fn drive(
                             main_frame = frame["id"].as_str().map(str::to_string);
                             let part = frame["urlFragment"].as_str().unwrap_or("");
                             tell(Update::Address(format!("{u}{part}")));
+                            conn.call("Page.getNavigationHistory", json!({}), true, Some(Waiting::History(0))).await;
                         }
                     }
                     // A route the page changes to itself (the History API).
@@ -477,28 +1003,66 @@ pub async fn drive(
                             && let Some(u) = params["url"].as_str()
                         {
                             tell(Update::Address(u.to_string()));
+                            conn.call("Page.getNavigationHistory", json!({}), true, Some(Waiting::History(0))).await;
                         }
                     }
-                    // A new window is closed before it loads, and its address
-                    // opened in this page instead, when the view may open it.
-                    // Only a window the page opened, attached on its own
-                    // session, never the page the view attached to itself.
+                    // A new tab is held before it loads and let go only to
+                    // ask for its first document, which is refused, the tab
+                    // closed and the address opened here instead, when the
+                    // view may open it. A tab already open when the view
+                    // started (one Chrome opened itself) is closed.
                     "Target.attachedToTarget"
-                        if v["sessionId"].as_str().is_some()
-                            && v["sessionId"].as_str() == conn.session.as_deref()
-                            && params["targetInfo"]["type"] == "page"
+                        if params["targetInfo"]["type"] == "page"
                             && params["targetInfo"]["targetId"].as_str() != target.as_deref() =>
                     {
-                        let info = &params["targetInfo"];
-                        if let Some(id) = info["targetId"].as_str() {
-                            conn.call("Target.closeTarget", json!({ "targetId": id }), false, None).await;
-                        }
-                        let asked = info["url"].as_str().unwrap_or("");
-                        if !asked.is_empty() && asked != "about:blank" {
-                            match super::check_address(asked) {
-                                Ok(ok) => conn.call("Page.navigate", json!({ "url": ok }), true, Some(Waiting::Navigated)).await,
-                                Err(e) => tell(Update::Failed(e)),
+                        let id = params["targetInfo"]["targetId"].as_str().unwrap_or("").to_string();
+                        // Opened from this view's page (a link names its
+                        // opener even with noopener), or another view's
+                        // page or new tab, every view being told of each.
+                        let ours = target.is_some() && params["targetInfo"]["openerId"].as_str() == target.as_deref();
+                        match params["sessionId"].as_str() {
+                            Some(tab) if ours && params["waitingForDebugger"] == true => {
+                                held.insert(tab.to_string(), id);
+                                conn.on(tab, "Fetch.enable", json!({ "patterns": [{ "resourceType": "Document", "requestStage": "Request" }] })).await;
+                                conn.on(tab, "Runtime.runIfWaitingForDebugger", json!({})).await;
                             }
+                            None if ours => conn.call("Target.closeTarget", json!({ "targetId": id }), false, None).await,
+                            // Another's, let go as it was.
+                            Some(tab) => {
+                                if params["waitingForDebugger"] == true {
+                                    conn.on(tab, "Runtime.runIfWaitingForDebugger", json!({})).await;
+                                }
+                                conn.call("Target.detachFromTarget", json!({ "sessionId": tab }), false, None).await;
+                            }
+                            None => {}
+                        }
+                    }
+                    "Fetch.requestPaused"
+                        if v["sessionId"].as_str().is_some_and(|t| held.contains_key(t)) =>
+                    {
+                        let tab = v["sessionId"].as_str().unwrap_or("").to_string();
+                        let id = params["requestId"].as_str().unwrap_or("");
+                        conn.on(&tab, "Fetch.failRequest", json!({ "requestId": id, "errorReason": "Aborted" })).await;
+                        if let Some(t) = held.remove(&tab) {
+                            conn.call("Target.closeTarget", json!({ "targetId": t }), false, None).await;
+                        }
+                        match super::check_address(params["request"]["url"].as_str().unwrap_or("")) {
+                            Ok(ok) => conn.call("Page.navigate", json!({ "url": ok }), true, Some(Waiting::Navigated)).await,
+                            Err(e) => tell(Update::Failed(e)),
+                        }
+                    }
+                    // A page the view's opened, or Chrome itself (its
+                    // chrome:// pages), in front takes the frames away from
+                    // the view's, which is put back in front; another view's
+                    // new page is its own to bring forward.
+                    "Target.targetCreated"
+                        if params["targetInfo"]["type"] == "page"
+                            && params["targetInfo"]["targetId"].as_str() != target.as_deref()
+                            && (target.is_some() && params["targetInfo"]["openerId"].as_str() == target.as_deref()
+                                || params["targetInfo"]["url"].as_str().is_some_and(|u| u.starts_with("chrome"))) =>
+                    {
+                        if let Some(id) = &target {
+                            conn.call("Target.activateTarget", json!({ "targetId": id }), false, None).await;
                         }
                     }
                     "Fetch.requestPaused" => {
@@ -536,7 +1100,9 @@ pub async fn drive(
                         tell(Update::Gone);
                         return;
                     }
-                    "Inspector.detached" => {
+                    // The view's own page's session only: a new tab held and
+                    // closed says its render process is gone on its own.
+                    "Inspector.detached" if v["sessionId"].as_str() == conn.session.as_deref() => {
                         tell(Update::Gone);
                         return;
                     }
@@ -546,8 +1112,19 @@ pub async fn drive(
             ask = asks.recv() => {
                 let Some(ask) = ask else { return };
                 match ask {
+                    // Only while every address the page goes to is checked.
+                    Ask::Navigate(u) if guarded.is_none() => asked = Some(u),
+                    Ask::Navigate(_) if guarded == Some(false) => tell(Update::Failed("Chrome wouldn't let the view hold the page to its addresses, so it opens nothing".into())),
                     Ask::Navigate(u) => conn.call("Page.navigate", json!({ "url": u }), true, Some(Waiting::Navigated)).await,
-                    Ask::Back => conn.call("Page.getNavigationHistory", json!({}), true, Some(Waiting::History)).await,
+                    // One asked at a time, the newest point kept for next.
+                    Ask::Hover { x, y } if hovering => hover_next = Some((x, y)),
+                    Ask::Hover { x, y } => {
+                        hovering = true;
+                        conn.call("Runtime.evaluate", json!({ "expression": cursor_at(x, y), "returnByValue": true }), true, Some(Waiting::Cursor)).await;
+                    }
+                    Ask::Paste(text) => conn.page("Input.insertText", json!({ "text": text })).await,
+                    Ask::Back => conn.call("Page.getNavigationHistory", json!({}), true, Some(Waiting::History(-1))).await,
+                    Ask::Forward => conn.call("Page.getNavigationHistory", json!({}), true, Some(Waiting::History(1))).await,
                     Ask::Reload => conn.page("Page.reload", json!({})).await,
                     Ask::Resize(s) => {
                         size = s;
@@ -556,7 +1133,10 @@ pub async fn drive(
                         }
                     }
                     Ask::Mouse { kind, x, y, button, modifiers } => {
-                        let buttons = if kind == "mouseMoved" && button == "left" { 1 } else { 0 };
+                        // The buttons held down as it happens: the one
+                        // pressed, or held through a move, none on release.
+                        let bit = match button { "left" => 1, "right" => 2, "middle" => 4, _ => 0 };
+                        let buttons = if kind == "mouseReleased" { 0 } else { bit };
                         conn.page("Input.dispatchMouseEvent", json!({
                             "type": kind, "x": x, "y": y, "button": button,
                             "buttons": buttons, "clickCount": if kind == "mouseMoved" { 0 } else { 1 },
@@ -568,28 +1148,46 @@ pub async fn drive(
                             "type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": dy,
                         })).await;
                     }
-                    Ask::Key(k) => {
-                        let mut down = json!({
-                            "type": if k.text.is_some() { "keyDown" } else { "rawKeyDown" },
-                            "key": k.key, "code": k.code,
-                            "windowsVirtualKeyCode": k.vk, "nativeVirtualKeyCode": k.vk,
-                            "modifiers": k.modifiers,
-                        });
-                        if let Some(t) = &k.text {
-                            down["text"] = Value::String(t.clone());
-                            down["unmodifiedText"] = Value::String(t.clone());
+                    Ask::Key(k) => conn.key(&k).await,
+                    Ask::Hints { or_key } => {
+                        conn.call("Runtime.evaluate", json!({ "expression": HINTS, "returnByValue": true }), true, Some(Waiting::Hints(or_key))).await;
+                    }
+                    Ask::Vim { key, or_key } => {
+                        conn.call("Runtime.evaluate", json!({ "expression": TYPING, "returnByValue": true }), true, Some(Waiting::Vim(key, or_key))).await;
+                    }
+                    Ask::Click { x, y } => {
+                        for (kind, buttons) in [("mouseMoved", 0), ("mousePressed", 1), ("mouseReleased", 0)] {
+                            conn.page("Input.dispatchMouseEvent", json!({
+                                "type": kind, "x": x, "y": y,
+                                "button": if kind == "mouseMoved" { "none" } else { "left" },
+                                "buttons": buttons, "clickCount": if kind == "mouseMoved" { 0 } else { 1 },
+                            })).await;
                         }
-                        conn.page("Input.dispatchKeyEvent", down).await;
-                        conn.page("Input.dispatchKeyEvent", json!({
-                            "type": "keyUp", "key": k.key, "code": k.code,
-                            "windowsVirtualKeyCode": k.vk, "nativeVirtualKeyCode": k.vk,
-                            "modifiers": k.modifiers,
-                        })).await;
                     }
                     Ask::Ack(id) => conn.page("Page.screencastFrameAck", json!({ "sessionId": id })).await,
-                    Ask::Close => {
-                        conn.call("Browser.close", json!({}), false, None).await;
-                        return;
+                    // Asked of the browser first, since closing the page
+                    // ends the view's session.
+                    Ask::Close => conn.call("Target.getTargets", json!({}), false, Some(Waiting::Closing)).await,
+                    Ask::Find(query) => {
+                        conn.call("Runtime.evaluate", json!({ "expression": find(&query, false, true), "returnByValue": true }), true, Some(Waiting::Found(query))).await;
+                    }
+                    Ask::Copy { or_key, typed } => {
+                        conn.call("Runtime.evaluate", json!({ "expression": CHOSEN, "returnByValue": true }), true, Some(Waiting::Chosen(or_key, typed))).await;
+                    }
+                    Ask::Sharp(sharp) if sharp != conn.sharp => {
+                        conn.sharp = sharp;
+                        if conn.session.is_some() {
+                            conn.screencast(size).await;
+                        }
+                    }
+                    Ask::Sharp(_) => {}
+                    Ask::Front => {
+                        if let Some(id) = &target {
+                            conn.call("Target.activateTarget", json!({ "targetId": id }), false, None).await;
+                        }
+                        if conn.session.is_some() {
+                            conn.sized(size).await;
+                        }
                     }
                 }
             }
@@ -610,5 +1208,41 @@ mod tests {
         assert_eq!(ws_of("53211\n"), None);
         assert_eq!(ws_of(""), None);
         assert_eq!(ws_of("x\n/devtools"), None);
+    }
+
+    #[test]
+    fn chromes_version_gives_its_user_agent() {
+        let agent = agent_for("Google Chrome 159.0.8154.108 \n").unwrap();
+        assert!(agent.contains("Chrome/159.0.0.0 Safari/537.36"), "{agent}");
+        assert!(!agent.contains("Headless"));
+        assert!(
+            agent_for("Chromium 143.0.7499.109 built on Debian GNU/Linux 12 (bookworm)\n")
+                .unwrap()
+                .contains("Chrome/143.0.0.0")
+        );
+        assert_eq!(agent_for("Chromium\n"), None);
+        assert_eq!(agent_for(""), None);
+    }
+}
+
+#[cfg(test)]
+mod preloading {
+    #[test]
+    fn the_profile_never_predicts_and_keeps_its_other_preferences() {
+        let dir = std::env::temp_dir().join(format!("sb-browser-prefs-{}", std::process::id()));
+        let file = dir.join("Default").join("Preferences");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, r#"{"profile":{"name":"x"},"net":{"other":1}}"#).unwrap();
+        super::no_preloading(&dir);
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(v["net"]["network_prediction_options"], 2);
+        assert_eq!(v["net"]["other"], 1);
+        assert_eq!(v["profile"]["name"], "x");
+        // One it can't read is left as it was.
+        std::fs::write(&file, "not json").unwrap();
+        super::no_preloading(&dir);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "not json");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

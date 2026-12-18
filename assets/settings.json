@@ -867,8 +867,40 @@
     "key": "browser_view",
     "category": "Appearance",
     "label": "Browser view",
-    "description": "Shows a web page beside the pane, drawn as a picture where the terminal takes them: M-p's \"Open a page in the side panel\", \"Show this tab's artifacts\" (the claude.ai artifacts the tab's Claude linked to or published) and switchboard browse, for https:// addresses and http://localhost alone. The page runs in Google Chrome or Chromium, headless, in a profile of Switchboard's own in its state folder (browser/), which \"Sign in to a site for the browser view\" opens in a window to sign in once; each page loaded is counted in the request audit. Off, the commands say the setting is off and start nothing. Off by default, since it runs Chrome and loads pages from the network",
+    "description": "Shows a web page beside the pane, drawn as a picture where the terminal takes them: M-p's \"Open a browser in the side panel\", \"Open a page in the side panel\", \"Show this tab's artifacts\" (the claude.ai artifacts the tab's Claude linked to or published) and switchboard browse, for https:// addresses and http://localhost alone. The page runs in Google Chrome or Chromium, headless, in a profile of Switchboard's own in its state folder (browser/), which \"Sign in to a site for the browser view\" opens in a window to sign in once; each page loaded is counted in the request audit. Off, the commands say the setting is off and start nothing. Off by default, since it runs Chrome and loads pages from the network",
     "default": false
+  },
+  {
+    "key": "views_in_browser",
+    "category": "Appearance",
+    "label": "M-v and M-i open the browser view",
+    "description": "M-v opens the branch's PR on GitHub, and M-i the tab's ticket where its service shows it, in the browser view in the side panel, as M-p's \"Open the branch's PR in a browser in the side panel\" and \"Open the tab's ticket in a browser in the side panel\" do, rather than in the PR and ticket views; M-Esc closes the page. Needs \"Browser view\" on, and does nothing without it. Off by default, the views being drawn from what the workspace already looked up",
+    "default": false
+  },
+  {
+    "key": "browser_search",
+    "category": "Appearance",
+    "label": "Browser view search",
+    "description": "Where words typed in the browser view's address bar that aren't an address are searched for: the search page's address, %s standing for the words. Besides these, Address… takes any https:// search page typed in",
+    "choices": [
+      {
+        "value": "https://duckduckgo.com/?q=%s",
+        "label": "DuckDuckGo"
+      },
+      {
+        "value": "https://www.google.com/search?q=%s",
+        "label": "Google"
+      },
+      {
+        "value": "https://kagi.com/search?q=%s",
+        "label": "Kagi"
+      }
+    ],
+    "typed": {
+      "kind": "text",
+      "label": "Address…"
+    },
+    "default": "https://duckduckgo.com/?q=%s"
   },
   {
     "key": "behavior_map_tdd",
