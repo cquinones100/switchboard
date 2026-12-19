@@ -565,9 +565,9 @@ pub enum FramesWay {
 }
 
 /// The word a client adds to what it attaches as when it runs on this
-/// computer rather than over SSH (neither `SSH_CONNECTION` nor `SSH_TTY`
-/// set), whose terminal can read this computer's shared memory; a client
-/// too old to say is taken as not local.
+/// computer, outside SSH, a pane and another multiplexer
+/// (`client::attaching_as`), whose terminal can read this computer's shared
+/// memory; a client too old to say is taken as not local.
 pub const LOCAL: &str = "local";
 
 /// The word `switchboard headless` adds to what it attaches as.

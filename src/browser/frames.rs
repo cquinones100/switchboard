@@ -16,11 +16,12 @@
 //! takes each frame as a new image (`mux::frames::SWAP`), every frame goes
 //! to the other image that way, so the image shown is never replaced.
 //!
-//! A server too old to take the frames, or one that ended (a new build
-//! after `switchboard upgrade`, whose connection the old one's process
-//! took with it), is tried again a second on, the last frame sent again
-//! once a connection opens, since a page that isn't changing sends none;
-//! meanwhile each frame goes through the pane as before, as a PNG kitty
+//! A server that ended (a new build after `switchboard upgrade`, whose
+//! connection the old one's process took with it) is tried again a
+//! second on, the last frame sent again once a connection opens, since a
+//! page that isn't changing sends none; one too old to take the frames
+//! (it closes the channel before answering) is tried again only when a
+//! new frame comes. Meanwhile each frame goes through the pane as before, as a PNG kitty
 //! picture (`graphics::png_placed`), always to the image the cells don't
 //! show and at most one a `FALLBACK_GAP`, so the workspace has drawn the
 //! cells' switch before the next replaces the image they left.
@@ -282,6 +283,7 @@ impl Frames {
             pane: self.pane.clone(),
         };
         let Ok(reader) = stream.try_clone() else {
+            self.retry_at = Instant::now() + RETRY;
             return;
         };
         if stream.write_all(&proto::encode_client(&first)).is_err() {

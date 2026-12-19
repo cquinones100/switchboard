@@ -706,14 +706,29 @@ impl Server {
     /// A client that may lack the newest frames (just attached, come to
     /// another session, or caught up after frames passed it over) sent
     /// each it doesn't hold whole, so a page that isn't changing shows
-    /// there too.
+    /// there too. A terminal that takes each frame as a new image isn't
+    /// sent the newest of a pane's images where it holds one already: the
+    /// cells show that one, which would be replaced in place, and the next
+    /// frame, to the other image, brings it up to date.
     pub(super) fn frames_owed(&mut self, client: ClientId) {
+        let whole = self
+            .clients
+            .get(&client)
+            .is_some_and(|c| graphics::frames_way(&c.term) == Some(FramesWay::Whole));
+        let newest = |pane: PaneId| {
+            let of_pane = self.frames.latest.iter().filter(|((p, _), _)| *p == pane);
+            of_pane.max_by_key(|(_, f)| f.seq).map(|(k, _)| *k)
+        };
         let held = self.frames.held.get(&client);
         let owed: Vec<((PaneId, u32), Frame)> = self
             .frames
             .latest
             .iter()
             .filter(|(k, f)| held.and_then(|h| h.get(k)).is_none_or(|h| h.seq != f.seq))
+            .filter(|(k, _)| {
+                let shown_held = held.is_some_and(|h| h.contains_key(k));
+                !(whole && shown_held && newest(k.0) == Some(**k))
+            })
             .map(|(k, f)| (*k, f.clone()))
             .collect();
         let jobs = owed
