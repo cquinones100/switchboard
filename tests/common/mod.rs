@@ -866,6 +866,47 @@ pub fn picture_bytes(png: &Path, id: u32, cols: u16, rows: u16, lead: &str) -> V
     out.into_bytes()
 }
 
+/// A browser view's frames connection (src/mux/frames.rs) for `pane`.
+pub fn open_frames(server: &TestServer, pane: &str) -> UnixStream {
+    let mut stream = UnixStream::connect(server.socket()).expect("the server answers");
+    stream
+        .write_all(&proto::encode_client(&ClientMsg::Frames {
+            pane: pane.into(),
+        }))
+        .unwrap();
+    stream
+}
+
+/// A frame sent on a frames connection, waiting for the server to answer
+/// that it is sent on.
+pub fn send_frame(stream: &mut UnixStream, id: u32, cols: u16, rows: u16, jpeg: &[u8]) {
+    let bytes = proto::frame_bytes(id, cols, rows, jpeg);
+    stream
+        .write_all(&proto::encode_client(&ClientMsg::Input(bytes)))
+        .unwrap();
+    stream
+        .set_read_timeout(Some(patience() * Duration::from_secs(10)))
+        .unwrap();
+    match proto::read_server(stream) {
+        Ok(Some(ServerMsg::Reply { code: 0, .. })) => {}
+        other => panic!("the frame wasn't answered: {other:?}"),
+    }
+}
+
+/// A JPEG `size` pixels square, as Chrome's screencast sends, of the
+/// pixels `paint` gives.
+pub fn jpeg_of(size: u32, paint: impl Fn(u32, u32) -> [u8; 3]) -> Vec<u8> {
+    let image = image::RgbImage::from_fn(size, size, |x, y| image::Rgb(paint(x, y)));
+    let mut out = Vec::new();
+    image
+        .write_to(
+            &mut std::io::Cursor::new(&mut out),
+            image::ImageFormat::Jpeg,
+        )
+        .unwrap();
+    out
+}
+
 /// Whether `needle` is anywhere in what a client was sent.
 pub fn sent(raw: &[u8], needle: &[u8]) -> bool {
     raw.windows(needle.len()).any(|w| w == needle)

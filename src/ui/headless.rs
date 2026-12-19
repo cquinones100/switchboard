@@ -688,12 +688,14 @@ pub const TERM: &str = "xterm-ghostty";
 
 /// What a client attaching as `term` says it is (`TERM`, `TERM_PROGRAM`
 /// and `COLORTERM`): Ghostty as Ghostty says it, anything else by its
-/// name alone.
+/// name alone, and `headless` after either, so the browser view's frames
+/// come as whole pictures it shows (`graphics::FramesWay::Jpeg`).
 pub fn attached_as(term: &str) -> String {
+    let headless = crate::mux::graphics::HEADLESS;
     if term.contains("ghostty") {
-        format!("{term} ghostty truecolor")
+        format!("{term} ghostty truecolor {headless}")
     } else {
-        term.to_string()
+        format!("{term} {headless}")
     }
 }
 
@@ -1150,8 +1152,11 @@ mod tests {
 
     #[test]
     fn ghostty_says_it_draws_truecolor_and_others_only_their_name() {
-        assert_eq!(attached_as(TERM), "xterm-ghostty ghostty truecolor");
-        assert_eq!(attached_as("xterm-256color"), "xterm-256color");
+        assert_eq!(
+            attached_as(TERM),
+            "xterm-ghostty ghostty truecolor headless"
+        );
+        assert_eq!(attached_as("xterm-256color"), "xterm-256color headless");
         assert!(crate::mux::graphics::truecolor(&attached_as(TERM)));
         assert!(crate::mux::graphics::speaks_kitty(&attached_as(TERM)));
     }

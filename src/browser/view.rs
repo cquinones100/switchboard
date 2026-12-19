@@ -7,7 +7,9 @@
 //! terminal's input (read on a thread of its own) and the page's updates
 //! (from `cdp::drive` on a task of its own), and the view waits on it, so
 //! an idle page costs nothing and a changing one is drawn as each frame
-//! comes, acked once it is written.
+//! comes, the newest sent to the server on a channel of their own
+//! (`super::frames`, src/mux/frames.rs), which sends the terminals only
+//! what changed.
 //!
 //! The page has the keys while the view has them, Tab and Esc included,
 //! but for M-Esc, which closes the view, M-[ and M-], which go back and
@@ -83,6 +85,23 @@ enum In {
     Hangup,
     /// The page's task ended.
     Done,
+    /// What the server said of the frames sent it (`super::frames`).
+    Frames(super::frames::Heard),
+}
+
+/// The page's cells switched to image `id`, in one synchronized update
+/// written at once, so the workspace draws them together, the address
+/// bar's keys line over the page's top row staying; the header drawn too
+/// once the first frame is.
+fn show(viewer: &mut Viewer, id: u32) {
+    let mut out = io::stdout().lock();
+    let switch = format!("\x1b[?2026h{}{}\x1b[?2026l", viewer.body(id), viewer.over());
+    let _ = out.write_all(switch.as_bytes());
+    if !viewer.head.drawn {
+        viewer.head.drawn = true;
+        let _ = out.write_all(viewer.header().as_bytes());
+    }
+    let _ = out.flush();
 }
 
 /// Where the hangup handler writes, to wake the view.
@@ -956,17 +975,23 @@ pub fn run() -> ExitCode {
     if let Some(fd) = hangup {
         start_hangup(fd, tx.clone());
     }
+    let heard: std::sync::Arc<dyn Fn(super::frames::Heard) + Send + Sync> = {
+        let tx = tx.clone();
+        std::sync::Arc::new(move |h| {
+            let _ = tx.send(In::Frames(h));
+        })
+    };
     start_input(tx);
     let mut hung = false;
-    // Two images taken in turn: each frame replaces the one the cells
-    // aren't showing, then the cells are pointed at it, so the picture never
-    // blanks while a frame loads. Neither is deleted until the view closes,
-    // since the cells reach the terminal after the frame does.
+    // Two images the cells show in turn (`super::frames`). Neither is
+    // deleted until the view closes, since the cells reach the terminal
+    // after the frame does.
     let ids = [
         crate::views::pictures::id_for(std::process::id(), "browser"),
         crate::views::pictures::id_for(std::process::id(), "browser-next"),
     ];
-    let mut shown = 0;
+    let pane = std::env::var("SWITCHBOARD_PANE").unwrap_or_default();
+    let mut frames = super::frames::Frames::new(pane, ids, heard);
     let draw_all = |v: &Viewer, id: u32| {
         let mut out = io::stdout().lock();
         let _ = out.write_all(b"\x1b[2J");
@@ -975,18 +1000,10 @@ pub fn run() -> ExitCode {
         let _ = out.write_all(v.header().as_bytes());
         let _ = out.flush();
     };
-    draw_all(&viewer, ids[shown]);
+    draw_all(&viewer, ids[frames.shown]);
     let send = |asks: &UnboundedSender<Ask>, ask: Ask| {
         let _ = asks.send(ask);
     };
-    // A frame waiting for its turn: frames are written FRAME_GAP apart, so
-    // the workspace has drawn one's cells before the next replaces the
-    // image they no longer show, and a newer frame takes a waiting one's
-    // place.
-    let mut waiting: Option<(Vec<u8>, i64)> = None;
-    let mut written = Instant::now()
-        .checked_sub(cdp::FRAME_GAP)
-        .unwrap_or_else(Instant::now);
     let mut later = std::collections::VecDeque::new();
     // Whether frames come at half size, as you scroll, and when you last
     // did: once SETTLE has passed, a sharp frame is asked for. An animation
@@ -994,11 +1011,10 @@ pub fn run() -> ExitCode {
     let mut rough = false;
     let mut last_move = Instant::now();
     loop {
-        let due = written + cdp::FRAME_GAP;
         // A frame's turn, and the sharp frames' once you stop scrolling,
         // whichever is sooner.
         let settle = rough.then(|| last_move + SETTLE);
-        let wake = match (waiting.is_some().then_some(due), settle) {
+        let wake = match (frames.due(), settle) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
@@ -1021,7 +1037,7 @@ pub fn run() -> ExitCode {
             }
         };
         // The frames already come take their turn together, the newest
-        // kept, so a frame newer than the one written never waits behind it.
+        // kept, so a frame newer than the one sent never waits behind it.
         // Everything already queued, other updates among them, kept in
         // order but for the frames.
         later.extend(got);
@@ -1031,11 +1047,7 @@ pub fn run() -> ExitCode {
         let mut rest = std::collections::VecDeque::with_capacity(later.len());
         for item in later.drain(..) {
             match item {
-                In::Page(Update::Frame(png, frame)) => {
-                    if let Some((_, older)) = waiting.replace((png, frame)) {
-                        send(&asks, Ask::Ack(older));
-                    }
-                }
+                In::Page(Update::Frame(jpeg)) => frames.take(jpeg),
                 other => rest.push_back(other),
             }
         }
@@ -1046,41 +1058,22 @@ pub fn run() -> ExitCode {
             rough = false;
             send(&asks, Ask::Sharp(true));
         }
-        if Instant::now() >= due
-            && let Some((png, frame)) = waiting.take()
-        {
-            let next = 1 - shown;
-            let mut out = io::stdout().lock();
-            let _ = out.write_all(&graphics::png_placed(
-                ids[next],
-                viewer.page_cols(),
-                viewer.page_rows(),
-                &png,
-            ));
-            // The cells switched in one synchronized update, written at
-            // once, so the workspace draws them together.
-            // The address bar's keys line, over the page's top row, stays.
-            let over = viewer.over();
-            let switch = format!("\x1b[?2026h{}{over}\x1b[?2026l", viewer.body(ids[next]));
-            let _ = out.write_all(switch.as_bytes());
-            let _ = out.flush();
-            shown = next;
-            // The gap counted from when the write ends: a large frame
-            // takes tens of milliseconds to pass, and the next written
-            // sooner replaces an image before the workspace has drawn the
-            // cells pointing at it, which flickers.
-            written = Instant::now();
-            send(&asks, Ask::Ack(frame));
-            if !viewer.head.drawn {
-                viewer.head.drawn = true;
-                let _ = out.write_all(viewer.header().as_bytes());
-                let _ = out.flush();
-            }
+        let mut out = io::stdout().lock();
+        let switched = frames.tick(viewer.page_cols(), viewer.page_rows(), &mut out);
+        drop(out);
+        if let Some(to) = switched {
+            show(&mut viewer, ids[to]);
         }
         let Some(got) = later.pop_front() else {
             continue;
         };
         let act = match got {
+            In::Frames(heard) => {
+                if let Some(to) = frames.heard(heard) {
+                    show(&mut viewer, ids[to]);
+                }
+                Act::Same
+            }
             In::Term(Event::Key(k)) => viewer.key(k),
             In::Term(Event::Mouse(m)) => {
                 let act = viewer.mouse(m);
@@ -1094,7 +1087,7 @@ pub fn run() -> ExitCode {
                 let (c, r, cell) = pane_size();
                 viewer.put_hints_away();
                 let ask = viewer.resize(c, r, cell);
-                draw_all(&viewer, ids[shown]);
+                draw_all(&viewer, ids[frames.shown]);
                 Act::Ask(ask)
             }
             In::Term(Event::Paste(text)) => viewer.paste(&text),
@@ -1177,9 +1170,9 @@ pub fn run() -> ExitCode {
                 let _ = out.write_all(viewer.header().as_bytes());
                 let _ = out.flush();
             }
-            Act::Repaint => draw_all(&viewer, ids[shown]),
+            Act::Repaint => draw_all(&viewer, ids[frames.shown]),
             Act::RepaintAsk(ask) => {
-                draw_all(&viewer, ids[shown]);
+                draw_all(&viewer, ids[frames.shown]);
                 send(&asks, ask);
             }
             Act::RedrawAsk(ask) => {

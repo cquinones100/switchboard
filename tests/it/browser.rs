@@ -1,9 +1,52 @@
 //! The browser view: `browse-open` (`switchboard browse`) refusing any
 //! address but https:// and this computer's http://, and Settings'
-//! `browser_view` off making every way in say so and start nothing, and M-k
-//! in a tab with no Claude saying so.
+//! `browser_view` off making every way in say so and start nothing, M-k
+//! in a tab with no Claude saying so, and the view's frames on their own
+//! channel reaching a terminal as only what changed.
 
-use crate::common::TestServer;
+use crate::common::{self, TestServer};
+
+#[test]
+fn a_view_s_frames_reach_a_kitty_terminal_as_only_what_changed() {
+    let server = TestServer::start();
+    // Over SSH, so the frames go inline rather than in shared memory the
+    // test's client would never read.
+    let mut client = server.attach_as("xterm-ghostty over-ssh", 100, 30);
+    client.wait_text("$");
+    let pane = server.list()["sessions"][0]["tabs"][0]["panes"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let white = common::jpeg_of(64, |_, _| [255, 255, 255]);
+    // A pane not allowed to send pictures has its frames dropped.
+    let mut frames = common::open_frames(&server, &pane);
+    common::send_frame(&mut frames, 7, 8, 4, &white);
+    server.ok(&["set", "-t", &pane, "@allow_passthrough", "1"]);
+    common::send_frame(&mut frames, 7, 8, 4, &white);
+    let whole = b"a=T,U=1,f=24,s=64,v=64,q=2,i=7,c=8,r=4,t=d";
+    client.wait_sent("the whole frame", whole);
+    // The same page again sends nothing; a dot sends its square alone.
+    common::send_frame(&mut frames, 7, 8, 4, &white);
+    let dot = common::jpeg_of(64, |x, y| {
+        if (40..44).contains(&x) && (40..44).contains(&y) {
+            [0, 0, 0]
+        } else {
+            [255, 255, 255]
+        }
+    });
+    common::send_frame(&mut frames, 7, 8, 4, &dot);
+    client.wait_sent(
+        "the dot's square",
+        b"a=f,r=1,f=24,x=32,y=32,s=16,v=16,q=2,i=7,t=d",
+    );
+    let count =
+        |raw: &[u8], needle: &[u8]| raw.windows(needle.len()).filter(|w| *w == needle).count();
+    assert_eq!(count(&client.raw, b"a=T,"), 1, "one whole frame");
+    assert_eq!(count(&client.raw, b"a=f,"), 1, "one square");
+    // A terminal attaching later gets the newest frame whole.
+    let mut later = server.attach_as("xterm-ghostty over-ssh", 100, 30);
+    later.wait_sent("the newest frame", whole);
+}
 
 #[test]
 fn with_the_setting_off_every_way_in_says_so_and_opens_nothing() {

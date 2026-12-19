@@ -141,6 +141,9 @@ pub enum Event {
         by_hand: bool,
         reply: oneshot::Sender<Answer>,
     },
+    /// A browser view's frame (src/mux/frames.rs), answered once it is
+    /// sent on, with whether it was.
+    Frame(Box<super::frames::Arrived>, oneshot::Sender<bool>),
     /// Time for a client's held ESC to count as the Escape key.
     FlushInput(ClientId),
     /// Time for a client's held tab digits to go to their tab, unless
@@ -543,6 +546,9 @@ pub struct Server {
     /// What the terminal attached last says of itself: its cell's size
     /// (src/mux/terminal.rs).
     pub terminal: super::terminal::Terminal,
+    /// The browser view's frames, the newest of each and what each
+    /// terminal holds (src/mux/frames.rs).
+    pub(super) frames: super::frames::Frames,
 }
 
 /// Reads the settings again when their files change (or go), so
@@ -1028,6 +1034,10 @@ async fn connection(stream: tokio::net::UnixStream, tx: mpsc::UnboundedSender<Ev
             let _ = w.shutdown().await;
             drop(busy);
         }
+        ClientMsg::Frames { pane } => {
+            drop(busy);
+            super::frames::serve(r, w, pane, tx).await;
+        }
         _ => {}
     }
 }
@@ -1264,6 +1274,7 @@ impl Server {
             next_pane: 1,
             quit: false,
             terminal: Default::default(),
+            frames: Default::default(),
             parts: super::part::registry(),
         }
     }
@@ -1275,15 +1286,17 @@ impl Server {
             matches!(e.downcast_ref(), Some(crate::mission::MissionEvent::Spin))
                 || matches!(e.downcast_ref(), Some(crate::day::DayEvent::SlackFrame))
         };
-        if !matches!(&event, Event::Input(..) | Event::FlushInput(_))
-            && !matches!(&event, Event::Part(_, e) if spin(e))
+        if !matches!(
+            &event,
+            Event::Input(..) | Event::FlushInput(_) | Event::Frame(..)
+        ) && !matches!(&event, Event::Part(_, e) if spin(e))
         {
             self.mission_changed();
         }
         // The parts hear that something changed after anything but a key,
         // and their own events (the phone's watchers, sent what changed).
         match &event {
-            Event::Input(..) | Event::FlushInput(_) => {}
+            Event::Input(..) | Event::FlushInput(_) | Event::Frame(..) => {}
             Event::Part(id, _) => self.parts_changed(Some(*id)),
             _ => self.parts_changed(None),
         }
@@ -1297,11 +1310,18 @@ impl Server {
                 cwd,
                 tx,
                 hold,
-            } => self.attach(id, session, cols, rows, term, cwd, tx, hold),
+            } => {
+                self.attach(id, session, cols, rows, term, cwd, tx, hold);
+                self.frames_to_attached(id);
+            }
             Event::Input(id, bytes) => self.input(id, &bytes),
             Event::Resize(id, cols, rows) => self.resize_client(id, cols, rows),
             Event::Cell(w, h) => self.terminal_cell((w, h)),
+            Event::Frame(arrived, sent) => {
+                let _ = sent.send(self.frame_arrived(*arrived));
+            }
             Event::Gone(id) => {
+                self.frames.forget_client(id);
                 if let Some(c) = self.clients.remove(&id) {
                     self.client_left(&c.session);
                 }
@@ -2108,6 +2128,7 @@ impl Server {
         let Some(slot) = self.panes.remove(&pane) else {
             return;
         };
+        self.frames_pane_gone(pane);
         self.parts_pane_closed(pane);
         let tab_id = slot.tab;
         let Some(tab) = self.tabs.get_mut(&tab_id) else {

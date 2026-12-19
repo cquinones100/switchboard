@@ -1,0 +1,376 @@
+//! The view's side of its frames' channel (src/mux/frames.rs): each JPEG
+//! Chrome's screencast sends, the newest kept while one is on its way,
+//! sent to the server on a connection of its own, at most one a
+//! `cdp::FRAME_GAP` and the next only once the server has answered the
+//! one before, so the view never queues frames the terminals can't take.
+//!
+//! The cells show one of two images (`ids`): a frame of the size and cells
+//! the shown image has goes to it, and the server sends the terminals only
+//! what changed onto it, with no moment empty; a frame of another size
+//! (the page resized, or sharp again after a scroll's half-size frames)
+//! goes to the other, and the cells are switched to it once the server
+//! has answered, by when the terminals hold it (`heard`).
+//!
+//! A server too old to take the frames, or one that ended (a new build
+//! after `switchboard upgrade`, whose connection the old one's process
+//! took with it), is tried again a second on, the last frame sent again
+//! once a connection opens, since a page that isn't changing sends none;
+//! meanwhile each frame goes through the pane as before, as a PNG kitty
+//! picture (`graphics::png_placed`), always to the image the cells don't
+//! show and at most one a `FALLBACK_GAP`, so the workspace has drawn the
+//! cells' switch before the next replaces the image they left.
+
+use std::io::{self, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use super::cdp;
+use crate::mux::graphics;
+use crate::mux::proto::{self, ClientMsg, ServerMsg};
+
+/// How long the server has to answer a frame before its connection is
+/// taken as gone.
+const LOST_AFTER: Duration = Duration::from_secs(2);
+
+/// How long after a connection couldn't open one is tried again.
+const RETRY: Duration = Duration::from_secs(1);
+
+/// The least time between two frames sent through the pane, longer than
+/// the workspace takes to draw a pane's output.
+const FALLBACK_GAP: Duration = Duration::from_millis(50);
+
+/// What the server said on a connection, numbered by the connection, so
+/// what an old one says once another has opened is passed over.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Heard {
+    /// The frame sent was sent on to the terminals.
+    Taken(u64),
+    /// The connection closed.
+    Closed(u64),
+}
+
+/// A frame's size in pixels and the cells it fills.
+type Look = (u16, u16, (u32, u32));
+
+/// The frames on their way to the server.
+pub struct Frames {
+    pane: String,
+    /// The connection and its number.
+    conn: Option<(UnixStream, u64)>,
+    opened: u64,
+    /// When a connection is tried again, after one couldn't open.
+    retry_at: Instant,
+    /// The two images the cells show in turn, and which they show.
+    pub ids: [u32; 2],
+    pub shown: usize,
+    /// The size and cells of each image as last sent.
+    looks: [Option<Look>; 2],
+    /// A frame sent and not yet answered: when, and the image the cells
+    /// switch to once it is.
+    in_flight: Option<(Instant, Option<usize>)>,
+    /// When the last frame was sent.
+    written: Instant,
+    /// The newest frame not yet sent.
+    waiting: Option<Vec<u8>>,
+    /// The last frame sent, sent again on a new connection.
+    last: Option<Vec<u8>>,
+    heard: Arc<dyn Fn(Heard) + Send + Sync>,
+}
+
+impl Frames {
+    /// The frames of the view in `pane` (its `SWITCHBOARD_PANE`), drawn on
+    /// `ids`, `heard` told what the server says.
+    pub fn new(pane: String, ids: [u32; 2], heard: Arc<dyn Fn(Heard) + Send + Sync>) -> Frames {
+        let long_ago = Instant::now()
+            .checked_sub(FALLBACK_GAP)
+            .unwrap_or_else(Instant::now);
+        Frames {
+            pane,
+            conn: None,
+            opened: 0,
+            retry_at: long_ago,
+            ids,
+            shown: 0,
+            looks: [None, None],
+            in_flight: None,
+            written: long_ago,
+            waiting: None,
+            last: None,
+            heard,
+        }
+    }
+
+    /// A frame Chrome sent, in place of one still waiting.
+    pub fn take(&mut self, jpeg: Vec<u8>) {
+        self.waiting = Some(jpeg);
+    }
+
+    /// When the next frame may go, or the one on its way counts as lost.
+    pub fn due(&self) -> Option<Instant> {
+        match self.in_flight {
+            Some((sent, _)) => Some(sent + LOST_AFTER),
+            None => self.waiting.as_ref().map(|_| self.written + self.gap()),
+        }
+    }
+
+    fn gap(&self) -> Duration {
+        if self.conn.is_some() {
+            cdp::FRAME_GAP
+        } else {
+            FALLBACK_GAP
+        }
+    }
+
+    /// Whatever is due done: a frame on its way too long taken as lost, and
+    /// the newest frame sent, `cols` by `rows` cells, when its turn has
+    /// come. Gives the image the cells switch to now, when they do: a
+    /// frame through the pane, written to `out`.
+    pub fn tick(&mut self, cols: u16, rows: u16, out: &mut impl Write) -> Option<usize> {
+        let now = Instant::now();
+        if let Some((sent, _)) = self.in_flight
+            && now >= sent + LOST_AFTER
+        {
+            self.lost();
+        }
+        if self.in_flight.is_some() || now < self.written + self.gap() {
+            return None;
+        }
+        let jpeg = self.waiting.take()?;
+        self.written = now;
+        if self.conn.is_none() && now >= self.retry_at {
+            self.open();
+        }
+        let look = look_of(&jpeg, cols, rows);
+        if let Some((stream, _)) = &mut self.conn {
+            let target = if look.is_some() && self.looks[self.shown] == look {
+                self.shown
+            } else {
+                1 - self.shown
+            };
+            let bytes = proto::frame_bytes(self.ids[target], cols, rows, &jpeg);
+            if stream
+                .write_all(&proto::encode_client(&ClientMsg::Input(bytes)))
+                .is_ok()
+            {
+                self.looks[target] = look;
+                self.in_flight = Some((now, (target != self.shown).then_some(target)));
+                self.last = Some(jpeg);
+                return None;
+            }
+            self.conn = None;
+            self.retry_at = now + RETRY;
+        }
+        self.through_pane(&jpeg, cols, rows, out)
+    }
+
+    /// The frame drawn through the pane, onto the image the cells don't
+    /// show, which they switch to now.
+    fn through_pane(
+        &mut self,
+        jpeg: &[u8],
+        cols: u16,
+        rows: u16,
+        out: &mut impl Write,
+    ) -> Option<usize> {
+        let png = png_of(jpeg)?;
+        let target = 1 - self.shown;
+        let _ = out.write_all(&graphics::png_placed(self.ids[target], cols, rows, &png));
+        self.looks[target] = None;
+        self.last = Some(jpeg.to_vec());
+        self.shown = target;
+        Some(target)
+    }
+
+    /// What the server said: the image the cells switch to now, when a
+    /// frame taken asks it.
+    pub fn heard(&mut self, heard: Heard) -> Option<usize> {
+        match heard {
+            Heard::Taken(n) if self.conn.as_ref().is_some_and(|(_, c)| *c == n) => {
+                let (_, switch) = self.in_flight.take()?;
+                let to = switch?;
+                self.shown = to;
+                Some(to)
+            }
+            Heard::Closed(n) if self.conn.as_ref().is_some_and(|(_, c)| *c == n) => {
+                self.lost();
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// The connection gone: the frame on its way, or the last one sent,
+    /// sent again once another opens, since the new one holds none.
+    fn lost(&mut self) {
+        self.conn = None;
+        self.in_flight = None;
+        self.retry_at = Instant::now() + RETRY;
+        self.looks = [None, None];
+        if self.waiting.is_none() {
+            self.waiting = self.last.take();
+        }
+    }
+
+    /// A connection opened, with a thread telling `heard` what it says.
+    fn open(&mut self) {
+        let Ok(mut stream) = UnixStream::connect(crate::mux::socket::socket_path()) else {
+            self.retry_at = Instant::now() + RETRY;
+            return;
+        };
+        let first = ClientMsg::Frames {
+            pane: self.pane.clone(),
+        };
+        let Ok(reader) = stream.try_clone() else {
+            return;
+        };
+        if stream.write_all(&proto::encode_client(&first)).is_err() {
+            self.retry_at = Instant::now() + RETRY;
+            return;
+        }
+        self.opened += 1;
+        let n = self.opened;
+        let heard = self.heard.clone();
+        std::thread::spawn(move || listen(reader, n, heard.as_ref()));
+        // A new connection's server holds no image: both sent anew.
+        self.looks = [None, None];
+        self.conn = Some((stream, n));
+    }
+}
+
+/// What connection `n` says, told to `heard` until it closes.
+fn listen(mut reader: impl Read, n: u64, heard: &(dyn Fn(Heard) + Send + Sync)) {
+    loop {
+        match proto::read_server(&mut reader) {
+            Ok(Some(ServerMsg::Reply { .. })) => heard(Heard::Taken(n)),
+            Ok(Some(_)) => {}
+            Ok(None) | Err(_) => break,
+        }
+    }
+    heard(Heard::Closed(n));
+}
+
+/// A frame's size in pixels, from its JPEG's header, with its cells.
+fn look_of(jpeg: &[u8], cols: u16, rows: u16) -> Option<Look> {
+    let size = image::ImageReader::with_format(io::Cursor::new(jpeg), image::ImageFormat::Jpeg)
+        .into_dimensions()
+        .ok()?;
+    Some((cols, rows, size))
+}
+
+/// A JPEG as a PNG, for a frame through the pane.
+fn png_of(jpeg: &[u8]) -> Option<Vec<u8>> {
+    let image = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg).ok()?;
+    let mut out = Vec::new();
+    image
+        .write_to(&mut io::Cursor::new(&mut out), image::ImageFormat::Png)
+        .ok()?;
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixListener;
+    use std::sync::Mutex;
+
+    fn jpeg(w: u32, h: u32) -> Vec<u8> {
+        use image::ImageEncoder;
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut out)
+            .write_image(
+                &vec![128; (w * h * 3) as usize],
+                w,
+                h,
+                image::ExtendedColorType::Rgb8,
+            )
+            .unwrap();
+        out
+    }
+
+    fn quiet() -> Arc<dyn Fn(Heard) + Send + Sync> {
+        Arc::new(|_| {})
+    }
+
+    #[test]
+    fn with_no_server_a_frame_goes_through_the_pane_to_the_image_not_shown() {
+        let mut f = Frames::new("%1".into(), [10, 11], quiet());
+        f.retry_at = Instant::now() + Duration::from_secs(60);
+        assert_eq!(f.due(), None);
+        f.take(jpeg(16, 8));
+        f.take(jpeg(32, 16));
+        let mut out = Vec::new();
+        assert_eq!(f.tick(4, 2, &mut out), Some(1));
+        let said = String::from_utf8_lossy(&out);
+        assert!(said.starts_with("\x1b_Ga=T,U=1,f=100,t=d,q=2,i=11,c=4,r=2"));
+        assert_eq!(f.shown, 1);
+        // The next waits its gap, then goes to the other image.
+        f.take(jpeg(32, 16));
+        assert_eq!(f.tick(4, 2, &mut Vec::new()), None);
+        f.written = Instant::now() - FALLBACK_GAP;
+        assert_eq!(f.tick(4, 2, &mut Vec::new()), Some(0));
+    }
+
+    #[test]
+    fn on_its_channel_a_frame_of_the_same_look_stays_on_the_shown_image() {
+        let (mut a, b) = UnixStream::pair().unwrap();
+        let mut f = Frames::new("%1".into(), [10, 11], quiet());
+        f.conn = Some((b, 1));
+        f.take(jpeg(32, 16));
+        assert_eq!(
+            f.tick(4, 2, &mut Vec::new()),
+            None,
+            "switched only once taken"
+        );
+        let sent = proto::read_client(&mut a).unwrap();
+        let Some(ClientMsg::Input(bytes)) = sent else {
+            panic!("a frame")
+        };
+        assert_eq!(proto::frame_parts(&bytes).unwrap().0, 11);
+        // Nothing more goes until the server answers.
+        f.take(jpeg(32, 16));
+        f.written = Instant::now() - Duration::from_secs(1);
+        assert_eq!(f.tick(4, 2, &mut Vec::new()), None);
+        assert_eq!(f.heard(Heard::Taken(7)), None, "another connection's");
+        assert_eq!(f.heard(Heard::Taken(1)), Some(1));
+        f.written = Instant::now() - Duration::from_secs(1);
+        f.tick(4, 2, &mut Vec::new());
+        let Some(ClientMsg::Input(bytes)) = proto::read_client(&mut a).unwrap() else {
+            panic!("a frame")
+        };
+        assert_eq!(proto::frame_parts(&bytes).unwrap().0, 11, "the same image");
+        assert_eq!(f.heard(Heard::Taken(1)), None, "no switch");
+        // Lost: the last frame waits for the next connection.
+        assert_eq!(f.heard(Heard::Closed(1)), None);
+        assert!(f.conn.is_none() && f.waiting.is_some());
+    }
+
+    #[test]
+    fn a_connection_names_its_pane_and_hears_each_answer() {
+        let dir = std::env::temp_dir().join(format!("sbf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s");
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap();
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let heard: Arc<dyn Fn(Heard) + Send + Sync> = {
+            let got = got.clone();
+            Arc::new(move |h| got.lock().unwrap().push(h))
+        };
+        let reader = UnixStream::connect(&path).unwrap();
+        let (mut server, _) = listener.accept().unwrap();
+        let taken = proto::encode_server(&ServerMsg::Reply {
+            code: 0,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        });
+        server.write_all(&taken).unwrap();
+        drop(server);
+        listen(reader, 3, heard.as_ref());
+        assert_eq!(
+            *got.lock().unwrap(),
+            vec![Heard::Taken(3), Heard::Closed(3)]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

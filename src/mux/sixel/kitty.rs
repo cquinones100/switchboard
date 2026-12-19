@@ -326,6 +326,26 @@ impl Images {
         true
     }
 
+    /// A browser view's frame (src/mux/frames.rs), its JPEG base64'd in
+    /// `data`, kept under `id` placed on `cols` by `rows` cells, as a
+    /// picture given inline is.
+    pub fn put_frame(&mut self, id: u32, data: Arc<[u8]>, cols: u16, rows: u16, serial: u64) {
+        if data.is_empty() || data.len() > MOST_DATA {
+            return;
+        }
+        self.keep(
+            id,
+            Image {
+                given: Given::Data(data),
+                placed: true,
+                cols: Some(cols),
+                rows: Some(rows),
+                serial,
+                look: Look::Unknown,
+            },
+        );
+    }
+
     /// An image kept under `id`, the ones given longest ago going while
     /// there are more than `MOST`, or their data more than `MOST_HELD`.
     fn keep(&mut self, id: u32, image: Image) {

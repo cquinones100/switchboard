@@ -87,6 +87,31 @@ pub enum ClientMsg {
         #[serde(default)]
         by_hand: bool,
     },
+    /// The first message of the browser view's frames (src/mux/frames.rs):
+    /// the pane it draws in. Each later message is one frame, raw (read as
+    /// `Input`, its bytes `frame_bytes`'), answered with an empty `Reply`
+    /// once the server has sent it on.
+    Frames { pane: String },
+}
+
+/// The bytes of one frame on the browser view's channel: the image id its
+/// cells show, the cells it fills, then the JPEG Chrome sent.
+pub fn frame_bytes(id: u32, cols: u16, rows: u16, jpeg: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(8 + jpeg.len());
+    out.extend_from_slice(&id.to_be_bytes());
+    out.extend_from_slice(&cols.to_be_bytes());
+    out.extend_from_slice(&rows.to_be_bytes());
+    out.extend_from_slice(jpeg);
+    out
+}
+
+/// A frame's id, columns, rows and JPEG, read back from `frame_bytes`'.
+pub fn frame_parts(bytes: &[u8]) -> Option<(u32, u16, u16, &[u8])> {
+    let head = bytes.get(..8)?;
+    let id = u32::from_be_bytes(head[..4].try_into().ok()?);
+    let cols = u16::from_be_bytes(head[4..6].try_into().ok()?);
+    let rows = u16::from_be_bytes(head[6..8].try_into().ok()?);
+    Some((id, cols, rows, &bytes[8..]))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -346,6 +371,7 @@ mod tests {
                 ypixel: 384,
             },
             ClientMsg::Detach,
+            ClientMsg::Frames { pane: "%7".into() },
             ClientMsg::Command {
                 args: vec!["hook".into(), "Stop".into(), "with space".into()],
                 cwd: PathBuf::from("/home/someone/repo é"),
@@ -432,6 +458,19 @@ mod tests {
         assert_eq!(half, one[..4]);
         let mut bad = vec![9, 0, 0, 0, 0];
         assert!(take_client(&mut bad).is_err());
+    }
+
+    #[test]
+    fn a_frame_on_the_browser_view_s_channel_reads_back_as_written() {
+        let bytes = frame_bytes(0x00ab_cdef, 120, 40, b"\xff\xd8jpeg");
+        assert_eq!(
+            frame_parts(&bytes),
+            Some((0x00ab_cdef, 120, 40, &b"\xff\xd8jpeg"[..]))
+        );
+        assert_eq!(frame_parts(&bytes[..7]), None);
+        // It rides as a raw frame, read as Input.
+        let mut r = Cursor::new(encode_client(&ClientMsg::Input(bytes.clone())));
+        assert_eq!(read_client(&mut r).unwrap(), Some(ClientMsg::Input(bytes)));
     }
 
     #[test]
