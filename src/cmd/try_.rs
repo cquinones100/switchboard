@@ -350,6 +350,12 @@ fn start(mode: Mode, target: Option<&Path>) -> Result<ExitCode> {
     match mode {
         Mode::Print => {
             print!("{}", env.exports());
+            // Run in a pane (M-p's "Try this tab's branch"), whose
+            // `SWITCHBOARD_PANE` the exports unset: its client says it is
+            // inside a workspace all the same (src/mux/client.rs).
+            if std::env::var_os("SWITCHBOARD_PANE").is_some() {
+                println!("export {}=1", crate::mux::client::NESTED);
+            }
             Ok(ExitCode::SUCCESS)
         }
         Mode::Detached => {

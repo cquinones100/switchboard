@@ -361,15 +361,20 @@ fn window_size(fd: RawFd) -> (u16, u16) {
     size_of(fd).unwrap_or(DEFAULT_SIZE)
 }
 
+/// The variable `switchboard try --print` exports when run in a pane,
+/// whose own `SWITCHBOARD_PANE` it unsets, so the try's client still says
+/// it is inside a workspace.
+pub const NESTED: &str = "SWITCHBOARD_NESTED";
+
 /// What a terminal says it is as it attaches, which src/mux/graphics.rs
 /// decides by: its `TERM` and `TERM_PROGRAM` both, since Ghostty run with
 /// `TERM=xterm-256color` names itself only in the second, its `COLORTERM`,
 /// which says whether it draws truecolor, and `WindowsTerminal` where
 /// `WT_SESSION` is set, since Windows Terminal says nothing of itself in
 /// the others, and `local` where none of `SSH_CONNECTION`, `SSH_TTY`,
-/// `SWITCHBOARD_PANE`, `TMUX` and `STY` is, whose terminal can read this
-/// computer's shared memory, which one over SSH, in a pane or another
-/// multiplexer, or a client too old to say, can't (`var` reads a
+/// `SWITCHBOARD_PANE`, `NESTED`, `TMUX` and `STY` is, whose terminal can
+/// read this computer's shared memory, which one over SSH, in a pane or
+/// another multiplexer, or a client too old to say, can't (`var` reads a
 /// variable).
 pub fn attaching_as(var: impl Fn(&str) -> Option<String>) -> String {
     let get = |name: &str| var(name).unwrap_or_default();
@@ -385,6 +390,7 @@ pub fn attaching_as(var: impl Fn(&str) -> Option<String>) -> String {
         "SSH_CONNECTION",
         "SSH_TTY",
         "SWITCHBOARD_PANE",
+        NESTED,
         "TMUX",
         "STY",
     ]
@@ -722,6 +728,11 @@ mod tests {
             ])),
             "xterm-ghostty",
             "nor in a pane"
+        );
+        assert_eq!(
+            attaching_as(vars(&[("TERM", "xterm-ghostty"), (NESTED, "1")])),
+            "xterm-ghostty",
+            "nor a try run in one"
         );
         assert!(crate::mux::graphics::truecolor(&attaching_as(vars(&[(
             "WT_SESSION",
