@@ -366,9 +366,11 @@ fn window_size(fd: RawFd) -> (u16, u16) {
 /// `TERM=xterm-256color` names itself only in the second, its `COLORTERM`,
 /// which says whether it draws truecolor, and `WindowsTerminal` where
 /// `WT_SESSION` is set, since Windows Terminal says nothing of itself in
-/// the others, and `local` where neither `SSH_CONNECTION` nor `SSH_TTY` is,
-/// whose terminal can read this computer's shared memory, which one over
-/// SSH, or a client too old to say, can't (`var` reads a variable).
+/// the others, and `local` where none of `SSH_CONNECTION`, `SSH_TTY`,
+/// `SWITCHBOARD_PANE`, `TMUX` and `STY` is, whose terminal can read this
+/// computer's shared memory, which one over SSH, in a pane or another
+/// multiplexer, or a client too old to say, can't (`var` reads a
+/// variable).
 pub fn attaching_as(var: impl Fn(&str) -> Option<String>) -> String {
     let get = |name: &str| var(name).unwrap_or_default();
     let windows_terminal = if get("WT_SESSION").is_empty() {
@@ -376,11 +378,19 @@ pub fn attaching_as(var: impl Fn(&str) -> Option<String>) -> String {
     } else {
         super::graphics::WINDOWS_TERMINAL
     };
-    let local = if get("SSH_CONNECTION").is_empty() && get("SSH_TTY").is_empty() {
-        super::graphics::LOCAL
-    } else {
-        ""
-    };
+    // Not in a pane (a workspace attached inside another's, as `switchboard
+    // try` in a tab), nor under another multiplexer, whose terminal may
+    // never see the commands.
+    let local = [
+        "SSH_CONNECTION",
+        "SSH_TTY",
+        "SWITCHBOARD_PANE",
+        "TMUX",
+        "STY",
+    ]
+    .iter()
+    .all(|v| get(v).is_empty());
+    let local = if local { super::graphics::LOCAL } else { "" };
     format!(
         "{} {} {} {} {}",
         get("TERM"),
@@ -704,6 +714,14 @@ mod tests {
             ])),
             "xterm-ghostty",
             "over SSH it isn't local"
+        );
+        assert_eq!(
+            attaching_as(vars(&[
+                ("TERM", "xterm-ghostty"),
+                ("SWITCHBOARD_PANE", "%3")
+            ])),
+            "xterm-ghostty",
+            "nor in a pane"
         );
         assert!(crate::mux::graphics::truecolor(&attaching_as(vars(&[(
             "WT_SESSION",

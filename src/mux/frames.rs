@@ -404,6 +404,7 @@ impl Backlog {
 /// One terminal's share of a frame, as decided on the server's task, to be
 /// made into kitty's commands off it (`encode`).
 struct Job {
+    client: ClientId,
     tx: mpsc::UnboundedSender<ServerMsg>,
     way: FramesWay,
     id: u32,
@@ -424,6 +425,39 @@ type Batch = (Vec<Work>, Option<(oneshot::Sender<Taken>, bool)>);
 enum Work {
     Frame(Job),
     Delete(mpsc::UnboundedSender<ServerMsg>, u32),
+    /// A client gone: the shared memory it left unread removed.
+    Gone(ClientId),
+}
+
+/// The shared memory each terminal was last sent: while it is there, the
+/// terminal hasn't read it yet, and its next whole frame goes inline
+/// (where its connection's backlog counts it) rather than in another, so
+/// a terminal slow to read holds at most one frame's; and removed when the
+/// terminal goes.
+#[derive(Default)]
+struct Unread(HashMap<ClientId, String>);
+
+impl Unread {
+    /// `bytes` in new shared memory for `client`, unless it hasn't read
+    /// the last.
+    fn share(&mut self, client: ClientId, bytes: &[u8]) -> Option<String> {
+        if self
+            .0
+            .get(&client)
+            .is_some_and(|n| graphics::shared_memory_unread(n))
+        {
+            return None;
+        }
+        let name = graphics::shared_memory(bytes)?;
+        self.0.insert(client, name.clone());
+        Some(name)
+    }
+
+    fn gone(&mut self, client: ClientId) {
+        if let Some(name) = self.0.remove(&client) {
+            graphics::shared_memory_remove(&name);
+        }
+    }
 }
 
 /// The frames the server keeps: the newest of each image, and what each
@@ -452,9 +486,11 @@ impl Frames {
         gone
     }
 
-    /// A client gone.
+    /// A client gone, with the shared memory it left unread.
     pub fn forget_client(&mut self, client: ClientId) {
-        self.held.remove(&client);
+        if self.held.remove(&client).is_some() {
+            self.encode(vec![Work::Gone(client)], None);
+        }
     }
 
     /// The jobs handed to the encoder, started the first time, `done` told
@@ -469,14 +505,19 @@ impl Frames {
         let encoder = self.encoder.get_or_insert_with(|| {
             let (tx, rx) = std::sync::mpsc::channel::<Batch>();
             std::thread::spawn(move || {
+                let mut unread = Unread::default();
                 for (jobs, done) in rx {
                     for work in jobs {
                         let (tx, bytes) = match work {
                             Work::Frame(job) => {
-                                let bytes = encode(&job, &mut graphics::shared_memory);
+                                let bytes = encode(&job, &mut |b| unread.share(job.client, b));
                                 (job.tx, bytes)
                             }
                             Work::Delete(tx, id) => (tx, graphics::delete_placed(id)),
+                            Work::Gone(client) => {
+                                unread.gone(client);
+                                continue;
+                            }
                         };
                         let _ = tx.send(ServerMsg::Output(bytes));
                     }
@@ -495,6 +536,7 @@ impl Frames {
 /// to be sent of `frame`: the changed rectangles where it holds the frame
 /// they were taken from at the same size, else the whole frame.
 fn job_for(
+    client: ClientId,
     tx: mpsc::UnboundedSender<ServerMsg>,
     way: FramesWay,
     id: u32,
@@ -508,6 +550,7 @@ fn job_for(
         .filter(|p| way != FramesWay::Jpeg && fits && held.is_some_and(|h| h.seq == p.0))
         .cloned();
     Job {
+        client,
         tx,
         way,
         id,
@@ -632,7 +675,15 @@ impl Server {
             return None;
         }
         let held = self.frames.held.entry(client).or_default();
-        let job = job_for(c.tx.clone(), way, key.1, held.get(&key), frame, patches);
+        let job = job_for(
+            client,
+            c.tx.clone(),
+            way,
+            key.1,
+            held.get(&key),
+            frame,
+            patches,
+        );
         held.insert(key, Held::of(frame));
         Some(job)
     }
@@ -842,7 +893,27 @@ mod tests {
         share: &mut dyn FnMut(&[u8]) -> Option<String>,
     ) -> Vec<u8> {
         let (tx, _rx) = mpsc::unbounded_channel();
-        encode(&job_for(tx, way, id, held, frame, patches), share)
+        encode(
+            &job_for(ClientId(1), tx, way, id, held, frame, patches),
+            share,
+        )
+    }
+
+    #[test]
+    fn a_terminal_slow_to_read_holds_one_frame_s_shared_memory_removed_once_it_goes() {
+        let mut unread = Unread::default();
+        let (a, b) = (ClientId(1), ClientId(2));
+        let first = unread.share(a, b"rgb").expect("shared");
+        assert!(unread.share(a, b"rgb").is_none(), "the last not yet read");
+        let other = unread.share(b, b"rgb").expect("another terminal's own");
+        // Read (removed by the terminal): the next is shared again.
+        graphics::shared_memory_remove(&first);
+        let next = unread.share(a, b"rgb").expect("shared again");
+        unread.gone(a);
+        assert!(!graphics::shared_memory_unread(&next), "removed with it");
+        assert!(graphics::shared_memory_unread(&other));
+        unread.gone(b);
+        assert!(!graphics::shared_memory_unread(&other));
     }
 
     fn keys(out: &[u8]) -> Vec<String> {

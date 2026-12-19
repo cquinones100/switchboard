@@ -687,6 +687,33 @@ pub fn shared_memory(bytes: &[u8]) -> Option<String> {
     Some(name)
 }
 
+/// Whether shared memory `shared_memory` made is still there: a terminal
+/// removes it once it has read it.
+pub fn shared_memory_unread(name: &str) -> bool {
+    let Ok(c_name) = std::ffi::CString::new(name) else {
+        return false;
+    };
+    // SAFETY: opened read-only and closed at once.
+    unsafe {
+        let fd = libc::shm_open(c_name.as_ptr(), libc::O_RDONLY, 0);
+        if fd < 0 {
+            return false;
+        }
+        libc::close(fd);
+    }
+    true
+}
+
+/// Shared memory `shared_memory` made removed, where no terminal read it.
+pub fn shared_memory_remove(name: &str) {
+    if let Ok(c_name) = std::ffi::CString::new(name) {
+        // SAFETY: a name of the server's own.
+        unsafe {
+            libc::shm_unlink(c_name.as_ptr());
+        }
+    }
+}
+
 /// The images one terminal holds, by id, each with its key: a client's
 /// (in its `compose::Screen`), or a view's in its pane (src/views/pictures.rs).
 #[derive(Default, Debug)]

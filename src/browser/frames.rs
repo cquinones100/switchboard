@@ -12,7 +12,9 @@
 //! (the page resized, or sharp again after a scroll's half-size frames)
 //! goes to the other, and the cells are switched to it once the server
 //! has answered, by when it is on its way to the terminals, ahead of the
-//! cells (`heard`).
+//! cells (`heard`). While the server says a terminal showing the pane
+//! takes each frame as a new image (`mux::frames::SWAP`), every frame goes
+//! to the other image that way, so the image shown is never replaced.
 //!
 //! A server too old to take the frames, or one that ended (a new build
 //! after `switchboard upgrade`, whose connection the old one's process
