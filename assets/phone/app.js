@@ -1196,6 +1196,7 @@ function lastTurn(tab, messages) {
       const now = running && i === lastTool;
       return el("div", { class: "msg" }, el("span"), el("div", { class: "tool" + (now ? " running" : "") }, now ? spinner() : null, now ? " " + m.text : m.text));
     }
+    if (m.who === "error") return el("div", { class: "msg" }, el("span"), el("div", { class: "error" }, m.text));
     if (m.who === "look") {
       const n = (m.images || []).length;
       return el("div", { class: "msg" }, el("span"), el("div", { class: "tool" }, "Showed " + (n === 1 ? "a picture" : n + " pictures")));
@@ -2166,6 +2167,8 @@ function message(m, i, all) {
   if (m.who === "steps") return stepsRow(m);
   if (m.who === "tool") return el("div", { class: "msg" }, el("span"), el("div", { class: "tool" }, m.text));
   if (m.who === "task") return el("div", { class: "msg" }, el("span"), el("div", { class: "task" }, m.text));
+  // The API error a turn stopped on, as Claude Code wrote it, apart from Claude's words.
+  if (m.who === "error") return el("div", { class: "msg" }, el("span"), el("div", { class: "error" }, m.text));
   const prev = all[i - 1];
   // One header over messages in a row only from the same sender: two
   // tabs' messages in a row each keep theirs (board 182). A look is

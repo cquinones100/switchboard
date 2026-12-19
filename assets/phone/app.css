@@ -406,6 +406,8 @@ body { position: fixed; inset: 0; height: auto; }
 .tool { grid-column: 2; color: var(--dim); font-size: var(--fact); white-space: pre-wrap; overflow-wrap: anywhere; }
 .tool::before { content: "▸ "; color: var(--faint); }
 .task { grid-column: 2; color: var(--dim); font-size: var(--fact); }
+/* The API error a turn stopped on: Claude Code's words, not Claude's. */
+.msg > .error { grid-column: 2; color: var(--red); background: var(--red-bg); border-radius: 6px; padding: 6px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* A turn's steps folded into one row (app.js's `turns`), a tap opening them. */
 .msg .steps { grid-column: 2; justify-self: stretch; color: var(--dim); font-size: var(--fact); text-align: left; min-height: var(--tap); white-space: normal; overflow-wrap: anywhere; min-width: 0; }
 .msg .steps .latest { color: var(--faint); }

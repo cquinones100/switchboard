@@ -3,7 +3,8 @@
 //! said, and each tool it ran (which the app folds into a turn's steps,
 //! `turns` in assets/phone/app.js), read from the end of its transcript,
 //! as the sidebar reads a turn (`sidebar::claude`). A subagent's messages
-//! and reports and Claude Code's own are left out. A line of what you typed that is the path of an image the
+//! and reports and Claude Code's own are left out, but the API error a turn
+//! stopped on (`error`). A line of what you typed that is the path of an image the
 //! phone sent (`images`) is the image, not words (board 174). Read by
 //! `switchboard phone`'s own process, never the server.
 //!
@@ -37,7 +38,8 @@ const BOUND: u64 = 8 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Message {
-    /// `you`, `tab` (another tab's Claude), `claude`, `tool`, `look` for
+    /// `you`, `tab` (another tab's Claude), `claude`, `tool`, `error` for
+    /// the API error a turn stopped on, as Claude Code wrote it, `look` for
     /// the pictures Claude showed (`looks`), `task` where Claude Code's
     /// wake-up for a finished background task started a turn, which the
     /// app draws as a dim line, or `turn`, with no words,
@@ -175,6 +177,25 @@ pub fn parse(bytes: &[u8], base: u64, images_dir: &Path) -> Vec<Message> {
                         who: "you",
                         text,
                         images,
+                        titles: Vec::new(),
+                        at,
+                        from: String::new(),
+                        queued: false,
+                        offset: at_line,
+                    });
+                }
+            }
+            // The API error a turn stopped on, which Claude Code writes as
+            // a message of its own model, `<synthetic>`, as it does "No
+            // response requested.", which isn't shown.
+            Kind::Assistant if entry.flag("isApiErrorMessage") => {
+                let text = entry.texts().collect::<Vec<_>>().join("\n");
+                let text = text.trim();
+                if !text.is_empty() {
+                    out.push(Message {
+                        who: "error",
+                        text: text.to_string(),
+                        images: Vec::new(),
                         titles: Vec::new(),
                         at,
                         from: String::new(),
@@ -322,6 +343,29 @@ mod tests {
         assert_eq!(
             messages[1].offset,
             text.find("{\"type\":\"assistant").unwrap() as u64
+        );
+    }
+
+    #[test]
+    fn the_api_error_a_turn_stopped_on_reads_as_an_error() {
+        let text = [
+            r#"{"type":"user","message":{"content":"write the story"}}"#,
+            r#"{"type":"assistant","isSidechain":true,"isApiErrorMessage":true,"message":{"model":"<synthetic>","content":[{"type":"text","text":"API Error: a subagent's"}]}}"#,
+            r#"{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"No response requested."}]}}"#,
+            r#"{"type":"assistant","isApiErrorMessage":true,"error":"invalid_request","message":{"model":"<synthetic>","content":[{"type":"text","text":"API Error: Output blocked by content filtering policy"}]}}"#,
+        ]
+        .join("\n");
+        let messages = parse(text.as_bytes(), 0, Path::new("/i"));
+        let said: Vec<(&str, &str)> = messages.iter().map(|m| (m.who, m.text.as_str())).collect();
+        assert_eq!(
+            said,
+            [
+                ("you", "write the story"),
+                (
+                    "error",
+                    "API Error: Output blocked by content filtering policy"
+                ),
+            ]
         );
     }
 
