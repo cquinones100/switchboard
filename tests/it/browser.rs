@@ -23,7 +23,7 @@ fn a_view_s_frames_reach_a_kitty_terminal_as_only_what_changed() {
     common::send_frame(&mut frames, 7, 8, 4, &white);
     server.ok(&["set", "-t", &pane, "@allow_passthrough", "1"]);
     common::send_frame(&mut frames, 7, 8, 4, &white);
-    let whole = b"a=T,U=1,f=24,s=64,v=64,q=2,i=7,c=8,r=4,t=d";
+    let whole = b"a=T,U=1,f=24,s=64,v=64,q=2,i=7,c=8,r=4,o=z,t=d";
     client.wait_sent("the whole frame", whole);
     // The same page again sends nothing; a dot sends its square alone.
     common::send_frame(&mut frames, 7, 8, 4, &white);
@@ -43,9 +43,30 @@ fn a_view_s_frames_reach_a_kitty_terminal_as_only_what_changed() {
         |raw: &[u8], needle: &[u8]| raw.windows(needle.len()).filter(|w| *w == needle).count();
     assert_eq!(count(&client.raw, b"a=T,"), 1, "one whole frame");
     assert_eq!(count(&client.raw, b"a=f,"), 1, "one square");
-    // A terminal attaching later gets the newest frame whole.
+    // A terminal attaching later gets the newest frame whole; one showing
+    // another session gets none.
     let mut later = server.attach_as("xterm-ghostty over-ssh", 100, 30);
     later.wait_sent("the newest frame", whole);
+    let mut elsewhere = common::TestClient::attach_with(
+        &server.socket(),
+        Some("elsewhere"),
+        100,
+        30,
+        None,
+        "xterm-ghostty over-ssh",
+    );
+    elsewhere.wait_text("$");
+    common::send_frame(&mut frames, 7, 8, 4, &white);
+    later.wait_sent("the white page again", b"a=f,r=1,f=24,x=32,y=32");
+    elsewhere.screen();
+    assert!(
+        !common::sent(&elsewhere.raw, b"a=T,"),
+        "another session's terminal"
+    );
+    assert!(
+        !common::sent(&elsewhere.raw, b"a=f,"),
+        "another session's terminal"
+    );
 }
 
 #[test]

@@ -21,17 +21,24 @@
 //! the id at that size (so the cells showing it never go empty) and as a
 //! new image elsewhere, its pixels in a shared-memory object the server
 //! makes for a terminal on this computer that reads one (`t=s`, Ghostty and
-//! kitty, `graphics::shared_memory`), inline otherwise; and as Chrome's JPEG
+//! kitty, `graphics::shared_memory`), inline and compressed otherwise; and as Chrome's JPEG
 //! whole to `switchboard headless`. A terminal that gets sixel has each
 //! frame kept for the server to draw as sixel (src/mux/sixel), and one that
-//! gets neither is sent nothing. The frame is answered once it is sent on,
-//! so the view switches its cells to an image only once the terminals hold
-//! it, and sends its next frame only then.
+//! gets neither is sent nothing, nor is one showing another session. Each
+//! terminal's commands are made off the server's task, on a thread of
+//! their own that takes each frame's in turn, so they reach a terminal in
+//! order; the frame is answered once they are sent on, so the view
+//! switches its cells to an image only once it is on its way to the
+//! terminals, ahead of the cells, and sends its next frame only then. A
+//! terminal whose connection is far behind (`Backlog`: one over SSH that
+//! can't take frames as fast as they come) is passed over and sent the
+//! newest frames whole once it has caught up, so frames never pile up for
+//! it.
 //!
 //! Each terminal's last frame of each image is kept (`Frames::held`), so a
-//! terminal attaching later, or one that missed a frame, gets the frame
-//! whole, and the newest frame of each image is kept to give it
-//! (`Frames::latest`). Only a pane allowed to send pictures (the view marks
+//! terminal attaching later, coming to the pane's session, or one that
+//! missed a frame, gets the frame whole, and the newest frame of each image
+//! is kept to give it (`Frames::latest`). Only a pane allowed to send pictures (the view marks
 //! its own, src/mux/passthrough.rs) has its frames taken. A new build after
 //! `switchboard upgrade` starts with none of this: the view's connection
 //! ends with the old server's process, and the view opens another, whose
@@ -39,7 +46,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use tokio::io::AsyncWriteExt;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
@@ -205,7 +212,10 @@ pub struct Arrived {
     pub pane: PaneId,
     pub id: u32,
     pub frame: Frame,
-    pub patches: Option<Patches>,
+    pub patches: Option<Arc<Patches>>,
+    /// Its JPEG base64'd, for the terminals that get sixel, unless kitty's
+    /// protocol is chosen for every terminal.
+    pub sixel: Option<Arc<[u8]>>,
 }
 
 /// A JPEG decoded to RGB, no larger than `MOST_SIDE` either way.
@@ -237,19 +247,24 @@ fn arrive(
         Some(b) => match changed(&b.rgb, &rgb, size.0, size.1) {
             Changed::Nothing => return None,
             Changed::Whole => None,
-            Changed::Rects(rects) => Some((
+            Changed::Rects(rects) => Some(Arc::new((
                 b.seq,
                 rects
                     .into_iter()
                     .map(|r| (r, cut(&rgb, size.0, r)))
                     .collect(),
-            )),
+            ))),
         },
         None => None,
     };
+    // Kept as sixel's unless kitty's protocol is chosen for every
+    // terminal, as a pane's pictures given inline are.
+    let sixel = (graphics::chosen() != graphics::Chosen::Kitty)
+        .then(|| Arc::from(crate::util::base64(&jpeg).into_bytes()));
     Some(Arrived {
         pane,
         id,
+        sixel,
         frame: Frame {
             cols,
             rows,
@@ -332,12 +347,68 @@ impl Held {
     }
 }
 
+/// How far behind a terminal's connection may be, in bytes not yet
+/// written to it, and still be sent a frame; one further behind is owed
+/// the newest whole once it has caught up (`Backlog`).
+const FAR_BEHIND: usize = 256 * 1024;
+
+/// How far behind a terminal's connection is, which its task (
+/// `server::serve_client`) keeps as it writes, so the frames never pile up
+/// for a terminal that can't take them as fast as they come (one over
+/// SSH): a frame is sent to it only while it is less than `FAR_BEHIND`
+/// behind, and one passed over is owed, the newest whole frames sent once
+/// it has caught up (`Event::FramesOwed`).
+#[derive(Default, Debug)]
+pub struct Backlog {
+    behind: AtomicUsize,
+    owed: AtomicBool,
+}
+
+impl Backlog {
+    /// Its connection's task says how far behind it is (the bytes held to
+    /// write and the messages waiting): whether frames owed are due now
+    /// that it has caught up.
+    pub(super) fn note(&self, held: usize, waiting: usize) -> bool {
+        let behind = held + waiting;
+        self.behind.store(behind, Ordering::Relaxed);
+        behind == 0 && self.owed.swap(false, Ordering::Relaxed)
+    }
+
+    /// Whether a frame may go to it now; when not, one is owed.
+    fn takes_one(&self) -> bool {
+        if self.behind.load(Ordering::Relaxed) < FAR_BEHIND {
+            return true;
+        }
+        self.owed.store(true, Ordering::Relaxed);
+        false
+    }
+}
+
+/// One terminal's share of a frame, as decided on the server's task, to be
+/// made into kitty's commands off it (`encode`).
+struct Job {
+    tx: mpsc::UnboundedSender<ServerMsg>,
+    way: FramesWay,
+    id: u32,
+    frame: Frame,
+    /// The changed rectangles, where the terminal holds the frame before.
+    patches: Option<Arc<Patches>>,
+    /// Whether the terminal holds the image at this frame's size.
+    fits: bool,
+}
+
+/// What the encoder is given: the jobs, in order, and who to tell once
+/// they are sent.
+type Batch = (Vec<Job>, Option<oneshot::Sender<bool>>);
+
 /// The frames the server keeps: the newest of each image, and what each
-/// terminal holds.
+/// terminal holds; and the thread that makes each terminal's commands,
+/// one batch after another, so they reach each terminal in order.
 #[derive(Default, Debug)]
 pub struct Frames {
     latest: HashMap<(PaneId, u32), Frame>,
     held: HashMap<ClientId, HashMap<(PaneId, u32), Held>>,
+    encoder: Option<std::sync::mpsc::Sender<Batch>>,
 }
 
 impl Frames {
@@ -360,69 +431,124 @@ impl Frames {
     pub fn forget_client(&mut self, client: ClientId) {
         self.held.remove(&client);
     }
+
+    /// The jobs handed to the encoder, started the first time, `done` told
+    /// once they are sent.
+    fn encode(&mut self, jobs: Vec<Job>, done: Option<oneshot::Sender<bool>>) {
+        if jobs.is_empty() {
+            if let Some(done) = done {
+                let _ = done.send(true);
+            }
+            return;
+        }
+        let encoder = self.encoder.get_or_insert_with(|| {
+            let (tx, rx) = std::sync::mpsc::channel::<Batch>();
+            std::thread::spawn(move || {
+                for (jobs, done) in rx {
+                    for job in jobs {
+                        let bytes = encode(&job, &mut graphics::shared_memory);
+                        let _ = job.tx.send(ServerMsg::Output(bytes));
+                    }
+                    if let Some(done) = done {
+                        let _ = done.send(true);
+                    }
+                }
+            });
+            tx
+        });
+        let _ = encoder.send((jobs, done));
+    }
 }
 
-/// What brings a terminal taking frames `way` from holding `held` of image
-/// `id` to `frame`: the changed rectangles where it holds the frame they
-/// were taken from, else the whole frame, as an update where it holds the
-/// image at that size, else as a new image; `share` makes the shared
-/// memory for `FramesWay::Shared` (its pixels inline when it can't).
-fn commands_for(
+/// What a terminal taking frames `way`, holding `held` of image `id`, is
+/// to be sent of `frame`: the changed rectangles where it holds the frame
+/// they were taken from at the same size, else the whole frame.
+fn job_for(
+    tx: mpsc::UnboundedSender<ServerMsg>,
     way: FramesWay,
     id: u32,
     held: Option<&Held>,
     frame: &Frame,
-    patches: Option<&Patches>,
-    share: &mut dyn FnMut(&[u8]) -> Option<String>,
-) -> Vec<u8> {
-    if way == FramesWay::Jpeg {
+    patches: Option<&Arc<Patches>>,
+) -> Job {
+    let fits = held.is_some_and(|h| frame.fits(h));
+    let patches = patches
+        .filter(|p| way != FramesWay::Jpeg && fits && held.is_some_and(|h| h.seq == p.0))
+        .cloned();
+    Job {
+        tx,
+        way,
+        id,
+        frame: frame.clone(),
+        patches,
+        fits,
+    }
+}
+
+/// A job's commands: the changed rectangles, where the terminal holds the
+/// frame they were taken from, else the whole frame, as an update where it
+/// holds the image at that size, else as a new image; Chrome's JPEG whole
+/// for `FramesWay::Jpeg`. A whole frame's pixels go in shared memory
+/// `share` makes for `FramesWay::Shared`, else inline, compressed.
+fn encode(job: &Job, share: &mut dyn FnMut(&[u8]) -> Option<String>) -> Vec<u8> {
+    let (id, frame) = (job.id, &job.frame);
+    if job.way == FramesWay::Jpeg {
         return graphics::png_placed(id, frame.cols, frame.rows, &frame.jpeg);
     }
-    let fits = held.is_some_and(|h| frame.fits(h));
-    if let (Some(h), Some((after, patches))) = (held, patches)
-        && fits
-        && h.seq == *after
-    {
+    if let Some(patches) = &job.patches {
         return patches
+            .1
             .iter()
             .flat_map(|(r, px)| {
                 graphics::frame_update(id, (r.x, r.y), (r.w, r.h), Pixels::Inline(px))
             })
             .collect();
     }
-    let name = if way == FramesWay::Shared {
+    let name = if job.way == FramesWay::Shared {
         share(&frame.rgb)
     } else {
         None
     };
+    let packed;
     let pixels = match &name {
         Some(n) => Pixels::Shared(n),
-        None => Pixels::Inline(&frame.rgb),
+        None => {
+            packed = deflate(&frame.rgb);
+            Pixels::Compressed(&packed)
+        }
     };
-    if fits {
+    if job.fits {
         graphics::frame_update(id, (0, 0), frame.size, pixels)
     } else {
         graphics::frame_new(id, frame.cols, frame.rows, frame.size, pixels)
     }
 }
 
+/// Pixels compressed as kitty takes them (`o=z`, zlib), quickly.
+fn deflate(bytes: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    let _ = z.write_all(bytes);
+    z.finish().unwrap_or_default()
+}
+
 impl Server {
-    /// A browser view's frame, sent on to every terminal that takes it, and
-    /// kept for one that gets sixel and for one attaching later: whether it
-    /// was, its pane being one allowed to send pictures.
-    pub(super) fn frame_arrived(&mut self, a: Arrived) -> bool {
+    /// A browser view's frame, sent on to every terminal showing its
+    /// pane's session that takes it, and kept for one that gets sixel and
+    /// for one coming to the session later; `done` told whether it was
+    /// (its pane being one allowed to send pictures) once it is sent.
+    pub(super) fn frame_arrived(&mut self, a: Arrived, done: oneshot::Sender<bool>) {
         let Some(slot) = self.panes.get(&a.pane) else {
-            return false;
+            let _ = done.send(false);
+            return;
         };
         if !super::passthrough::graphics_allowed(&slot.opts) {
-            return false;
+            let _ = done.send(false);
+            return;
         }
         let tab = slot.tab;
         let key = (a.pane, a.id);
-        // Kept as sixel's unless kitty's protocol is chosen for every
-        // terminal, as a pane's pictures given inline are.
-        if graphics::chosen() != graphics::Chosen::Kitty {
-            let data: Arc<[u8]> = crate::util::base64(&a.frame.jpeg).into_bytes().into();
+        if let Some(data) = a.sixel {
             let f = &a.frame;
             let (pane, id, cols, rows) = (a.pane, a.id, f.cols, f.rows);
             self.with(|s: &mut super::sixel::Sixel, _| s.take_frame(pane, id, cols, rows, data));
@@ -435,38 +561,40 @@ impl Server {
             }
         }
         let ids: Vec<ClientId> = self.clients.keys().copied().collect();
-        for client in ids {
-            self.frame_to(client, key, &a.frame, a.patches.as_ref());
-        }
+        let jobs = ids
+            .into_iter()
+            .filter_map(|client| self.frame_to(client, key, &a.frame, a.patches.as_ref()))
+            .collect();
         self.frames.latest.insert(key, a.frame);
-        true
+        self.frames.encode(jobs, Some(done));
     }
 
-    /// A frame sent to one client, by the way its terminal takes them.
+    /// One client's share of a frame, by the way its terminal takes them:
+    /// none where it doesn't show the pane's session, takes no frames, or
+    /// is too far behind (`Backlog`).
     fn frame_to(
         &mut self,
         client: ClientId,
         key: (PaneId, u32),
         frame: &Frame,
-        patches: Option<&Patches>,
-    ) {
-        let Some(c) = self.clients.get(&client) else {
-            return;
-        };
-        let Some(way) = graphics::frames_way(&c.term) else {
-            return;
-        };
+        patches: Option<&Arc<Patches>>,
+    ) -> Option<Job> {
+        let session = self
+            .panes
+            .get(&key.0)
+            .and_then(|slot| self.session_of_tab(slot.tab))?;
+        let c = self.clients.get(&client)?;
+        if c.session != session.name {
+            return None;
+        }
+        let way = graphics::frames_way(&c.term)?;
+        if !c.backlog.takes_one() {
+            return None;
+        }
         let held = self.frames.held.entry(client).or_default();
-        let bytes = commands_for(
-            way,
-            key.1,
-            held.get(&key),
-            frame,
-            patches,
-            &mut graphics::shared_memory,
-        );
+        let job = job_for(c.tx.clone(), way, key.1, held.get(&key), frame, patches);
         held.insert(key, Held::of(frame));
-        let _ = c.tx.send(super::proto::ServerMsg::Output(bytes));
+        Some(job)
     }
 
     /// A pane gone: its frames forgotten, and deleted from each terminal
@@ -475,24 +603,29 @@ impl Server {
     pub(super) fn frames_pane_gone(&mut self, pane: PaneId) {
         for (client, id) in self.frames.forget_pane(pane) {
             if let Some(c) = self.clients.get(&client) {
-                let _ =
-                    c.tx.send(super::proto::ServerMsg::Output(graphics::delete_placed(id)));
+                let _ = c.tx.send(ServerMsg::Output(graphics::delete_placed(id)));
             }
         }
     }
 
-    /// A terminal just attached sent the newest frame of every image, so a
-    /// page that isn't changing shows there too.
-    pub(super) fn frames_to_attached(&mut self, client: ClientId) {
-        let latest: Vec<((PaneId, u32), Frame)> = self
+    /// A client that may lack the newest frames (just attached, come to
+    /// another session, or caught up after frames passed it over) sent
+    /// each it doesn't hold whole, so a page that isn't changing shows
+    /// there too.
+    pub(super) fn frames_owed(&mut self, client: ClientId) {
+        let held = self.frames.held.get(&client);
+        let owed: Vec<((PaneId, u32), Frame)> = self
             .frames
             .latest
             .iter()
+            .filter(|(k, f)| held.and_then(|h| h.get(k)).is_none_or(|h| h.seq != f.seq))
             .map(|(k, f)| (*k, f.clone()))
             .collect();
-        for (key, frame) in latest {
-            self.frame_to(client, key, &frame, None);
-        }
+        let jobs = owed
+            .into_iter()
+            .filter_map(|(key, frame)| self.frame_to(client, key, &frame, None))
+            .collect();
+        self.frames.encode(jobs, None);
     }
 }
 
@@ -639,6 +772,20 @@ mod tests {
         }
     }
 
+    /// What a terminal is sent of `frame`, as `frame_to` decides it and the
+    /// encoder makes it.
+    fn commands_for(
+        way: FramesWay,
+        id: u32,
+        held: Option<&Held>,
+        frame: &Frame,
+        patches: Option<&Arc<Patches>>,
+        share: &mut dyn FnMut(&[u8]) -> Option<String>,
+    ) -> Vec<u8> {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        encode(&job_for(tx, way, id, held, frame, patches), share)
+    }
+
     fn keys(out: &[u8]) -> Vec<String> {
         String::from_utf8_lossy(out)
             .split("\x1b_G")
@@ -661,7 +808,7 @@ mod tests {
             w: 16,
             h: 16,
         };
-        let patches = (4, vec![(r, plain(16, 16, 1))]);
+        let patches = Arc::new((4, vec![(r, plain(16, 16, 1))]));
         let mut shared = Vec::new();
         let mut share = |b: &[u8]| {
             shared.push(b.len());
@@ -685,7 +832,7 @@ mod tests {
     #[test]
     fn a_terminal_that_missed_a_frame_or_holds_another_size_gets_it_whole() {
         let now = frame(5, (64, 32));
-        let patches = (
+        let patches = Arc::new((
             4,
             vec![(
                 Rect {
@@ -696,7 +843,7 @@ mod tests {
                 },
                 plain(16, 16, 1),
             )],
-        );
+        ));
         let mut share = |_: &[u8]| Some("/sbf1-0".to_string());
         // Missed one: the whole frame onto the image it shows.
         let missed = Held {
@@ -724,12 +871,24 @@ mod tests {
         for held in [Some(&other), None] {
             let out = commands_for(FramesWay::Inline, 3, held, &now, Some(&patches), &mut share);
             let k = keys(&out);
-            assert_eq!(k[0], "a=T,U=1,f=24,s=64,v=32,q=2,i=3,c=10,r=5,t=d,m=1");
+            assert_eq!(k[0], "a=T,U=1,f=24,s=64,v=32,q=2,i=3,c=10,r=5,o=z,t=d,m=0");
         }
-        // Shared memory that couldn't be made: inline.
+        // Shared memory that couldn't be made: inline, compressed, and read
+        // back whole.
         let mut none = |_: &[u8]| None;
         let out = commands_for(FramesWay::Shared, 3, None, &now, None, &mut none);
-        assert!(keys(&out)[0].contains(",t=d,"));
+        assert!(keys(&out)[0].contains(",o=z,t=d,"));
+        let packed = String::from_utf8_lossy(&out);
+        let data = packed.split(';').nth(1).unwrap().trim_end_matches("\x1b\\");
+        let mut unpacked = Vec::new();
+        std::io::Read::read_to_end(
+            &mut flate2::read::ZlibDecoder::new(
+                &crate::util::unbase64(data.as_bytes()).unwrap()[..],
+            ),
+            &mut unpacked,
+        )
+        .unwrap();
+        assert_eq!(unpacked, *now.rgb);
         // Headless: Chrome's JPEG, whole.
         let out = commands_for(
             FramesWay::Jpeg,
@@ -769,8 +928,8 @@ mod tests {
             0,
         );
         let next = arrive(PaneId(1), 3, 8, 4, jpeg(&dot), Some(&first.frame)).expect("changed");
-        let (after, patches) = next.patches.expect("rectangles");
-        assert_eq!(after, first.frame.seq);
+        let (after, patches) = &*next.patches.expect("rectangles");
+        assert_eq!(*after, first.frame.seq);
         assert!(next.frame.seq > first.frame.seq);
         assert!(!patches.is_empty() && patches.len() <= 4);
         // Other cells: whole.

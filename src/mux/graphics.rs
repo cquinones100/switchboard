@@ -590,6 +590,8 @@ pub enum Pixels<'a> {
     Shared(&'a str),
     /// Here, sent inline.
     Inline(&'a [u8]),
+    /// Here, compressed with zlib, sent inline (`o=z`).
+    Compressed(&'a [u8]),
 }
 
 /// A command whose data is `pixels`: the name base64'd (`t=s`), or the
@@ -598,6 +600,7 @@ fn with_pixels(keys: &str, pixels: Pixels) -> Vec<u8> {
     match pixels {
         Pixels::Shared(name) => command(&format!("{keys},t=s"), name.as_bytes()),
         Pixels::Inline(data) => command(&format!("{keys},t=d"), data),
+        Pixels::Compressed(data) => command(&format!("{keys},o=z,t=d"), data),
     }
 }
 

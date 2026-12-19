@@ -2,14 +2,17 @@
 //! Chrome's screencast sends, the newest kept while one is on its way,
 //! sent to the server on a connection of its own, at most one a
 //! `cdp::FRAME_GAP` and the next only once the server has answered the
-//! one before, so the view never queues frames the terminals can't take.
+//! one before, which it does once the frame is sent on, so frames never
+//! pile up between the view and the server (and the server passes over a
+//! terminal that falls behind, src/mux/frames.rs's `Backlog`).
 //!
 //! The cells show one of two images (`ids`): a frame of the size and cells
 //! the shown image has goes to it, and the server sends the terminals only
 //! what changed onto it, with no moment empty; a frame of another size
 //! (the page resized, or sharp again after a scroll's half-size frames)
 //! goes to the other, and the cells are switched to it once the server
-//! has answered, by when the terminals hold it (`heard`).
+//! has answered, by when it is on its way to the terminals, ahead of the
+//! cells (`heard`).
 //!
 //! A server too old to take the frames, or one that ended (a new build
 //! after `switchboard upgrade`, whose connection the old one's process
@@ -203,7 +206,11 @@ impl Frames {
     /// The connection gone: the frame on its way, or the last one sent,
     /// sent again once another opens, since the new one holds none.
     fn lost(&mut self) {
-        self.conn = None;
+        // Shut both ways, so the thread listening on its clone and the
+        // server's end see it close rather than wait on it for good.
+        if let Some((stream, _)) = self.conn.take() {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
         self.in_flight = None;
         self.retry_at = Instant::now() + RETRY;
         self.looks = [None, None];
