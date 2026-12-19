@@ -1333,12 +1333,8 @@ impl Server {
             Event::Input(id, bytes) => self.input(id, &bytes),
             Event::Resize(id, cols, rows) => self.resize_client(id, cols, rows),
             Event::Cell(w, h) => self.terminal_cell((w, h)),
-            Event::Frame(arrived, sent) => {
-                self.frame_arrived(*arrived, sent);
-            }
-            Event::FramesOwed(id) => {
-                self.frames_owed(id);
-            }
+            Event::Frame(arrived, sent) => self.frame_arrived(*arrived, sent),
+            Event::FramesOwed(id) => self.frames_owed(id),
             Event::Gone(id) => {
                 self.frames.forget_client(id);
                 if let Some(c) = self.clients.remove(&id) {
@@ -2140,6 +2136,7 @@ impl Server {
         // Whichever way it goes, a pane parked behind a tool included, the
         // links you gave its Claude go with it (src/views/given.rs).
         self.notify(move |v: &mut crate::views::Views, _| v.given.forget(pane));
+        self.frames_pane_gone(pane);
         // A tool in a pane's place gives the place back (src/diff/in_place.rs).
         if self.give_place_back(pane) {
             return;
@@ -2147,7 +2144,6 @@ impl Server {
         let Some(slot) = self.panes.remove(&pane) else {
             return;
         };
-        self.frames_pane_gone(pane);
         self.parts_pane_closed(pane);
         let tab_id = slot.tab;
         let Some(tab) = self.tabs.get_mut(&tab_id) else {
@@ -2190,6 +2186,7 @@ impl Server {
             if let Some(mut slot) = self.panes.remove(&p) {
                 slot.pane.kill();
             }
+            self.frames_pane_gone(p);
             self.notify(move |v: &mut crate::views::Views, _| v.given.forget(p));
         }
         self.remove_tab(tab);
@@ -2265,12 +2262,6 @@ impl Server {
             .borrow_mut()
             .remove(name);
         let other = self.sessions.first().map(|s| s.name.clone());
-        let moved: Vec<ClientId> = self
-            .clients
-            .values()
-            .filter(|c| c.session == name)
-            .map(|c| c.id)
-            .collect();
         for client in self.clients.values_mut().filter(|c| c.session == name) {
             match &other {
                 Some(o) => {
@@ -2284,11 +2275,8 @@ impl Server {
         if other.is_none() {
             self.clients.clear();
             self.quit = true;
-            return;
         }
-        for client in moved {
-            self.frames_owed(client);
-        }
+        other.inspect(|o| self.frames_owed_in(o));
     }
 
     pub fn select_tab(&mut self, session: &str, tab: TabId) {

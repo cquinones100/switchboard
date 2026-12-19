@@ -400,7 +400,15 @@ struct Job {
 
 /// What the encoder is given: the jobs, in order, and who to tell once
 /// they are sent.
-type Batch = (Vec<Job>, Option<oneshot::Sender<bool>>);
+type Batch = (Vec<Work>, Option<oneshot::Sender<bool>>);
+
+/// What the encoder sends a terminal: a frame's commands, or an image's
+/// deletion, which goes the same way so it can't overtake a frame of the
+/// image still being made.
+enum Work {
+    Frame(Job),
+    Delete(mpsc::UnboundedSender<ServerMsg>, u32),
+}
 
 /// The frames the server keeps: the newest of each image, and what each
 /// terminal holds; and the thread that makes each terminal's commands,
@@ -435,7 +443,7 @@ impl Frames {
 
     /// The jobs handed to the encoder, started the first time, `done` told
     /// once they are sent.
-    fn encode(&mut self, jobs: Vec<Job>, done: Option<oneshot::Sender<bool>>) {
+    fn encode(&mut self, jobs: Vec<Work>, done: Option<oneshot::Sender<bool>>) {
         if jobs.is_empty() {
             if let Some(done) = done {
                 let _ = done.send(true);
@@ -446,9 +454,15 @@ impl Frames {
             let (tx, rx) = std::sync::mpsc::channel::<Batch>();
             std::thread::spawn(move || {
                 for (jobs, done) in rx {
-                    for job in jobs {
-                        let bytes = encode(&job, &mut graphics::shared_memory);
-                        let _ = job.tx.send(ServerMsg::Output(bytes));
+                    for work in jobs {
+                        let (tx, bytes) = match work {
+                            Work::Frame(job) => {
+                                let bytes = encode(&job, &mut graphics::shared_memory);
+                                (job.tx, bytes)
+                            }
+                            Work::Delete(tx, id) => (tx, graphics::delete_placed(id)),
+                        };
+                        let _ = tx.send(ServerMsg::Output(bytes));
                     }
                     if let Some(done) = done {
                         let _ = done.send(true);
@@ -565,6 +579,7 @@ impl Server {
         let jobs = ids
             .into_iter()
             .filter_map(|client| self.frame_to(client, key, &a.frame, a.patches.as_ref()))
+            .map(Work::Frame)
             .collect();
         self.frames.latest.insert(key, a.frame);
         self.frames.encode(jobs, Some(done));
@@ -599,15 +614,18 @@ impl Server {
     }
 
     /// A pane gone, or its program replaced: its frames forgotten, and
-    /// deleted from each terminal
-    /// that holds them, which its view's own deletion, through its pane,
-    /// reaches only in its session.
+    /// deleted from each terminal that holds them, which its view's own
+    /// deletion, through its pane, reaches only in its session; sent after
+    /// any frame of them still being made.
     pub(super) fn frames_pane_gone(&mut self, pane: PaneId) {
-        for (client, id) in self.frames.forget_pane(pane) {
-            if let Some(c) = self.clients.get(&client) {
-                let _ = c.tx.send(ServerMsg::Output(graphics::delete_placed(id)));
-            }
-        }
+        let gone = self.frames.forget_pane(pane);
+        let deletes = gone
+            .into_iter()
+            .filter_map(|(client, id)| {
+                Some(Work::Delete(self.clients.get(&client)?.tx.clone(), id))
+            })
+            .collect();
+        self.frames.encode(deletes, None);
     }
 
     /// A client that may lack the newest frames (just attached, come to
@@ -626,8 +644,23 @@ impl Server {
         let jobs = owed
             .into_iter()
             .filter_map(|(key, frame)| self.frame_to(client, key, &frame, None))
+            .map(Work::Frame)
             .collect();
         self.frames.encode(jobs, None);
+    }
+
+    /// Each client showing `session` sent the frames it lacks, as
+    /// `frames_owed`.
+    pub(super) fn frames_owed_in(&mut self, session: &str) {
+        let ids: Vec<ClientId> = self
+            .clients
+            .values()
+            .filter(|c| c.session == session)
+            .map(|c| c.id)
+            .collect();
+        for client in ids {
+            self.frames_owed(client);
+        }
     }
 }
 
