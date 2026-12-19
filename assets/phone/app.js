@@ -1189,7 +1189,8 @@ function lastTurn(tab, messages) {
   // A turn started with nothing said (`turn`) shows none of it.
   const turn = messages.slice(at).filter((m) => m.who !== "turn");
   const lastTool = turn.map((m) => m.who).lastIndexOf("tool");
-  const replied = turn.slice(lastTool + 1).some((m) => m.who === "claude");
+  // An API error ends the turn as a reply does, though the tab may still read working.
+  const replied = turn.slice(lastTool + 1).some((m) => m.who === "claude" || m.who === "error");
   const running = tab.state === "working" && lastTool >= 0 && !replied;
   return turn.map((m, i) => {
     if (m.who === "tool" || m.who === "task") {
@@ -2121,7 +2122,9 @@ function turns(messages, working) {
     let replied = ended;
     while (respawns(rest[ended]) && replied > 0 && rest[replied - 1].who === "claude") replied -= 1;
     const reply = rest.slice(replied, ended);
-    const unanswered = !reply.length && working && g === groups.length - 1;
+    // An API error after the last step ended the turn, though the tab may still read working.
+    const stopped = rest.slice(last + 1).some((m) => m.who === "error");
+    const unanswered = !reply.length && !stopped && working && g === groups.length - 1;
     const steps = unanswered ? rest : [...rest.slice(0, replied), ...rest.slice(ended, last + 1)];
     // The pictures Claude showed stay in sight with the steps folded.
     const looks = steps.filter((m) => m.who === "look");
