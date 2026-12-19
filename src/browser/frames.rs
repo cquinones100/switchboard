@@ -187,10 +187,19 @@ impl Frames {
                 self.last = Some(jpeg);
                 return None;
             }
+            // Closed before it answered a frame: a server too old for
+            // the channel, as `heard` takes one.
+            self.refused = !self.answered;
             self.conn = None;
             self.retry_at = now + RETRY;
         }
-        self.through_pane(&jpeg, cols, rows, out)
+        let switched = self.through_pane(&jpeg, cols, rows, out);
+        // Counted from when the write ended: a large frame takes tens of
+        // milliseconds to pass, and the next written sooner would replace
+        // the image the cells were just switched from before the workspace
+        // has drawn them, which flickers.
+        self.written = Instant::now();
+        switched
     }
 
     /// The frame drawn through the pane, onto the image the cells don't

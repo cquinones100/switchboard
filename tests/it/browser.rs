@@ -67,6 +67,17 @@ fn a_view_s_frames_reach_a_kitty_terminal_as_only_what_changed() {
         !common::sent(&elsewhere.raw, b"a=f,"),
         "another session's terminal"
     );
+    // Its program replaced (another page opened in its place), the pane's
+    // frames are deleted from the terminals and not sent again.
+    server.ok(&["respawn-pane", "-k", "-t", &pane]);
+    later.wait_sent("the frame deleted", b"a=d,d=I,i=7,q=2");
+    let mut after = server.attach_as("xterm-ghostty", 100, 30);
+    after.wait_text("$");
+    after.screen();
+    assert!(
+        !common::sent(&after.raw, b"i=7,"),
+        "a replaced view's frame"
+    );
 }
 
 #[test]

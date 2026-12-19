@@ -598,7 +598,8 @@ impl Server {
         Some(job)
     }
 
-    /// A pane gone: its frames forgotten, and deleted from each terminal
+    /// A pane gone, or its program replaced: its frames forgotten, and
+    /// deleted from each terminal
     /// that holds them, which its view's own deletion, through its pane,
     /// reaches only in its session.
     pub(super) fn frames_pane_gone(&mut self, pane: PaneId) {

@@ -147,6 +147,9 @@ impl Server {
         slot.opts
             .retain(|name, _| !PROGRAM_MARKS.contains(&name.as_str()));
         self.part_mut::<super::sixel::Sixel>().forget_images(pane);
+        // A browser view replaced takes its frames with it, its images
+        // deleted from the terminals that hold them.
+        self.frames_pane_gone(pane);
         // The tab is handed to other work (/wt, queue-and-clean's
         // resume): the directory it was about goes with what it was doing.
         if handed_over {
