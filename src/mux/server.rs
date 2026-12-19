@@ -145,7 +145,10 @@ pub enum Event {
     },
     /// A browser view's frame (src/mux/frames.rs), answered once it is
     /// sent on, with whether it was.
-    Frame(Box<super::frames::Arrived>, oneshot::Sender<bool>),
+    Frame(
+        Box<super::frames::Arrived>,
+        oneshot::Sender<super::frames::Taken>,
+    ),
     /// A client's connection caught up after frames passed it over
     /// (src/mux/frames.rs's `Backlog`).
     FramesOwed(ClientId),

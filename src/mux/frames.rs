@@ -278,6 +278,16 @@ fn arrive(
     })
 }
 
+/// The answer to a frame when a terminal showing its pane gets each frame
+/// as a new image (`FramesWay::Whole`), which the view then sends to the
+/// image its cells don't show and switches them to, so the picture never
+/// blanks while a frame loads; 0 otherwise.
+pub const SWAP: i32 = 2;
+
+/// Whether a frame was taken (its pane being one allowed to send
+/// pictures), and then whether a terminal gets each frame as a new image.
+pub type Taken = Option<bool>;
+
 /// A browser view's frames connection, `pane` the one its first message
 /// named: each frame read, compared off the server's task, sent to the
 /// server to send on, and answered once it has (or at once, when it goes
@@ -292,11 +302,13 @@ pub(super) async fn serve(
         return;
     };
     let mut before: HashMap<u32, Frame> = HashMap::new();
-    let taken = proto::encode_server(&ServerMsg::Reply {
-        code: 0,
-        stdout: Vec::new(),
-        stderr: Vec::new(),
-    });
+    let answer = |code| {
+        proto::encode_server(&ServerMsg::Reply {
+            code,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        })
+    };
     while let Ok(Some(ClientMsg::Input(bytes))) = proto::read_client_async(&mut r).await {
         let Some((id, cols, rows, jpeg)) = proto::frame_parts(&bytes) else {
             break;
@@ -308,6 +320,7 @@ pub(super) async fn serve(
                 .await
                 .ok()
                 .flatten();
+        let mut code = 0;
         if let Some(arrived) = arrived {
             let frame = arrived.frame.clone();
             let (done, sent) = oneshot::channel();
@@ -317,11 +330,12 @@ pub(super) async fn serve(
             // Compared with only once taken, so a frame refused (its pane
             // not yet allowed pictures) doesn't make the same one again
             // count as unchanged.
-            if sent.await == Ok(true) {
+            if let Ok(Some(swap)) = sent.await {
                 before.insert(id, frame);
+                code = if swap { SWAP } else { 0 };
             }
         }
-        if w.write_all(&taken).await.is_err() {
+        if w.write_all(&answer(code)).await.is_err() {
             break;
         }
     }
@@ -400,7 +414,7 @@ struct Job {
 
 /// What the encoder is given: the jobs, in order, and who to tell once
 /// they are sent.
-type Batch = (Vec<Work>, Option<oneshot::Sender<bool>>);
+type Batch = (Vec<Work>, Option<(oneshot::Sender<Taken>, bool)>);
 
 /// What the encoder sends a terminal: a frame's commands, or an image's
 /// deletion, which goes the same way so it can't overtake a frame of the
@@ -443,10 +457,10 @@ impl Frames {
 
     /// The jobs handed to the encoder, started the first time, `done` told
     /// once they are sent.
-    fn encode(&mut self, jobs: Vec<Work>, done: Option<oneshot::Sender<bool>>) {
+    fn encode(&mut self, jobs: Vec<Work>, done: Option<(oneshot::Sender<Taken>, bool)>) {
         if jobs.is_empty() {
-            if let Some(done) = done {
-                let _ = done.send(true);
+            if let Some((done, swap)) = done {
+                let _ = done.send(Some(swap));
             }
             return;
         }
@@ -464,8 +478,8 @@ impl Frames {
                         };
                         let _ = tx.send(ServerMsg::Output(bytes));
                     }
-                    if let Some(done) = done {
-                        let _ = done.send(true);
+                    if let Some((done, swap)) = done {
+                        let _ = done.send(Some(swap));
                     }
                 }
             });
@@ -552,14 +566,14 @@ impl Server {
     /// A browser view's frame, sent on to every terminal showing its
     /// pane's session that takes it, and kept for one that gets sixel and
     /// for one coming to the session later; `done` told whether it was
-    /// (its pane being one allowed to send pictures) once it is sent.
-    pub(super) fn frame_arrived(&mut self, a: Arrived, done: oneshot::Sender<bool>) {
+    /// (`Taken`) once it is sent.
+    pub(super) fn frame_arrived(&mut self, a: Arrived, done: oneshot::Sender<Taken>) {
         let Some(slot) = self.panes.get(&a.pane) else {
-            let _ = done.send(false);
+            let _ = done.send(None);
             return;
         };
         if !super::passthrough::graphics_allowed(&slot.opts) {
-            let _ = done.send(false);
+            let _ = done.send(None);
             return;
         }
         let tab = slot.tab;
@@ -577,13 +591,14 @@ impl Server {
             }
         }
         let ids: Vec<ClientId> = self.clients.keys().copied().collect();
-        let jobs = ids
+        let jobs: Vec<Job> = ids
             .into_iter()
             .filter_map(|client| self.frame_to(client, key, &a.frame, a.patches.as_ref()))
-            .map(Work::Frame)
             .collect();
+        let swap = jobs.iter().any(|j| j.way == FramesWay::Whole);
         self.frames.latest.insert(key, a.frame);
-        self.frames.encode(jobs, Some(done));
+        let jobs = jobs.into_iter().map(Work::Frame).collect();
+        self.frames.encode(jobs, Some((done, swap)));
     }
 
     /// One client's share of a frame, by the way its terminal takes them:

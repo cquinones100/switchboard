@@ -47,8 +47,9 @@ const FALLBACK_GAP: Duration = Duration::from_millis(50);
 /// what an old one says once another has opened is passed over.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Heard {
-    /// The frame sent was sent on to the terminals.
-    Taken(u64),
+    /// The frame sent was sent on to the terminals, and whether one of
+    /// them takes each frame as a new image (`mux::frames::SWAP`).
+    Taken(u64, bool),
     /// The connection closed.
     Closed(u64),
 }
@@ -89,6 +90,10 @@ pub struct Frames {
     /// retry.
     answered: bool,
     refused: bool,
+    /// Whether a terminal takes each frame as a new image, as the server
+    /// last said: each frame then goes to the image the cells don't show,
+    /// and they switch to it, so the picture never blanks while it loads.
+    swap: bool,
     heard: Arc<dyn Fn(Heard) + Send + Sync>,
 }
 
@@ -114,6 +119,7 @@ impl Frames {
             owed: None,
             answered: false,
             refused: false,
+            swap: false,
             heard,
         }
     }
@@ -172,7 +178,7 @@ impl Frames {
         self.written = now;
         let look = look_of(&jpeg, cols, rows);
         if let Some((stream, _)) = &mut self.conn {
-            let target = if look.is_some() && self.looks[self.shown] == look {
+            let target = if !self.swap && look.is_some() && self.looks[self.shown] == look {
                 self.shown
             } else {
                 1 - self.shown
@@ -225,8 +231,9 @@ impl Frames {
     /// frame taken asks it.
     pub fn heard(&mut self, heard: Heard) -> Option<usize> {
         match heard {
-            Heard::Taken(n) if self.conn.as_ref().is_some_and(|(_, c)| *c == n) => {
+            Heard::Taken(n, swap) if self.conn.as_ref().is_some_and(|(_, c)| *c == n) => {
                 self.answered = true;
+                self.swap = swap;
                 self.refused = false;
                 let (_, switch) = self.in_flight.take()?;
                 let to = switch?;
@@ -289,7 +296,9 @@ impl Frames {
 fn listen(mut reader: impl Read, n: u64, heard: &(dyn Fn(Heard) + Send + Sync)) {
     loop {
         match proto::read_server(&mut reader) {
-            Ok(Some(ServerMsg::Reply { .. })) => heard(Heard::Taken(n)),
+            Ok(Some(ServerMsg::Reply { code, .. })) => {
+                heard(Heard::Taken(n, code == crate::mux::frames::SWAP))
+            }
             Ok(Some(_)) => {}
             Ok(None) | Err(_) => break,
         }
@@ -388,15 +397,29 @@ mod tests {
         f.take(jpeg(32, 16));
         f.written = Instant::now() - Duration::from_secs(1);
         assert_eq!(f.tick(4, 2, &mut Vec::new()), None);
-        assert_eq!(f.heard(Heard::Taken(7)), None, "another connection's");
-        assert_eq!(f.heard(Heard::Taken(1)), Some(1));
+        assert_eq!(
+            f.heard(Heard::Taken(7, false)),
+            None,
+            "another connection's"
+        );
+        assert_eq!(f.heard(Heard::Taken(1, false)), Some(1));
         f.written = Instant::now() - Duration::from_secs(1);
         f.tick(4, 2, &mut Vec::new());
         let Some(ClientMsg::Input(bytes)) = proto::read_client(&mut a).unwrap() else {
             panic!("a frame")
         };
         assert_eq!(proto::frame_parts(&bytes).unwrap().0, 11, "the same image");
-        assert_eq!(f.heard(Heard::Taken(1)), None, "no switch");
+        // A terminal that takes each frame as a new image: the next goes to
+        // the other image, and the cells switch once it is taken.
+        assert_eq!(f.heard(Heard::Taken(1, true)), None, "no switch");
+        f.take(jpeg(32, 16));
+        f.written = Instant::now() - Duration::from_secs(1);
+        f.tick(4, 2, &mut Vec::new());
+        let Some(ClientMsg::Input(bytes)) = proto::read_client(&mut a).unwrap() else {
+            panic!("a frame")
+        };
+        assert_eq!(proto::frame_parts(&bytes).unwrap().0, 10, "the other image");
+        assert_eq!(f.heard(Heard::Taken(1, true)), Some(0));
         // Lost: the last frame waits for the next connection.
         assert_eq!(f.heard(Heard::Closed(1)), None);
         assert!(f.conn.is_none() && f.waiting.is_some());
@@ -426,7 +449,7 @@ mod tests {
         listen(reader, 3, heard.as_ref());
         assert_eq!(
             *got.lock().unwrap(),
-            vec![Heard::Taken(3), Heard::Closed(3)]
+            vec![Heard::Taken(3, false), Heard::Closed(3)]
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
