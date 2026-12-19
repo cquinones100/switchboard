@@ -163,7 +163,10 @@ impl Frames {
         {
             self.lost();
         }
-        if self.in_flight.is_none() && self.conn.is_none() && now >= self.retry_at {
+        // A server that refused the channel is tried again only for a new
+        // frame, never for one already drawn through the pane.
+        let worth = !self.refused || self.waiting.is_some();
+        if self.in_flight.is_none() && self.conn.is_none() && now >= self.retry_at && worth {
             self.open();
             // The frame owed the channel goes first, unless a newer waits.
             if self.conn.is_some() {
