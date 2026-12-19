@@ -486,7 +486,8 @@ fn job_for(
     frame: &Frame,
     patches: Option<&Arc<Patches>>,
 ) -> Job {
-    let fits = held.is_some_and(|h| frame.fits(h));
+    // Taken as holding no image where it gets each frame as a new one.
+    let fits = way != FramesWay::Whole && held.is_some_and(|h| frame.fits(h));
     let patches = patches
         .filter(|p| way != FramesWay::Jpeg && fits && held.is_some_and(|h| h.seq == p.0))
         .cloned();
@@ -924,6 +925,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(unpacked, *now.rgb);
+        // A terminal that may not take kitty's animation: a new image, though
+        // it holds the frame before.
+        let out = commands_for(
+            FramesWay::Whole,
+            3,
+            Some(&Held { seq: 4, ..missed }),
+            &now,
+            Some(&patches),
+            &mut share,
+        );
+        assert_eq!(
+            keys(&out)[0],
+            "a=T,U=1,f=24,s=64,v=32,q=2,i=3,c=10,r=5,o=z,t=d,m=0"
+        );
         // Headless: Chrome's JPEG, whole.
         let out = commands_for(
             FramesWay::Jpeg,

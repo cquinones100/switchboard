@@ -551,10 +551,13 @@ pub enum FramesWay {
     /// removes; the changed rectangles inline. Ghostty and kitty on this
     /// computer.
     Shared,
-    /// Every frame's pixels inline (`t=d`): a terminal reached over SSH or
-    /// one whose client doesn't say it is local, or one kitty's protocol is
-    /// chosen for that may not read shared memory.
+    /// Every frame's pixels inline (`t=d`): Ghostty or kitty reached over
+    /// SSH, or whose client doesn't say it is local.
     Inline,
+    /// Each whole frame as a new image, inline and compressed, with no
+    /// frame updates (`a=f`): a terminal kitty's protocol is chosen for
+    /// that isn't Ghostty or kitty, which may not take kitty's animation.
+    Whole,
     /// Each whole frame as the JPEG Chrome sent, inline, with no frame
     /// updates: `switchboard headless`, which shows a picture's bytes as a
     /// browser does, whatever their format.
@@ -579,7 +582,9 @@ pub fn frames_way(term: &str) -> Option<FramesWay> {
     }
     Some(if says(term, HEADLESS) {
         FramesWay::Jpeg
-    } else if speaks_kitty(term) && says(term, LOCAL) {
+    } else if !speaks_kitty(term) {
+        FramesWay::Whole
+    } else if says(term, LOCAL) {
         FramesWay::Shared
     } else {
         FramesWay::Inline
