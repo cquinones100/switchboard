@@ -48,6 +48,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use tokio::io::AsyncWriteExt;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
@@ -191,6 +192,8 @@ pub struct Frame {
     pub rgb: Arc<Vec<u8>>,
     /// As Chrome sent it.
     pub jpeg: Arc<[u8]>,
+    /// When it came.
+    pub at: Instant,
 }
 
 impl Frame {
@@ -273,6 +276,7 @@ fn arrive(
             seq: NEXT.fetch_add(1, Ordering::Relaxed),
             rgb,
             jpeg,
+            at: Instant::now(),
         },
         patches,
     })
@@ -400,6 +404,10 @@ impl Backlog {
         false
     }
 }
+
+/// How recently a page's newest frame came for it to count as still
+/// changing, its next frame due (`Server::frames_owed`).
+const STILL_CHANGING: Duration = Duration::from_millis(250);
 
 /// One terminal's share of a frame, as decided on the server's task, to be
 /// made into kitty's commands off it (`encode`).
@@ -706,10 +714,12 @@ impl Server {
     /// A client that may lack the newest frames (just attached, come to
     /// another session, or caught up after frames passed it over) sent
     /// each it doesn't hold whole, so a page that isn't changing shows
-    /// there too. A terminal that takes each frame as a new image isn't
-    /// sent the newest of a pane's images where it holds one already: the
-    /// cells show that one, which would be replaced in place, and the next
-    /// frame, to the other image, brings it up to date.
+    /// there too. A terminal that takes each frame as a new image, caught
+    /// up while the page is still changing (its newest frame came within
+    /// `STILL_CHANGING`), isn't sent the newest of a pane's images where it
+    /// holds one already: the cells show that one, which would be replaced
+    /// in place, and the next frame, to the other image, brings it up to
+    /// date; on an idle page it is sent all the same.
     pub(super) fn frames_owed(&mut self, client: ClientId) {
         let whole = self
             .clients
@@ -725,9 +735,10 @@ impl Server {
             .latest
             .iter()
             .filter(|(k, f)| held.and_then(|h| h.get(k)).is_none_or(|h| h.seq != f.seq))
-            .filter(|(k, _)| {
+            .filter(|(k, f)| {
                 let shown_held = held.is_some_and(|h| h.contains_key(k));
-                !(whole && shown_held && newest(k.0) == Some(**k))
+                let changing = f.at.elapsed() < STILL_CHANGING;
+                !(whole && changing && shown_held && newest(k.0) == Some(**k))
             })
             .map(|(k, f)| (*k, f.clone()))
             .collect();
@@ -894,6 +905,7 @@ mod tests {
             seq,
             rgb: Arc::new(plain(size.0, size.1, 7)),
             jpeg: Arc::from(&b"\xff\xd8jpeg"[..]),
+            at: Instant::now(),
         }
     }
 
