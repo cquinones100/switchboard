@@ -83,6 +83,12 @@ pub struct Frames {
     /// new server (after `switchboard upgrade`) has it for a terminal
     /// coming to the session later.
     owed: Option<Vec<u8>>,
+    /// Whether the connection has answered a frame, and whether the last
+    /// one closed before it did: a server too old for the channel, owed
+    /// nothing, so an idle page isn't drawn through the pane again each
+    /// retry.
+    answered: bool,
+    refused: bool,
     heard: Arc<dyn Fn(Heard) + Send + Sync>,
 }
 
@@ -106,6 +112,8 @@ impl Frames {
             waiting: None,
             last: None,
             owed: None,
+            answered: false,
+            refused: false,
             heard,
         }
     }
@@ -199,7 +207,7 @@ impl Frames {
         let _ = out.write_all(&graphics::png_placed(self.ids[target], cols, rows, &png));
         self.looks[target] = None;
         self.last = Some(jpeg.to_vec());
-        self.owed = Some(jpeg.to_vec());
+        self.owed = (!self.refused).then(|| jpeg.to_vec());
         self.shown = target;
         Some(target)
     }
@@ -209,12 +217,15 @@ impl Frames {
     pub fn heard(&mut self, heard: Heard) -> Option<usize> {
         match heard {
             Heard::Taken(n) if self.conn.as_ref().is_some_and(|(_, c)| *c == n) => {
+                self.answered = true;
+                self.refused = false;
                 let (_, switch) = self.in_flight.take()?;
                 let to = switch?;
                 self.shown = to;
                 Some(to)
             }
             Heard::Closed(n) if self.conn.as_ref().is_some_and(|(_, c)| *c == n) => {
+                self.refused = !self.answered;
                 self.lost();
                 None
             }
@@ -260,6 +271,7 @@ impl Frames {
         std::thread::spawn(move || listen(reader, n, heard.as_ref()));
         // A new connection's server holds no image: both sent anew.
         self.looks = [None, None];
+        self.answered = false;
         self.conn = Some((stream, n));
     }
 }
@@ -338,6 +350,13 @@ mod tests {
         // The frame drawn through the pane is owed the channel, tried again
         // when its retry comes though no new frame does.
         assert_eq!(f.due(), Some(f.retry_at));
+        // A server that closed the channel before answering a frame (one
+        // too old for it) is owed nothing: an idle page stays as drawn.
+        f.refused = true;
+        f.take(jpeg(32, 16));
+        f.written = Instant::now() - FALLBACK_GAP;
+        assert_eq!(f.tick(4, 2, &mut Vec::new()), Some(1));
+        assert_eq!(f.due(), None);
     }
 
     #[test]
