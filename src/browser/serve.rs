@@ -74,16 +74,16 @@ impl Part for Browser {
             .palette(
                 ARTIFACTS,
                 "Show this tab's artifacts",
-                "The claude.ai artifacts the tab's Claude linked to or published, newest first, with their titles; the one chosen opens in the browser view beside the pane (Settings' browser_view; sign in to claude.ai once with \"Sign in to a site for the browser view\").",
+                "The claude.ai artifacts the tab's Claude linked to or published, newest first and chosen, with their titles; the one chosen opens in the browser view beside the pane, and a tab with one opens it with no list (Settings' browser_view; sign in to claude.ai once with \"Sign in to a site for the browser view\").",
                 &["browser", "artifact", "claude"],
-                None,
+                Some("M-k"),
             )
             .palette(
                 NEWEST_ARTIFACT,
                 "Open the tab's newest artifact",
-                "The newest claude.ai artifact the tab's Claude linked to or published, opened in the browser view beside the pane with no list to pick from, or shown in the tab's browser view when one is open; \"Show this tab's artifacts\" lists the older ones (Settings' browser_view).",
+                "The newest claude.ai artifact the tab's Claude linked to or published, opened in the browser view beside the pane with no list to pick from, or shown in the tab's browser view when one is open; \"Show this tab's artifacts\" (M-k) lists them all (Settings' browser_view).",
                 &["browser", "artifact", "claude", "newest"],
-                Some("M-k"),
+                None,
             )
             .palette(
                 SIGN_IN,
@@ -221,9 +221,10 @@ fn ask_address(ctx: &mut dyn Ctx, client: ClientId) {
 /// Which of the tab's artifacts opens.
 #[derive(Clone, Copy)]
 enum Choose {
-    /// M-p's "Show this tab's artifacts": the one picked from them all.
+    /// M-k's "Show this tab's artifacts": the one picked from them all,
+    /// or the only one.
     FromList,
-    /// M-k: the newest, with no list.
+    /// "Open the tab's newest artifact": the newest, with no list.
     Newest,
 }
 
@@ -276,6 +277,9 @@ fn artifacts(ctx: &mut dyn Ctx, client: ClientId, choose: Choose) {
         move |ctx, client, found| match (found_or_say(found), choose) {
             (Err(e), _) => ctx.say(Some(client), &e),
             (Ok(found), Choose::Newest) => open_artifact(ctx, client, tab, pane, &found[0].url),
+            (Ok(found), Choose::FromList) if found.len() == 1 => {
+                open_artifact(ctx, client, tab, pane, &found[0].url)
+            }
             (Ok(found), Choose::FromList) => {
                 let items = found
                     .into_iter()
@@ -298,8 +302,10 @@ fn artifacts(ctx: &mut dyn Ctx, client: ClientId, choose: Choose) {
     );
 }
 
-/// M-p's "Sign in to a site for the browser view": every view closed, and
-/// the profile opened in a visible window at the site picked.
+/// M-p's "Sign in to a site for the browser view": the profile opened in
+/// a visible window at the site picked, once every view is closed and their
+/// Chrome has quit, which is asked first while either is open, since Chrome
+/// opens a profile in one Chrome at a time.
 fn sign_in(ctx: &mut dyn Ctx, client: ClientId) {
     let picker = Picker::new(
         "Sign in to a site for the browser view",
@@ -315,10 +321,36 @@ fn sign_in(ctx: &mut dyn Ctx, client: ClientId) {
             Ok(u) => u,
             Err(e) => return ctx.say(Some(client), &e),
         };
-        for view in every_view(ctx) {
-            crate::views::Views::close_view(ctx, view);
+        // With no view open, a Chrome of theirs still running has nothing
+        // left to lose, and is asked to quit without a question.
+        let views = every_view(ctx);
+        if views.is_empty() {
+            return open_sign_in(ctx, client, url);
         }
-        ctx.off_task(
+        let question = match views.len() {
+            1 => "Close the open browser view and quit its Chrome to sign in?".to_string(),
+            n => format!("Close the {n} open browser views and quit their Chrome to sign in?"),
+        };
+        ctx.ask(
+            client,
+            crate::ui::Confirm::new(question),
+            move |ctx, client, yes| {
+                if !yes {
+                    return;
+                }
+                for view in every_view(ctx) {
+                    crate::views::Views::close_view(ctx, view);
+                }
+                open_sign_in(ctx, client, url);
+            },
+        );
+    });
+}
+
+/// The sign-in window opened on `url`, off the server's task, since it
+/// waits for the views' Chrome to let go of the profile.
+fn open_sign_in(ctx: &mut dyn Ctx, client: ClientId, url: String) {
+    ctx.off_task(
             client,
             move || {
                 let chrome = super::cdp::find_chrome().ok_or(super::cdp::NEEDS_CHROME)?;
@@ -327,12 +359,11 @@ fn sign_in(ctx: &mut dyn Ctx, client: ClientId) {
             |ctx, client, done: Result<(), String>| match done {
                 Ok(()) => ctx.say(
                     Some(client),
-                    "Sign in in the Chrome window that opened, then quit that Chrome (⌘Q, not only its window): the browser view uses its profile once it has quit",
+                    "Chrome is opening the sign-in window: sign in there, then quit that Chrome (⌘Q, not only its window): the browser view uses its profile once it has quit",
                 ),
                 Err(e) => ctx.say(Some(client), &e),
             },
         );
-    });
 }
 
 /// The view on `url` beside `pane`, giving its pane; else what to say.
@@ -447,20 +478,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_palette_lists_the_five_commands_newest_artifact_on_m_k() {
+    fn the_palette_lists_the_five_commands_the_artifacts_on_m_k() {
         let names: Vec<String> = Browser::manifest()
             .palette
             .into_iter()
             .map(|c| c.name)
             .collect();
         assert_eq!(names, [NEW, OPEN, ARTIFACTS, NEWEST_ARTIFACT, SIGN_IN]);
-        let newest = Browser::manifest()
+        let list = Browser::manifest()
             .palette
             .into_iter()
-            .find(|c| c.name == NEWEST_ARTIFACT)
+            .find(|c| c.name == ARTIFACTS)
             .unwrap();
-        assert_eq!(newest.about, "Open the tab's newest artifact");
-        assert_eq!(newest.key.as_deref(), Some("M-k"));
+        assert_eq!(list.about, "Show this tab's artifacts");
+        assert_eq!(list.key.as_deref(), Some("M-k"));
     }
 
     #[test]

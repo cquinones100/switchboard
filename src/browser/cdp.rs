@@ -243,11 +243,25 @@ pub fn count(url: &str) {
 pub fn sign_in(chrome: &Path, profile: &Path, url: &str) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
     make_profile(profile)?;
-    // A view's Chrome just closed may still hold the profile a moment.
-    let lock = profile.join("SingletonLock");
-    let until = Instant::now() + Duration::from_secs(5);
-    while std::fs::symlink_metadata(&lock).is_ok() && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(100));
+    // The views' Chrome, closing with their pages, may still hold the
+    // profile a moment, or have none left to close it (a view that ended
+    // without its page): asked to quit, then given as long again. A
+    // Chrome started on a held profile hands its window to the one
+    // holding it, which for the headless one opens nothing; a sign-in
+    // Chrome still open (no DevTools) opens the window itself.
+    let mut handed = false;
+    if !profile_free(profile, Duration::from_secs(5)) {
+        match running(&profile.join("DevToolsActivePort")) {
+            Some(ws) => {
+                crate::util::block_on(async {
+                    let _ = tokio::time::timeout(Duration::from_secs(3), quit(&ws)).await;
+                });
+                if !profile_free(profile, Duration::from_secs(5)) {
+                    return Err(PROFILE_HELD.into());
+                }
+            }
+            None => handed = true,
+        }
     }
     let mut child = Command::new(chrome)
         .args(SWITCHES)
@@ -261,9 +275,82 @@ pub fn sign_in(chrome: &Path, profile: &Path, url: &str) -> Result<(), String> {
         .spawn()
         .map_err(|e| format!("Couldn't start Chrome ({}): {e}", chrome.display()))?;
     count(url);
+    // A Chrome that ends as it starts opened no window of its own: one
+    // that couldn't start, or one that handed its window to another.
+    let until = Instant::now() + SIGN_IN_SETTLE;
+    while Instant::now() < until {
+        // A hand-off ends at once and well; anything else is no window.
+        if let Ok(Some(status)) = child.try_wait() {
+            return if handed && status.success() {
+                Ok(())
+            } else {
+                Err(SIGN_IN_ENDED.into())
+            };
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
     // Reaped once you quit it, so it leaves no zombie behind.
     std::thread::spawn(move || child.wait());
     Ok(())
+}
+
+/// How long the sign-in Chrome must keep running to count as having
+/// opened its window.
+const SIGN_IN_SETTLE: Duration = Duration::from_millis(1500);
+
+/// What sign-in says when its Chrome ended as it started.
+const SIGN_IN_ENDED: &str = "Chrome ended as it started, so no sign-in window opened: try again, and quit any Chrome using the browser view's profile first";
+
+/// How long a view closing with no other page open waits before it
+/// closes Chrome, for a view starting in its place to open its page.
+const CLOSE_GRACE: Duration = Duration::from_millis(1000);
+
+/// What sign-in says when the views' Chrome won't let go of the profile.
+pub const PROFILE_HELD: &str = "The browser view's Chrome didn't quit, so its profile can't open in a window: try again in a moment";
+
+/// Whether the profile is free of a Chrome holding it, waiting up to
+/// `wait` for one to let go.
+pub fn profile_free(profile: &Path, wait: Duration) -> bool {
+    let until = Instant::now() + wait;
+    while profile_held(profile) {
+        if Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    true
+}
+
+/// Whether a running Chrome holds the profile: its lock names
+/// `<host>-<pid>`, and a lock whose Chrome has gone (one killed) is left
+/// behind, which Chrome takes over as it starts, so it doesn't count.
+fn profile_held(profile: &Path) -> bool {
+    let Ok(to) = std::fs::read_link(profile.join("SingletonLock")) else {
+        return false;
+    };
+    let pid = to
+        .to_string_lossy()
+        .rsplit_once('-')
+        .and_then(|(_, pid)| pid.parse::<i32>().ok());
+    match pid {
+        // SAFETY: signal 0 only asks whether the process is there.
+        Some(pid) if pid > 0 => {
+            let alive = unsafe { libc::kill(pid, 0) } == 0;
+            alive || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+        }
+        _ => true,
+    }
+}
+
+/// Asks the Chrome whose DevTools listen at `ws` to quit; the caller
+/// bounds how long it may take.
+async fn quit(ws: &str) {
+    if let Ok((mut stream, _)) = tokio_tungstenite::connect_async(ws).await {
+        let close = json!({ "id": 1, "method": "Browser.close" }).to_string();
+        let _ = stream.send(Message::Text(close.into())).await;
+        // Its answer, or the connection closing as it quits.
+        let _ = tokio::time::timeout(Duration::from_secs(2), stream.next()).await;
+    }
 }
 
 /// The page's size: CSS pixels, device pixels to one, and the most device
@@ -351,7 +438,12 @@ pub enum Ask {
         x: f64,
         y: f64,
     },
-    Close,
+    Close {
+        /// Whether another view may be starting in its place (the pane hung
+        /// up, as switching its page does), so Chrome is left a moment
+        /// for it rather than closed with the last page at once.
+        grace: bool,
+    },
 }
 
 /// Whether a field of the page has the keys, set as `typing`.
@@ -543,7 +635,9 @@ enum Waiting {
     /// The page's window.
     Window,
     /// The pages open as the view closes.
-    Closing,
+    /// The pages open as the view closes, asked once more a moment after
+    /// the first found none but its own (`true`).
+    Closing(bool),
     /// The text chosen, or this key for the page when none is.
     Chosen(KeyPress, bool),
 }
@@ -897,9 +991,20 @@ pub async fn drive(
                             Some(text) => tell(Update::Chosen(text.to_string())),
                             None => conn.key(&k).await,
                         },
-                        Waiting::Closing => {
+                        // A failed listing counts no page, so it closes
+                        // only this view's, never Chrome under another.
+                        Waiting::Closing(_) if !result["targetInfos"].is_array() => {
+                            if let Some(id) = &target {
+                                conn.call("Target.closeTarget", json!({ "targetId": id }), false, None).await;
+                            }
+                            return;
+                        }
+                        Waiting::Closing(again) => {
                             // Chrome closed with the last view's page, else
-                            // only this view's.
+                            // only this view's. A view whose page is being
+                            // switched closes as its new one starts, which
+                            // may not have its page yet: a moment later it
+                            // has, and Chrome is left running for it.
                             let others = result["targetInfos"]
                                 .as_array()
                                 .into_iter()
@@ -908,6 +1013,11 @@ pub async fn drive(
                                 .filter(|t| !t["url"].as_str().is_some_and(|u| u.starts_with("chrome")))
                                 .filter(|t| !t["targetId"].as_str().is_some_and(|id| held.values().any(|h| h == id)))
                                 .count();
+                            if others == 0 && !again {
+                                tokio::time::sleep(CLOSE_GRACE).await;
+                                conn.call("Target.getTargets", json!({}), false, Some(Waiting::Closing(true))).await;
+                                continue;
+                            }
                             if others == 0 {
                                 conn.call("Browser.close", json!({}), false, None).await;
                             } else if let Some(id) = &target {
@@ -1222,7 +1332,7 @@ pub async fn drive(
                     Ask::Ack(id) => conn.page("Page.screencastFrameAck", json!({ "sessionId": id })).await,
                     // Asked of the browser first, since closing the page
                     // ends the view's session.
-                    Ask::Close => conn.call("Target.getTargets", json!({}), false, Some(Waiting::Closing)).await,
+                    Ask::Close { grace } => conn.call("Target.getTargets", json!({}), false, Some(Waiting::Closing(!grace))).await,
                     Ask::Find(query) => {
                         conn.call("Runtime.evaluate", json!({ "expression": find(&query, false, true), "returnByValue": true }), true, Some(Waiting::Found(query))).await;
                     }
@@ -1245,6 +1355,24 @@ pub async fn drive(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_profile_is_free_once_its_lock_is_gone() {
+        let dir = std::env::temp_dir().join(format!("sb-profile-free-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let lock = dir.join("SingletonLock");
+        assert!(profile_free(&dir, Duration::ZERO));
+        // A lock whose Chrome is running, this process standing in.
+        std::os::unix::fs::symlink(format!("host-{}", std::process::id()), &lock).unwrap();
+        assert!(!profile_free(&dir, Duration::from_millis(150)));
+        std::fs::remove_file(&lock).unwrap();
+        // One left by a Chrome that has gone.
+        std::os::unix::fs::symlink(format!("host-{}", i32::MAX), &lock).unwrap();
+        assert!(profile_free(&dir, Duration::ZERO));
+        std::fs::remove_file(&lock).unwrap();
+        assert!(profile_free(&dir, Duration::ZERO));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn the_devtools_socket_is_read_from_its_file() {
@@ -1425,7 +1553,7 @@ mod tests {
             );
             let close = async {
                 tab_closed.recv().await;
-                asks.send(Ask::Close).unwrap();
+                asks.send(Ask::Close { grace: false }).unwrap();
             };
             let _ =
                 tokio::time::timeout(Duration::from_secs(60), async { tokio::join!(view, close) })

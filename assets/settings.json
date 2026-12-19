@@ -867,7 +867,7 @@
     "key": "browser_view",
     "category": "Appearance",
     "label": "Browser view",
-    "description": "Shows a web page beside the pane, drawn as a picture where the terminal takes them: M-p's \"Open a browser in the side panel\", \"Open a page in the side panel\", \"Show this tab's artifacts\" (the claude.ai artifacts the tab's Claude linked to or published), M-k's \"Open the tab's newest artifact\" and switchboard browse, for https:// addresses and http://localhost alone. The page runs in Google Chrome or Chromium, headless, in a profile of Switchboard's own in its state folder (browser/), which \"Sign in to a site for the browser view\" opens in a window to sign in once; each page loaded is counted in the request audit. Off, the commands say the setting is off and start nothing. Off by default, since it runs Chrome and loads pages from the network",
+    "description": "Shows a web page beside the pane, drawn as a picture where the terminal takes them: M-p's \"Open a browser in the side panel\", \"Open a page in the side panel\", \"Show this tab's artifacts\" (the claude.ai artifacts the tab's Claude linked to or published), M-k's list of them, \"Open the tab's newest artifact\" and switchboard browse, for https:// addresses and http://localhost alone. The page runs in Google Chrome or Chromium, headless, in a profile of Switchboard's own in its state folder (browser/), which \"Sign in to a site for the browser view\" opens in a window to sign in once; each page loaded is counted in the request audit. Off, the commands say the setting is off and start nothing. Off by default, since it runs Chrome and loads pages from the network",
     "default": false
   },
   {
