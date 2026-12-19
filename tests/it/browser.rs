@@ -9,9 +9,9 @@ use crate::common::{self, TestServer};
 #[test]
 fn a_view_s_frames_reach_a_kitty_terminal_as_only_what_changed() {
     let server = TestServer::start();
-    // Over SSH, so the frames go inline rather than in shared memory the
-    // test's client would never read.
-    let mut client = server.attach_as("xterm-ghostty over-ssh", 100, 30);
+    // Not saying it is local, so the frames go inline rather than in
+    // shared memory the test's client would never read.
+    let mut client = server.attach_as("xterm-ghostty", 100, 30);
     client.wait_text("$");
     let pane = server.list()["sessions"][0]["tabs"][0]["panes"][0]["id"]
         .as_str()
@@ -45,7 +45,7 @@ fn a_view_s_frames_reach_a_kitty_terminal_as_only_what_changed() {
     assert_eq!(count(&client.raw, b"a=f,"), 1, "one square");
     // A terminal attaching later gets the newest frame whole; one showing
     // another session gets none.
-    let mut later = server.attach_as("xterm-ghostty over-ssh", 100, 30);
+    let mut later = server.attach_as("xterm-ghostty", 100, 30);
     later.wait_sent("the newest frame", whole);
     let mut elsewhere = common::TestClient::attach_with(
         &server.socket(),
@@ -53,7 +53,7 @@ fn a_view_s_frames_reach_a_kitty_terminal_as_only_what_changed() {
         100,
         30,
         None,
-        "xterm-ghostty over-ssh",
+        "xterm-ghostty",
     );
     elsewhere.wait_text("$");
     common::send_frame(&mut frames, 7, 8, 4, &white);

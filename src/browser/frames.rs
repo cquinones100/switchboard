@@ -78,6 +78,11 @@ pub struct Frames {
     waiting: Option<Vec<u8>>,
     /// The last frame sent, sent again on a new connection.
     last: Option<Vec<u8>>,
+    /// The newest frame, owed to the channel while it is down: sent once a
+    /// connection opens again, whether or not the page sends another, so a
+    /// new server (after `switchboard upgrade`) has it for a terminal
+    /// coming to the session later.
+    owed: Option<Vec<u8>>,
     heard: Arc<dyn Fn(Heard) + Send + Sync>,
 }
 
@@ -100,6 +105,7 @@ impl Frames {
             written: long_ago,
             waiting: None,
             last: None,
+            owed: None,
             heard,
         }
     }
@@ -109,11 +115,16 @@ impl Frames {
         self.waiting = Some(jpeg);
     }
 
-    /// When the next frame may go, or the one on its way counts as lost.
+    /// When the next frame may go, the one on its way counts as lost, or a
+    /// connection is tried again for the frame owed it.
     pub fn due(&self) -> Option<Instant> {
         match self.in_flight {
             Some((sent, _)) => Some(sent + LOST_AFTER),
-            None => self.waiting.as_ref().map(|_| self.written + self.gap()),
+            None => {
+                let next = self.waiting.as_ref().map(|_| self.written + self.gap());
+                let retry = self.owed.as_ref().map(|_| self.retry_at);
+                next.into_iter().chain(retry).min()
+            }
         }
     }
 
@@ -136,14 +147,21 @@ impl Frames {
         {
             self.lost();
         }
+        if self.in_flight.is_none() && self.conn.is_none() && now >= self.retry_at {
+            self.open();
+            // The frame owed the channel goes first, unless a newer waits.
+            if self.conn.is_some() {
+                let owed = self.owed.take();
+                if self.waiting.is_none() {
+                    self.waiting = owed;
+                }
+            }
+        }
         if self.in_flight.is_some() || now < self.written + self.gap() {
             return None;
         }
         let jpeg = self.waiting.take()?;
         self.written = now;
-        if self.conn.is_none() && now >= self.retry_at {
-            self.open();
-        }
         let look = look_of(&jpeg, cols, rows);
         if let Some((stream, _)) = &mut self.conn {
             let target = if look.is_some() && self.looks[self.shown] == look {
@@ -181,6 +199,7 @@ impl Frames {
         let _ = out.write_all(&graphics::png_placed(self.ids[target], cols, rows, &png));
         self.looks[target] = None;
         self.last = Some(jpeg.to_vec());
+        self.owed = Some(jpeg.to_vec());
         self.shown = target;
         Some(target)
     }
@@ -316,6 +335,9 @@ mod tests {
         assert_eq!(f.tick(4, 2, &mut Vec::new()), None);
         f.written = Instant::now() - FALLBACK_GAP;
         assert_eq!(f.tick(4, 2, &mut Vec::new()), Some(0));
+        // The frame drawn through the pane is owed the channel, tried again
+        // when its retry comes though no new frame does.
+        assert_eq!(f.due(), Some(f.retry_at));
     }
 
     #[test]

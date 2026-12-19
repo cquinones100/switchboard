@@ -551,8 +551,9 @@ pub enum FramesWay {
     /// removes; the changed rectangles inline. Ghostty and kitty on this
     /// computer.
     Shared,
-    /// Every frame's pixels inline (`t=d`): a terminal reached over SSH, or
-    /// one kitty's protocol is chosen for that may not read shared memory.
+    /// Every frame's pixels inline (`t=d`): a terminal reached over SSH or
+    /// one whose client doesn't say it is local, or one kitty's protocol is
+    /// chosen for that may not read shared memory.
     Inline,
     /// Each whole frame as the JPEG Chrome sent, inline, with no frame
     /// updates: `switchboard headless`, which shows a picture's bytes as a
@@ -560,10 +561,11 @@ pub enum FramesWay {
     Jpeg,
 }
 
-/// The word a client adds to what it attaches as when it runs over SSH
-/// (`SSH_CONNECTION` or `SSH_TTY` set), whose terminal can't read this
-/// computer's shared memory.
-pub const OVER_SSH: &str = "over-ssh";
+/// The word a client adds to what it attaches as when it runs on this
+/// computer rather than over SSH (neither `SSH_CONNECTION` nor `SSH_TTY`
+/// set), whose terminal can read this computer's shared memory; a client
+/// too old to say is taken as not local.
+pub const LOCAL: &str = "local";
 
 /// The word `switchboard headless` adds to what it attaches as.
 pub const HEADLESS: &str = "headless";
@@ -577,7 +579,7 @@ pub fn frames_way(term: &str) -> Option<FramesWay> {
     }
     Some(if says(term, HEADLESS) {
         FramesWay::Jpeg
-    } else if speaks_kitty(term) && !says(term, OVER_SSH) {
+    } else if speaks_kitty(term) && says(term, LOCAL) {
         FramesWay::Shared
     } else {
         FramesWay::Inline
@@ -991,12 +993,13 @@ mod tests {
     #[test]
     fn frames_go_by_shared_memory_only_to_kitty_s_terminals_here() {
         assert_eq!(
-            frames_way("xterm-ghostty ghostty truecolor"),
+            frames_way("xterm-ghostty ghostty truecolor local"),
             Some(FramesWay::Shared)
         );
         assert_eq!(
-            frames_way("xterm-ghostty over-ssh"),
-            Some(FramesWay::Inline)
+            frames_way("xterm-ghostty ghostty truecolor"),
+            Some(FramesWay::Inline),
+            "over SSH, or a client too old to say"
         );
         assert_eq!(
             frames_way("xterm-ghostty ghostty truecolor headless"),

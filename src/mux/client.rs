@@ -366,9 +366,9 @@ fn window_size(fd: RawFd) -> (u16, u16) {
 /// `TERM=xterm-256color` names itself only in the second, its `COLORTERM`,
 /// which says whether it draws truecolor, and `WindowsTerminal` where
 /// `WT_SESSION` is set, since Windows Terminal says nothing of itself in
-/// the others, and `over-ssh` where `SSH_CONNECTION` or `SSH_TTY` is, whose
-/// terminal can't read this computer's shared memory (`var` reads a
-/// variable).
+/// the others, and `local` where neither `SSH_CONNECTION` nor `SSH_TTY` is,
+/// whose terminal can read this computer's shared memory, which one over
+/// SSH, or a client too old to say, can't (`var` reads a variable).
 pub fn attaching_as(var: impl Fn(&str) -> Option<String>) -> String {
     let get = |name: &str| var(name).unwrap_or_default();
     let windows_terminal = if get("WT_SESSION").is_empty() {
@@ -376,10 +376,10 @@ pub fn attaching_as(var: impl Fn(&str) -> Option<String>) -> String {
     } else {
         super::graphics::WINDOWS_TERMINAL
     };
-    let over_ssh = if get("SSH_CONNECTION").is_empty() && get("SSH_TTY").is_empty() {
-        ""
+    let local = if get("SSH_CONNECTION").is_empty() && get("SSH_TTY").is_empty() {
+        super::graphics::LOCAL
     } else {
-        super::graphics::OVER_SSH
+        ""
     };
     format!(
         "{} {} {} {} {}",
@@ -387,7 +387,7 @@ pub fn attaching_as(var: impl Fn(&str) -> Option<String>) -> String {
         get("TERM_PROGRAM"),
         get("COLORTERM"),
         windows_terminal,
-        over_ssh
+        local
     )
     .split_whitespace()
     .collect::<Vec<_>>()
@@ -682,7 +682,7 @@ mod tests {
         };
         assert_eq!(
             attaching_as(vars(&[("TERM", "xterm-256color"), ("WT_SESSION", "1b2c")])),
-            "xterm-256color WindowsTerminal"
+            "xterm-256color WindowsTerminal local"
         );
         assert_eq!(
             attaching_as(vars(&[
@@ -690,11 +690,11 @@ mod tests {
                 ("TERM_PROGRAM", "ghostty"),
                 ("COLORTERM", "truecolor"),
             ])),
-            "xterm-256color ghostty truecolor"
+            "xterm-256color ghostty truecolor local"
         );
         assert_eq!(
             attaching_as(vars(&[("TERM", "xterm-256color"), ("WT_SESSION", "")])),
-            "xterm-256color",
+            "xterm-256color local",
             "an empty session says nothing"
         );
         assert_eq!(
@@ -702,7 +702,8 @@ mod tests {
                 ("TERM", "xterm-ghostty"),
                 ("SSH_TTY", "/dev/ttys004")
             ])),
-            "xterm-ghostty over-ssh"
+            "xterm-ghostty",
+            "over SSH it isn't local"
         );
         assert!(crate::mux::graphics::truecolor(&attaching_as(vars(&[(
             "WT_SESSION",

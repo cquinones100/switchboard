@@ -21,7 +21,8 @@
 //! the id at that size (so the cells showing it never go empty) and as a
 //! new image elsewhere, its pixels in a shared-memory object the server
 //! makes for a terminal on this computer that reads one (`t=s`, Ghostty and
-//! kitty, `graphics::shared_memory`), inline and compressed otherwise; and as Chrome's JPEG
+//! kitty, `graphics::shared_memory`, by its client's word that it is
+//! local), inline and compressed otherwise; and as Chrome's JPEG
 //! whole to `switchboard headless`. A terminal that gets sixel has each
 //! frame kept for the server to draw as sixel (src/mux/sixel), and one that
 //! gets neither is sent nothing, nor is one showing another session. Each
