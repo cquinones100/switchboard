@@ -281,8 +281,10 @@ fn arrive(
 /// The answer to a frame when a terminal showing its pane gets each frame
 /// as a new image (`FramesWay::Whole`), which the view then sends to the
 /// image its cells don't show and switches them to, so the picture never
-/// blanks while a frame loads; 0 otherwise.
+/// blanks while a frame loads; 0 otherwise, and `UNSAID` for a frame that
+/// went no further (unchanged, or refused), which says neither.
 pub const SWAP: i32 = 2;
+pub const UNSAID: i32 = 1;
 
 /// Whether a frame was taken (its pane being one allowed to send
 /// pictures), and then whether a terminal gets each frame as a new image.
@@ -320,7 +322,7 @@ pub(super) async fn serve(
                 .await
                 .ok()
                 .flatten();
-        let mut code = 0;
+        let mut code = UNSAID;
         if let Some(arrived) = arrived {
             let frame = arrived.frame.clone();
             let (done, sent) = oneshot::channel();
@@ -591,11 +593,17 @@ impl Server {
             }
         }
         let ids: Vec<ClientId> = self.clients.keys().copied().collect();
+        // Said of every terminal showing the pane, sent this frame or
+        // passed over.
+        let session = self.session_of_tab(tab).map(|s| s.name.clone());
+        let swap = self.clients.values().any(|c| {
+            Some(&c.session) == session.as_ref()
+                && graphics::frames_way(&c.term) == Some(FramesWay::Whole)
+        });
         let jobs: Vec<Job> = ids
             .into_iter()
             .filter_map(|client| self.frame_to(client, key, &a.frame, a.patches.as_ref()))
             .collect();
-        let swap = jobs.iter().any(|j| j.way == FramesWay::Whole);
         self.frames.latest.insert(key, a.frame);
         let jobs = jobs.into_iter().map(Work::Frame).collect();
         self.frames.encode(jobs, Some((done, swap)));

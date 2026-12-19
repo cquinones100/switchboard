@@ -888,7 +888,7 @@ pub fn send_frame(stream: &mut UnixStream, id: u32, cols: u16, rows: u16, jpeg: 
         .set_read_timeout(Some(patience() * Duration::from_secs(10)))
         .unwrap();
     match proto::read_server(stream) {
-        Ok(Some(ServerMsg::Reply { code: 0, .. })) => {}
+        Ok(Some(ServerMsg::Reply { .. })) => {}
         other => panic!("the frame wasn't answered: {other:?}"),
     }
 }
