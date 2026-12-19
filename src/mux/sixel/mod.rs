@@ -622,6 +622,25 @@ impl Sixel {
         ctx.pass_graphics(tab, commands);
     }
 
+    /// A browser view's frame (src/mux/frames.rs), its JPEG base64'd in
+    /// `data`, kept as a picture its pane gave inline is, to be drawn as
+    /// sixel where its placeholders show.
+    pub(super) fn take_frame(
+        &mut self,
+        pane: PaneId,
+        id: u32,
+        cols: u16,
+        rows: u16,
+        data: Arc<[u8]>,
+    ) {
+        self.serial += 1;
+        let serial = self.serial;
+        self.images
+            .entry(pane)
+            .or_default()
+            .put_frame(id, data, cols, rows, serial);
+    }
+
     /// A pane's program may no longer give pictures, or has gone: what it
     /// gave is forgotten.
     pub(super) fn forget_images(&mut self, pane: PaneId) {

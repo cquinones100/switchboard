@@ -9,11 +9,11 @@
 //! read back here, so no port is fixed or guessed. `drive` runs on a task
 //! of its own: it attaches to the page (`Target.attachToTarget`, flat), sizes
 //! it to the pane in pixels, starts the screencast and opens the address,
-//! then hands the view each frame Chrome sends (`Update::Frame`), which
-//! comes only when the page changes, and the page's title and address as
-//! they change, and passes on what the view asks (`Ask`). A frame is acked
-//! only once the view has drawn it, so Chrome never sends faster than the
-//! terminal takes them.
+//! then hands the view each frame Chrome sends (`Update::Frame`, a JPEG),
+//! which comes only when the page changes, and the page's title and
+//! address as they change, and passes on what the view asks (`Ask`). A
+//! frame is acked as soon as it comes, so Chrome renders the next while
+//! the view draws this one, and the view draws only the newest it has.
 //!
 //! Chrome starts with the image views' switches (`--use-mock-keychain`,
 //! `--password-store=basic`), the visible window `sign_in` opens on the same
@@ -404,8 +404,6 @@ pub enum Ask {
         x: f64,
         y: f64,
     },
-    /// The frame with this screencast id drawn.
-    Ack(i64),
     /// What can be clicked, for the link hints (`Update::Hints`), unless
     /// a field of the page is being typed in and a key is given, which
     /// then goes to the page as it was typed.
@@ -575,8 +573,8 @@ pub type Clickable = ((f64, f64), (f64, f64));
 /// What the page tells the view.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Update {
-    /// A frame as PNG, with the id its ack names.
-    Frame(Vec<u8>, i64),
+    /// A frame as JPEG.
+    Frame(Vec<u8>),
     Title(String),
     /// The main frame went to this address.
     Address(String),
@@ -745,16 +743,20 @@ where
         self.page("Page.stopScreencast", json!({})).await;
         self.page(
             "Page.startScreencast",
-            json!({ "format": "png", "maxWidth": w, "maxHeight": h, "everyNthFrame": 1 }),
+            json!({ "format": "jpeg", "quality": QUALITY, "maxWidth": w, "maxHeight": h, "everyNthFrame": 1 }),
         )
         .await;
     }
 }
 
-/// The least time between two frames, longer than the workspace takes to
-/// draw a pane's output, so a page that changes all the time costs it
-/// twenty frames a second at most.
-pub const FRAME_GAP: Duration = Duration::from_millis(50);
+/// The JPEG quality the screencast's frames are encoded at: text stays
+/// sharp, and a frame is a tenth of its PNG.
+const QUALITY: u32 = 85;
+
+/// The least time between two frames the view sends, about a 60th of a
+/// second, so a page that changes all the time costs the workspace sixty
+/// frames a second at most.
+pub const FRAME_GAP: Duration = Duration::from_millis(16);
 
 /// The user agent a Chrome with a window sends, from the version
 /// `chrome --version` prints (`Google Chrome 159.0.8154.108`).
@@ -1099,9 +1101,11 @@ pub async fn drive(
                         use base64::Engine;
                         let id = params["sessionId"].as_i64().unwrap_or(0);
                         let data = params["data"].as_str().unwrap_or("");
-                        match base64::engine::general_purpose::STANDARD.decode(data) {
-                            Ok(png) => tell(Update::Frame(png, id)),
-                            Err(_) => conn.page("Page.screencastFrameAck", json!({ "sessionId": id })).await,
+                        // Acked at once, so Chrome renders the next while
+                        // the view draws this one.
+                        conn.page("Page.screencastFrameAck", json!({ "sessionId": id })).await;
+                        if let Ok(jpeg) = base64::engine::general_purpose::STANDARD.decode(data) {
+                            tell(Update::Frame(jpeg));
                         }
                     }
                     // A new tab held that commits a document with no request
@@ -1329,7 +1333,6 @@ pub async fn drive(
                             })).await;
                         }
                     }
-                    Ask::Ack(id) => conn.page("Page.screencastFrameAck", json!({ "sessionId": id })).await,
                     // Asked of the browser first, since closing the page
                     // ends the view's session.
                     Ask::Close { grace } => conn.call("Target.getTargets", json!({}), false, Some(Waiting::Closing(!grace))).await,

@@ -72,7 +72,11 @@
 //! always sent with their data inline, never a file's path, which would
 //! have the terminal read any file of yours: only the pictures Notes and
 //! the image view give by their PNG's path (`by_path`) name one, and only
-//! their own panes may pass those on.
+//! their own panes may pass those on. The browser view's frames, which
+//! come on a channel of their own (src/mux/frames.rs), may go to a
+//! terminal on this computer by the name of a shared-memory object
+//! (`t=s`, `frames_way`), always one the server made for it
+//! (`shared_memory`), never a name a pane gives.
 //!
 //! Each client keeps what its terminal was sent (`ImageCache`, in its
 //! `compose::Screen`), by a stable id its caller names, with a key made of
@@ -518,10 +522,12 @@ fn delete(id: u32) -> Vec<u8> {
     command(&format!("a=d,d=I,i={id},q=2"), &[])
 }
 
-/// A PNG an app already has (the browser view's frames, src/browser) sent
-/// inline to be drawn on its placeholders, `cols` by `rows` cells, taking
-/// the place of the image it had under that id, so a new frame never
-/// flashes the cells empty; `delete_placed` takes it back.
+/// A picture an app already has sent inline to be drawn on its
+/// placeholders, `cols` by `rows` cells, taking the place of the image it
+/// had under that id: the browser view's frames as PNG through its pane,
+/// with a server too old for their channel (src/browser/view.rs), and as
+/// Chrome's JPEG for `switchboard headless` (`FramesWay::Jpeg`), which shows
+/// a picture as a browser does; `delete_placed` takes it back.
 pub fn png_placed(id: u32, cols: u16, rows: u16, png: &[u8]) -> Vec<u8> {
     command(
         &format!("a=T,U=1,f=100,t=d,q=2,i={id},c={cols},r={rows}"),
@@ -532,6 +538,180 @@ pub fn png_placed(id: u32, cols: u16, rows: u16, png: &[u8]) -> Vec<u8> {
 /// What takes back an image `png_placed` sent.
 pub fn delete_placed(id: u32) -> Vec<u8> {
     delete(id)
+}
+
+// ── The browser view's frames ───────────────────────────────────────────────
+
+/// How a browser view's frames, which come on a channel of their own
+/// (src/mux/frames.rs), reach a terminal that gets kitty's pictures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FramesWay {
+    /// Each whole frame's pixels in a shared-memory object the server
+    /// makes, named in the command (`t=s`), which the terminal reads and
+    /// removes; the changed rectangles inline. Ghostty and kitty on this
+    /// computer.
+    Shared,
+    /// Every frame's pixels inline (`t=d`): Ghostty or kitty reached over
+    /// SSH, or whose client doesn't say it is local.
+    Inline,
+    /// Each whole frame as a new image, inline and compressed, with no
+    /// frame updates (`a=f`): a terminal kitty's protocol is chosen for
+    /// that isn't Ghostty or kitty, which may not take kitty's animation.
+    Whole,
+    /// Each whole frame as the JPEG Chrome sent, inline, with no frame
+    /// updates: `switchboard headless`, which shows a picture's bytes as a
+    /// browser does, whatever their format.
+    Jpeg,
+}
+
+/// The word a client adds to what it attaches as when it runs on this
+/// computer, outside SSH, a pane and another multiplexer
+/// (`client::attaching_as`), whose terminal can read this computer's shared
+/// memory; a client too old to say is taken as not local.
+pub const LOCAL: &str = "local";
+
+/// The word `switchboard headless` adds to what it attaches as.
+pub const HEADLESS: &str = "headless";
+
+/// How a browser view's frames reach a terminal that says it is `term`:
+/// `None` where it doesn't get kitty's pictures (one that gets sixel has
+/// them drawn by the server, src/mux/sixel).
+pub fn frames_way(term: &str) -> Option<FramesWay> {
+    if for_terminal(term) != Some(Protocol::Kitty) {
+        return None;
+    }
+    Some(if says(term, HEADLESS) {
+        FramesWay::Jpeg
+    } else if !speaks_kitty(term) {
+        FramesWay::Whole
+    } else if says(term, LOCAL) {
+        FramesWay::Shared
+    } else {
+        FramesWay::Inline
+    })
+}
+
+/// Where a frame's pixels are, for a command that carries them.
+pub enum Pixels<'a> {
+    /// In the shared-memory object of this name (`shared_memory`).
+    Shared(&'a str),
+    /// Here, sent inline.
+    Inline(&'a [u8]),
+    /// Here, compressed with zlib, sent inline (`o=z`).
+    Compressed(&'a [u8]),
+}
+
+/// A command whose data is `pixels`: the name base64'd (`t=s`), or the
+/// bytes themselves in chunks (`t=d`).
+fn with_pixels(keys: &str, pixels: Pixels) -> Vec<u8> {
+    match pixels {
+        Pixels::Shared(name) => command(&format!("{keys},t=s"), name.as_bytes()),
+        Pixels::Inline(data) => command(&format!("{keys},t=d"), data),
+        Pixels::Compressed(data) => command(&format!("{keys},o=z,t=d"), data),
+    }
+}
+
+/// A frame of `size` pixels, RGB, sent as image `id` placed on its
+/// placeholders, `cols` by `rows` cells, in place of whatever the id held.
+pub fn frame_new(id: u32, cols: u16, rows: u16, size: (u32, u32), pixels: Pixels) -> Vec<u8> {
+    let (w, h) = size;
+    with_pixels(
+        &format!("a=T,U=1,f=24,s={w},v={h},q=2,i={id},c={cols},r={rows}"),
+        pixels,
+    )
+}
+
+/// The rectangle `w` by `h` at `x`, `y` of image `id` drawn anew from
+/// `pixels`, RGB: kitty's frame update (`a=f`) onto its first frame, so
+/// the cells showing it change with no moment empty.
+pub fn frame_update(id: u32, at: (u32, u32), size: (u32, u32), pixels: Pixels) -> Vec<u8> {
+    let ((x, y), (w, h)) = (at, size);
+    with_pixels(
+        &format!("a=f,r=1,f=24,x={x},y={y},s={w},v={h},q=2,i={id}"),
+        pixels,
+    )
+}
+
+/// `bytes` put in a new shared-memory object, readable only by you, for a
+/// terminal to read and remove (`t=s`): its name, or `None` when it
+/// couldn't be made. The name is the server's own, never one a pane gives,
+/// so no program can have the terminal read memory of its choosing.
+pub fn shared_memory(bytes: &[u8]) -> Option<String> {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    // macOS takes names of 31 bytes at most.
+    let name = format!(
+        "/sbf{:x}-{:x}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    );
+    let c_name = std::ffi::CString::new(name.clone()).ok()?;
+    let len = libc::off_t::try_from(bytes.len()).ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+    // SAFETY: a name of our own, made new (O_EXCL); the mapping is the
+    // object's length, written within it and unmapped before it is closed.
+    unsafe {
+        let fd = libc::shm_open(
+            c_name.as_ptr(),
+            libc::O_CREAT | libc::O_EXCL | libc::O_RDWR,
+            0o600,
+        );
+        if fd < 0 {
+            return None;
+        }
+        let gone = |fd| {
+            libc::close(fd);
+            libc::shm_unlink(c_name.as_ptr());
+            None
+        };
+        if libc::ftruncate(fd, len) != 0 {
+            return gone(fd);
+        }
+        let at = libc::mmap(
+            std::ptr::null_mut(),
+            bytes.len(),
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_SHARED,
+            fd,
+            0,
+        );
+        if at == libc::MAP_FAILED {
+            return gone(fd);
+        }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), at.cast::<u8>(), bytes.len());
+        libc::munmap(at, bytes.len());
+        libc::close(fd);
+    }
+    Some(name)
+}
+
+/// Whether shared memory `shared_memory` made is still there: a terminal
+/// removes it once it has read it.
+pub fn shared_memory_unread(name: &str) -> bool {
+    let Ok(c_name) = std::ffi::CString::new(name) else {
+        return false;
+    };
+    // SAFETY: opened read-only and closed at once.
+    unsafe {
+        let fd = libc::shm_open(c_name.as_ptr(), libc::O_RDONLY, 0);
+        if fd < 0 {
+            return false;
+        }
+        libc::close(fd);
+    }
+    true
+}
+
+/// Shared memory `shared_memory` made removed, where no terminal read it.
+pub fn shared_memory_remove(name: &str) {
+    if let Ok(c_name) = std::ffi::CString::new(name) {
+        // SAFETY: a name of the server's own.
+        unsafe {
+            libc::shm_unlink(c_name.as_ptr());
+        }
+    }
 }
 
 /// The images one terminal holds, by id, each with its key: a client's
@@ -802,6 +982,62 @@ mod tests {
             assert!(!keys.contains("t=f") && !keys.contains("t=t") && !keys.contains("t=s"));
         }
         assert!(out.contains("z=-1,C=1"));
+    }
+
+    #[test]
+    fn a_frame_s_pixels_in_shared_memory_read_back_as_a_terminal_reads_them() {
+        let pixels: Vec<u8> = (0..3000u32).map(|i| (i % 251) as u8).collect();
+        let name = shared_memory(&pixels).expect("shared memory");
+        assert!(name.len() <= 31, "macOS's longest name");
+        let c_name = std::ffi::CString::new(name.clone()).unwrap();
+        // SAFETY: the object just made, read whole and removed.
+        let read = unsafe {
+            let fd = libc::shm_open(c_name.as_ptr(), libc::O_RDONLY, 0);
+            assert!(fd >= 0);
+            let at = libc::mmap(
+                std::ptr::null_mut(),
+                pixels.len(),
+                libc::PROT_READ,
+                libc::MAP_SHARED,
+                fd,
+                0,
+            );
+            assert_ne!(at, libc::MAP_FAILED);
+            let read = std::slice::from_raw_parts(at.cast::<u8>(), pixels.len()).to_vec();
+            libc::munmap(at, pixels.len());
+            libc::close(fd);
+            libc::shm_unlink(c_name.as_ptr());
+            read
+        };
+        assert_eq!(read, pixels);
+        assert_ne!(shared_memory(&[1]), Some(name), "a new name each time");
+        assert_eq!(shared_memory(&[]), None);
+        let new = text(&frame_new(4, 10, 5, (2, 1), Pixels::Shared("/sbf1-2")));
+        assert_eq!(
+            new,
+            format!(
+                "\x1b_Ga=T,U=1,f=24,s=2,v=1,q=2,i=4,c=10,r=5,t=s,m=0;{}\x1b\\",
+                util::base64(b"/sbf1-2")
+            )
+        );
+    }
+
+    #[test]
+    fn frames_go_by_shared_memory_only_to_kitty_s_terminals_here() {
+        assert_eq!(
+            frames_way("xterm-ghostty ghostty truecolor local"),
+            Some(FramesWay::Shared)
+        );
+        assert_eq!(
+            frames_way("xterm-ghostty ghostty truecolor"),
+            Some(FramesWay::Inline),
+            "over SSH, or a client too old to say"
+        );
+        assert_eq!(
+            frames_way("xterm-ghostty ghostty truecolor headless"),
+            Some(FramesWay::Jpeg)
+        );
+        assert_eq!(frames_way("xterm-256color"), None);
     }
 
     #[test]

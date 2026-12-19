@@ -10,7 +10,8 @@
 //! by the server in the side panel (`serve`): it drives Chrome over its
 //! DevTools protocol (`cdp`, a small client of its own over the WebSocket
 //! the workspace already has), draws each frame of Chrome's screencast as a
-//! kitty picture, which Chrome sends only when the page changes, and passes
+//! kitty picture, which Chrome sends only when the page changes, sent to
+//! the server on a channel of their own (`frames`), and passes
 //! the pane's clicks, wheel and keys to the page. Chrome quits with the
 //! view.
 //!
@@ -29,6 +30,7 @@ use crate::settings::{self, Key};
 
 pub mod address;
 pub mod cdp;
+pub mod frames;
 pub mod header;
 pub mod hints;
 pub mod serve;

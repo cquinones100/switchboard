@@ -361,12 +361,22 @@ fn window_size(fd: RawFd) -> (u16, u16) {
     size_of(fd).unwrap_or(DEFAULT_SIZE)
 }
 
+/// The variable `switchboard try --print` exports when run in a pane,
+/// whose own `SWITCHBOARD_PANE` it unsets, so the try's client still says
+/// it is inside a workspace (`SWITCHBOARD_NESTED` being the one that lets
+/// it attach there).
+pub const IN_PANE: &str = "SWITCHBOARD_IN_PANE";
+
 /// What a terminal says it is as it attaches, which src/mux/graphics.rs
 /// decides by: its `TERM` and `TERM_PROGRAM` both, since Ghostty run with
 /// `TERM=xterm-256color` names itself only in the second, its `COLORTERM`,
 /// which says whether it draws truecolor, and `WindowsTerminal` where
 /// `WT_SESSION` is set, since Windows Terminal says nothing of itself in
-/// the others (`var` reads a variable).
+/// the others, and `local` where none of `SSH_CONNECTION`, `SSH_TTY`,
+/// `SWITCHBOARD_PANE`, `IN_PANE`, `TMUX` and `STY` is, whose terminal can
+/// read this computer's shared memory, which one over SSH, in a pane or
+/// another multiplexer, or a client too old to say, can't (`var` reads a
+/// variable).
 pub fn attaching_as(var: impl Fn(&str) -> Option<String>) -> String {
     let get = |name: &str| var(name).unwrap_or_default();
     let windows_terminal = if get("WT_SESSION").is_empty() {
@@ -374,12 +384,27 @@ pub fn attaching_as(var: impl Fn(&str) -> Option<String>) -> String {
     } else {
         super::graphics::WINDOWS_TERMINAL
     };
+    // Not in a pane (a workspace attached inside another's, as `switchboard
+    // try` in a tab), nor under another multiplexer, whose terminal may
+    // never see the commands.
+    let local = [
+        "SSH_CONNECTION",
+        "SSH_TTY",
+        "SWITCHBOARD_PANE",
+        IN_PANE,
+        "TMUX",
+        "STY",
+    ]
+    .iter()
+    .all(|v| get(v).is_empty());
+    let local = if local { super::graphics::LOCAL } else { "" };
     format!(
-        "{} {} {} {}",
+        "{} {} {} {} {}",
         get("TERM"),
         get("TERM_PROGRAM"),
         get("COLORTERM"),
-        windows_terminal
+        windows_terminal,
+        local
     )
     .split_whitespace()
     .collect::<Vec<_>>()
@@ -674,7 +699,7 @@ mod tests {
         };
         assert_eq!(
             attaching_as(vars(&[("TERM", "xterm-256color"), ("WT_SESSION", "1b2c")])),
-            "xterm-256color WindowsTerminal"
+            "xterm-256color WindowsTerminal local"
         );
         assert_eq!(
             attaching_as(vars(&[
@@ -682,12 +707,33 @@ mod tests {
                 ("TERM_PROGRAM", "ghostty"),
                 ("COLORTERM", "truecolor"),
             ])),
-            "xterm-256color ghostty truecolor"
+            "xterm-256color ghostty truecolor local"
         );
         assert_eq!(
             attaching_as(vars(&[("TERM", "xterm-256color"), ("WT_SESSION", "")])),
-            "xterm-256color",
+            "xterm-256color local",
             "an empty session says nothing"
+        );
+        assert_eq!(
+            attaching_as(vars(&[
+                ("TERM", "xterm-ghostty"),
+                ("SSH_TTY", "/dev/ttys004")
+            ])),
+            "xterm-ghostty",
+            "over SSH it isn't local"
+        );
+        assert_eq!(
+            attaching_as(vars(&[
+                ("TERM", "xterm-ghostty"),
+                ("SWITCHBOARD_PANE", "%3")
+            ])),
+            "xterm-ghostty",
+            "nor in a pane"
+        );
+        assert_eq!(
+            attaching_as(vars(&[("TERM", "xterm-ghostty"), (IN_PANE, "1")])),
+            "xterm-ghostty",
+            "nor a try run in one"
         );
         assert!(crate::mux::graphics::truecolor(&attaching_as(vars(&[(
             "WT_SESSION",

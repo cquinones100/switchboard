@@ -70,17 +70,28 @@ impl Fitted {
 /// is refused.
 pub fn read_png(path: &Path) -> Result<RgbaImage, String> {
     let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    decode_png(BufReader::new(file)).map_err(|e| format!("{}: {e}", path.display()))
+    decode_png(BufReader::new(file), ImageFormat::Png)
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// A PNG's pixels from its data, as a pane gave it inline; refused as
+/// A PNG's pixels from its data, as a pane gave it inline, or a JPEG's, as
+/// the browser view's frames come (src/mux/frames.rs); refused as
 /// `read_png` refuses a file.
 pub fn read_png_bytes(bytes: &[u8]) -> Result<RgbaImage, String> {
-    decode_png(std::io::Cursor::new(bytes)).map_err(|e| format!("a picture given inline: {e}"))
+    let format = if bytes.starts_with(&[0xff, 0xd8]) {
+        ImageFormat::Jpeg
+    } else {
+        ImageFormat::Png
+    };
+    decode_png(std::io::Cursor::new(bytes), format)
+        .map_err(|e| format!("a picture given inline: {e}"))
 }
 
-fn decode_png<R: std::io::BufRead + std::io::Seek>(from: R) -> Result<RgbaImage, String> {
-    let mut reader = ImageReader::with_format(from, ImageFormat::Png);
+fn decode_png<R: std::io::BufRead + std::io::Seek>(
+    from: R,
+    format: ImageFormat,
+) -> Result<RgbaImage, String> {
+    let mut reader = ImageReader::with_format(from, format);
     let mut limits = Limits::default();
     limits.max_image_width = Some(MOST);
     limits.max_image_height = Some(MOST);

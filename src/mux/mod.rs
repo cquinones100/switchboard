@@ -21,6 +21,8 @@
 //! - `respawn`: a pane's program ended and another started in its place.
 //! - `passthrough`: what one pane may pass to the terminal or take from it
 //!   that others may not: kitty's graphics commands, easy mode's Cmd keys.
+//! - `frames`: the browser view's frames, on a channel of their own,
+//!   sent on to each terminal as only what changed.
 //! - `graphics`: how every picture reaches a terminal (kitty's protocol,
 //!   sixel or text), decided in one place, and kitty's commands written.
 //! - `sixel`: pictures drawn by the server as sixel, the panes' and its
@@ -49,6 +51,7 @@ pub mod client;
 pub mod commands;
 pub mod compose;
 pub mod extkeys;
+pub mod frames;
 pub mod graphics;
 pub mod header;
 pub mod keys;

@@ -341,6 +341,53 @@ fn with_kitty_chosen_a_terminal_that_answers_sixel_gets_kitty_s_way() {
 }
 
 #[test]
+fn with_sixel_a_browser_view_s_frame_is_drawn_as_sixel_over_its_cells() {
+    use switchboard::notes::images::Picture;
+    let (server, mut client) = sixel_server(100, 30);
+    let pane = server.list()["sessions"][0]["tabs"][0]["panes"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    server.ok(&["set", "-t", &pane, "@allow_passthrough", "1"]);
+    // The view's placeholder cells for image 44, four by two, each row
+    // after "Q9", as the view writes them through its pane.
+    let mut out = String::from("\x1b[H\x1b[2J");
+    for row in 0..2u16 {
+        out.push_str(&format!("\x1b[{};1HQ9\x1b[38;2;0;0;44m", row + 1));
+        for col in 0..4 {
+            out.push_str(&Picture::cell(row, col));
+        }
+        out.push_str("\x1b[0m");
+    }
+    out.push_str("\x1b[10;1H");
+    let file = server.dir.path().join("cells.out");
+    std::fs::write(&file, out).unwrap();
+    server.ok(&[
+        "send-keys",
+        "-t",
+        &pane,
+        "-l",
+        &format!("cat {}; echo cel''ls-done", file.display()),
+    ]);
+    server.ok(&["send-keys", "-t", &pane, "Enter"]);
+    client.wait_text("cells-done");
+    // The frame comes on its own channel, red, as Chrome's JPEG.
+    let mut frames = common::open_frames(&server, &pane);
+    common::send_frame(
+        &mut frames,
+        44,
+        4,
+        2,
+        &common::jpeg_of(40, |_, _| [255, 0, 0]),
+    );
+    client.wait_sent("the frame drawn", b"\x1b[5;3H\x1bP0;1;0q\"1;1;52;48");
+    assert!(
+        !common::sent(&client.raw, b"\x1b_G"),
+        "nothing of kitty's sent"
+    );
+}
+
+#[test]
 fn with_sixel_a_picture_a_view_gives_inline_is_drawn_as_sixel_over_its_cells() {
     use switchboard::notes::images::Picture;
     let (server, mut client) = sixel_server(100, 30);
@@ -737,4 +784,34 @@ fn the_apps_ask_what_the_session_s_terminals_get_and_one_that_gets_neither_shows
     let mut ghostty = server.attach_as("xterm-ghostty", 100, 30);
     ghostty.wait_for("the header", |s| s[2].contains("Claude"));
     assert_eq!(graphics(), "kitty sixel round");
+}
+
+#[test]
+fn with_kitty_chosen_another_terminal_gets_each_browser_frame_as_a_new_image() {
+    let server = TestServer::start_with_settings(
+        r#"{"image_protocol": "kitty", "notifications": false, "tips": false}"#,
+    );
+    let mut wt = server.attach_as("xterm-256color WindowsTerminal", 100, 30);
+    wt.wait_text("$");
+    let pane = first_pane_of(&server);
+    server.ok(&["set", "-t", &pane, "@allow_passthrough", "1"]);
+    let mut frames = common::open_frames(&server, &pane);
+    let white = common::jpeg_of(64, |_, _| [255, 255, 255]);
+    let dot = common::jpeg_of(64, |x, y| {
+        if (32..40).contains(&x) && (32..40).contains(&y) {
+            [0, 0, 0]
+        } else {
+            [255, 255, 255]
+        }
+    });
+    common::send_frame(&mut frames, 7, 8, 4, &white);
+    common::send_frame(&mut frames, 7, 8, 4, &dot);
+    let new = b"a=T,U=1,f=24,s=64,v=64,q=2,i=7,c=8,r=4,o=z,t=d";
+    let count = |raw: &[u8]| raw.windows(new.len()).filter(|w| *w == new).count();
+    let end = common::deadline(std::time::Duration::from_secs(10));
+    while count(&wt.raw) < 2 && std::time::Instant::now() < end {
+        wt.screen();
+    }
+    assert_eq!(count(&wt.raw), 2, "each frame a new image");
+    assert!(!common::sent(&wt.raw, b"a=f,"), "no frame updates");
 }

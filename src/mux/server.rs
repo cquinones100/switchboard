@@ -124,6 +124,8 @@ pub enum Event {
         tx: mpsc::UnboundedSender<ServerMsg>,
         /// Its connection, for handing it to a new build.
         hold: mpsc::UnboundedSender<Hold>,
+        /// How far behind its connection is (src/mux/frames.rs).
+        backlog: Arc<super::frames::Backlog>,
     },
     Input(ClientId, Vec<u8>),
     Resize(ClientId, u16, u16),
@@ -141,6 +143,15 @@ pub enum Event {
         by_hand: bool,
         reply: oneshot::Sender<Answer>,
     },
+    /// A browser view's frame (src/mux/frames.rs), answered once it is
+    /// sent on, with whether it was.
+    Frame(
+        Box<super::frames::Arrived>,
+        oneshot::Sender<super::frames::Taken>,
+    ),
+    /// A client's connection caught up after frames passed it over
+    /// (src/mux/frames.rs's `Backlog`).
+    FramesOwed(ClientId),
     /// Time for a client's held ESC to count as the Escape key.
     FlushInput(ClientId),
     /// Time for a client's held tab digits to go to their tab, unless
@@ -434,6 +445,9 @@ pub struct Client {
     pub tx: mpsc::UnboundedSender<ServerMsg>,
     /// Its connection's task, for handing it to a new build.
     pub(super) hold: mpsc::UnboundedSender<Hold>,
+    /// How far behind its connection is, for the browser view's frames
+    /// (src/mux/frames.rs).
+    pub(super) backlog: Arc<super::frames::Backlog>,
     pub session: String,
     pub cols: u16,
     pub rows: u16,
@@ -543,6 +557,9 @@ pub struct Server {
     /// What the terminal attached last says of itself: its cell's size
     /// (src/mux/terminal.rs).
     pub terminal: super::terminal::Terminal,
+    /// The browser view's frames, the newest of each and what each
+    /// terminal holds (src/mux/frames.rs).
+    pub(super) frames: super::frames::Frames,
 }
 
 /// Reads the settings again when their files change (or go), so
@@ -962,6 +979,7 @@ async fn connection(stream: tokio::net::UnixStream, tx: mpsc::UnboundedSender<Ev
             let id = ClientId(NEXT_CLIENT.fetch_add(1, Ordering::Relaxed));
             let (otx, orx) = mpsc::unbounded_channel::<ServerMsg>();
             let (htx, hrx) = mpsc::unbounded_channel::<Hold>();
+            let backlog = Arc::new(super::frames::Backlog::default());
             if tx
                 .send(Event::Attach {
                     id,
@@ -972,6 +990,7 @@ async fn connection(stream: tokio::net::UnixStream, tx: mpsc::UnboundedSender<Ev
                     cwd: cwd.map(PathBuf::from),
                     tx: otx,
                     hold: htx,
+                    backlog: backlog.clone(),
                 })
                 .is_err()
             {
@@ -986,7 +1005,7 @@ async fn connection(stream: tokio::net::UnixStream, tx: mpsc::UnboundedSender<Ev
             let Ok(stream) = r.reunite(w) else {
                 return;
             };
-            serve_client(stream, id, tx, orx, hrx, Vec::new(), Vec::new()).await;
+            serve_client(stream, id, tx, orx, hrx, backlog, Vec::new(), Vec::new()).await;
         }
         ClientMsg::Command {
             args,
@@ -1027,6 +1046,10 @@ async fn connection(stream: tokio::net::UnixStream, tx: mpsc::UnboundedSender<Ev
             let _ = w.write_all(&proto::encode_server(&msg)).await;
             let _ = w.shutdown().await;
             drop(busy);
+        }
+        ClientMsg::Frames { pane } => {
+            drop(busy);
+            super::frames::serve(r, w, pane, tx).await;
         }
         _ => {}
     }
@@ -1071,12 +1094,14 @@ const OUTPUT_HELD: usize = 1 << 20;
 /// and writing from one, is what lets the connection stop between two
 /// frames and be handed to a new build with the frame read or written half
 /// (`Hold`), and taken up there again with them (`input`, `output`).
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn serve_client(
     stream: tokio::net::UnixStream,
     id: ClientId,
     tx: mpsc::UnboundedSender<Event>,
     mut out: mpsc::UnboundedReceiver<ServerMsg>,
     mut hold: mpsc::UnboundedReceiver<Hold>,
+    backlog: Arc<super::frames::Backlog>,
     mut input: Vec<u8>,
     mut output: Vec<u8>,
 ) {
@@ -1125,6 +1150,9 @@ pub(super) async fn serve_client(
     loop {
         if left && out_closed && (output.is_empty() || written_up) {
             break;
+        }
+        if backlog.note(output.len(), out.len()) {
+            let _ = tx.send(Event::FramesOwed(id));
         }
         tokio::select! {
             biased;
@@ -1264,6 +1292,7 @@ impl Server {
             next_pane: 1,
             quit: false,
             terminal: Default::default(),
+            frames: Default::default(),
             parts: super::part::registry(),
         }
     }
@@ -1275,15 +1304,17 @@ impl Server {
             matches!(e.downcast_ref(), Some(crate::mission::MissionEvent::Spin))
                 || matches!(e.downcast_ref(), Some(crate::day::DayEvent::SlackFrame))
         };
-        if !matches!(&event, Event::Input(..) | Event::FlushInput(_))
-            && !matches!(&event, Event::Part(_, e) if spin(e))
+        if !matches!(
+            &event,
+            Event::Input(..) | Event::FlushInput(_) | Event::Frame(..) | Event::FramesOwed(_)
+        ) && !matches!(&event, Event::Part(_, e) if spin(e))
         {
             self.mission_changed();
         }
         // The parts hear that something changed after anything but a key,
         // and their own events (the phone's watchers, sent what changed).
         match &event {
-            Event::Input(..) | Event::FlushInput(_) => {}
+            Event::Input(..) | Event::FlushInput(_) | Event::Frame(..) | Event::FramesOwed(_) => {}
             Event::Part(id, _) => self.parts_changed(Some(*id)),
             _ => self.parts_changed(None),
         }
@@ -1297,11 +1328,18 @@ impl Server {
                 cwd,
                 tx,
                 hold,
-            } => self.attach(id, session, cols, rows, term, cwd, tx, hold),
+                backlog,
+            } => {
+                self.attach(id, session, cols, rows, term, cwd, tx, hold, backlog);
+                self.frames_owed(id);
+            }
             Event::Input(id, bytes) => self.input(id, &bytes),
             Event::Resize(id, cols, rows) => self.resize_client(id, cols, rows),
             Event::Cell(w, h) => self.terminal_cell((w, h)),
+            Event::Frame(arrived, sent) => self.frame_arrived(*arrived, sent),
+            Event::FramesOwed(id) => self.frames_owed(id),
             Event::Gone(id) => {
+                self.frames.forget_client(id);
                 if let Some(c) = self.clients.remove(&id) {
                     self.client_left(&c.session);
                 }
@@ -2101,6 +2139,7 @@ impl Server {
         // Whichever way it goes, a pane parked behind a tool included, the
         // links you gave its Claude go with it (src/views/given.rs).
         self.notify(move |v: &mut crate::views::Views, _| v.given.forget(pane));
+        self.frames_pane_gone(pane);
         // A tool in a pane's place gives the place back (src/diff/in_place.rs).
         if self.give_place_back(pane) {
             return;
@@ -2150,6 +2189,7 @@ impl Server {
             if let Some(mut slot) = self.panes.remove(&p) {
                 slot.pane.kill();
             }
+            self.frames_pane_gone(p);
             self.notify(move |v: &mut crate::views::Views, _| v.given.forget(p));
         }
         self.remove_tab(tab);
@@ -2239,6 +2279,7 @@ impl Server {
             self.clients.clear();
             self.quit = true;
         }
+        other.inspect(|o| self.frames_owed_in(o));
     }
 
     pub fn select_tab(&mut self, session: &str, tab: TabId) {
@@ -2599,6 +2640,7 @@ impl Server {
         cwd: Option<PathBuf>,
         tx: mpsc::UnboundedSender<ServerMsg>,
         hold: mpsc::UnboundedSender<Hold>,
+        backlog: Arc<super::frames::Backlog>,
     ) {
         let name = session.unwrap_or_else(|| {
             self.sessions
@@ -2616,6 +2658,7 @@ impl Server {
             id,
             tx,
             hold,
+            backlog,
             session: name.clone(),
             cols,
             rows,
@@ -2683,12 +2726,14 @@ impl Server {
         let stream = tokio::net::UnixStream::from_std(stream)?;
         let (otx, orx) = mpsc::unbounded_channel::<ServerMsg>();
         let (htx, hrx) = mpsc::unbounded_channel::<Hold>();
+        let backlog = Arc::new(super::frames::Backlog::default());
         tokio::spawn(serve_client(
             stream,
             id,
             self.tx.clone(),
             orx,
             hrx,
+            backlog.clone(),
             input,
             output,
         ));
@@ -2707,6 +2752,7 @@ impl Server {
             id,
             tx: otx,
             hold: htx,
+            backlog,
             session: name,
             cols,
             rows,
@@ -2770,17 +2816,20 @@ impl Server {
         };
         let (otx, orx) = mpsc::unbounded_channel::<ServerMsg>();
         let (htx, hrx) = mpsc::unbounded_channel::<Hold>();
+        let backlog = Arc::new(super::frames::Backlog::default());
         tokio::spawn(serve_client(
             stream,
             id,
             self.tx.clone(),
             orx,
             hrx,
+            backlog.clone(),
             held.input,
             held.output,
         ));
         c.tx = otx;
         c.hold = htx;
+        c.backlog = backlog;
         c.screen.invalidate();
         c.dirty = true;
     }
@@ -2844,6 +2893,7 @@ impl Server {
         c.dirty = true;
         self.size_session_to(id);
         self.client_left(&left);
+        self.frames_owed(id);
         self.agent_focus(tab);
         self.beside_shown(tab);
     }
