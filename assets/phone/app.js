@@ -1189,13 +1189,15 @@ function lastTurn(tab, messages) {
   // A turn started with nothing said (`turn`) shows none of it.
   const turn = messages.slice(at).filter((m) => m.who !== "turn");
   const lastTool = turn.map((m) => m.who).lastIndexOf("tool");
-  const replied = turn.slice(lastTool + 1).some((m) => m.who === "claude");
+  // An API error ends the turn as a reply does, though the tab may still read working.
+  const replied = turn.slice(lastTool + 1).some((m) => m.who === "claude" || m.who === "error");
   const running = tab.state === "working" && lastTool >= 0 && !replied;
   return turn.map((m, i) => {
     if (m.who === "tool" || m.who === "task") {
       const now = running && i === lastTool;
       return el("div", { class: "msg" }, el("span"), el("div", { class: "tool" + (now ? " running" : "") }, now ? spinner() : null, now ? " " + m.text : m.text));
     }
+    if (m.who === "error") return el("div", { class: "msg" }, el("span"), el("div", { class: "error" }, m.text));
     if (m.who === "look") {
       const n = (m.images || []).length;
       return el("div", { class: "msg" }, el("span"), el("div", { class: "tool" }, "Showed " + (n === 1 ? "a picture" : n + " pictures")));
@@ -2120,7 +2122,9 @@ function turns(messages, working) {
     let replied = ended;
     while (respawns(rest[ended]) && replied > 0 && rest[replied - 1].who === "claude") replied -= 1;
     const reply = rest.slice(replied, ended);
-    const unanswered = !reply.length && working && g === groups.length - 1;
+    // An API error after the last step ended the turn, though the tab may still read working.
+    const stopped = rest.slice(last + 1).some((m) => m.who === "error");
+    const unanswered = !reply.length && !stopped && working && g === groups.length - 1;
     const steps = unanswered ? rest : [...rest.slice(0, replied), ...rest.slice(ended, last + 1)];
     // The pictures Claude showed stay in sight with the steps folded.
     const looks = steps.filter((m) => m.who === "look");
@@ -2166,6 +2170,8 @@ function message(m, i, all) {
   if (m.who === "steps") return stepsRow(m);
   if (m.who === "tool") return el("div", { class: "msg" }, el("span"), el("div", { class: "tool" }, m.text));
   if (m.who === "task") return el("div", { class: "msg" }, el("span"), el("div", { class: "task" }, m.text));
+  // The API error a turn stopped on, as Claude Code wrote it, apart from Claude's words.
+  if (m.who === "error") return el("div", { class: "msg" }, el("span"), el("div", { class: "error" }, m.text));
   const prev = all[i - 1];
   // One header over messages in a row only from the same sender: two
   // tabs' messages in a row each keep theirs (board 182). A look is
