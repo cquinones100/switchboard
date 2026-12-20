@@ -186,8 +186,20 @@ impl Remote {
     }
 
     /// The dialog a Claude pane shows before its session starts.
-    pub(crate) fn dialog(&self, ctx: &dyn Ctx, pane: PaneId) -> Option<Dialog> {
+    fn dialog(&self, ctx: &dyn Ctx, pane: PaneId) -> Option<Dialog> {
         screen::dialog_in(&ctx.pane(pane)?.pane.text(0))
+    }
+
+    /// The dialog a Claude pane shows while no session is known for it:
+    /// Claude Code writes its session file only once past the folder trust
+    /// question, so a picker of the same shape in a running session (one
+    /// with Enter to confirm) isn't taken for one.
+    pub(crate) fn opening_dialog(&self, ctx: &dyn Ctx, pane: PaneId) -> Option<Dialog> {
+        let session_known = ctx.sidebar_row(pane).is_some_and(|r| r.session.is_some());
+        if session_known {
+            return None;
+        }
+        self.dialog(ctx, pane)
     }
 
     /// Whether Claude's fullscreen view is scrolled back, so what it waits
@@ -219,7 +231,7 @@ impl Remote {
         let found = match self.prompt_of(ctx, pane) {
             Some(found) => prompt_json(&found),
             None => self
-                .dialog(ctx, pane)
+                .opening_dialog(ctx, pane)
                 .map_or(Value::Null, |d| dialog_json(&d)),
         };
         Ok(Reply::ok(format!("{found}\n")))
@@ -270,7 +282,7 @@ impl Remote {
             // A dialog before its session starts (trust this folder, a new
             // MCP server), which Enter would confirm unseen, is answered as
             // one, its footer read as an unread prompt's otherwise.
-            (true, _) if self.dialog(ctx, pane).is_some() => {
+            (true, _) if self.opening_dialog(ctx, pane).is_some() => {
                 return Err(
                     "its Claude is showing a dialog before it starts: answer that first".into(),
                 );
@@ -282,8 +294,13 @@ impl Remote {
                 );
             }
             (true, _) if reply.trim().is_empty() => return Err("nothing to send".into()),
-            // A draft in its prompt box, which would go with the words, is
-            // left for the computer, as mission control's answer box leaves it.
+            // A picker of a dialog's shape in a running session, which Enter
+            // would confirm unseen, and a draft in its prompt box, which
+            // would go with the words, are left for the computer, as mission
+            // control's answer box leaves them.
+            (true, _) if self.dialog(ctx, pane).is_some() => {
+                return Err("its Claude is showing a dialog: answer it at the computer".into());
+            }
             (true, _) if !how.after_draft && self.draft(ctx, pane).is_some() => {
                 return Err(
                     "its Claude has a draft in its prompt box, which would go with this: send it or clear it at the computer".into(),

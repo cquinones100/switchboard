@@ -422,27 +422,40 @@ fn watch_streams_the_claude_tabs_as_they_change() {
     assert_eq!(waiting["tabs"][0]["prompt"]["options"][0]["label"], "Yes");
 }
 
-/// Claude Code's trust dialog, before any hook has run, shows its tab as
-/// waiting on you with the dialog's options to tap, answered as `answer -d`
-/// answers it, and a tap on it once it has gone is refused. ❯ goes as an
-/// octal escape, as above.
+/// Claude Code's trust dialog, shown before its session file is written, as
+/// a script named `claude` (read as Claude by its name) draws it, clearing
+/// it at Enter: its tab waits on you with the dialog's options to tap,
+/// answered as `answer -d` answers it, and a tap on it once it has gone is
+/// refused. Once a session is known, a screen of the same shape (a picker in
+/// a running session) is no dialog to answer from the phone.
 #[test]
 fn a_tab_on_the_trust_dialog_waits_on_you_and_is_answered_from_the_phone() {
     let server = TestServer::start();
     let mut client = server.attach(100, 30);
     client.wait_text("$");
-    let pane = claude_pane(&server);
+    let pane = server.list()["sessions"][0]["tabs"][0]["panes"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let dialog = r"printf 'Do you trust the files in this folder?\n\n\342\235\257 Yes, I trust this repository\n  No, exit\n\nEnter to confirm \302\267 Esc to exit\n'";
+    let script = server.home.join("bin/claude");
+    std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\n{CLEAR}\n{dialog}\nread -r l\n{CLEAR}\nwhile read -r l; do {CLEAR}; {dialog}; done\n"),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let mut stream = watch(&server);
-    next_line(&mut stream, |v| v["tabs"][0]["stage"] == "idle");
-
     server.ok(&[
         "send-keys",
         "-t",
         &pane,
         "-l",
-        &format!("{CLEAR}; printf 'Do you trust the files in this folder?\\n\\n\\342\\235\\257 Yes, I trust this repository\\n  No, exit\\n\\nEnter to confirm \\302\\267 Esc to exit\\n'; {LISTEN}"),
+        &format!("exec {}", script.display()),
     ]);
     server.ok(&["send-keys", "-t", &pane, "Enter"]);
+
     let waiting = next_line(&mut stream, |v| v["tabs"][0]["state"] == "waiting");
     let tab = &waiting["tabs"][0];
     assert_eq!(tab["needs"], true, "{waiting}");
@@ -464,17 +477,33 @@ fn a_tab_on_the_trust_dialog_waits_on_you_and_is_answered_from_the_phone() {
 
     let said = server.ok(&["answer", "-t", &pane, "-d", "-h", &id, "-s", "phone", "1"]);
     assert_eq!(said.trim(), "Chose 1. Yes, I trust this repository");
-
-    // Answered at the computer and gone, a tap on it is refused.
-    server.ok(&["send-keys", "-t", &pane, "C-c"]);
-    server.ok(&["send-keys", "-t", &pane, "-l", CLEAR]);
-    server.ok(&["send-keys", "-t", &pane, "Enter"]);
     wait_until(&server, "the dialog gone", || {
         !screen(&server, &pane).contains("Enter to confirm")
     });
     let (code, _, err) = server.run(&["answer", "-t", &pane, "-d", "-h", &id, "1"]);
     assert_eq!(code, 1, "a tap on a dialog that has gone");
     assert!(err.contains("isn't showing a prompt"), "{err}");
+
+    // Its session known, the same screen is a picker in a running session.
+    let pid = server.list()["sessions"][0]["tabs"][0]["panes"][0]["pid"]
+        .as_u64()
+        .unwrap();
+    let dir = server.home.join(".claude/sessions");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = json!({"pid": pid, "entrypoint": "cli", "sessionId": "s-phone"});
+    std::fs::write(dir.join(format!("{pid}.json")), file.to_string()).unwrap();
+    wait_until(&server, "its session read", || {
+        server.list()["sessions"][0]["tabs"][0]["panes"][0]["claude"]["session"].is_string()
+    });
+    server.ok(&["send-keys", "-t", &pane, "Enter"]);
+    wait_until(&server, "the picker shown", || {
+        screen(&server, &pane).contains("Enter to confirm")
+    });
+    let read: Value = serde_json::from_str(&server.ok(&["prompt", "-t", &pane])).unwrap();
+    assert_eq!(read, Value::Null, "a picker in a running session");
+    let (code, _, err) = server.run(&["answer", "-t", &pane, "-m", "hello"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("answer it at the computer"), "{err}");
 }
 
 /// M-p's "Send a test notification to my phone" (`phone test`): a push to

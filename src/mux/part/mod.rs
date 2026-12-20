@@ -441,7 +441,8 @@ pub trait Ctx {
     fn remote_claude_pane(&self, pane: PaneId) -> Result<(), String>;
     fn remote_prompt_of(&self, pane: PaneId) -> Option<crate::agent::screen::Prompt>;
     fn remote_asking(&self, pane: PaneId) -> bool;
-    /// The dialog a Claude pane shows before its session starts.
+    /// The dialog a Claude pane shows before its session starts, while no
+    /// session is known for it.
     fn remote_dialog(&self, pane: PaneId) -> Option<crate::agent::screen::Dialog>;
     fn remote_stoppable(&self, pane: PaneId) -> Result<(), String>;
 

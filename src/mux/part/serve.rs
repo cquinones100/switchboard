@@ -324,7 +324,7 @@ impl Ctx for Server {
 
     fn remote_dialog(&self, pane: PaneId) -> Option<crate::agent::screen::Dialog> {
         self.part::<crate::remote::serve::Remote>()
-            .dialog(self, pane)
+            .opening_dialog(self, pane)
     }
 
     fn remote_stoppable(&self, pane: PaneId) -> Result<(), String> {
