@@ -2657,7 +2657,10 @@ switchboard seen [-t tab] [-s from]      mark the tab seen, as looking at it
                                          asked (phone), written in the
                                          server's log
 switchboard prompt [-t pane]             the prompt a Claude pane waits on,
-                                         as JSON, null with none
+                                         else the dialog it shows before its
+                                         session starts (marked "dialog",
+                                         answered with answer -d), as JSON,
+                                         null with neither
 switchboard answer [-t pane] [-m] [-g step] [-h id] [-s from] [-d] [-a] <reply>
                                          answer the Claude pane's prompt as
                                          mission control's answer box does
