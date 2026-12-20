@@ -66,7 +66,9 @@
 //!                                        due (the Slack relay's Open); -s
 //!                                        names who asked (src/remote)
 //! prompt [-t pane]                       the prompt a Claude pane waits on,
-//!                                        as JSON, null with none (src/remote)
+//!                                        else the dialog it shows before its
+//!                                        session starts, as JSON, null with
+//!                                        neither (src/remote)
 //! answer [-t pane] [-m] [-h id] [-s from] [-d] [-a] reply
 //!                                        the prompt (the one -h names), or
 //!                                        with -d a dialog, answered as mission
