@@ -9,9 +9,10 @@
 //! mission control view's menu option (`phone-item`, `phone-view`), open
 //! a tab running Claude in a place (`claude-tab`, src/remote/places.rs),
 //! and follow every Claude tab as it changes (`watch`). The server answers
-//! each in src/remote/serve.rs with the same refusals whoever asks; what
-//! the relay does beyond the phone (a dialog answered, a message after a
-//! draft, Esc on a waiting Claude) it asks for with a flag of its own.
+//! each in src/remote/serve.rs with the same refusals whoever asks; a
+//! dialog before the session starts is answered with a flag of its own,
+//! and what the relay does beyond the phone (a message after a draft, Esc
+//! on a waiting Claude) is asked for with one too.
 //!
 //! `Remote` is what a front-end asks; `Server` asks the running server.
 //! The relay's tests give it tabs of their own instead
@@ -61,7 +62,7 @@ impl std::error::Error for Refused {}
 /// id), refused when another shows; in place of a reply, a step over a
 /// prompt of several questions (`-g`: `back`, `forward` or a step's
 /// name); a dialog before the session starts
-/// answered (`-d`), which the phone leaves for the computer; a message
+/// answered (`-d`); a message
 /// typed after a draft left in the prompt box (`-a`), which the relay asks
 /// about first and the phone leaves for the computer.
 #[derive(Clone, Copy, Debug, Default)]

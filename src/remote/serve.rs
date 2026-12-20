@@ -1,6 +1,7 @@
 //! The server's side of the remote front-end protocol (src/remote/protocol.rs):
 //! the commands the phone app and the Slack relay ask over the socket,
-//! `prompt` (a Claude pane's waiting prompt as JSON), `answer` (an option
+//! `prompt` (a Claude pane's waiting prompt, or the dialog it shows before
+//! its session starts, as JSON), `answer` (an option
 //! pressed, a dialog's option chosen, or a message typed, in a Claude
 //! pane), `clear-draft` (a draft left in its prompt box cleared),
 //! `kill-tab -s` (a Claude tab closed, which the phone asks about first),
@@ -113,6 +114,15 @@ pub fn prompt_json(found: &Prompt) -> Value {
     })
 }
 
+/// A dialog before the session starts as the phone reads it: a prompt of
+/// one choice, its id the dialog's, marked `dialog`, so an answer to it is
+/// sent as `answer -d`.
+pub fn dialog_json(found: &Dialog) -> Value {
+    let mut v = prompt_json(&found.as_prompt());
+    v["dialog"] = json!(true);
+    v
+}
+
 /// What a message said, cut to fit the log's line.
 fn short(text: &str) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -180,6 +190,18 @@ impl Remote {
         screen::dialog_in(&ctx.pane(pane)?.pane.text(0))
     }
 
+    /// The dialog a Claude pane shows while no session is known for it:
+    /// Claude Code writes its session file only once past the folder trust
+    /// question, so a picker of the same shape in a running session (one
+    /// with Enter to confirm) isn't taken for one.
+    pub(crate) fn opening_dialog(&self, ctx: &dyn Ctx, pane: PaneId) -> Option<Dialog> {
+        let session_known = ctx.sidebar_row(pane).is_some_and(|r| r.session.is_some());
+        if session_known {
+            return None;
+        }
+        self.dialog(ctx, pane)
+    }
+
     /// Whether Claude's fullscreen view is scrolled back, so what it waits
     /// on is out of sight and a message's keys would reach it unseen.
     fn scrolled_back(&self, ctx: &dyn Ctx, pane: PaneId) -> bool {
@@ -201,15 +223,18 @@ impl Remote {
         screen::draft_in(&slot.pane.text(0), &slot.pane.typed_text(0))
     }
 
-    /// `prompt`: the prompt the pane's Claude waits on as JSON, `null` with
-    /// none.
+    /// `prompt`: the prompt the pane's Claude waits on as JSON, else the
+    /// dialog it shows before its session starts (`dialog_json`, answered
+    /// with `answer -d`), `null` with neither.
     pub(crate) fn prompt(&self, ctx: &dyn Ctx, pane: PaneId) -> Result<Reply, String> {
         self.claude_pane(ctx, pane)?;
-        let found = self.prompt_of(ctx, pane);
-        Ok(Reply::ok(format!(
-            "{}\n",
-            found.as_ref().map(prompt_json).unwrap_or(Value::Null)
-        )))
+        let found = match self.prompt_of(ctx, pane) {
+            Some(found) => prompt_json(&found),
+            None => self
+                .opening_dialog(ctx, pane)
+                .map_or(Value::Null, |d| dialog_json(&d)),
+        };
+        Ok(Reply::ok(format!("{found}\n")))
     }
 
     /// `answer`: `reply` pressed in the prompt the pane's Claude shows (an
@@ -254,6 +279,14 @@ impl Remote {
                     "its Claude's view is scrolled up past what it waits on: scroll it down at the computer".into(),
                 );
             }
+            // The folder trust dialog before its session starts, which Enter
+            // would confirm unseen, is answered as one, its footer read as an
+            // unread prompt's otherwise.
+            (true, _) if self.opening_dialog(ctx, pane).is_some() => {
+                return Err(
+                    "its Claude is showing a dialog before it starts: answer that first".into(),
+                );
+            }
             (true, None) if self.unread_prompt(ctx, pane) => {
                 return Err(
                     "its Claude is showing a prompt the phone can't read: answer it at the computer"
@@ -261,15 +294,12 @@ impl Remote {
                 );
             }
             (true, _) if reply.trim().is_empty() => return Err("nothing to send".into()),
-            // A dialog before its session starts (trust this folder, a new
-            // MCP server), which Enter would confirm unseen, and a draft in
-            // its prompt box, which would go with the words, are left for
-            // the computer, as mission control's answer box leaves them.
+            // A picker of a dialog's shape in a running session, which Enter
+            // would confirm unseen, and a draft in its prompt box, which
+            // would go with the words, are left for the computer, as mission
+            // control's answer box leaves them.
             (true, _) if self.dialog(ctx, pane).is_some() => {
-                return Err(
-                    "its Claude is showing a dialog before it starts: answer it at the computer"
-                        .into(),
-                );
+                return Err("its Claude is showing a dialog: answer it at the computer".into());
             }
             (true, _) if !how.after_draft && self.draft(ctx, pane).is_some() => {
                 return Err(
@@ -281,8 +311,13 @@ impl Remote {
                 format!("Sent \"{}\"", short(reply))
             }
             // A dialog asked for is answered over a numbered list still on
-            // the screen above it, which reads as a prompt too.
-            (false, _) if let Some(dialog) = self.dialog(ctx, pane).filter(|_| how.dialog) => {
+            // the screen above it, which reads as a prompt too, unless the
+            // answer names that prompt by its id.
+            (false, ref found)
+                if let Some(dialog) = self.dialog(ctx, pane).filter(|d| {
+                    how.dialog && (found.is_none() || how.expect.is_none_or(|id| id == d.hash()))
+                }) =>
+            {
                 if how.expect.is_some_and(|id| id != dialog.hash()) {
                     return Err("its dialog changed since: look at it again".into());
                 }

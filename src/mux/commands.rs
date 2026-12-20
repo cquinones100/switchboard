@@ -65,8 +65,8 @@
 //!                                        finished Claude and a reminder come
 //!                                        due (the Slack relay's Open); -s
 //!                                        names who asked (src/remote)
-//! prompt [-t pane]                       the prompt a Claude pane waits on,
-//!                                        as JSON, null with none (src/remote)
+//! prompt [-t pane]                       a Claude pane's prompt, else its
+//!                                        opening dialog, as JSON (src/remote)
 //! answer [-t pane] [-m] [-h id] [-s from] [-d] [-a] reply
 //!                                        the prompt (the one -h names), or
 //!                                        with -d a dialog, answered as mission
@@ -287,7 +287,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "prompt",
-        "prompt [-t pane]: the prompt the pane's Claude waits on, as JSON (its question, options, whether it takes several, its free option, the option the cursor is on, and for several questions their steps, the step shown and Submit's review of the answers), null with none; refused for a pane not running Claude",
+        "prompt [-t pane]: the prompt the pane's Claude waits on, as JSON (its question, options, whether it takes several, its free option, the option the cursor is on, and for several questions their steps, the step shown and Submit's review of the answers), else the dialog it shows before its session starts, marked dialog and answered with answer -d, null with neither; refused for a pane not running Claude",
     ),
     (
         "answer",

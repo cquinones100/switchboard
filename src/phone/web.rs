@@ -932,6 +932,9 @@ async fn answer(
             from: Some(FROM),
             expect: Some(&id),
             step: Some(step.as_str()).filter(|s| !s.is_empty()),
+            // A dialog before the session starts comes as its prompt, and
+            // its id refuses a tap once it has gone.
+            dialog: true,
             ..How::default()
         };
         s.answer(&pane, &reply, how)

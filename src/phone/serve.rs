@@ -29,7 +29,7 @@ use crate::mux::proto::{self, ServerMsg};
 use crate::mux::server::{Answer, Reply};
 use crate::mux::upgrade::Handover;
 use crate::mux::{PaneId, TabId};
-use crate::remote::serve::prompt_json;
+use crate::remote::serve::{dialog_json, prompt_json};
 use crate::sidebar::model::Rules;
 use crate::{settings, util};
 
@@ -461,10 +461,21 @@ impl Phone {
     fn snapshot(&self, ctx: &dyn Ctx, views: Option<Value>) -> Value {
         let r = Rules::now();
         let looks_on = settings::is_on(Key::PHONE_LOOK_PICTURES);
+        // A tab on a dialog before its session starts (trust this folder)
+        // has no state, since no hook has run, yet waits on you: it is
+        // shown waiting, the dialog as its prompt.
+        let mut dialogs = HashMap::new();
         let tabs: Vec<_> = ctx
             .sidebar_all_tabs()
             .into_iter()
-            .filter(|t| t.claude_pane.is_some())
+            .filter_map(|mut t| {
+                let pane = t.claude_pane?;
+                if let Some(dialog) = ctx.remote_dialog(pane) {
+                    t.state = crate::sidebar::TabState::Waiting;
+                    dialogs.insert(pane, dialog);
+                }
+                Some(t)
+            })
             .collect();
         let tabs: Vec<Value> = drawer::staged(&tabs, &r)
             .into_iter()
@@ -475,7 +486,8 @@ impl Phone {
                 let prompt = waiting
                     .then(|| ctx.remote_prompt_of(pane))
                     .flatten()
-                    .map(|p| prompt_json(&p));
+                    .map(|p| prompt_json(&p))
+                    .or_else(|| dialogs.get(&pane).map(dialog_json));
                 let file = ctx.sidebar_row(pane).and_then(|r| r.transcript.as_ref());
                 let transcript = file.map(|p| p.to_string_lossy().into_owned());
                 // What another tab's Claude reaches it by, `SendMessage`'s
