@@ -9,9 +9,10 @@
 //! mission control view's menu option (`phone-item`, `phone-view`), open
 //! a tab running Claude in a place (`claude-tab`, src/remote/places.rs),
 //! and follow every Claude tab as it changes (`watch`). The server answers
-//! each in src/remote/serve.rs with the same refusals whoever asks; what
-//! the relay does beyond the phone (a dialog answered, a message after a
-//! draft, Esc on a waiting Claude) it asks for with a flag of its own.
+//! each in src/remote/serve.rs with the same refusals whoever asks; a
+//! dialog before the session starts is answered with a flag of its own,
+//! and what the relay does beyond the phone (a message after a draft, Esc
+//! on a waiting Claude) is asked for with one too.
 //!
 //! `Remote` is what a front-end asks; `Server` asks the running server.
 //! The relay's tests give it tabs of their own instead

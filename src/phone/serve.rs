@@ -470,7 +470,8 @@ impl Phone {
             .into_iter()
             .filter_map(|mut t| {
                 let pane = t.claude_pane?;
-                if let Some(dialog) = ctx.remote_dialog(pane) {
+                let no_hook_yet = ctx.agents().state(pane).is_none();
+                if let Some(dialog) = ctx.remote_dialog(pane).filter(|_| no_hook_yet) {
                     t.state = crate::sidebar::TabState::Waiting;
                     dialogs.insert(pane, dialog);
                 }
