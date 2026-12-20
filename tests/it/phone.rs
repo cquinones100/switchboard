@@ -422,6 +422,61 @@ fn watch_streams_the_claude_tabs_as_they_change() {
     assert_eq!(waiting["tabs"][0]["prompt"]["options"][0]["label"], "Yes");
 }
 
+/// Claude Code's trust dialog, before any hook has run, shows its tab as
+/// waiting on you with the dialog's options to tap, answered as `answer -d`
+/// answers it, and a tap on it once it has gone is refused. ❯ goes as an
+/// octal escape, as above.
+#[test]
+fn a_tab_on_the_trust_dialog_waits_on_you_and_is_answered_from_the_phone() {
+    let server = TestServer::start();
+    let mut client = server.attach(100, 30);
+    client.wait_text("$");
+    let pane = claude_pane(&server);
+    let mut stream = watch(&server);
+    next_line(&mut stream, |v| v["tabs"][0]["stage"] == "idle");
+
+    server.ok(&[
+        "send-keys",
+        "-t",
+        &pane,
+        "-l",
+        &format!("{CLEAR}; printf 'Do you trust the files in this folder?\\n\\n\\342\\235\\257 Yes, I trust this repository\\n  No, exit\\n\\nEnter to confirm \\302\\267 Esc to exit\\n'; {LISTEN}"),
+    ]);
+    server.ok(&["send-keys", "-t", &pane, "Enter"]);
+    let waiting = next_line(&mut stream, |v| v["tabs"][0]["state"] == "waiting");
+    let tab = &waiting["tabs"][0];
+    assert_eq!(tab["needs"], true, "{waiting}");
+    assert_eq!(tab["prompt"]["dialog"], true, "{waiting}");
+    let labels: Vec<&str> = tab["prompt"]["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["Yes, I trust this repository", "No, exit"]);
+    let id = tab["prompt"]["id"].as_str().unwrap().to_string();
+
+    let read: Value = serde_json::from_str(&server.ok(&["prompt", "-t", &pane])).unwrap();
+    assert_eq!(read["id"], id.as_str(), "`prompt` reads the same dialog");
+    let (code, _, err) = server.run(&["answer", "-t", &pane, "-m", "hello"]);
+    assert_eq!(code, 1, "a message waits for the dialog to be answered");
+    assert!(err.contains("dialog before it starts"), "{err}");
+
+    let said = server.ok(&["answer", "-t", &pane, "-d", "-h", &id, "-s", "phone", "1"]);
+    assert_eq!(said.trim(), "Chose 1. Yes, I trust this repository");
+
+    // Answered at the computer and gone, a tap on it is refused.
+    server.ok(&["send-keys", "-t", &pane, "C-c"]);
+    server.ok(&["send-keys", "-t", &pane, "-l", CLEAR]);
+    server.ok(&["send-keys", "-t", &pane, "Enter"]);
+    wait_until(&server, "the dialog gone", || {
+        !screen(&server, &pane).contains("Enter to confirm")
+    });
+    let (code, _, err) = server.run(&["answer", "-t", &pane, "-d", "-h", &id, "1"]);
+    assert_eq!(code, 1, "a tap on a dialog that has gone");
+    assert!(err.contains("isn't showing a prompt"), "{err}");
+}
+
 /// M-p's "Send a test notification to my phone" (`phone test`): a push to
 /// each subscription of a device phone.json lists, through a stand-in push
 /// service, what each answered said and kept in phone.log, and a

@@ -61,7 +61,7 @@ impl std::error::Error for Refused {}
 /// id), refused when another shows; in place of a reply, a step over a
 /// prompt of several questions (`-g`: `back`, `forward` or a step's
 /// name); a dialog before the session starts
-/// answered (`-d`), which the phone leaves for the computer; a message
+/// answered (`-d`); a message
 /// typed after a draft left in the prompt box (`-a`), which the relay asks
 /// about first and the phone leaves for the computer.
 #[derive(Clone, Copy, Debug, Default)]
