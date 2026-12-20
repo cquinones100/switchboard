@@ -279,9 +279,9 @@ impl Remote {
                     "its Claude's view is scrolled up past what it waits on: scroll it down at the computer".into(),
                 );
             }
-            // A dialog before its session starts (trust this folder, a new
-            // MCP server), which Enter would confirm unseen, is answered as
-            // one, its footer read as an unread prompt's otherwise.
+            // The folder trust dialog before its session starts, which Enter
+            // would confirm unseen, is answered as one, its footer read as an
+            // unread prompt's otherwise.
             (true, _) if self.opening_dialog(ctx, pane).is_some() => {
                 return Err(
                     "its Claude is showing a dialog before it starts: answer that first".into(),
