@@ -52,7 +52,7 @@ const SWITCHES: [&str; 6] = [
 ];
 
 /// How long Chrome may take to say where its DevTools listen.
-const START_TIMEOUT: Duration = Duration::from_secs(20);
+pub(super) const START_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// What the view says when Chrome ended as it started.
 pub const PROFILE_BUSY: &str = "Chrome ended as it started: the browser view's profile is open in another Chrome (the sign-in one?). Quit that Chrome (⌘Q, not only its window) and open the page again";
@@ -878,6 +878,8 @@ pub async fn drive(
     let mut created = false;
     // The close asked for, after which nothing else is.
     let mut closing: Option<bool> = None;
+    // When a close Chrome doesn't answer is given up on.
+    let mut give_up: Option<tokio::time::Instant> = None;
     let mut main_frame: Option<String> = None;
     conn.call(
         "Target.setDiscoverTargets",
@@ -1304,6 +1306,7 @@ pub async fn drive(
                     }
                 }
             }
+            () = tokio::time::sleep_until(give_up.unwrap_or_else(tokio::time::Instant::now)), if give_up.is_some() => return,
             ask = asks.recv(), if closing.is_none() => {
                 let Some(ask) = ask else { return };
                 match ask {
@@ -1363,6 +1366,7 @@ pub async fn drive(
                     // ends the view's session.
                     Ask::Close { grace } => {
                         closing = Some(grace);
+                        give_up = Some(tokio::time::Instant::now() + CLOSE_GRACE + Duration::from_secs(4));
                         if created {
                             conn.call("Target.getTargets", json!({}), false, Some(Waiting::Closing(!grace))).await;
                         }

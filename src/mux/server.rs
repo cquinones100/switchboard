@@ -1107,9 +1107,11 @@ pub(super) async fn serve_client(
     mut hold: mpsc::UnboundedReceiver<Hold>,
     backlog: Arc<super::frames::Backlog>,
     mut input: Vec<u8>,
-    mut output: Vec<u8>,
+    output: Vec<u8>,
     native: bool,
 ) {
+    // Written from its front, a picture's megabytes a few KB at a time.
+    let mut output = std::collections::VecDeque::from(output);
     // Taking input, until the terminal leaves or a handover stops it.
     let mut reading = true;
     let mut left = false;
@@ -1186,7 +1188,7 @@ pub(super) async fn serve_client(
                     let deadline = TokioInstant::now() + FLUSH;
                     while !output.is_empty() {
                         match tokio::time::timeout_at(deadline, stream.writable()).await {
-                            Ok(Ok(())) => match stream.try_write(&output) {
+                            Ok(Ok(())) => match stream.try_write(output.as_slices().0) {
                                 Ok(n) => {
                                     output.drain(..n);
                                 }
@@ -1202,7 +1204,7 @@ pub(super) async fn serve_client(
                     let held = stream.into_std().ok().map(|stream| Held {
                         stream,
                         input,
-                        output,
+                        output: output.into(),
                     });
                     let _ = back.send(held);
                     return;
@@ -1241,7 +1243,7 @@ pub(super) async fn serve_client(
                     written_up = true;
                     continue;
                 }
-                match stream.try_write(&output) {
+                match stream.try_write(output.as_slices().0) {
                     Ok(n) => {
                         output.drain(..n);
                         if let Some(at) = exit_at.as_mut() {

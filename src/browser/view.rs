@@ -61,13 +61,25 @@ use crate::mux::graphics;
 use crate::mux::proto::ToView;
 use crate::ui::pointer::Pointer;
 
+/// Whether an ask reloads the page: the header's button, or `r`.
+fn reloads(ask: &Ask) -> bool {
+    matches!(
+        ask,
+        Ask::Reload
+            | Ask::Vim {
+                key: Vim::Reload,
+                ..
+            }
+    )
+}
+
 /// Whether an ask may take the page to another address: a key, a click or
 /// one of the header's buttons, rather than looking around the page.
 fn leads(ask: &Ask) -> bool {
     match ask {
-        Ask::Navigate(_) | Ask::Back | Ask::Forward | Ask::Reload | Ask::Key(_) => true,
+        Ask::Navigate(_) | Ask::Back | Ask::Forward | Ask::Key(_) => true,
         Ask::Paste(_) | Ask::Click { .. } => true,
-        Ask::Vim { .. } => !scrolls(ask),
+        Ask::Vim { .. } => !scrolls(ask) && !reloads(ask),
         Ask::Mouse { kind, .. } => *kind != "mouseMoved",
         _ => false,
     }
@@ -937,8 +949,7 @@ fn wait_for_graphics() -> bool {
 }
 
 /// What the view says once Chrome's connection has closed.
-const LOST: &str =
-    "Chrome stopped answering: M-Esc closes the view, and opening the page again starts it afresh";
+const LOST: &str = "Chrome stopped answering: reloading starts it again, and M-Esc closes the view";
 
 /// Runs the view on this terminal until it is closed, on the page the
 /// tab's `@tab_browse` names.
@@ -1220,9 +1231,12 @@ pub fn run() -> ExitCode {
                 viewer.head.said = Some(e);
                 Act::Redraw
             }
-            // The page is left as it was drawn, with why, until you close
-            // the view, and the tab keeps its address for the next one.
+            // The page is left as it was drawn, with why, until you reload
+            // it, go elsewhere or close the view, and the tab keeps its
+            // address for the next one.
             In::Page(_, Update::Gone) => {
+                page.open = false;
+                frames.rest(true);
                 // What went wrong before it had a page stays said.
                 if viewer.head.drawn
                     || matches!(viewer.head.said.as_deref(), None | Some("Loading…"))
@@ -1235,7 +1249,7 @@ pub fn run() -> ExitCode {
         // With Chrome closed the address alone moves, for when it starts,
         // which is now when it is to be open.
         if let Act::Ask(ask) | Act::RedrawAsk(ask) | Act::RepaintAsk(ask) = &act
-            && let Ask::Navigate(_) | Ask::Reload = ask
+            && (matches!(ask, Ask::Navigate(_)) || reloads(ask))
             && !page.open
         {
             if let Ask::Navigate(to) = ask {
@@ -1411,12 +1425,14 @@ impl Chrome {
     }
 
     /// Waits for the page asked to close to have, 2 seconds at most once
-    /// Chrome has started: one left as it starts would hold the profile.
+    /// Chrome has started, since one left as it starts would hold the
+    /// profile, and as long as a start may take at most.
     fn wait_closed(&self) {
-        let mut until = Instant::now() + Duration::from_secs(2);
+        let now = Instant::now();
+        let (mut until, last) = (now + Duration::from_secs(2), now + cdp::START_TIMEOUT);
         while self.task.as_ref().is_some_and(|t| !t.is_finished()) && Instant::now() < until {
             if self.starting.load(Ordering::Relaxed) {
-                until = Instant::now() + Duration::from_secs(2);
+                until = (Instant::now() + Duration::from_secs(2)).min(last);
             }
             std::thread::sleep(Duration::from_millis(20));
         }

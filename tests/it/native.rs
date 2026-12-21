@@ -373,13 +373,20 @@ fn a_native_client_is_still_sent_data_after_an_upgrade() {
     native.wait("the picture", |c| !c.pictures.is_empty());
     native.settle();
     let sent = native.pictures.len();
+    // Scrolled back, its pane is at its live rows in the new build.
+    native.type_text("seq 80\n");
+    native.wait_text("80");
+    let pane = native.screen.panes[0].pane;
+    native.send(FromNative::Scroll { pane, rows: 7 });
+    let live = |c: &NativeClient| c.history.as_ref().map(|h| h.top + h.visible == h.total);
+    native.wait("the rows back", |c| live(c) == Some(false));
     let (code, out, err) = server.run(&["upgrade"]);
     assert_eq!(code, 0, "{out}{err}\nserver log: {}", server.log());
     native.wait("the new build's word", |c| c.hellos.len() == 2);
+    native.wait("the live rows", |c| live(c) == Some(true));
     native.type_text("echo aft''er\n");
     native.wait_text("after");
     native.settle();
-    assert!(!native.screen.pictures.is_empty(), "the picture stays");
     assert_eq!(native.pictures.len(), sent, "none is sent again");
 }
 
@@ -445,6 +452,9 @@ mod page {
                 _ => json!({}),
             };
             let url = call["params"]["url"].as_str().unwrap_or_default();
+            if url.ends_with("/gone") {
+                return;
+            }
             calls.lock().unwrap().push((method.into(), url.into()));
             let mut answer = json!({ "id": call["id"], "result": result });
             if let Some(session) = call.get("sessionId") {
@@ -596,6 +606,16 @@ mod page {
         native.wait_text("example.com");
         native.settle();
         assert!(!native.lines().concat().contains("Loading"));
+        // The app's request, which no Chrome counts, is.
+        let counted = || {
+            std::fs::read_dir(server.state.join("requests"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+                .any(|day| day.contains("\texample.com\t"))
+        };
+        native.wait("the page counted", |_| counted());
         // Behind another tab, an upgrade starts none either.
         let tab = native.screen.tab.unwrap();
         server.ok(&["new-tab"]);
@@ -631,6 +651,17 @@ mod page {
         terminal.wait_text("Couldn't make");
         std::fs::remove_file(&profile).unwrap();
         std::fs::rename(&away, &profile).unwrap();
+        let view = shown(&native).unwrap().pane.to_string();
+        server.ok(&["select-pane", "-t", &view]);
+        let before = count(&calls, "Page.navigate", moved);
+        terminal.send(b"r");
+        wait_call(&calls, "Page.navigate", moved, before, &server);
+        // So is one that goes while the page is open.
+        native.send(FromNative::Page {
+            tab,
+            address: "https://example.com/gone".into(),
+        });
+        terminal.wait_text("Chrome stopped answering");
         let address = "https://example.com/again";
         native.send(FromNative::Page {
             tab,

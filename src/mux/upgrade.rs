@@ -1570,6 +1570,8 @@ mod tests {
                 native: Some(crate::mux::native::Handed {
                     version: 1,
                     pictures: vec![(u64::MAX, 64)],
+                    scrolled: vec![PaneId(4)],
+                    pages: Vec::new(),
                 }),
             }],
             next_pane: 9,

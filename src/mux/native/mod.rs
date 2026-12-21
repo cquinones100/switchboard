@@ -110,6 +110,13 @@ pub struct Handed {
     /// The keys of the pictures it holds, each with its size in bytes.
     #[serde(default)]
     pub pictures: Vec<(u64, usize)>,
+    /// The panes it was last told are scrolled back, which the new build
+    /// has at their live rows.
+    #[serde(default)]
+    pub scrolled: Vec<PaneId>,
+    /// The page it knows of in each tab, which isn't told it again.
+    #[serde(default)]
+    pub pages: Vec<(TabId, wire::Page)>,
 }
 
 impl Handed {
@@ -117,7 +124,7 @@ impl Handed {
     pub(super) fn new(version: u32) -> Handed {
         Handed {
             version,
-            pictures: Vec::new(),
+            ..Handed::default()
         }
     }
 }
@@ -168,16 +175,19 @@ impl Native {
         }
         Ok(Some(Native {
             pictures: Sent::of(handed.pictures),
+            asked: handed.scrolled.into_iter().collect(),
+            pages: handed.pages.into_iter().collect(),
             ..Native::default()
         }))
     }
 
     /// Its connection taken up again after a handover that didn't happen:
-    /// the screen to send whole, the pictures it holds as they were.
+    /// the screen to send whole, the rest it holds as it was.
     pub(super) fn drawn_again(self) -> Native {
         Native {
-            pictures: self.pictures,
-            ..Native::default()
+            cells: None,
+            screen: Screen::default(),
+            ..self
         }
     }
 
@@ -185,6 +195,8 @@ impl Native {
         Handed {
             version: VERSION,
             pictures: self.pictures.held(),
+            scrolled: self.histories.keys().copied().collect(),
+            pages: self.pages.iter().map(|(t, p)| (*t, p.clone())).collect(),
         }
     }
 
@@ -541,6 +553,12 @@ impl Server {
         if let Some(tab) = tab
             && n.pages.get(&tab) != page.as_ref()
         {
+            // Counted as the app opens it.
+            #[cfg(feature = "browser")]
+            if let Some(page) = &page {
+                let address = page.address.clone();
+                tokio::task::spawn_blocking(move || crate::browser::cdp::count(&address));
+            }
             match &page {
                 Some(page) => n.pages.insert(tab, page.clone()),
                 None => n.pages.remove(&tab),
@@ -783,6 +801,7 @@ mod tests {
         let handed = |version| Handed {
             version,
             pictures: vec![(7, 40)],
+            ..Handed::default()
         };
         assert!(matches!(Native::greet(None, &tx), Ok(None)));
         assert!(Native::greet(Some(handed(VERSION + 1)), &tx).is_err());
