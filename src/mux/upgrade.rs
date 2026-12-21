@@ -1036,8 +1036,6 @@ pub(super) async fn hand_over(server: &mut Server, lp: &mut Loop<'_>) {
     let parked = settle(server, lp, &mut paused).await;
     let why_not = if server.quit {
         Some("the server is ending".to_string())
-    } else if server.sessions.is_empty() {
-        Some("no tabs are left to keep".to_string())
     } else if !parked {
         Some("a pane's terminal didn't stop in time".to_string())
     } else {
