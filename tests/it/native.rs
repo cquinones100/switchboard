@@ -442,6 +442,16 @@ mod page {
             if ws.send(Message::text(answer.to_string())).is_err() {
                 return;
             }
+            // Chrome says where the page went: one signed in elsewhere is
+            // sent to sign in.
+            if method == "Page.navigate" {
+                let url = url.replace("/private", "/login");
+                let went = json!({
+                    "method": "Page.frameNavigated", "sessionId": "S",
+                    "params": { "frame": { "id": "F", "url": url } },
+                });
+                let _ = ws.send(Message::text(went.to_string()));
+            }
         }
     }
 
@@ -530,6 +540,17 @@ mod page {
         native.send(go(second));
         wait_call(&calls, "Page.navigate", second, 1, &server);
 
+        // Where Chrome is sent from there isn't where the client goes.
+        let private = "https://example.com/private";
+        native.settle();
+        let told = native.pages_told;
+        native.send(go(private));
+        terminal.wait_text("example.com/login");
+        native.settle();
+        assert_eq!(native.pages_told, told, "Chrome's redirect led");
+        let said = server.ok(&["show", "-t", &tab.to_string(), "@tab_browse"]);
+        assert_eq!(said.trim(), private);
+
         // The terminal gone, Chrome closes; one attaching starts it again
         // on the page it was left at.
         terminal.detach();
@@ -563,7 +584,11 @@ mod page {
         let (code, out, err) = server.run(&["upgrade"]);
         assert_eq!(code, 0, "{out}{err}");
         native.wait("the new build's word", |c| c.hellos.len() == 2);
-        // The view connects again a second on.
+        // The view connects again a second on, and hears of a move made
+        // before then.
+        let moved = "https://example.com/moved";
+        let address = moved.into();
+        native.send(FromNative::Page { tab, address });
         std::thread::sleep(Duration::from_millis(2500) * common::patience());
         assert_eq!(*calls.lock().unwrap(), []);
         server.ok(&["select-tab", "-t", &tab.to_string()]);
@@ -572,6 +597,7 @@ mod page {
         assert_eq!(*calls.lock().unwrap(), []);
         let mut terminal = server.attach_as("xterm-ghostty", 220, 40);
         terminal.wait_text("$");
-        wait_call(&calls, "Page.navigate", "https://example.com/", 0, &server);
+        wait_call(&calls, "Page.navigate", moved, 0, &server);
+        assert_eq!(count(&calls, "Page.navigate", "https://example.com/"), 0);
     }
 }

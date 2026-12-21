@@ -873,6 +873,11 @@ pub async fn drive(
     let mut size = size;
     let mut target: Option<String> = None;
     let mut startup: Vec<String> = Vec::new();
+    // Whether Chrome has answered for the view's page, before which a close
+    // waits: its own page couldn't be told from another view's.
+    let mut created = false;
+    // The close asked for, after which nothing else is.
+    let mut closing: Option<bool> = None;
     let mut main_frame: Option<String> = None;
     conn.call(
         "Target.setDiscoverTargets",
@@ -935,7 +940,7 @@ pub async fn drive(
                             conn.call("Target.createTarget", new_page(), false, Some(Waiting::Created)).await;
                         }
                         Waiting::Created => {
-                            for id in std::mem::take(&mut startup) {
+                            for id in &startup {
                                 conn.call("Target.closeTarget", json!({ "targetId": id }), false, None).await;
                             }
                             if let Some(id) = result["targetId"].as_str() {
@@ -943,6 +948,10 @@ pub async fn drive(
                                 target = Some(id.to_string());
                             } else {
                                 tell(Update::Failed("Chrome wouldn't open a page for the view".into()));
+                            }
+                            created = true;
+                            if let Some(grace) = closing {
+                                conn.call("Target.getTargets", json!({}), false, Some(Waiting::Closing(!grace))).await;
                             }
                         }
                         Waiting::Attached => {
@@ -1028,6 +1037,7 @@ pub async fn drive(
                                 .into_iter()
                                 .flatten()
                                 .filter(|t| t["type"] == "page" && t["targetId"].as_str() != target.as_deref())
+                                .filter(|t| !startup.iter().any(|id| t["targetId"] == id.as_str()))
                                 .filter(|t| !t["url"].as_str().is_some_and(|u| u.starts_with("chrome")))
                                 .filter(|t| !t["targetId"].as_str().is_some_and(|id| held.values().any(|h| h == id)))
                                 .count();
@@ -1294,7 +1304,7 @@ pub async fn drive(
                     }
                 }
             }
-            ask = asks.recv() => {
+            ask = asks.recv(), if closing.is_none() => {
                 let Some(ask) = ask else { return };
                 match ask {
                     // Only while every address the page goes to is checked.
@@ -1351,7 +1361,12 @@ pub async fn drive(
                     }
                     // Asked of the browser first, since closing the page
                     // ends the view's session.
-                    Ask::Close { grace } => conn.call("Target.getTargets", json!({}), false, Some(Waiting::Closing(!grace))).await,
+                    Ask::Close { grace } => {
+                        closing = Some(grace);
+                        if created {
+                            conn.call("Target.getTargets", json!({}), false, Some(Waiting::Closing(!grace))).await;
+                        }
+                    }
                     Ask::Find(query) => {
                         conn.call("Runtime.evaluate", json!({ "expression": find(&query, false, true), "returnByValue": true }), true, Some(Waiting::Found(query))).await;
                     }
@@ -1537,6 +1552,60 @@ mod tests {
             }
         }
         sent
+    }
+
+    /// A Chrome just started, asked to close before the view's page is
+    /// open: it closes, the page it started with no other view's.
+    #[test]
+    fn a_close_asked_as_chrome_starts_closes_it() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let sent = rt.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let ws = format!("ws://{}", listener.local_addr().unwrap());
+            let chrome = tokio::spawn(async move {
+                let (tcp, _) = listener.accept().await.unwrap();
+                let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+                let mut targets =
+                    vec![json!({ "targetId": "first", "type": "page", "url": "about:blank" })];
+                let mut sent = Vec::new();
+                while let Some(Ok(Message::Text(text))) = ws.next().await {
+                    let v: Value = serde_json::from_str(&text).unwrap();
+                    let method = v["method"].as_str().unwrap().to_string();
+                    let result = match method.as_str() {
+                        "Target.getTargets" => json!({ "targetInfos": targets }),
+                        "Target.createTarget" => {
+                            targets.push(
+                                json!({ "targetId": "view", "type": "page", "url": "about:blank" }),
+                            );
+                            json!({ "targetId": "view" })
+                        }
+                        _ => json!({}),
+                    };
+                    sent.push(method);
+                    let answer = json!({ "id": v["id"], "result": result }).to_string();
+                    let _ = ws.send(Message::Text(answer.into())).await;
+                }
+                sent
+            });
+            let (asks, rx) = tokio::sync::mpsc::unbounded_channel();
+            // The view lets go of the page as it asks.
+            asks.send(Ask::Close { grace: false }).unwrap();
+            drop(asks);
+            let size = Size {
+                css: (800, 600),
+                scale: 1.0,
+                device: (800, 600),
+            };
+            let view = drive(ws, true, "https://example.com/".into(), size, rx, |_| {});
+            tokio::time::timeout(Duration::from_secs(60), view)
+                .await
+                .unwrap();
+            chrome.await.unwrap()
+        });
+        assert!(sent.iter().any(|m| m == "Browser.close"), "{sent:?}");
     }
 
     #[test]

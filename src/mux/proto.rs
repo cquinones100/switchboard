@@ -167,6 +167,9 @@ pub enum ToView {
     Wake,
     /// A native client moved the tab's page here.
     Go(String),
+    /// Where the tab's page is, told as the view connects, since a move
+    /// made while it wasn't connected never reached it.
+    At(String),
 }
 
 /// A frame's bytes for a client message.

@@ -573,7 +573,7 @@ impl Server {
     fn page_shown(&self, tab: TabId) -> Option<wire::Page> {
         Some(wire::Page {
             pane: crate::browser::serve::open_in(self, tab)?,
-            address: self.tab_opt(tab, crate::browser::TAB_BROWSE)?,
+            address: self.page_of(tab)?,
         })
     }
 
@@ -620,6 +620,13 @@ impl Server {
             }
         }
         let tabs: HashMap<PaneId, TabId> = self.panes.iter().map(|(p, s)| (*p, s.tab)).collect();
+        let at: HashMap<PaneId, String> = self
+            .part::<NativeClients>()
+            .views
+            .iter()
+            .filter(|(_, view)| !view.told)
+            .filter_map(|(pane, _)| Some((*pane, self.page_of(*tabs.get(pane)?)?)))
+            .collect();
         self.part_mut::<NativeClients>().views.retain(|pane, view| {
             let Some(tab) = tabs.get(pane) else {
                 return false;
@@ -631,8 +638,24 @@ impl Server {
             }
             (view.told, view.resting) = (true, rests);
             let say = if rests { ToView::Rest } else { ToView::Wake };
-            view.tx.send(ServerMsg::View(say)).is_ok()
+            // Whether to have Chrome is said first, as a starting view waits
+            // for it.
+            let at = at.get(pane).map(|at| ToView::At(at.clone()));
+            [Some(say), at]
+                .into_iter()
+                .flatten()
+                .all(|say| view.tx.send(ServerMsg::View(say)).is_ok())
         });
+    }
+
+    #[cfg(feature = "browser")]
+    fn page_of(&self, tab: TabId) -> Option<String> {
+        self.tab_opt(tab, crate::browser::TAB_BROWSE)
+    }
+
+    #[cfg(not(feature = "browser"))]
+    fn page_of(&self, _tab: TabId) -> Option<String> {
+        None
     }
 }
 
