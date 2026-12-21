@@ -107,10 +107,11 @@ pub enum ClientMsg {
     /// once the server has sent it on.
     Frames {
         pane: String,
-        /// Whether the view takes `ServerMsg::View`; one a version behind,
-        /// still running after an upgrade, doesn't and is never sent one.
+        /// Whether the view has Chrome closed (`ToView::Rest`), from one
+        /// that takes `ServerMsg::View`; `None` from one a version behind,
+        /// still running after an upgrade, which is never sent one.
         #[serde(default)]
-        hears: bool,
+        resting: Option<bool>,
     },
 }
 
@@ -446,7 +447,7 @@ mod tests {
             ClientMsg::Detach,
             ClientMsg::Frames {
                 pane: "%7".into(),
-                hears: true,
+                resting: Some(true),
             },
             ClientMsg::Command {
                 args: vec!["hook".into(), "Stop".into(), "with space".into()],

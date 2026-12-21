@@ -1050,9 +1050,9 @@ async fn connection(stream: tokio::net::UnixStream, tx: mpsc::UnboundedSender<Ev
             let _ = w.shutdown().await;
             drop(busy);
         }
-        ClientMsg::Frames { pane, hears } => {
+        ClientMsg::Frames { pane, resting } => {
             drop(busy);
-            super::frames::serve(r, w, pane, hears, tx).await;
+            super::frames::serve(r, w, pane, resting, tx).await;
         }
         _ => {}
     }
@@ -2861,7 +2861,7 @@ impl Server {
             c.native.is_some(),
         ));
         c.tx = otx;
-        c.native = c.native.take().map(|_| Native::default());
+        c.native = c.native.take().map(Native::drawn_again);
         c.hold = htx;
         c.backlog = backlog;
         c.screen.invalidate();

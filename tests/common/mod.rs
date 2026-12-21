@@ -874,7 +874,7 @@ pub fn open_frames(server: &TestServer, pane: &str) -> UnixStream {
     stream
         .write_all(&proto::encode_client(&ClientMsg::Frames {
             pane: pane.into(),
-            hears: false,
+            resting: None,
         }))
         .unwrap();
     stream

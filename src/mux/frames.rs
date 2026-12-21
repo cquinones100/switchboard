@@ -298,23 +298,24 @@ pub type Taken = Option<bool>;
 /// A browser view's frames connection, `pane` the one its first message
 /// named: each frame read, compared off the server's task, sent to the
 /// server to send on, and answered once it has (or at once, when it goes
-/// no further). A view that `hears` is known to the server by it
+/// no further). A view that says whether it is `resting` is known to the server by it
 /// (src/mux/native), which tells it here when to close Chrome and where a
 /// native client took the page.
 pub(super) async fn serve(
     mut r: OwnedReadHalf,
     mut w: OwnedWriteHalf,
     pane: String,
-    hears: bool,
+    resting: Option<bool>,
     tx: mpsc::UnboundedSender<Event>,
 ) {
     let Ok(pane) = pane.parse::<PaneId>() else {
         return;
     };
     let (out, mut outs) = mpsc::unbounded_channel::<ServerMsg>();
-    if hears {
+    if let Some(resting) = resting {
         let view = NativeEvent::View {
             pane,
+            resting,
             tx: out.clone(),
         };
         let _ = tx.send(Event::to::<NativeClients>(view));

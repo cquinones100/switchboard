@@ -298,7 +298,7 @@ impl Frames {
         };
         let first = ClientMsg::Frames {
             pane: self.pane.clone(),
-            hears: true,
+            resting: Some(self.resting),
         };
         let Ok(reader) = stream.try_clone() else {
             self.retry_at = Instant::now() + RETRY;

@@ -172,6 +172,15 @@ impl Native {
         }))
     }
 
+    /// Its connection taken up again after a handover that didn't happen:
+    /// the screen to send whole, the pictures it holds as they were.
+    pub(super) fn drawn_again(self) -> Native {
+        Native {
+            pictures: self.pictures,
+            ..Native::default()
+        }
+    }
+
     pub(super) fn hand_over(&self) -> Handed {
         Handed {
             version: VERSION,
@@ -372,14 +381,20 @@ pub struct NativeClients {
 
 struct View {
     tx: Tx,
-    /// Whether it was last told to close Chrome (`true`) or to have it.
-    resting: Option<bool>,
+    /// Whether it has Chrome closed, as it said when it connected or was
+    /// last told.
+    resting: bool,
+    /// Whether it was told anything: a new connection always is, since a
+    /// view starting waits to hear whether to start Chrome.
+    told: bool,
 }
 
 pub enum NativeEvent {
     /// A browser view's connection opened.
     View {
         pane: PaneId,
+        /// Whether the view has Chrome closed.
+        resting: bool,
         tx: Tx,
     },
     /// A file read, to send.
@@ -401,8 +416,9 @@ impl Part for NativeClients {
             return;
         };
         match *event {
-            NativeEvent::View { pane, tx } => {
-                self.views.insert(pane, View { tx, resting: None });
+            NativeEvent::View { pane, resting, tx } => {
+                let told = false;
+                self.views.insert(pane, View { tx, resting, told });
             }
             NativeEvent::File {
                 client,
@@ -608,15 +624,12 @@ impl Server {
             let Some(tab) = tabs.get(pane) else {
                 return false;
             };
-            // One whose tab nobody has in front stays as it is, and has
-            // Chrome when it has just started.
-            let rests = match (fronts.get(tab), view.resting) {
-                (Some(terminal), _) => !terminal,
-                (None, resting) => resting.unwrap_or(false),
-            };
-            if view.resting.replace(rests) == Some(rests) {
+            // One whose tab nobody has in front stays as it is.
+            let rests = fronts.get(tab).map_or(view.resting, |terminal| !terminal);
+            if view.told && view.resting == rests {
                 return !view.tx.is_closed();
             }
+            (view.told, view.resting) = (true, rests);
             let say = if rests { ToView::Rest } else { ToView::Wake };
             view.tx.send(ServerMsg::View(say)).is_ok()
         });

@@ -986,6 +986,7 @@ pub fn run() -> ExitCode {
     let mut page = Chrome::closed(chrome, tx.clone());
     if resting {
         frames.rest(true);
+        viewer.head.said = None;
     } else if let Err(e) = page.start(address, viewer.size()) {
         drop(screen);
         return say_and_wait(&e);
@@ -1077,8 +1078,9 @@ pub fn run() -> ExitCode {
                     page.close();
                     frames.rest(true);
                     rough = false;
+                    viewer.head.said = None;
                 }
-                Act::Same
+                Act::Redraw
             }
             In::Frames(Heard::View(ToView::Wake)) => {
                 if !page.open {

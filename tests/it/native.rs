@@ -552,7 +552,22 @@ mod page {
         native.wait_text("$");
         browse(&server, "https://example.com/");
         native.wait("the page", |c| shown(c).is_some());
+        // Its address bar says where it is, not that it is loading.
+        native.wait_text("example.com");
         native.settle();
+        assert!(!native.lines().concat().contains("Loading"));
+        // Behind another tab, an upgrade starts none either.
+        let tab = native.screen.tab.unwrap();
+        server.ok(&["new-tab"]);
+        native.wait("another tab", |c| shown(c).is_none());
+        let (code, out, err) = server.run(&["upgrade"]);
+        assert_eq!(code, 0, "{out}{err}");
+        native.wait("the new build's word", |c| c.hellos.len() == 2);
+        // The view connects again a second on.
+        std::thread::sleep(Duration::from_millis(2500) * common::patience());
+        assert_eq!(*calls.lock().unwrap(), []);
+        server.ok(&["select-tab", "-t", &tab.to_string()]);
+        native.wait("the page again", |c| shown(c).is_some());
         native.settle();
         assert_eq!(*calls.lock().unwrap(), []);
         let mut terminal = server.attach_as("xterm-ghostty", 220, 40);

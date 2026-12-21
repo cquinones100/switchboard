@@ -137,12 +137,18 @@ fn running(active: &Path) -> Option<String> {
 
 /// Waits, for a moment at most, for the views' Chrome to end, once a view
 /// that closed its page starts one again: it may have closed Chrome with
-/// it, whose DevTools answer until it has ended.
+/// it, whose DevTools answer a little longer and which holds the profile
+/// until it has ended. One whose DevTools go on answering is another
+/// view's.
 pub fn wait_closed(profile: &Path) {
     let until = Instant::now() + Duration::from_millis(500);
-    while running(&profile.join("DevToolsActivePort")).is_some() && Instant::now() < until {
+    while running(&profile.join("DevToolsActivePort")).is_some() {
+        if Instant::now() >= until {
+            return;
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
+    profile_free(profile, Duration::from_secs(2));
 }
 
 /// The views' one Chrome, headless on the profile: the one another view
