@@ -375,7 +375,8 @@ fn a_native_client_is_still_sent_data_after_an_upgrade() {
     let sent = native.pictures.len();
     // Scrolled back, its pane is at its live rows in the new build.
     native.type_text("seq 80\n");
-    native.wait_text("80");
+    // A row the command itself doesn't name.
+    native.wait_text("79");
     let pane = native.screen.panes[0].pane;
     native.send(FromNative::Scroll { pane, rows: 7 });
     let live = |c: &NativeClient| c.history.as_ref().map(|h| h.top + h.visible == h.total);
