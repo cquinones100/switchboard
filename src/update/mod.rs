@@ -34,7 +34,7 @@ use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 
 pub use release::{REPO, Release, Version};
 pub use serve::{UpdateEvent, Updates};
@@ -278,6 +278,10 @@ fn update(check: bool, force: bool, tag: Option<&str>) -> Result<ExitCode> {
             Some(newest) => newest,
             None => {
                 println!("Switchboard {current} is up to date.");
+                let may_install = !check && (is_release_build() || force);
+                if may_install {
+                    update_app_left_behind(&releases, &current)?;
+                }
                 return Ok(ExitCode::SUCCESS);
             }
         },
@@ -306,13 +310,12 @@ fn update(check: bool, force: bool, tag: Option<&str>) -> Result<ExitCode> {
         .transpose()?;
     install_release(chosen, target, &binary)?;
     let app_failed = match app {
-        Some((Some(archive), app)) => match install::replace_bundle(&app, &archive) {
-            Ok(()) => {
-                println!("Updated {} with it.", paths::tilde(&app));
-                false
-            }
+        Some((Some(archive), app)) => match replace_app(&app, &archive) {
+            Ok(()) => false,
             Err(e) => {
-                eprintln!("switchboard update: the app wasn't updated: {e:#}");
+                eprintln!(
+                    "switchboard update: {e:#}. Run `switchboard update` again to update the app alone."
+                );
                 true
             }
         },
@@ -391,6 +394,28 @@ fn download_app(chosen: &Release) -> Result<Option<Vec<u8>>> {
         .files_of(release::MAC_APP, release::MAC_APP_TARGET)
         .map(|files| download_checked(&files))
         .transpose()
+}
+
+fn replace_app(app: &Path, archive: &[u8]) -> Result<()> {
+    install::replace_bundle(app, archive).context("the app wasn't updated")?;
+    println!("Updated {}.", paths::tilde(app));
+    Ok(())
+}
+
+/// Updates an installed app older than this binary to this binary's
+/// release: one whose own swap failed as the binary was updated.
+fn update_app_left_behind(releases: &[Release], current: &Version) -> Result<()> {
+    let is_older = |app: &PathBuf| install::app_version(app).is_none_or(|v| v < *current);
+    let Some(app) = install::installed_app().filter(is_older) else {
+        return Ok(());
+    };
+    let Some(release) = releases.iter().find(|r| r.version == *current) else {
+        return Ok(());
+    };
+    match download_app(release)? {
+        Some(archive) => replace_app(&app, &archive),
+        None => Ok(()),
+    }
 }
 
 /// Downloads an archive with its checksum and signature, and refuses it

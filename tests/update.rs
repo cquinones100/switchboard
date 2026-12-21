@@ -559,13 +559,38 @@ fn update_takes_an_installed_app_with_the_binary() {
     let applications = std::fs::read_dir(home.join("Applications")).unwrap();
     assert_eq!(applications.count(), 1);
 
+    // One left behind by an update that couldn't replace it is brought to
+    // the version the binary is at, with nothing newer out.
+    let plist = |version: &str| {
+        format!("<key>CFBundleShortVersionString</key>\n<string>{version}</string>")
+    };
+    let current = env!("CARGO_PKG_VERSION");
+    let same = fake.publish(&format!("v{current}"), &stub(current), Wrong::Nothing);
+    fake.publish_app(&same, &plist(current), Wrong::Nothing);
+    std::fs::write(contents.join("Info.plist"), plist("0.0.1")).unwrap();
+    let copy = own_copy(&home.join("current"));
+    let check = command(&copy, &fake, home)
+        .args(["update", "--check"])
+        .output()
+        .unwrap();
+    assert!(check.status.success(), "{check:?}");
+    assert_eq!(app_in(home), Some(plist("0.0.1")));
+    for updated in [true, false] {
+        let out = update(&copy);
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{out:?}");
+        assert!(said.contains("is up to date"), "{said}");
+        assert_eq!(said.contains("Updated "), updated, "{said}");
+        assert_eq!(app_in(home), Some(plist(current)));
+    }
+
     // A release with no app leaves the one there.
     fake.publish("v9.9.9", &stub("9.9.9"), Wrong::Nothing);
     let out = update(&own_copy(&home.join("again")));
     let said = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{out:?}");
     assert!(said.contains("Release v9.9.9 has no app"), "{said}");
-    assert_eq!(app_in(home).as_deref(), Some("new"));
+    assert_eq!(app_in(home), Some(plist(current)));
 }
 
 #[test]

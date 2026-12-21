@@ -40,7 +40,13 @@ final class ServerTests: XCTestCase {
     func testItStartsAServerOnlyWhenNoneRuns() throws {
         let server = try server(listening)
         XCTAssertFalse(server.isRunning)
-        try server.ensureRunning()
+        // As the app runs it, on one of Dispatch's threads.
+        let started = expectation(description: "started")
+        DispatchQueue.global().async {
+            try? server.ensureRunning()
+            started.fulfill()
+        }
+        wait(for: [started], timeout: 20)
         XCTAssertTrue(server.isRunning)
         try server.ensureRunning()
 
@@ -49,6 +55,11 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual(runs[0][0...1], ["server", "marked"])
         // It leads a group of its own, so the app's end doesn't end it.
         XCTAssertEqual(runs[0][2], runs[0][3])
+        // It takes the signals that end it, which that thread blocks.
+        kill(pid_t(runs[0][3])!, SIGTERM)
+        let deadline = Date.now.addingTimeInterval(10)
+        while server.isRunning && Date.now < deadline { usleep(20_000) }
+        XCTAssertFalse(server.isRunning)
         kill(pid_t(runs[0][3])!, SIGKILL)
 
         let log = home.appending(path: "state/server.log")
