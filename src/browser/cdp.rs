@@ -54,6 +54,10 @@ const SWITCHES: [&str; 6] = [
 /// How long Chrome may take to say where its DevTools listen.
 pub(super) const START_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// How long a Chrome on this computer may take to open a DevTools
+/// connection.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// What the view says when Chrome ended as it started.
 pub const PROFILE_BUSY: &str = "Chrome ended as it started: the browser view's profile is open in another Chrome (the sign-in one?). Quit that Chrome (⌘Q, not only its window) and open the page again";
 
@@ -851,8 +855,15 @@ pub async fn drive(
     mut asks: UnboundedReceiver<Ask>,
     tell: impl Fn(Update),
 ) {
-    let (stream, _) = match tokio_tungstenite::connect_async(ws.as_str()).await {
-        Ok(s) => s,
+    // A Chrome that hangs still takes the connection, and never answers it.
+    let connect = tokio_tungstenite::connect_async(ws.as_str());
+    let connected = match tokio::time::timeout(CONNECT_TIMEOUT, connect).await {
+        Ok(Ok((stream, _))) => Ok(stream),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(_) => Err("it doesn't answer".to_string()),
+    };
+    let stream = match connected {
+        Ok(stream) => stream,
         Err(e) => {
             tell(Update::Failed(format!(
                 "Couldn't reach Chrome's DevTools: {e}"
@@ -1556,6 +1567,40 @@ mod tests {
             }
         }
         sent
+    }
+
+    /// A Chrome that hangs takes the connection and never answers it.
+    #[test]
+    fn a_chrome_that_never_answers_is_given_up_on() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let ws = format!("ws://{}", listener.local_addr().unwrap());
+        let (_asks, rx) = tokio::sync::mpsc::unbounded_channel();
+        let size = Size {
+            css: (800, 600),
+            scale: 1.0,
+            device: (800, 600),
+        };
+        let told = std::sync::Mutex::new(Vec::new());
+        let view = drive(ws, false, "https://example.com/".into(), size, rx, |u| {
+            told.lock().unwrap().push(match u {
+                Update::Failed(why) => why,
+                Update::Gone => "gone".into(),
+                _ => "else".into(),
+            });
+        });
+        rt.block_on(async { tokio::time::timeout(Duration::from_secs(60), view).await })
+            .unwrap();
+        assert_eq!(
+            *told.lock().unwrap(),
+            [
+                "Couldn't reach Chrome's DevTools: it doesn't answer",
+                "gone"
+            ]
+        );
     }
 
     /// A Chrome just started, asked to close before the view's page is
