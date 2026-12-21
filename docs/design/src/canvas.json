@@ -922,7 +922,7 @@
       "page": "design"
     },
     "NativeWindow.dc.html": {
-      "title": "231. The native macOS app's main window: the server's cells, the sidebar and the tab's header among them, in the font you pick (its size makes the cell, its ligatures join) under a macOS title bar the color of what is below it; a pane scrolled back rests between two rows, with macOS's own scroller",
+      "title": "231. The native macOS app's main window: the server's cells, the sidebar and the tab's header among them, in the font you pick (its size makes the cell, its ligatures join) under a macOS title bar the color of what is below it; a pane scrolled back rests between two rows, with macOS's own scroller, and is greyed while another has the keys",
       "page": "design"
     },
     "NativePanelPicture.dc.html": {
@@ -950,7 +950,7 @@
       "page": "design"
     },
     "NativeMissionControl.dc.html": {
-      "title": "238. Mission control in the native app, a window of its own: its views in a source list grouped Work, Code, Day and System with what each holds, the view in front (Tabs) under a toolbar with its filter (/) and its actions (•••, or m)",
+      "title": "238. Mission control in the native app, a window of its own: its views in a source list grouped Work, Code, Day and System with what each holds, greyed while the view has the keys, and the view in front (Tabs) under a toolbar with its filter (/) and its actions (•••, or m)",
       "page": "design"
     },
     "NativeMissionControlPrs.dc.html": {
