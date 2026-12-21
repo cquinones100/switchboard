@@ -920,6 +920,46 @@
     "BrowserFind.dc.html": {
       "title": "230. The browser view's find in page (C-f): a box at the page's top right, the count of matches at the input's right, Enter and S-Enter stepping through them, the current one in the accent; and the view's menu (a right click on the header, or S-F10), every action of its keys a choice: the address, find, copy, paste, zoom in, out and back to 100%",
       "page": "design"
+    },
+    "NativeWindow.dc.html": {
+      "title": "231. The native macOS app's main window: the server's cells, the sidebar and the tab's header among them, in the font you pick (its size makes the cell, its ligatures join) under a macOS title bar the color of what is below it; a pane scrolled back rests between two rows, with macOS's own scroller, and is greyed while another has the keys",
+      "page": "design"
+    },
+    "NativePanelPicture.dc.html": {
+      "title": "232. The native app's side panel with pictures (switchboard look): each an image at the display's scale in a card, its name over it, the chosen one ringed in the accent while the panel has the keys, the tab's pane greyed; ••• opens its menu, as Enter does, and ✕ closes the panel",
+      "page": "design"
+    },
+    "NativePanelPdf.dc.html": {
+      "title": "233. The native app's side panel with a PDF, in macOS's own PDF view: its pages one under another, scrolled and zoomed by the trackpad, the page in front counted in the bar, the tab's pane greyed while the PDF has the keys",
+      "page": "design"
+    },
+    "NativePanelPage.dc.html": {
+      "title": "234. The native app's side panel with a page, a web view in place of Chrome's pictures of one: back, forward, reload, the address with the page's title, the zoom while it is off 100%, and ✕ in its bar, as the browser view's header has them (229), with ••• added for the view's menu (230), its text selected as any Mac page's, the tab's pane greyed while the page has the keys",
+      "page": "design"
+    },
+    "NativeMenu.dc.html": {
+      "title": "235. A menu in the native app, here a waiting tab's from a right click on its row, what it asks above its answers and peeking first, as in the terminal: a popover pointing at what it is about, nothing dimmed behind it, the chosen option filled with the accent, a command's key at the right in the Mac's marks, / going to its filter; the arrows, j and k, Enter and Esc as in every menu",
+      "page": "design"
+    },
+    "NativeQuestion.dc.html": {
+      "title": "236. A question in the native app: a sheet from the window's title bar, the window dimmed behind it, what it would act on listed under it; Enter or y is Yes, the filled button at the right, and Esc, n or closing it is No",
+      "page": "design"
+    },
+    "NativePalette.dc.html": {
+      "title": "237. The palette in the native app (M-p, ⌘P): a popover in the middle of the window, what you type at its top with the count, every command with its tags dim and its key in the Mac's marks (⌘ for M-, moved off a key macOS keeps, so M-Space is ⌃⇧⌘Space), the chosen one whole under the list",
+      "page": "design"
+    },
+    "NativeMissionControl.dc.html": {
+      "title": "238. Mission control in the native app, a window of its own: its views in a source list grouped Work, Code, Day and System with what each holds, greyed while the view has the keys, and the view in front (Tabs) under a toolbar with its filter (/) and its actions (•••, or m)",
+      "page": "design"
+    },
+    "NativeMissionControlPrs.dc.html": {
+      "title": "239. A mission control view with a pane beside it in the native app, PRs: the source list, the board of columns, and the chosen PR's description in a third column whose edge drags",
+      "page": "design"
+    },
+    "NativeTornOut.dc.html": {
+      "title": "240. A tab torn out into a window of its own: its header and its pane, with no sidebar; in the main window's sidebar its row keeps its state's mark and carries ⧉ at its right edge, and choosing it brings that window forward",
+      "page": "design"
     }
   }
 }
