@@ -35,7 +35,7 @@
 //! - `hooks/permissions.js`: the permissions (src/setup/permissions.rs),
 //!   whose `tool.check` hook allows the few of the asset's `switchboard`
 //!   commands Switchboard's instructions run on any turn and refuses what
-//!   its deny rules name; the skills carry the rest of its rules in their
+//!   the repository's way to land forbids; the skills carry the rest of its rules in their
 //!   `allowed-tools`;
 //! - `hooks/agent.js`: the tool call's hooks (PreToolUse, PostToolUse,
 //!   PostToolUseFailure), sent from Claude Code's process to the server's
