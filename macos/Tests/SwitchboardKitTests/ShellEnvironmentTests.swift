@@ -20,9 +20,12 @@ final class ShellEnvironmentTests: XCTestCase {
         ]
     }
 
+    /// Takes away the locale a Mac's own startup files may set.
+    private let noLocale = "unset LANG LC_ALL LC_CTYPE\n"
+
     func testItIsWhatTheShellsStartupFilesMake() throws {
         // As the README has you add to ~/.zshrc, with a file that prints.
-        try "echo hello\nexport PATH=\"$HOME/.local/bin:$PATH\"\nexport TWO='a\nb=c'\n"
+        try "echo hello\n\(noLocale)export PATH=\"$HOME/.local/bin:$PATH\"\nexport TWO='a\nb=c'\n"
             .write(to: home.appending(path: ".zshrc"), atomically: true, encoding: .utf8)
         let environment = try XCTUnwrap(ShellEnvironment.read(from: own(shell: "/bin/zsh")))
         let path = try XCTUnwrap(environment["PATH"])
@@ -35,7 +38,7 @@ final class ShellEnvironmentTests: XCTestCase {
     }
 
     func testALocaleTheShellSetsIsKept() throws {
-        try "export LC_CTYPE=fr_FR.UTF-8\n"
+        try "\(noLocale)export LC_CTYPE=fr_FR.UTF-8\n"
             .write(to: home.appending(path: ".zshrc"), atomically: true, encoding: .utf8)
         let environment = try XCTUnwrap(ShellEnvironment.read(from: own(shell: "/bin/zsh")))
         XCTAssertEqual(environment["LC_CTYPE"], "fr_FR.UTF-8")
