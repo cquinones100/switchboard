@@ -448,13 +448,17 @@ pub fn replace_bundle(target: &Path, archive: &[u8]) -> Result<()> {
     let result = unpack_bundle(archive, &folder).and_then(|()| {
         let failed = || format!("couldn't put it in place of {}", target.display());
         fs::rename(target, &old).with_context(failed)?;
-        fs::rename(&new, target)
-            .inspect_err(|_| {
-                let _ = fs::rename(&old, target);
-            })
-            .with_context(failed)
+        fs::rename(&new, target).or_else(|e| {
+            fs::rename(&old, target)
+                .with_context(|| format!("the old app is left at {}", old.display()))?;
+            Err(e).with_context(failed)
+        })
     });
-    let _ = fs::remove_dir_all(&folder);
+    // An old app that couldn't be put back is the only one there is.
+    let is_old_app_left = result.is_err() && old.exists();
+    if !is_old_app_left {
+        let _ = fs::remove_dir_all(&folder);
+    }
     result
 }
 

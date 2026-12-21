@@ -1248,6 +1248,21 @@ fn install_sh_installs_the_app_on_a_mac_and_writes_where_the_binary_is() {
         Some(format!("{}\n", usual.display()))
     );
 
+    // A Mac too old for the app gets the binary alone.
+    let older = TempDir::new("sbip");
+    let bin = older.path().join("tools");
+    std::fs::create_dir_all(&bin).unwrap();
+    let sw_vers = "#!/bin/sh\n[ \"$*\" = -productVersion ] && echo 13.6.1\n";
+    std::fs::write(bin.join("sw_vers"), sw_vers).unwrap();
+    std::fs::set_permissions(bin.join("sw_vers"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let stubs = stubbed_platform(older.path(), "Darwin", "arm64", "");
+    let path = format!("{}:{}", bin.display(), with_stubs(&stubs));
+    let out = run_install_in(&fake, older.path(), &stubs, &[], &[("PATH", &path)]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("needs macOS 14"));
+    assert_eq!(app_in(older.path()), None);
+    assert!(binary_path(older.path()).is_some());
+
     // One that doesn't check out installs nothing, the binary included.
     let mac = TempDir::new("sbim");
     let bin_dir = mac.path().join("my tools");

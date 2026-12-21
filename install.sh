@@ -307,11 +307,18 @@ main() {
   case $app:$t in
     switchboard:*-apple-darwin) on_a_mac=1 ;;
   esac
-  # A release from before the app has none: it is installed without.
+  # The app needs macOS 14, and a release from before it has none: either
+  # way the binary is installed alone.
   app_archive=
   if [ -n "$on_a_mac" ] && [ "${SWITCHBOARD_NO_APP:-}" != 1 ]; then
     app_archive="switchboard-app-$version-universal-apple-darwin.tar.gz"
-    [ -n "$(asset "$app_archive")" ] || app_archive=
+    macos=$(sw_vers -productVersion 2>/dev/null || true)
+    if [ -z "$(asset "$app_archive")" ]; then
+      app_archive=
+    elif [ -n "$macos" ] && [ "${macos%%.*}" -lt 14 ]; then
+      say "Leaving out the macOS app, which needs macOS 14 or later."
+      app_archive=
+    fi
   fi
 
   tmp=$(mktemp -d 2>/dev/null || mktemp -d -t switchboard)
