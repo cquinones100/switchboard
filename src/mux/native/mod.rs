@@ -548,22 +548,24 @@ impl Server {
             let said = ToNative::Page { tab, shown: page };
             let _ = c.tx.send(ServerMsg::Native(said));
         }
-        // The rows around the panes scrolled back, or asked for.
-        n.histories
-            .retain(|p, _| panes.iter().any(|(pane, _)| pane == p));
+        // The rows around the panes scrolled back, or asked for, and once
+        // more as one said scrolled back is at its live rows again.
+        n.histories.retain(|p, _| self.panes.contains_key(p));
         for (pane, _) in panes {
             let Some(slot) = self.panes.get(pane) else {
                 continue;
             };
-            let asked = n.asked.remove(pane);
-            if !asked && slot.pane.scrolled() == 0 {
-                n.histories.remove(pane);
+            let (asked, before) = (n.asked.remove(pane), n.histories.remove(pane));
+            let live = slot.pane.scrolled() == 0;
+            if live && !asked && before.is_none() {
                 continue;
             }
             let history = history_of(&slot.pane);
-            if asked || n.histories.get(pane) != Some(&history) {
+            if asked || before.as_ref() != Some(&history) {
                 let said = ToNative::History(history.clone());
                 let _ = c.tx.send(ServerMsg::Native(said));
+            }
+            if !live {
                 n.histories.insert(*pane, history);
             }
         }
@@ -648,9 +650,16 @@ impl Server {
         });
     }
 
+    /// A tab's page, held to the addresses the browser view may open, since
+    /// a command in one of its panes can set the option to anything.
     #[cfg(feature = "browser")]
     fn page_of(&self, tab: TabId) -> Option<String> {
-        self.tab_opt(tab, crate::browser::TAB_BROWSE)
+        use crate::browser::{BLANK, TAB_BROWSE, check_address};
+        let address = self.tab_opt(tab, TAB_BROWSE)?;
+        match address.as_str() {
+            BLANK => Some(address),
+            _ => check_address(&address).ok(),
+        }
     }
 
     #[cfg(not(feature = "browser"))]

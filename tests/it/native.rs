@@ -269,6 +269,17 @@ fn a_scroll_moves_the_panes_view_and_brings_the_rows_around_it() {
     native.wait("the wheel's rows", |c| {
         c.history.as_ref().is_some_and(|h| h.top < back.top)
     });
+    // Brought back to its live rows by a key, it is told that too.
+    native.type_text("q");
+    native.wait("the live rows", |c| {
+        c.history
+            .as_ref()
+            .is_some_and(|h| h.top + h.visible == h.total)
+    });
+    native.send(scroll(7));
+    native.wait("7 rows back again", |c| {
+        c.history.as_ref().is_some_and(|h| h.top == live.top - 7)
+    });
     native.send(scroll(-1000));
     native.wait_text("done");
 }
@@ -551,6 +562,14 @@ mod page {
         let said = server.ok(&["show", "-t", &tab.to_string(), "@tab_browse"]);
         assert_eq!(said.trim(), private);
 
+        // An address the view may not open, set by a command, is no page.
+        let tab_named = tab.to_string();
+        let set = |to: &str| server.ok(&["set", "-t", &tab_named, "@tab_browse", to]);
+        set("file:///etc/passwd");
+        native.wait("no page", |c| shown(c).is_none());
+        set(private);
+        native.wait("the page", |c| shown(c).is_some());
+
         // The terminal gone, Chrome closes; one attaching starts it again
         // on the page it was left at.
         terminal.detach();
@@ -599,5 +618,24 @@ mod page {
         terminal.wait_text("$");
         wait_call(&calls, "Page.navigate", moved, 0, &server);
         assert_eq!(count(&calls, "Page.navigate", "https://example.com/"), 0);
+        terminal.detach();
+        wait_call(&calls, "Browser.close", "", 0, &server);
+        // A Chrome that doesn't start as a terminal attaches is said, and
+        // tried again as the page next moves.
+        // It fails on a profile that is no folder, before any Chrome is
+        // run: this computer's own would be, found before a stand-in's.
+        let (profile, away) = (server.state.join("browser"), server.state.join("away"));
+        std::fs::rename(&profile, &away).unwrap();
+        std::fs::write(&profile, "").unwrap();
+        let mut terminal = server.attach_as("xterm-ghostty", 220, 40);
+        terminal.wait_text("Couldn't make");
+        std::fs::remove_file(&profile).unwrap();
+        std::fs::rename(&away, &profile).unwrap();
+        let address = "https://example.com/again";
+        native.send(FromNative::Page {
+            tab,
+            address: address.into(),
+        });
+        wait_call(&calls, "Page.navigate", address, 0, &server);
     }
 }

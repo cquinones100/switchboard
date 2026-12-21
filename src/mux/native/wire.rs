@@ -45,7 +45,9 @@ pub enum ToNative {
     Hello { version: u32 },
     /// The screen, as what changed since the last one.
     Frame(Screen),
-    /// A pane's rows around its view.
+    /// A pane's rows around its view, as its view or its rows change while
+    /// it is scrolled back, and as it is back at its live rows, however it
+    /// got there.
     History(History),
     /// The page of a tab's browser view, as the view opens, as the page
     /// moves and as the view closes (`None`), said while the tab is the one

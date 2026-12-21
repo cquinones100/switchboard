@@ -108,6 +108,8 @@ enum In {
     /// An update of the page, by the number of the Chrome it is open in
     /// (`Chrome::nth`), so one closed says nothing more.
     Page(u32, Update),
+    /// Why that Chrome didn't start.
+    Unstarted(u32, String),
     /// The workspace hung the pane up or ended it (SIGHUP, SIGTERM).
     Hangup,
     /// What the server said of the frames sent it (`super::frames`).
@@ -1005,6 +1007,9 @@ pub fn run() -> ExitCode {
     // native client there too, until you use the page here.
     let mut tabs = address.clone();
     let mut led = false;
+    // Whether Chrome is to be open: one that is and didn't start is tried
+    // again as the page is next moved or reloaded.
+    let mut awake = !resting;
     let mut page = Chrome::closed(chrome, tx.clone());
     if resting {
         frames.rest(true);
@@ -1096,21 +1101,30 @@ pub fn run() -> ExitCode {
         let act = match got {
             In::Page(nth, _) if nth != page.nth => Act::Same,
             In::Frames(Heard::View(ToView::Rest)) => {
+                awake = false;
                 if page.open {
                     page.close();
                     frames.rest(true);
                     rough = false;
-                    viewer.head.said = None;
                 }
+                viewer.head.said = None;
                 Act::Redraw
             }
             In::Frames(Heard::View(ToView::Wake)) => {
+                awake = true;
                 if !page.open {
                     frames.rest(false);
                     led = true;
                     page.start_again(tabs.clone(), viewer.size());
                 }
                 Act::Same
+            }
+            In::Unstarted(nth, _) if nth != page.nth => Act::Same,
+            In::Unstarted(_, why) => {
+                page.open = false;
+                frames.rest(true);
+                viewer.head.said = Some(why);
+                Act::Redraw
             }
             In::Frames(Heard::View(ToView::At(to))) if to == tabs => Act::Same,
             In::Frames(Heard::View(ToView::Go(to) | ToView::At(to))) => {
@@ -1119,7 +1133,12 @@ pub fn run() -> ExitCode {
                 viewer.head.said = None;
                 tabs = to.clone();
                 led = true;
-                page.ask(Ask::Navigate(to));
+                if awake && !page.open {
+                    frames.rest(false);
+                    page.start_again(to, viewer.size());
+                } else {
+                    page.ask(Ask::Navigate(to));
+                }
                 Act::Redraw
             }
             In::Frames(heard) => {
@@ -1213,15 +1232,22 @@ pub fn run() -> ExitCode {
                 Act::Redraw
             }
         };
-        // With Chrome closed the address alone moves, for when it starts.
-        if let Act::Ask(Ask::Navigate(to))
-        | Act::RedrawAsk(Ask::Navigate(to))
-        | Act::RepaintAsk(Ask::Navigate(to)) = &act
+        // With Chrome closed the address alone moves, for when it starts,
+        // which is now when it is to be open.
+        if let Act::Ask(ask) | Act::RedrawAsk(ask) | Act::RepaintAsk(ask) = &act
+            && let Ask::Navigate(_) | Ask::Reload = ask
             && !page.open
         {
-            viewer.head.address = to.clone();
-            viewer.head.said = None;
-            went_to(to, &mut tabs);
+            if let Ask::Navigate(to) = ask {
+                viewer.head.address = to.clone();
+                viewer.head.said = None;
+                went_to(to, &mut tabs);
+            }
+            if awake {
+                viewer.head.said = None;
+                frames.rest(false);
+                page.start_again(viewer.head.address.clone(), viewer.size());
+            }
         }
         if let Act::Ask(a) | Act::RedrawAsk(a) | Act::RepaintAsk(a) = &act
             && leads(a)
@@ -1370,7 +1396,7 @@ impl Chrome {
                     }));
                 }
                 Err(e) => {
-                    let _ = tx.send(In::Page(nth, Update::Failed(e)));
+                    let _ = tx.send(In::Unstarted(nth, e));
                 }
             }
         }));
