@@ -385,7 +385,7 @@ function readme(canvas, boards, values) {
   const entry = (b) => `- [${b.number ? b.number + '. ' : ''}${b.title.replace(/[\\[\]]/g, '\\$&')}](${SITE}${b.page})\n`;
   const sections = grouped(boards, values).map((group) => `## ${group.label}\n\n${group.about ? group.about.charAt(0).toUpperCase() + group.about.slice(1) + '.\n\n' : ''}${group.boards.map(entry).join('')}`);
   const today = new Date().toISOString().slice(0, 10);
-  return `# The design of UX 2.0\n\nThe boards of the UX 2.0 design, "${canvas.title}", as web pages: each one a screen of the workspace (160 × 45 cells) or of Slack on a phone, with made-up data. GitHub Pages serves them at ${SITE}, starting from the kit's first board, every page beside a sidebar of them all. Drawn from the boards' sources in [\`src/\`](${SOURCES}) on ${today} by the \`design-docs\` project skill (\`.claude/skills/design-docs/\`), which writes every page again: a board is changed in its source, never in its page.\n\n${sections.join('\n')}`;
+  return `# The design of UX 2.0\n\nThe boards of the UX 2.0 design, "${canvas.title}", as web pages: each one a screen of the workspace (160 × 45 cells), of Slack or the phone app, or of the native macOS app's windows, with made-up data. GitHub Pages serves them at ${SITE}, starting from the kit's first board, every page beside a sidebar of them all. Drawn from the boards' sources in [\`src/\`](${SOURCES}) on ${today} by the \`design-docs\` project skill (\`.claude/skills/design-docs/\`), which writes every page again: a board is changed in its source, never in its page.\n\n${sections.join('\n')}`;
 }
 
 // ─── leak-check's findings in the pages ────────────────────────────────────────
