@@ -926,7 +926,7 @@
       "page": "design"
     },
     "NativePanelPicture.dc.html": {
-      "title": "232. The native app's side panel with pictures (switchboard look): each an image at the display's scale in a card, its name over it, the chosen one ringed in the accent; ••• opens its menu, as Enter does, and ✕ closes the panel",
+      "title": "232. The native app's side panel with pictures (switchboard look): each an image at the display's scale in a card, its name over it, the chosen one ringed in the accent while the panel has the keys, the tab's pane greyed; ••• opens its menu, as Enter does, and ✕ closes the panel",
       "page": "design"
     },
     "NativePanelPdf.dc.html": {
@@ -934,7 +934,7 @@
       "page": "design"
     },
     "NativePanelPage.dc.html": {
-      "title": "234. The native app's side panel with a page, a web view in place of Chrome's pictures of one: back, forward, reload, the address with the page's title, the zoom while it is off 100%, ••• and ✕ in its bar, as the browser view's header has them (229), its text selected as any Mac page's",
+      "title": "234. The native app's side panel with a page, a web view in place of Chrome's pictures of one: back, forward, reload, the address with the page's title, the zoom while it is off 100%, ••• and ✕ in its bar, as the browser view's header has them (229), its text selected as any Mac page's, the tab's pane greyed while the page has the keys",
       "page": "design"
     },
     "NativeMenu.dc.html": {
@@ -946,7 +946,7 @@
       "page": "design"
     },
     "NativePalette.dc.html": {
-      "title": "237. The palette in the native app (M-p, ⌘P): a popover in the middle of the window, what you type at its top with the count, every command with its tags dim and its key in the Mac's marks, the chosen one whole under the list",
+      "title": "237. The palette in the native app (M-p, ⌘P): a popover in the middle of the window, what you type at its top with the count, every command with its tags dim and its key in the Mac's marks (⌘ for M-, moved off a key macOS keeps, so M-Space is ⌃⇧⌘Space), the chosen one whole under the list",
       "page": "design"
     },
     "NativeMissionControl.dc.html": {

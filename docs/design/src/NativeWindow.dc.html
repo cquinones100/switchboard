@@ -137,6 +137,8 @@ const mainWindow = (title, draw, o) => { win(WX, WY, COLS * CW, BAR + ROWS * LH 
 const PC = 91, PXL = WX + PC * CW, PWD = (COLS - PC) * CW, PBAR = 40;
 const panel = (name, about) => { V(PXL, TOP, PWD, ROWS * LH + 6, 'background:#191b26;border-left:1px solid #3a3f52;border-radius:0 0 11px 0'); V(PXL + 1, TOP, PWD - 1, PBAR, 'background:#20243a;border-bottom:1px solid rgba(0,0,0,.45)'); if (name) S(PXL + 14, TOP + 11, PWD - 100, [[name, 'font-weight:600'], ['   ' + about, col('d')]]); };
 const panelTools = () => { tool(PXL + PWD - 66, TOP + 8, '•••'); tool(PXL + PWD - 34, TOP + 8, '✕'); };
+// The tab's pane greyed, its cursor gone, while the panel has the keys.
+const paneWithoutKeys = () => { V(WX + 38 * CW, TOP + (ROWS - 3) * LH, CW, LH, 'background:' + BG[0]); V(WX + 35 * CW, TOP + 4 * LH, 56 * CW, (ROWS - 4) * LH, 'background:rgba(21,22,30,.58)'); };
 const withPanel = (c) => { sidebar(c, 1); c.header(35, 56, 1, '⠹', 'planning', '~/switchboard · main'); planning(c, 35, 56); };
 // Mission control's window: its views in a source list grouped as the server groups them, a toolbar over the view in front.
 const MX = 24, MY = 24, MW = 1232, MH = 820, ML = 208, MT = 52;
@@ -144,7 +146,7 @@ const missionControl = (on, about) => {
   win(MX, MY, MW, MH, '', { side: ML, lights: 20 });
   V(MX + ML, MY, 1, MH, 'background:#262a3a');
   let y = MY + 56;
-  for (const [group, rows] of [['Work', [['Tabs', '3 need you', 'y'], ['Landing', '6'], ['Autopilot', '2 working', 'b'], ['Routines', 'next 9:00'], ['Reopen', '5']]], ['Code', [['PRs', '12'], ['Tickets', '3'], ['CI', '1 failing', 'r']]], ['Day', [['Calendar', 'next 3:00'], ['Slack', '2 new', 'a'], ['Inbox', '4 unread', 'a'], ['Notifications', '5', 'a']]], ['System', [['Usage', '$8.41'], ['Resources', ''], ['Settings', ''], ['Keys', '']]]]) {
+  for (const [group, rows] of [['Work', [['Tabs', '3 need you', 'y'], ['Landing', '6'], ['Autopilot', '2 working', 'b'], ['Routines', 'next 9:00'], ['Reopen', '5']]], ['Code', [['PRs', '12'], ['Tickets', '3'], ['CI', '1 failing', 'r']]], ['Day', [['Calendar', 'next 3:00'], ['Reminders', '1', 'y'], ['Slack', '2 new', 'a'], ['Inbox', '4 unread', 'a'], ['Notifications', '5', 'a']]], ['System', [['Usage', '$8.41'], ['Resources', ''], ['Settings', ''], ['Keys', '']]]]) {
     S(MX + 18, y, 150, group, { s: 11, b: 600, c: 'd' }); y += 20;
     for (const [name, count, tone] of rows) { const lit = name === on; if (lit) V(MX + 10, y, ML - 20, 28, 'border-radius:6px;background:#2c3350'); S(MX + 20, y + 5, 110, name, { b: lit ? 600 : 400, c: lit ? 'w' : 't' }); S(MX + 100, y + 6, ML - 120, count, { s: 12, r: 1, c: tone || 'd' }); y += 28; }
     y += 14;
