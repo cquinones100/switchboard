@@ -22,8 +22,8 @@
 
 use anyhow::{Result, anyhow};
 pub use switchboard_plugin_api::release::{
-    Asset, Files, REPO, Release, Version, archive_name, downloadable, newer_than, target_for,
-    this_target,
+    Asset, Files, MAC_APP, MAC_APP_TARGET, REPO, Release, Version, archive_name, downloadable,
+    newer_than, target_for, this_target,
 };
 
 use crate::integrations::github;

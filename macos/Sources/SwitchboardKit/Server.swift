@@ -1,0 +1,108 @@
+import Darwin
+import Foundation
+
+/// The workspace's server: whether one listens, and starting the installed
+/// binary's when none does, as the terminal client does
+/// (src/mux/socket.rs): `switchboard server` in a session of its own, so it
+/// outlives the app, its output appended to `server.log`. The server's own
+/// lock keeps two started at once to one.
+public struct Server {
+    public enum Failure: Error, Equatable {
+        case cannotStart(String)
+        case notListening(log: String)
+    }
+
+    let binary: URL
+    let environment: [String: String]
+    let directory: URL
+
+    /// The binary's server under `environment`, whose
+    /// `SWITCHBOARD_STATE_DIR` moves its state as it does for the binary.
+    public init(binary: URL, environment: [String: String], home: URL) {
+        self.binary = binary
+        self.environment = environment
+        let moved = environment["SWITCHBOARD_STATE_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+        directory =
+            moved.map { URL(filePath: $0) } ?? home.appending(path: ".local/state/switchboard")
+    }
+
+    private var socket: String { directory.appending(path: "sock").path(percentEncoded: false) }
+    private var log: String { directory.appending(path: "server.log").path(percentEncoded: false) }
+
+    /// Whether a server answers on the socket.
+    public var isRunning: Bool {
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let path = Array(socket.utf8)
+        let room = MemoryLayout.size(ofValue: address.sun_path)
+        guard path.count < room else { return false }
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path) }
+        let descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        guard descriptor >= 0 else { return false }
+        defer { close(descriptor) }
+        return withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) == 0
+            }
+        }
+    }
+
+    /// Starts a server when none answers, and waits up to `seconds` for it to
+    /// listen.
+    public func ensureRunning(seconds: Double = 10) throws {
+        if isRunning { return }
+        do {
+            try FileManager.default.createDirectory(
+                at: directory, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
+        } catch {
+            throw Failure.cannotStart(error.localizedDescription)
+        }
+        let child = try start()
+        let deadline = Date.now.addingTimeInterval(seconds)
+        while Date.now < deadline {
+            if isRunning { return }
+            Thread.sleep(forTimeInterval: 0.05)
+            // Reaped should it exit; one that lost the lock to a server
+            // started elsewhere does while that one comes up.
+            var status: Int32 = 0
+            waitpid(child, &status, WNOHANG)
+        }
+        throw Failure.notListening(log: log)
+    }
+
+    /// Spawned with posix_spawn, since Foundation's Process can't give it a
+    /// session of its own.
+    private func start() throws -> pid_t {
+        var files: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&files)
+        defer { posix_spawn_file_actions_destroy(&files) }
+        posix_spawn_file_actions_addopen(&files, STDIN_FILENO, "/dev/null", O_RDONLY, 0)
+        posix_spawn_file_actions_addopen(
+            &files, STDOUT_FILENO, log, O_WRONLY | O_CREAT | O_APPEND, 0o600)
+        posix_spawn_file_actions_adddup2(&files, STDOUT_FILENO, STDERR_FILENO)
+
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        posix_spawnattr_setflags(
+            &attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT))
+
+        let program = binary.path(percentEncoded: false)
+        var arguments = cStrings([program, "server"])
+        var variables = cStrings(environment.map { "\($0.key)=\($0.value)" })
+        defer { (arguments + variables).forEach { free($0) } }
+        var child: pid_t = 0
+        let failed = posix_spawn(&child, program, &files, &attributes, &arguments, &variables)
+        guard failed == 0 else {
+            throw Failure.cannotStart(String(cString: strerror(failed)))
+        }
+        return child
+    }
+}
+
+/// The strings as C takes a list of them, ended by a null; each is the
+/// caller's to free.
+private func cStrings(_ strings: [String]) -> [UnsafeMutablePointer<CChar>?] {
+    strings.map { strdup($0) } + [nil]
+}

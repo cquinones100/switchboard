@@ -215,6 +215,53 @@ impl Fake {
         json
     }
 
+    /// The macOS app added to the release `publish` made (its JSON), its
+    /// bundle saying `says` in its Info.plist.
+    fn publish_app(&self, release: &Value, says: &str, wrong: Wrong) {
+        let version = release["tag_name"]
+            .as_str()
+            .unwrap()
+            .trim_start_matches('v');
+        let folder = format!("switchboard-app-{version}-universal-apple-darwin");
+        let name = format!("{folder}.tar.gz");
+        let archive = archive_of(
+            &format!("{folder}/Switchboard.app/Contents/Info.plist"),
+            says.as_bytes(),
+        );
+        let hash = install::sha256_hex(match wrong {
+            Wrong::Checksum => b"something else",
+            _ => &archive,
+        });
+        let key = signing_key(match wrong {
+            Wrong::Signature => UNTRUSTED,
+            _ => TRUSTED,
+        });
+        let signature = key
+            .sign(install::SIGNATURE_NAMESPACE, HashAlg::Sha512, &archive)
+            .unwrap()
+            .to_pem(LineEnding::LF)
+            .unwrap();
+        let mut json = release.clone();
+        for (file, body) in [
+            (
+                format!("{name}.sha256"),
+                format!("{hash}  {name}\n").into_bytes(),
+            ),
+            (format!("{name}.sig"), signature.into_bytes()),
+            (name, archive),
+        ] {
+            let url = format!("{}/dl/{file}", self.url);
+            self.serve(&format!("/dl/{file}"), 200, body);
+            json["assets"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({ "name": file, "browser_download_url": url }));
+        }
+        let list = Fake::list_path();
+        self.serve(&list, 200, json!([json]).to_string());
+        self.serve(&format!("{list}/latest"), 200, json.to_string());
+    }
+
     /// A release of Notes alone, `notes-<tag>`, beside the Switchboard
     /// release `publish` made (`switchboard`, its JSON): its archive for
     /// every target holds a `switchboard-notes` that says its version, each
@@ -458,6 +505,67 @@ fn update_puts_the_release_in_place_and_runs_its_setup() {
         std::fs::read_dir(copy.parent().unwrap()).unwrap().count(),
         1
     );
+}
+
+/// What the Info.plist of the app installed in a test's home says.
+fn app_in(home: &Path) -> Option<String> {
+    std::fs::read_to_string(home.join("Applications/Switchboard.app/Contents/Info.plist")).ok()
+}
+
+#[test]
+fn update_takes_an_installed_app_with_the_binary() {
+    let fake = Fake::start();
+    let dir = TempDir::new("sbua");
+    let home = dir.path();
+    let update = |copy: &Path| {
+        command(copy, &fake, home)
+            .args(["update", "--force"])
+            .output()
+            .unwrap()
+    };
+
+    // With no app installed, none is put there.
+    let release = fake.publish("v9.9.9", &stub("9.9.9"), Wrong::Nothing);
+    fake.publish_app(&release, "new", Wrong::Nothing);
+    assert!(update(&own_copy(&home.join("without"))).status.success());
+    assert_eq!(app_in(home), None);
+
+    let contents = home.join("Applications/Switchboard.app/Contents");
+    std::fs::create_dir_all(&contents).unwrap();
+    std::fs::write(contents.join("Info.plist"), "old").unwrap();
+
+    // One that doesn't check out changes neither the app nor the binary.
+    let copy = own_copy(&home.join("with"));
+    for (wrong, why) in [
+        (Wrong::Checksum, "isn't the file that was published"),
+        (
+            Wrong::Signature,
+            "isn't signed by Switchboard's release key",
+        ),
+    ] {
+        fake.publish_app(&release, "new", wrong);
+        let out = update(&copy);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && said.contains(why), "{said}");
+        assert_eq!(app_in(home).as_deref(), Some("old"));
+        assert_ne!(std::fs::read(&copy).unwrap(), stub("9.9.9"));
+    }
+
+    fake.publish_app(&release, "new", Wrong::Nothing);
+    let out = update(&copy);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(app_in(home).as_deref(), Some("new"));
+    assert_eq!(std::fs::read(&copy).unwrap(), stub("9.9.9"));
+    let applications = std::fs::read_dir(home.join("Applications")).unwrap();
+    assert_eq!(applications.count(), 1);
+
+    // A release with no app leaves the one there.
+    fake.publish("v9.9.9", &stub("9.9.9"), Wrong::Nothing);
+    let out = update(&own_copy(&home.join("again")));
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{out:?}");
+    assert!(said.contains("Release v9.9.9 has no app"), "{said}");
+    assert_eq!(app_in(home).as_deref(), Some("new"));
 }
 
 #[test]
@@ -1075,4 +1183,80 @@ fn install_sh_installs_a_checked_release_and_leaves_its_setup_as_a_step_of_its_o
     assert_eq!(fake.asked(&format!("{}/latest", Fake::list_path())), 4);
     stand_in::assert_none_refused(&stubs);
     stand_in::assert_none_refused(&dir.path().join(".local/bin"));
+}
+
+#[test]
+fn install_sh_installs_the_app_on_a_mac_and_writes_where_the_binary_is() {
+    if !(has("curl") || has("wget")) || !(has("sha256sum") || has("shasum")) || !has("ssh-keygen") {
+        eprintln!("skipped: no curl or wget, no sha256sum or shasum, or no ssh-keygen");
+        return;
+    }
+    let fake = Fake::start();
+    let release = fake.publish("v9.9.9", &stub("9.9.9"), Wrong::Nothing);
+    fake.publish_app(&release, "new", Wrong::Nothing);
+    let binary_path = |home: &Path| {
+        std::fs::read_to_string(home.join(".local/share/switchboard/binary-path")).ok()
+    };
+    let install = |home: &Path, os: &str, arch: &str, envs: &[(&str, &str)]| {
+        let stubs = stubbed_platform(home, os, arch, "");
+        let out = run_install_in(&fake, home, &stubs, &[], envs);
+        stand_in::assert_none_refused(&stubs);
+        out
+    };
+
+    // Linux has no app, nor a file for one to read.
+    let linux = TempDir::new("sbil");
+    let out = install(linux.path(), "Linux", "x86_64", &[]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(app_in(linux.path()), None);
+    assert_eq!(binary_path(linux.path()), None);
+
+    // Left out when asked, the file written for one installed another way.
+    let without = TempDir::new("sbiw");
+    let skip = [("SWITCHBOARD_NO_APP", "1")];
+    let out = install(without.path(), "Darwin", "arm64", &skip);
+    assert!(out.status.success(), "{out:?}");
+    assert!(!without.path().join("Applications").exists());
+    let usual = without.path().join(".local/bin/switchboard");
+    assert_eq!(
+        binary_path(without.path()),
+        Some(format!("{}\n", usual.display()))
+    );
+
+    // One that doesn't check out installs nothing, the binary included.
+    let mac = TempDir::new("sbim");
+    let bin_dir = mac.path().join("my tools");
+    let elsewhere = [("SWITCHBOARD_BIN_DIR", bin_dir.to_str().unwrap())];
+    for wrong in [Wrong::Checksum, Wrong::Signature] {
+        fake.publish_app(&release, "new", wrong);
+        let out = install(mac.path(), "Darwin", "arm64", &elsewhere);
+        assert!(!out.status.success(), "{out:?}");
+        assert_eq!(app_in(mac.path()), None);
+        assert!(!bin_dir.exists());
+    }
+
+    // Both Macs get the one app, which replaces an older one whole.
+    let contents = mac.path().join("Applications/Switchboard.app/Contents");
+    std::fs::create_dir_all(&contents).unwrap();
+    std::fs::write(contents.join("gone"), "old").unwrap();
+    for arch in ["arm64", "x86_64"] {
+        fake.publish_app(&release, arch, Wrong::Nothing);
+        let out = install(mac.path(), "Darwin", arch, &elsewhere);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(app_in(mac.path()).as_deref(), Some(arch));
+        assert!(!contents.join("gone").exists());
+        let applications = std::fs::read_dir(mac.path().join("Applications")).unwrap();
+        assert_eq!(applications.count(), 1);
+        assert_eq!(
+            binary_path(mac.path()),
+            Some(format!("{}/switchboard\n", bin_dir.display()))
+        );
+    }
+
+    // A release from before the app is installed without one.
+    fake.publish("v9.9.9", &stub("9.9.9"), Wrong::Nothing);
+    let old = TempDir::new("sbio");
+    let out = install(old.path(), "Darwin", "arm64", &[]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(app_in(old.path()), None);
 }

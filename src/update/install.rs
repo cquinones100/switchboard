@@ -29,8 +29,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 pub use switchboard_plugin_api::release::{
-    RELEASE_KEYS, SIGNATURE_NAMESPACE, expected_hash, release_keys, sha256_hex, verify,
-    verify_signature,
+    MAC_BUNDLE, RELEASE_KEYS, SIGNATURE_NAMESPACE, expected_hash, release_keys, replace_bundle,
+    sha256_hex, verify, verify_signature,
 };
 use switchboard_plugin_api::release::{SWITCHBOARD, binary_named, replace_named, says_version_of};
 
@@ -61,6 +61,13 @@ pub fn says_version(binary: &Path) -> Result<String> {
 pub fn installed_binary() -> Result<PathBuf> {
     let exe = crate::util::exe().context("couldn't find the running switchboard")?;
     Ok(fs::canonicalize(&exe).unwrap_or(exe))
+}
+
+/// The macOS app where install.sh puts it, when it is there, as it is only
+/// on a Mac.
+pub fn installed_app() -> Option<PathBuf> {
+    let app = crate::paths::home_join("Applications").join(MAC_BUNDLE);
+    app.is_dir().then_some(app)
 }
 
 #[cfg(test)]

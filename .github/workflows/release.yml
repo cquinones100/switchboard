@@ -1,7 +1,9 @@
 # A release, from a version bump on main: the three targets built in release
 # mode, each packed as switchboard-<version>-<target>.tar.gz
 # (a folder of that name holding the binary) with its SHA-256 beside it in
-# <archive>.sha256 and its signature in <archive>.sig, and all nine,
+# <archive>.sha256 and its signature in <archive>.sig, and the macOS app
+# (macos/) for both kinds of Mac, packed the same way as
+# switchboard-app-<version>-universal-apple-darwin.tar.gz, all twelve,
 # with the install.sh of the commit released beside them (its .sha256 and
 # .sig too), published as a GitHub release whose notes are the commits since the tag
 # before (the newest of them and a link to the rest, past what GitHub
@@ -11,6 +13,19 @@
 # public halves the binary and install.sh carry: a checksum published in
 # the same release vouches only for a download that arrived whole, where
 # the signature is made with a key the release's files can't change.
+#
+# The app is signed besides with a Developer ID certificate and notarized
+# by Apple, its ticket stapled to it, so a Mac opens it with no warning.
+# Its job reads these secrets of the `release` environment, and fails before
+# anything is tagged or published without them:
+#   DEVELOPER_ID_CERTIFICATE           the "Developer ID Application"
+#                                      certificate and its private key, a
+#                                      .p12 in base64
+#   DEVELOPER_ID_CERTIFICATE_PASSWORD  the .p12's password
+#   NOTARY_KEY                         an App Store Connect API key, the
+#                                      .p8 file's text
+#   NOTARY_KEY_ID                      that key's ID
+#   NOTARY_ISSUER_ID                   the issuer ID of the team's keys
 #
 # The signature is OpenSSH's (`ssh-keygen -Y sign`, namespace
 # switchboard-release), made in the publish job, on GitHub's own runner,
@@ -36,7 +51,7 @@
 # runs the first job, which reads the version and looks for its release on
 # GitHub. With the release there, as after any ordinary commit, nothing
 # else runs. With none, the commit that set the version is built, tagged
-# `v<version>` once every target has built (so a build that fails leaves no
+# `v<version>` once every target and the app have built (so a build that fails leaves no
 # tag) and published; a version tagged and not published, by a run that
 # failed after tagging, is built from its tag's commit and published by the
 # next push to main, once main is checked to hold that commit. The
@@ -226,9 +241,120 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  app:
+    name: Build, sign and notarize the macOS app
+    needs: version
+    if: needs.version.outputs.release == 'true'
+    runs-on: macos-latest
+    # The environment holds the certificate and the notarization key, and
+    # lets only main deploy, as for the release key.
+    environment: release
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      APP: macos/build/Switchboard.app
+    steps:
+      - name: Check the secrets are set
+        env:
+          DEVELOPER_ID_CERTIFICATE: ${{ secrets.DEVELOPER_ID_CERTIFICATE }}
+          DEVELOPER_ID_CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          missing=
+          for name in DEVELOPER_ID_CERTIFICATE DEVELOPER_ID_CERTIFICATE_PASSWORD \
+            NOTARY_KEY NOTARY_KEY_ID NOTARY_ISSUER_ID; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::The release environment lacks$missing, so the macOS app can't be signed and notarized (.claude/rules/release.md)."
+            exit 1
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+      - name: Build
+        run: macos/build.sh
+      - name: Sign with the Developer ID certificate
+        env:
+          DEVELOPER_ID_CERTIFICATE: ${{ secrets.DEVELOPER_ID_CERTIFICATE }}
+          DEVELOPER_ID_CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+        run: |
+          # In a keychain of its own, gone once the app is signed.
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          certificate="$RUNNER_TEMP/certificate.p12"
+          trap 'rm -f "$certificate"; security delete-keychain "$keychain" 2> /dev/null || true' EXIT
+          password=$(uuidgen)
+          (umask 077 && printf '%s' "$DEVELOPER_ID_CERTIFICATE" | base64 --decode > "$certificate")
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$certificate" -k "$keychain" -f pkcs12 \
+            -P "$DEVELOPER_ID_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          # codesign finds the certificate's chain through the search list.
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          identity=$(security find-identity -v -p codesigning "$keychain" \
+            | awk '/"Developer ID Application: / { print $2; exit }')
+          if [ -z "$identity" ]; then
+            echo "::error::DEVELOPER_ID_CERTIFICATE holds no valid Developer ID Application certificate with its key."
+            exit 1
+          fi
+          # The hardened runtime and a timestamp, which notarizing asks for.
+          codesign --force --options runtime --timestamp \
+            --keychain "$keychain" --sign "$identity" "$APP"
+          codesign --verify --strict --verbose=2 "$APP"
+      - name: Notarize and staple
+        env:
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          key="$RUNNER_TEMP/notary-key.p8"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$NOTARY_KEY" > "$key")
+          notary() {
+            xcrun notarytool "$@" --key "$key" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID"
+          }
+          ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/app.zip"
+          answer=$(notary submit "$RUNNER_TEMP/app.zip" --wait --timeout 1h --output-format json)
+          echo "$answer"
+          # A submission Apple refused can still end the wait with success.
+          if [ "$(jq -r .status <<< "$answer")" != Accepted ]; then
+            notary log "$(jq -r .id <<< "$answer")" || true
+            echo "::error::Apple didn't notarize the app."
+            exit 1
+          fi
+          xcrun stapler staple "$APP"
+      - name: Check it as a Mac that never ran it does
+        run: |
+          xcrun stapler validate "$APP"
+          codesign --verify --strict -R="notarized" --check-notarization "$APP"
+          spctl --assess --type execute --verbose=2 "$APP"
+          said=$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")
+          [ "$said" = "$VERSION" ] || { echo "::error::The app says version $said, not $VERSION"; exit 1; }
+      - name: Pack it with its checksum
+        run: |
+          name="switchboard-app-$VERSION-universal-apple-darwin"
+          mkdir -p "dist/$name"
+          ditto "$APP" "dist/$name/Switchboard.app"
+          cp LICENSE "dist/$name/"
+          cd dist
+          # No ._ files for extended attributes, which the app's signature
+          # wouldn't cover.
+          COPYFILE_DISABLE=1 tar -czf "$name.tar.gz" "$name"
+          shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
+          cat "$name.tar.gz.sha256"
+          rm -r "$name"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-app
+          path: dist/*
+          if-no-files-found: error
+
   tag:
     name: Tag the commit
-    needs: [version, build]
+    needs: [version, build, app]
     # The tag may be there already, from a run that failed after tagging.
     if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
@@ -261,8 +387,8 @@ jobs:
 
   publish:
     name: Publish the release
-    needs: [version, build, tag]
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.tag.result == 'success' }}
+    needs: [version, build, app, tag]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.app.result == 'success' && needs.tag.result == 'success' }}
     runs-on: ubuntu-latest
     # The environment holds RELEASE_SIGNING_KEY and lets only main deploy, so
     # no run but main's can read the key.
@@ -286,7 +412,7 @@ jobs:
         run: |
           cd dist
           ls -l
-          [ "$(ls *.tar.gz | wc -l)" -eq 3 ] || { echo "::error::Expected three archives"; exit 1; }
+          [ "$(ls *.tar.gz | wc -l)" -eq 4 ] || { echo "::error::Expected four archives"; exit 1; }
           sha256sum --check *.sha256
       - name: Add the installer, with its checksum
         run: |

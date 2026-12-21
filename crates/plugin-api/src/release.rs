@@ -28,7 +28,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -282,6 +282,13 @@ pub fn target_for(os: &str, arch: &str) -> Option<&'static str> {
     }
 }
 
+/// The macOS app as its archive names it, and the one target it is built
+/// for, both of a Mac's: `switchboard-app-<version>-universal-apple-darwin.tar.gz`,
+/// holding `MAC_BUNDLE` in a folder named after the archive.
+pub const MAC_APP: &str = "switchboard-app";
+pub const MAC_APP_TARGET: &str = "universal-apple-darwin";
+pub const MAC_BUNDLE: &str = "Switchboard.app";
+
 /// This computer's target, as this binary was built for it.
 pub fn this_target() -> Option<&'static str> {
     target_for(std::env::consts::OS, std::env::consts::ARCH)
@@ -424,6 +431,68 @@ pub fn binary_named(archive: &[u8], app: &str) -> Result<Vec<u8>> {
         }
     }
     bail!("the archive has no {app} in it")
+}
+
+/// Puts the `MAC_BUNDLE` in a release's archive in the place of the one at
+/// `target`: unpacked beside it whole, then the two swapped by a rename
+/// each, the old one put back if the second fails, so whatever fails leaves
+/// an app there. One that is open goes on running, its files staying until
+/// it ends.
+pub fn replace_bundle(target: &Path, archive: &[u8]) -> Result<()> {
+    let dir = target
+        .parent()
+        .ok_or_else(|| anyhow!("{} has no folder", target.display()))?;
+    let folder = dir.join(format!(".{MAC_BUNDLE}.new-{}", std::process::id()));
+    fs::create_dir(&folder).with_context(|| format!("couldn't write in {}", dir.display()))?;
+    let (new, old) = (folder.join(MAC_BUNDLE), folder.join("old.app"));
+    let result = unpack_bundle(archive, &folder).and_then(|()| {
+        let failed = || format!("couldn't put it in place of {}", target.display());
+        fs::rename(target, &old).with_context(failed)?;
+        fs::rename(&new, target)
+            .inspect_err(|_| {
+                let _ = fs::rename(&old, target);
+            })
+            .with_context(failed)
+    });
+    let _ = fs::remove_dir_all(&folder);
+    result
+}
+
+/// Writes the archive's `MAC_BUNDLE` in `folder`: plain files and folders
+/// alone, which are all the app is made of, each inside the bundle.
+fn unpack_bundle(archive: &[u8], folder: &Path) -> Result<()> {
+    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(archive));
+    for entry in tar.entries().context("the archive can't be read")? {
+        let mut entry = entry.context("the archive can't be read")?;
+        let path = entry.path().context("the archive can't be read")?;
+        // Out of the folder named after the archive.
+        let inside: PathBuf = path.components().skip(1).collect();
+        if !inside.starts_with(MAC_BUNDLE) {
+            continue;
+        }
+        let is_plain = inside
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)));
+        let kind = entry.header().entry_type();
+        if !is_plain || !(kind.is_file() || kind.is_dir()) {
+            bail!("the archive holds something that isn't a file of {MAC_BUNDLE}");
+        }
+        let to = folder.join(inside);
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        entry
+            .unpack(&to)
+            .with_context(|| format!("couldn't write {}", to.display()))?;
+    }
+    if !folder
+        .join(MAC_BUNDLE)
+        .join("Contents/Info.plist")
+        .is_file()
+    {
+        bail!("the archive has no {MAC_BUNDLE} in it");
+    }
+    Ok(())
 }
 
 /// How long the new binary may take to say its version.
@@ -740,5 +809,39 @@ mod tests {
         let empty = archive_of_files(&[("switchboard-0.2.0-x/README", b"read me")]);
         assert!(binary_named(&empty, "switchboard").is_err());
         assert!(binary_named(b"not gzip at all", "switchboard").is_err());
+    }
+
+    #[test]
+    fn a_bundle_replaces_the_old_one_whole_or_not_at_all() {
+        let dir = std::env::temp_dir().join(format!("sb-bundle-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let app = dir.join(MAC_BUNDLE);
+        fs::create_dir_all(app.join("Contents")).unwrap();
+        fs::write(app.join("Contents/Info.plist"), "old").unwrap();
+        fs::write(app.join("Contents/gone"), "old").unwrap();
+
+        let plist = "x/Switchboard.app/Contents/Info.plist";
+        for broken in [
+            b"not gzip at all".to_vec(),
+            archive_of_files(&[("x/LICENSE", b"MIT")]),
+            archive_of_files(&[("x/Switchboard.app/Contents/MacOS/Switchboard", b"")]),
+        ] {
+            assert!(replace_bundle(&app, &broken).is_err());
+            assert_eq!(fs::read(app.join("Contents/gone")).unwrap(), b"old");
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        }
+
+        let program = "x/Switchboard.app/Contents/MacOS/Switchboard";
+        let new = archive_of_files(&[("x/LICENSE", b"MIT"), (plist, b"new"), (program, b"run")]);
+        replace_bundle(&app, &new).unwrap();
+        assert_eq!(fs::read(app.join("Contents/Info.plist")).unwrap(), b"new");
+        let mode = fs::metadata(app.join("Contents/MacOS/Switchboard"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o111, 0o111);
+        assert!(!app.join("Contents/gone").exists());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
