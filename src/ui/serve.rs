@@ -1435,58 +1435,53 @@ impl Server {
         ))
     }
 
-    /// The palette, with what the app in front answered (`front`).
-    pub(crate) fn open_palette_with(&mut self, client: ClientId, front: Option<palette::Answered>) {
+    /// Every command for a client, the app in front's from what it answered
+    /// (`front`), each with its words, its key and whether it is hidden.
+    pub(crate) fn commands_for(
+        &self,
+        client: ClientId,
+        front: Option<&palette::Answered>,
+    ) -> palette::Commands {
         let all = settings::read_settings();
         let on = |key: settings::Key| {
             all.iter()
                 .find(|s| s.key == key.as_str())
                 .is_none_or(|s| s.value != serde_json::Value::Bool(false))
         };
-        // The diff's commands only where they can act (src/diff).
-        let mut entries = palette::entries(
-            &self.bindings,
-            on(settings::Key::GITHUB),
-            on(settings::Key::LINEAR),
-            &self.part::<crate::usage::Usage>().plugin_views(),
-        );
-        palette::for_this_build(&mut entries, crate::dev::build_is_from_clone());
-        let listed = self
-            .part::<crate::diff::serve::Diff>()
-            .palette(self, client);
-        entries.retain(|e| listed(&e.action));
-        // Reviewing a contributor's PR only in a repository with the skill.
         let reviews = self
             .current_pane(client)
             .and_then(|p| self.pane_dir(p))
             .is_some_and(|dir| crate::work::serve::review_repo(&dir).is_some());
-        entries.retain(|e| reviews || e.action != crate::mux::keys::Action::ReviewPr);
-        let not_offered = self.pin_not_offered(client);
-        entries.retain(|e| e.action != not_offered);
-        // Reading a view again only with one view to act on, its service on.
-        let again = crate::mux::keys::Action::part(crate::views::commands::REFRESH_VIEW);
-        let one_view = crate::views::Views::again_listed(self, client);
-        entries.retain(|e| one_view || e.action != again);
+        let diff = self.part::<crate::diff::serve::Diff>();
         let mode = self.autopilot_mode();
-        if mode.on {
-            palette::autopilot_on(&mut entries, &mode.note);
-        }
+        let here = palette::Here {
+            github: on(settings::Key::GITHUB),
+            linear: on(settings::Key::LINEAR),
+            autopilot: on(settings::Key::AUTOPILOT),
+            from_clone: crate::dev::build_is_from_clone(),
+            diff_lists: diff.palette(self, client),
+            reviews,
+            pin_not_offered: self.pin_not_offered(client),
+            again: crate::views::Views::again_listed(self, client),
+            working: mode.on.then(|| mode.note.clone()),
+        };
+        let plugins = self.part::<crate::usage::Usage>().plugin_views();
+        let front = front.map(|(app, front, _)| (*app, front));
+        palette::commands(&self.bindings, &plugins, &here, front)
+    }
+
+    /// The palette, with what the app in front answered (`front`).
+    pub(crate) fn open_palette_with(&mut self, client: ClientId, front: Option<palette::Answered>) {
+        let palette::Commands {
+            front: mut notes,
+            mut entries,
+        } = self.commands_for(client, front.as_ref());
+        notes.retain(|n| !n.hidden);
+        entries.retain(|e| !e.hidden);
+        let socket = front.map(|(_, _, socket)| socket);
         let recent = palette::read_recent();
         let entries = palette::recent_first(entries, &recent);
         let picks = palette::read_queries();
-        let (notes, socket) = match front {
-            Some((app, front, socket)) => (
-                palette::front_entries(
-                    app,
-                    &front,
-                    on(settings::Key::AUTOPILOT),
-                    on(settings::Key::GITHUB),
-                    on(settings::Key::LINEAR),
-                ),
-                Some(socket),
-            ),
-            None => (Vec::new(), None),
-        };
         let firsts = notes.len();
         let front_values: Vec<String> = notes.iter().map(|n| n.item.value.clone()).collect();
         let items: Vec<PickItem> = notes
