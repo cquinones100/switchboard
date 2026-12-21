@@ -934,11 +934,11 @@
       "page": "design"
     },
     "NativePanelPage.dc.html": {
-      "title": "234. The native app's side panel with a page, a web view in place of Chrome's pictures of one: back, forward, reload, the address with the page's title, the zoom while it is off 100%, ••• and ✕ in its bar, as the browser view's header has them (229), its text selected as any Mac page's, the tab's pane greyed while the page has the keys",
+      "title": "234. The native app's side panel with a page, a web view in place of Chrome's pictures of one: back, forward, reload, the address with the page's title, the zoom while it is off 100%, and ✕ in its bar, as the browser view's header has them (229), with ••• added for the view's menu (230), its text selected as any Mac page's, the tab's pane greyed while the page has the keys",
       "page": "design"
     },
     "NativeMenu.dc.html": {
-      "title": "235. A menu in the native app, here a tab's from a right click on its row: a popover pointing at what it is about, nothing dimmed behind it, the chosen option filled with the accent, a command's key at the right in the Mac's marks, / going to its filter; the arrows, j and k, Enter and Esc as in every menu",
+      "title": "235. A menu in the native app, here a waiting tab's from a right click on its row, what it asks above its answers and peeking first, as in the terminal: a popover pointing at what it is about, nothing dimmed behind it, the chosen option filled with the accent, a command's key at the right in the Mac's marks, / going to its filter; the arrows, j and k, Enter and Esc as in every menu",
       "page": "design"
     },
     "NativeQuestion.dc.html": {

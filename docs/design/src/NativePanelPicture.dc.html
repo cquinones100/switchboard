@@ -63,20 +63,22 @@ const grid = (W, H) => {
   const place = (x, y, clip, up) => layers.push({ style: 'position:absolute;left:' + x + 'px;top:' + y + 'px;width:' + W * CW + 'px;height:' + (clip || H * LH) + 'px;overflow:hidden', inner: 'margin-top:-' + (up || 0) + 'px', rows: rows(), runs: [] });
   return { W, H, put, T, R, fill, hl, vl, keys, keycap, views, header, place };
 };
-// The sidebar, its cells as in every terminal: sel is the tab in front, out the tab in a window of its own.
+// The sidebar, its cells as in every terminal: sel is the tab in front, out the tab in a window of its own, merged the tabs under Merged.
 const SB = 34;
-const sidebar = (c, sel, out) => {
+const sidebar = (c, sel, out, merged) => {
   c.fill(0, 0, SB, c.H, '1');
   const btn = (x, s, fg, bg) => { let n = x + c.put(x, 0, '\uE0B6', bg); n += c.put(n, 0, s, fg, 'b', bg); c.put(n, 0, '\uE0B4', bg); };
-  btn(1, '←', 'a', '3'); btn(5, '→', 'f', '3'); btn(9, '⊞ 3', 'y', '3'); c.put(10, 0, '⊞', 'a', 'b'); c.put(15, 0, '9 tabs', 'd'); c.R(32, 0, '/ filter', 'd');
+  btn(1, '←', 'a', '3'); btn(5, '→', 'f', '3'); btn(9, '⊞ 3', 'y', '3'); c.put(10, 0, '⊞', 'a', 'b'); c.put(15, 0, 9 + (merged || []).length + ' tabs', 'd'); c.R(32, 0, '/ filter', 'd');
   const label = (y, s, tone, n) => { c.put(1, y, s, tone, 'b'); c.R(32, y, String(n), tone); };
   label(2, 'NOTIFICATIONS', 'a', 5);
   [['✓', 'g', 'Landed 8e1f2a7', '1m'], ['◷', 'y', 'Design review → 3:00', '12m'], ['✓', 'g', 'PR 212 merged', '40m'], ['@', 'b', 'Ana mentioned you', '1h'], ['✎', 'm', 'Standup note written', '9h']].forEach(([m, tone, s, when], i) => { c.T(2, 3 + i, [m, tone], ' ' + s); c.R(32, 3 + i, when, 'd'); });
-  const tab = (y, m, tone, n, name, sub) => { const s = n === sel; if (s) { c.fill(0, y, SB, 2, '4'); c.put(0, y, '▌', 'a'); c.put(0, y + 1, '▌', 'a'); } c.T(2, y, [m, tone], ' ', [String(n), 'n' + n], ' ', [name, 't', s ? 'b' : '']); c.put(6, y + 1, sub, 'd'); if (n === out) c.R(32, y, '⧉', 'a'); };
+  const tab = (y, m, tone, n, name, sub) => { const s = n === sel; if (s) { c.fill(0, y, SB, 2, '4'); c.put(0, y, '▌', 'a'); c.put(0, y + 1, '▌', 'a'); } c.T(2, y, [m, tone], ' ', [String(n), 'n' + (n > 9 ? n - 9 : n)], n > 9 ? '' : ' ', [(n > 9 ? ' ' : '') + name, 't', s ? 'b' : '']); c.put(6, y + 1, sub, 'd'); if (n === out) c.R(32, y, '⧉', 'a'); };
   label(9, 'NEEDS YOU', 'y', 3); tab(10, '●', 'y', 2, 'stable note IDs', 'Bash: git push origin main'); tab(12, '●', 'y', 6, 'review PR 41', 'asks: which fixture?'); tab(14, '●', 'y', 4, 'full titles', 'tests failed: 2 of 401');
   label(17, 'WORKING', 'b', 3); tab(18, '⠹', 'b', 1, 'planning', 'Monitor: fork parity'); tab(20, '⠹', 'b', 3, 'M-d uncommitted', 'Edit diffview.lua'); tab(22, '⠼', 'b', 7, 'Rust port notes', 'Read upgrade.rs');
   label(25, 'LANDING', 'm', 1); tab(26, '▲', 'm', 5, 'benchmark harness', '2nd in the landing queue');
-  label(29, 'IDLE', 'd', 2); tab(30, '○', 'd', 8, 'handoff', 'idle 58m'); tab(32, '○', 'd', 9, 'oncall watch', 'idle 14m');
+  let y = 29;
+  if (merged) { label(y, 'MERGED', 'g', merged.length); merged.forEach(([n, name], i) => tab(y + 1 + i * 2, '✓', 'g', n, name, 'merged')); y += 2 + merged.length * 2; }
+  label(y, 'IDLE', 'd', 2); tab(y + 1, '○', 'd', 8, 'handoff', 'idle 58m'); tab(y + 3, '○', 'd', 9, 'oncall watch', 'idle 14m');
   c.keys(1, c.H - 1, [['M-t', 'new'], ['M-j', 'jump'], ['M-a', 'next']]);
   c.vl(SB, 0, c.H);
 };

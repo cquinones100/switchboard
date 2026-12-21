@@ -63,20 +63,22 @@ const grid = (W, H) => {
   const place = (x, y, clip, up) => layers.push({ style: 'position:absolute;left:' + x + 'px;top:' + y + 'px;width:' + W * CW + 'px;height:' + (clip || H * LH) + 'px;overflow:hidden', inner: 'margin-top:-' + (up || 0) + 'px', rows: rows(), runs: [] });
   return { W, H, put, T, R, fill, hl, vl, keys, keycap, views, header, place };
 };
-// The sidebar, its cells as in every terminal: sel is the tab in front, out the tab in a window of its own.
+// The sidebar, its cells as in every terminal: sel is the tab in front, out the tab in a window of its own, merged the tabs under Merged.
 const SB = 34;
-const sidebar = (c, sel, out) => {
+const sidebar = (c, sel, out, merged) => {
   c.fill(0, 0, SB, c.H, '1');
   const btn = (x, s, fg, bg) => { let n = x + c.put(x, 0, '\uE0B6', bg); n += c.put(n, 0, s, fg, 'b', bg); c.put(n, 0, '\uE0B4', bg); };
-  btn(1, '←', 'a', '3'); btn(5, '→', 'f', '3'); btn(9, '⊞ 3', 'y', '3'); c.put(10, 0, '⊞', 'a', 'b'); c.put(15, 0, '9 tabs', 'd'); c.R(32, 0, '/ filter', 'd');
+  btn(1, '←', 'a', '3'); btn(5, '→', 'f', '3'); btn(9, '⊞ 3', 'y', '3'); c.put(10, 0, '⊞', 'a', 'b'); c.put(15, 0, 9 + (merged || []).length + ' tabs', 'd'); c.R(32, 0, '/ filter', 'd');
   const label = (y, s, tone, n) => { c.put(1, y, s, tone, 'b'); c.R(32, y, String(n), tone); };
   label(2, 'NOTIFICATIONS', 'a', 5);
   [['✓', 'g', 'Landed 8e1f2a7', '1m'], ['◷', 'y', 'Design review → 3:00', '12m'], ['✓', 'g', 'PR 212 merged', '40m'], ['@', 'b', 'Ana mentioned you', '1h'], ['✎', 'm', 'Standup note written', '9h']].forEach(([m, tone, s, when], i) => { c.T(2, 3 + i, [m, tone], ' ' + s); c.R(32, 3 + i, when, 'd'); });
-  const tab = (y, m, tone, n, name, sub) => { const s = n === sel; if (s) { c.fill(0, y, SB, 2, '4'); c.put(0, y, '▌', 'a'); c.put(0, y + 1, '▌', 'a'); } c.T(2, y, [m, tone], ' ', [String(n), 'n' + n], ' ', [name, 't', s ? 'b' : '']); c.put(6, y + 1, sub, 'd'); if (n === out) c.R(32, y, '⧉', 'a'); };
+  const tab = (y, m, tone, n, name, sub) => { const s = n === sel; if (s) { c.fill(0, y, SB, 2, '4'); c.put(0, y, '▌', 'a'); c.put(0, y + 1, '▌', 'a'); } c.T(2, y, [m, tone], ' ', [String(n), 'n' + (n > 9 ? n - 9 : n)], n > 9 ? '' : ' ', [(n > 9 ? ' ' : '') + name, 't', s ? 'b' : '']); c.put(6, y + 1, sub, 'd'); if (n === out) c.R(32, y, '⧉', 'a'); };
   label(9, 'NEEDS YOU', 'y', 3); tab(10, '●', 'y', 2, 'stable note IDs', 'Bash: git push origin main'); tab(12, '●', 'y', 6, 'review PR 41', 'asks: which fixture?'); tab(14, '●', 'y', 4, 'full titles', 'tests failed: 2 of 401');
   label(17, 'WORKING', 'b', 3); tab(18, '⠹', 'b', 1, 'planning', 'Monitor: fork parity'); tab(20, '⠹', 'b', 3, 'M-d uncommitted', 'Edit diffview.lua'); tab(22, '⠼', 'b', 7, 'Rust port notes', 'Read upgrade.rs');
   label(25, 'LANDING', 'm', 1); tab(26, '▲', 'm', 5, 'benchmark harness', '2nd in the landing queue');
-  label(29, 'IDLE', 'd', 2); tab(30, '○', 'd', 8, 'handoff', 'idle 58m'); tab(32, '○', 'd', 9, 'oncall watch', 'idle 14m');
+  let y = 29;
+  if (merged) { label(y, 'MERGED', 'g', merged.length); merged.forEach(([n, name], i) => tab(y + 1 + i * 2, '✓', 'g', n, name, 'merged')); y += 2 + merged.length * 2; }
+  label(y, 'IDLE', 'd', 2); tab(y + 1, '○', 'd', 8, 'handoff', 'idle 58m'); tab(y + 3, '○', 'd', 9, 'oncall watch', 'idle 14m');
   c.keys(1, c.H - 1, [['M-t', 'new'], ['M-j', 'jump'], ['M-a', 'next']]);
   c.vl(SB, 0, c.H);
 };
@@ -164,7 +166,7 @@ const cardN = (x, y, w, h, chosen) => V(x, y, w, h, 'border-radius:10px;backgrou
 
 // ─── THE BOARD ───────────────────────────────────────────────────────────────
 mainWindow('planning', (c) => {
-  sidebar(c, 1);
+  sidebar(c, 1, 0, [[10, 'image cache'], [11, 'tab colors']]);
   c.header(35, 119, 1, '⠹', 'planning', '~/switchboard · main · working 2m', 'M-a next: 2 stable note IDs');
   c.keycap(140, 2, '⌘', 'Commands');
   planning(c, 35, 119);
@@ -174,7 +176,7 @@ const W = 460, H = 246, X = WX + (COLS * CW - W) / 2, Y = TOP;
 V(X, Y, W, H, 'border-radius:0 0 12px 12px;background:#262a3c;' + EDGE + 'border-top:none;box-shadow:0 22px 60px rgba(0,0,0,.65)');
 P(X + 24, Y + 22, W - 48, 1, 'Close 2 merged tabs and remove their worktrees?', { s: 15, b: 700, l: 22 });
 V(X + 24, Y + 58, W - 48, 112, 'border-radius:8px;background:rgba(0,0,0,.24)');
-[['10', 'n1', 'image cache', '~/switchboard/.claude/worktrees/image-cache'], ['11', 'n5', 'tab colors', '~/switchboard/.claude/worktrees/tab-colors']].forEach(([n, tone, name, dir], i) => { const y = Y + 68 + i * 48; S(X + 38, y, W - 76, [[n + '  ', col(tone)], [name]], { b: 600 }); S(X + 38, y + 20, W - 76, dir, { s: 11, c: 'd', mono: 1 }); });
+[['10', 'n1', 'image cache', '~/switchboard/.claude/worktrees/image-cache'], ['11', 'n2', 'tab colors', '~/switchboard/.claude/worktrees/tab-colors']].forEach(([n, tone, name, dir], i) => { const y = Y + 68 + i * 48; S(X + 38, y, W - 76, [[n + '  ', col(tone)], [name]], { b: 600 }); S(X + 38, y + 20, W - 76, dir, { s: 11, c: 'd', mono: 1 }); });
 button(X + W - 228, Y + H - 50, 96, 'No'); button(X + W - 120, Y + H - 50, 96, 'Yes', true);
 S(X + 24, Y + H - 44, 190, '↵ or y  Yes     esc or n  No', { s: 11, c: 'd' });
 // ─────────────────────────────────────────────────────────────────────────────
