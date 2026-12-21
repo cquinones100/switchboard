@@ -113,6 +113,18 @@ fn wait_tick(server: &TestServer, pane: &str, after: u64) -> u64 {
     }
 }
 
+/// As the macOS app leaves one it started, until a terminal attaches.
+#[test]
+fn a_server_no_terminal_has_attached_to_restarts_on_the_new_build() {
+    let server = TestServer::start();
+    let pid = server.pid();
+    assert_eq!(pids(&server.list()), Vec::<u32>::new());
+    let said = server.ok(&["upgrade"]);
+    assert!(said.contains("keeping 0 panes in 0 tabs"), "{said}");
+    assert_eq!(server.pid(), pid);
+    server.attach(100, 30).wait_text("$");
+}
+
 #[test]
 fn an_upgrade_keeps_every_pane_running_and_the_server_its_pid() {
     let server = TestServer::start();

@@ -30,7 +30,9 @@
 //!   `~/.claude.json`, `~/.claude/settings.json` and `settings.local.json`,
 //!   `~/.config/switchboard` and the clone your CLAUDE.md's rules come from,
 //!   through any link, so nothing the try does writes to yours.
-//! - fresh: `~/.local/state` (the server's and the rest, the browser view's
+//! - fresh: `~/.local/share/switchboard` (what setup writes,
+//!   and the `binary-path` install.sh writes for the macOS app),
+//!   `~/.local/state` (the server's and the rest, the browser view's
 //!   Chrome profile `browser/` among them, signed in to nothing, its Neovim plugin
 //!   in `nvim-data` among them; the loader for it goes in the linked
 //!   `~/.local/share/nvim`, which only names the plugin to source), `~/.cache`,
@@ -1573,6 +1575,7 @@ mod tests {
         .unwrap();
         write(&real.join(".local/share/nvim/x"), "\n");
         write(&real.join(".local/share/switchboard/switchboard.md"), "\n");
+        write(&real.join(".local/share/switchboard/binary-path"), "/x\n");
         write(&real.join(".local/state/switchboard/layout.json"), "{}\n");
         write(&real.join(".cache/switchboard/x"), "\n");
         write(&real.join(".local/bin/rg"), "#!/bin/sh\n");

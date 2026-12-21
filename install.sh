@@ -39,7 +39,13 @@
 # even with its checksum changed to match), and puts `switchboard` in
 # ~/.local/bin, saying how to add that to your PATH when it isn't there.
 # It then says to run `switchboard setup`, the guided setup, as a step of
-# its own (SWITCHBOARD_SETUP=1 runs it here instead). With `--notes` it
+# its own (SWITCHBOARD_SETUP=1 runs it here instead). On a Mac it also
+# installs the macOS app, Switchboard.app, in ~/Applications, its archive
+# checked the same way before anything is installed (SWITCHBOARD_NO_APP=1
+# leaves it out), and writes the binary's path to
+# ~/.local/share/switchboard/binary-path, where the app, which has no
+# binary of its own and never sees SWITCHBOARD_BIN_DIR when opened from
+# Finder, finds it. With `--notes` it
 # installs `switchboard-notes` instead, Notes alone, which has releases of
 # its own in the same repository, tagged `notes-v<version>`, signed with the
 # same key. Run again, it installs
@@ -56,6 +62,7 @@
 #   SWITCHBOARD_BIN_DIR      where the binary goes, in place of ~/.local/bin
 #   SWITCHBOARD_GITHUB_API   GitHub's API, in place of https://api.github.com
 #   SWITCHBOARD_SETUP        1, it runs `switchboard setup` once installed
+#   SWITCHBOARD_NO_APP       1, it leaves the macOS app out
 #   SWITCHBOARD_RELEASE_KEY  a public key trusted beside the release keys, for
 #                            the tests' own releases
 #
@@ -169,6 +176,69 @@ $SWITCHBOARD_RELEASE_KEY"
     || fail "$(basename "$1") isn't signed by Switchboard's release key, so it may not be the file that was published (or this ssh-keygen is older than OpenSSH 8.1). Nothing was installed."
 }
 
+# The address of the release's file named $1, from its JSON; nothing when it
+# has none.
+asset() {
+  printf '%s\n' "$json" | field browser_download_url | grep "/$1\$" | head -n 1 || true
+}
+
+# Downloads the release's archive named $1 into $tmp with its checksum and
+# signature, and refuses it unless both check out.
+download() {
+  archive_url=$(asset "$1")
+  sum_url=$(asset "$1.sha256")
+  sig_url=$(asset "$1.sig")
+  [ -n "$archive_url" ] && [ -n "$sum_url" ] && [ -n "$sig_url" ] \
+    || fail "release $tag has no $1 with its checksum and signature."
+  fetch "$archive_url" "$tmp/$1" || fail "couldn't download $1."
+  fetch "$sum_url" "$tmp/$1.sha256" || fail "couldn't download $1.sha256."
+  fetch "$sig_url" "$tmp/$1.sig" || fail "couldn't download $1.sig."
+
+  # The checksum file is `<hash>  <name>`, as shasum writes it.
+  expected=$(sed -n '1s/^[[:space:]]*\([0-9A-Fa-f]\{64\}\).*/\1/p' "$tmp/$1.sha256" | tr 'A-F' 'a-f')
+  [ -n "$expected" ] || fail "$1.sha256 doesn't hold a SHA-256."
+  actual=$(sha256 "$tmp/$1")
+  [ "$actual" = "$expected" ] \
+    || fail "$1 isn't the file that was published (its SHA-256 is $actual, the release says $expected). Nothing was installed."
+  check_signature "$tmp/$1" "$tmp/$1.sig"
+  say "Checked its checksum, and its signature by Switchboard's release key."
+}
+
+# Writes the installed binary's path for the macOS app to find it by.
+write_binary_path() {
+  share="$HOME/.local/share/switchboard"
+  # Absolute, whatever SWITCHBOARD_BIN_DIR was given as.
+  path="$(cd "$bin_dir" && pwd)/switchboard"
+  mkdir -p "$share" \
+    && printf '%s\n' "$path" > "$share/.binary-path.$$" \
+    && mv -f "$share/.binary-path.$$" "$share/binary-path" \
+    || fail "couldn't write $share/binary-path, which the app finds switchboard by; switchboard itself is installed."
+}
+
+# Puts the app unpacked at $1 in ~/Applications: copied beside the one there
+# first, so the two renames that swap them are all that can come between.
+install_app() {
+  apps="$HOME/Applications"
+  new="$apps/.Switchboard.app.new.$$"
+  mkdir -p "$apps" && mkdir "$new" \
+    || fail "couldn't write in $apps, so the app isn't installed; switchboard itself is."
+  if ! cp -R "$1" "$new/Switchboard.app"; then
+    rm -rf "$new"
+    fail "couldn't write in $apps, so the app isn't installed; switchboard itself is."
+  fi
+  if [ -e "$apps/Switchboard.app" ]; then
+    mv "$apps/Switchboard.app" "$new/old.app" \
+      || { rm -rf "$new"; fail "couldn't replace $apps/Switchboard.app; switchboard itself is installed."; }
+  fi
+  if ! mv "$new/Switchboard.app" "$apps/Switchboard.app"; then
+    [ ! -e "$new/old.app" ] || mv "$new/old.app" "$apps/Switchboard.app"
+    rm -rf "$new"
+    fail "couldn't put the app in $apps; switchboard itself is installed."
+  fi
+  rm -rf "$new"
+  say "Installed Switchboard.app in $apps."
+}
+
 # A string field of GitHub's JSON for a release, one value a line. The JSON
 # is split at its commas first, since GitHub may send it on one line; no
 # value read here (a tag, a download URL) has a comma in it.
@@ -233,33 +303,41 @@ main() {
   esac
   version=${tag#"$tagged"}
   archive="$app-$version-$t.tar.gz"
-  archive_url=$(printf '%s\n' "$json" | field browser_download_url | grep "/$archive\$" | head -n 1 || true)
-  sum_url=$(printf '%s\n' "$json" | field browser_download_url | grep "/$archive.sha256\$" | head -n 1 || true)
-  sig_url=$(printf '%s\n' "$json" | field browser_download_url | grep "/$archive.sig\$" | head -n 1 || true)
-  [ -n "$archive_url" ] && [ -n "$sum_url" ] && [ -n "$sig_url" ] \
-    || fail "release $tag has no $archive with its checksum and signature."
+  on_a_mac=
+  case $app:$t in
+    switchboard:*-apple-darwin) on_a_mac=1 ;;
+  esac
+  # The app needs macOS 14, and a release from before it has none: either
+  # way the binary is installed alone.
+  app_archive=
+  if [ -n "$on_a_mac" ] && [ "${SWITCHBOARD_NO_APP:-}" != 1 ]; then
+    app_archive="switchboard-app-$version-universal-apple-darwin.tar.gz"
+    macos=$(sw_vers -productVersion 2>/dev/null || true)
+    if [ -z "$(asset "$app_archive")" ]; then
+      app_archive=
+    elif [ -n "$macos" ] && [ "${macos%%.*}" -lt 14 ]; then
+      say "Leaving out the macOS app, which needs macOS 14 or later."
+      app_archive=
+    fi
+  fi
 
   tmp=$(mktemp -d 2>/dev/null || mktemp -d -t switchboard)
   trap 'rm -rf "$tmp"' EXIT
   trap 'exit 130' INT TERM
   say "Downloading $called $version for ${t}…"
-  fetch "$archive_url" "$tmp/$archive" || fail "couldn't download $archive."
-  fetch "$sum_url" "$tmp/$archive.sha256" || fail "couldn't download $archive.sha256."
-  fetch "$sig_url" "$tmp/$archive.sig" || fail "couldn't download $archive.sig."
-
-  # The checksum file is `<hash>  <name>`, as shasum writes it.
-  expected=$(sed -n '1s/^[[:space:]]*\([0-9A-Fa-f]\{64\}\).*/\1/p' "$tmp/$archive.sha256" | tr 'A-F' 'a-f')
-  [ -n "$expected" ] || fail "$archive.sha256 doesn't hold a SHA-256."
-  actual=$(sha256 "$tmp/$archive")
-  [ "$actual" = "$expected" ] \
-    || fail "$archive isn't the file that was published (its SHA-256 is $actual, the release says $expected). Nothing was installed."
-  check_signature "$tmp/$archive" "$tmp/$archive.sig"
-  say "Checked its checksum, and its signature by Switchboard's release key."
-
+  download "$archive"
   mkdir "$tmp/unpacked"
   tar -xzf "$tmp/$archive" -C "$tmp/unpacked" || fail "couldn't unpack $archive."
   binary=$(find "$tmp/unpacked" -type f -name "$app" | head -n 1)
   [ -n "$binary" ] || fail "$archive has no $app in it."
+  if [ -n "$app_archive" ]; then
+    say "Downloading the macOS app…"
+    download "$app_archive"
+    mkdir "$tmp/app"
+    tar -xzf "$tmp/$app_archive" -C "$tmp/app" || fail "couldn't unpack $app_archive."
+    bundle="$tmp/app/${app_archive%.tar.gz}/Switchboard.app"
+    [ -f "$bundle/Contents/Info.plist" ] || fail "$app_archive has no Switchboard.app in it. Nothing was installed."
+  fi
 
   # Copied beside the old one and renamed over it, so a switchboard running
   # now goes on running, and nothing half-copied is ever in its place. It
@@ -277,6 +355,8 @@ main() {
   mv -f "$new/$app" "$bin_dir/$app"
   rmdir "$new"
   say "Installed $("$bin_dir/$app" --version) in $bin_dir."
+  [ -z "$on_a_mac" ] || write_binary_path
+  [ -z "$app_archive" ] || install_app "$bundle"
 
   case ":$PATH:" in
     *":$bin_dir:"*) ;;

@@ -6,8 +6,8 @@
 # errors (with the net feature and without it, and without it for Apple
 # silicon, which checks macOS's paths from Linux, below) and the tests, in
 # jobs of their own;
-# and on an Apple silicon Mac a job running the same clippy and building the
-# tests into an archive, whose tests two jobs then run half each: three
+# and on an Apple silicon Mac a job building and testing the macOS app
+# (macos/), running the same clippy and building the tests into an archive, whose tests two jobs then run half each: three
 # macOS jobs a run, since the account runs few at once, while the whole
 # suite on one small Mac took 15 minutes and timed out tests waiting on the
 # screen. Intel Macs are
@@ -27,8 +27,8 @@
 # documentation (docs/, ARCHITECTURE.md, CLAUDE.md, the READMEs) or a skill
 # (assets/skills/, .claude/skills/), which the code compiles in or the
 # tests read, so the Linux jobs run on them still; full, when a file is one
-# only a Mac checks or one the caches are keyed on (src/platform/, the
-# workflows, Cargo.lock, rust-toolchain.toml, a Cargo.toml, a build.rs,
+# only a Mac checks or one the caches are keyed on (src/platform/, macos/,
+# the workflows, Cargo.lock, rust-toolchain.toml, a Cargo.toml, a build.rs,
 # install.sh), which adds the three macOS jobs; and linux for anything else,
 # whose clippy job also runs clippy for macOS's paths from Linux, so a
 # macOS-only compile error or warning still fails the PR, while the macOS tests wait
@@ -163,7 +163,8 @@ jobs:
           kind=light
           while IFS= read -r file; do
             [ -n "$file" ] || continue
-            if [[ "$file" == src/platform/* || "$file" == .github/workflows/* \
+            if [[ "$file" == src/platform/* || "$file" == macos/* \
+              || "$file" == .github/workflows/* \
               || "$file" == Cargo.lock || "$file" == rust-toolchain.toml \
               || "$file" =~ (^|/)Cargo\.toml$ || "$file" =~ (^|/)build\.rs$ \
               || "$file" == install.sh ]]; then
@@ -302,6 +303,10 @@ jobs:
         run: cargo clippy --locked --all-targets --no-default-features --features phone,merge-queue,routines,coordinator -- -D warnings
       - name: Clippy with every plugin left out
         run: cargo clippy --locked --all-targets --no-default-features --features net -- -D warnings
+      - name: Build the macOS app
+        run: macos/build.sh
+      - name: The macOS app's tests
+        run: swift test --package-path macos
       - name: Build the test binaries into an archive
         run: cargo nextest archive --locked --archive-file tests.tar.zst
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

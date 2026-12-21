@@ -29,10 +29,12 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 pub use switchboard_plugin_api::release::{
-    RELEASE_KEYS, SIGNATURE_NAMESPACE, expected_hash, release_keys, sha256_hex, verify,
-    verify_signature,
+    MAC_BUNDLE, RELEASE_KEYS, SIGNATURE_NAMESPACE, expected_hash, release_keys, replace_bundle,
+    sha256_hex, verify, verify_signature,
 };
-use switchboard_plugin_api::release::{SWITCHBOARD, binary_named, replace_named, says_version_of};
+use switchboard_plugin_api::release::{
+    SWITCHBOARD, Version, binary_named, replace_named, says_version_of,
+};
 
 /// The `switchboard` binary inside a release's archive, wherever the
 /// archive keeps it (the workflow puts it in a folder named after the
@@ -61,6 +63,22 @@ pub fn says_version(binary: &Path) -> Result<String> {
 pub fn installed_binary() -> Result<PathBuf> {
     let exe = crate::util::exe().context("couldn't find the running switchboard")?;
     Ok(fs::canonicalize(&exe).unwrap_or(exe))
+}
+
+/// The macOS app where install.sh puts it, when it is there, as it is only
+/// on a Mac.
+pub fn installed_app() -> Option<PathBuf> {
+    let app = crate::paths::home_join("Applications").join(MAC_BUNDLE);
+    app.is_dir().then_some(app)
+}
+
+/// The version an app's Info.plist gives it, as macos/build.sh writes it;
+/// `None` when it can't be read.
+pub fn app_version(app: &Path) -> Option<Version> {
+    let plist = fs::read_to_string(app.join("Contents/Info.plist")).ok()?;
+    let (_, after) = plist.split_once("<key>CFBundleShortVersionString</key>")?;
+    let value = after.trim_start().strip_prefix("<string>")?;
+    Version::parse(value.split_once("</string>")?.0)
 }
 
 #[cfg(test)]
