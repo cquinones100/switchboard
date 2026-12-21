@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A mission control view with a pane beside it in the native app</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.scr{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:13.3333px;line-height:18px;white-space:pre;-webkit-font-smoothing:antialiased}
+.ln{height:18px;overflow:hidden}
+</style>
+</helmet>
+<div class="scr" style="width:1280px;height:868px;box-sizing:border-box;background:radial-gradient(120% 90% at 20% 0%,#2b3350 0%,#1a1d2e 45%,#0e1019 100%);overflow:hidden;position:relative">
+<a href="Index.dc.html" style="position:absolute;top:2px;right:24px;font-size:11px;line-height:16px;color:#8d93a8;text-decoration:none">index</a>
+<sc-for list="{{layers}}" as="l" hint-placeholder-count="40"><div style="{{l.style}}"><div style="{{l.inner}}"><sc-for list="{{l.rows}}" as="row" hint-placeholder-count="0"><div class="ln"><sc-for list="{{row.runs}}" as="r" hint-placeholder-count="6"><span style="{{r.style}}">{{r.text}}</span></sc-for></div></sc-for></div><sc-for list="{{l.runs}}" as="t" hint-placeholder-count="1"><span style="{{t.style}}">{{t.text}}</span></sc-for></div></sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":868}}'>
+class Component extends DCLogic {
+renderVals() {
+// THE NATIVE APP'S BOARDS: a macOS window over the desktop. What the server composed is drawn as cells, in the app's font;
+// what the app draws itself (the title bar, the side panel, popovers, sheets, mission control's window) is in the system's
+// font and macOS's shapes, in Switchboard's colors.
+const FG = { t: '#c9cdd9', d: '#8d93a8', a: '#5fd7ff', y: '#f2c56b', g: '#7fd18b', b: '#82aaff', r: '#ff8a94', m: '#c49bff', o: '#e0896b', k: '#11131a', L: '#3a3f52', f: '#565b6e', w: '#ffffff', n1: '#8bd5ca', n2: '#f5bde6', n3: '#b7bdf8', n4: '#a6da95', n5: '#f5a97f', n6: '#91d7e3', n7: '#ee99a0', n8: '#c6a0f6', n9: '#e8d5a4' };
+const BG = { 0: '#15161e', 1: '#11121a', 2: '#1b1e29', 3: '#20243a', 4: '#262b40', 5: '#2a2e3d', A: '#5fd7ff', G: '#1d3a2a', R: '#3a1d24', E: '#1f2232', H1: '#8bd5ca', H2: '#f5bde6', H3: '#b7bdf8' };
+// Every layer, back to front, in the board's pixels: a grid of cells has rows, a native view has runs of text.
+const layers = [];
+
+// ─── THE CELLS ───────────────────────────────────────────────────────────────
+// The cell's size comes from the font you pick, here JetBrains Mono at 13⅓ px: 8 px across, so no letter is spaced and its
+// ligatures join; lines, blocks and pill ends are drawn to fill the cell, not taken from the font.
+const CW = 8, LH = 18;
+const LINE = { '\uE0B6': 'capl', '\uE0B4': 'capr', '─': 'h', '│': 'v', '▌': 'lh' };
+const lineCss = (kind, col) => kind === 'capl' ? 'background:radial-gradient(100% 50% at 100% 50%,' + col + ' 98%,transparent 100%)' : kind === 'capr' ? 'background:radial-gradient(100% 50% at 0% 50%,' + col + ' 98%,transparent 100%)' : 'background:linear-gradient(' + col + ',' + col + ') ' + (kind === 'h' ? 'center/100% 1px' : kind === 'v' ? 'center/1px 100%' : 'left/50% 100%') + ' no-repeat';
+const grid = (W, H) => {
+  const g = Array.from({ length: H }, () => Array.from({ length: W }, () => ({ c: ' ', fg: 't', bg: '0', f: '' })));
+  const put = (x, y, s, fg, f, bg) => { let i = 0; for (const ch of s) { const xx = x + i; if (y >= 0 && y < H && xx >= 0 && xx < W) g[y][xx] = { c: ch, fg: fg || 't', bg: bg || g[y][xx].bg, f: f || '' }; i++; } return i; };
+  const T = (x, y, ...p) => { for (const q of p) x += typeof q === 'string' ? put(x, y, q) : put(x, y, q[0], q[1], q[2], q[3]); return x; };
+  const R = (xr, y, s, fg, f, bg) => put(xr - [...s].length + 1, y, s, fg, f, bg);
+  const fill = (x, y, w, h, bg) => { for (let j = y; j < y + h; j++) put(x, j, ' '.repeat(w), 't', '', bg); };
+  const hl = (x, y, w) => put(x, y, '─'.repeat(w), 'L');
+  const vl = (x, y, h) => { for (let j = y; j < y + h; j++) put(x, j, '│', 'L'); };
+  const keys = (x, y, list) => { for (const [k, what] of list) { x += put(x, y, k, 'a'); x += put(x, y, ' ' + what + '  ', 'd'); } return x; };
+  // A key you can press or click, with what it does; lit while what it opens is in front.
+  const keycap = (x, y, k, what, lit) => { const kb = lit ? 'A' : '3'; let n = x + put(x, y, '\uE0B6', kb); n += put(n, y, k + (lit ? ' ' : ''), lit ? 'k' : 'a', 'b', kb); if (!lit) n += put(n, y, '\uE0B4', kb); n += put(n, y, ' ' + what + (lit ? '' : ' '), lit ? 't' : 'd', lit ? 'b' : '', lit ? '4' : ''); if (lit) n += put(n, y, '\uE0B4', '4'); return n + 1; };
+  // A tab's views, those that fit the header.
+  const views = (x, y, on, end) => { for (const [k, l] of [['M-c', 'Claude'], ['M-d', 'Diff'], ['M-v', 'PR'], ['M-i', 'Ticket'], ['M-e', 'Note'], ['M-h', 'History']]) if (x + k.length + l.length + 4 <= end) x = keycap(x, y, k, l, l === on); };
+  // A tab's header: its line in the tab's color, its views' keys, a rule.
+  const header = (x, w, n, mark, name, where, right) => { put(x, 0, ' '.repeat(w), 'k', '', 'H' + n); T(x + 1, 0, [mark, 'k'], [' ' + n + ' ' + name, 'k', 'b'], ['   ' + where, 'k']); if (right) R(x + w - 2, 0, right, 'k'); views(x + 1, 2, 'Claude', x + w); hl(x, 3, w); };
+  // The rows as spans: neighbors that look alike are one, so a ligature joins; a glyph a font may draw wider keeps its cell.
+  const rows = () => g.map((row) => {
+    const runs = []; let cur = null;
+    for (const c of row) { const line = LINE[c.c], odd = !line && !/[\x20-\x7e]/.test(c.c), key = (line ? c.c : '') + c.fg + '|' + c.bg + '|' + c.f; if (cur && !odd && !cur.odd && cur.key === key && (!line || line === 'h')) { cur.text += c.c; cur.n++; } else { cur = { key, odd, line, text: c.c, n: 1, c }; runs.push(cur); } }
+    return { runs: runs.map((q) => { const at = 'display:inline-block;vertical-align:top;height:' + LH + 'px;width:' + q.n * CW + 'px;'; if (q.line) return { text: '', style: at + 'background-color:' + BG[q.c.bg] + ';' + lineCss(q.line, FG[q.c.fg] || BG[q.c.fg]).replace('background:', 'background-image:').replace(/ (center|left)\/([^ ]+ [^ ]+) no-repeat$/, ';background-position:$1;background-size:$2;background-repeat:no-repeat') }; return { text: q.text, style: at + 'color:' + FG[q.c.fg] + ';background:' + BG[q.c.bg] + (q.c.f.includes('b') ? ';font-weight:700' : '') + (q.odd ? ';text-align:center;overflow:hidden' : '') }; }) };
+  });
+  // Placed at x, y of the board, cut to `clip` rows of pixels and moved up by `up` of them, as a pane between two rows is.
+  const place = (x, y, clip, up) => layers.push({ style: 'position:absolute;left:' + x + 'px;top:' + y + 'px;width:' + W * CW + 'px;height:' + (clip || H * LH) + 'px;overflow:hidden', inner: 'margin-top:-' + (up || 0) + 'px', rows: rows(), runs: [] });
+  return { W, H, put, T, R, fill, hl, vl, keys, keycap, views, header, place };
+};
+// The sidebar, its cells as in every terminal: sel is the tab in front, out the tab in a window of its own.
+const SB = 34;
+const sidebar = (c, sel, out) => {
+  c.fill(0, 0, SB, c.H, '1');
+  const btn = (x, s, fg, bg) => { let n = x + c.put(x, 0, '\uE0B6', bg); n += c.put(n, 0, s, fg, 'b', bg); c.put(n, 0, '\uE0B4', bg); };
+  btn(1, '←', 'a', '3'); btn(5, '→', 'f', '3'); btn(9, '⊞ 3', 'y', '3'); c.put(10, 0, '⊞', 'a', 'b'); c.put(15, 0, '9 tabs', 'd'); c.R(32, 0, '/ filter', 'd');
+  const label = (y, s, tone, n) => { c.put(1, y, s, tone, 'b'); c.R(32, y, String(n), tone); };
+  label(2, 'NOTIFICATIONS', 'a', 5);
+  [['✓', 'g', 'Landed 8e1f2a7', '1m'], ['◷', 'y', 'Design review → 3:00', '12m'], ['✓', 'g', 'PR 212 merged', '40m'], ['@', 'b', 'Ana mentioned you', '1h'], ['✎', 'm', 'Standup note written', '9h']].forEach(([m, tone, s, when], i) => { c.T(2, 3 + i, [m, tone], ' ' + s); c.R(32, 3 + i, when, 'd'); });
+  const tab = (y, m, tone, n, name, sub) => { const s = n === sel; if (s) { c.fill(0, y, SB, 2, '4'); c.put(0, y, '▌', 'a'); c.put(0, y + 1, '▌', 'a'); } c.T(2, y, [m, tone], ' ', [String(n), 'n' + n], ' ', [name, 't', s ? 'b' : '']); c.put(6, y + 1, sub, 'd'); if (n === out) c.R(32, y, '⧉', 'a'); };
+  label(9, 'NEEDS YOU', 'y', 3); tab(10, '●', 'y', 2, 'stable note IDs', 'Bash: git push origin main'); tab(12, '●', 'y', 6, 'review PR 41', 'asks: which fixture?'); tab(14, '●', 'y', 4, 'full titles', 'tests failed: 2 of 401');
+  label(17, 'WORKING', 'b', 3); tab(18, '⠹', 'b', 1, 'planning', 'Monitor: fork parity'); tab(20, '⠹', 'b', 3, 'M-d uncommitted', 'Edit diffview.lua'); tab(22, '⠼', 'b', 7, 'Rust port notes', 'Read upgrade.rs');
+  label(25, 'LANDING', 'm', 1); tab(26, '▲', 'm', 5, 'benchmark harness', '2nd in the landing queue');
+  label(29, 'IDLE', 'd', 2); tab(30, '○', 'd', 8, 'handoff', 'idle 58m'); tab(32, '○', 'd', 9, 'oncall watch', 'idle 14m');
+  c.keys(1, c.H - 1, [['M-t', 'new'], ['M-j', 'jump'], ['M-a', 'next']]);
+  c.vl(SB, 0, c.H);
+};
+// Tab 1's Claude, in a pane w cells wide, and its prompt at the foot.
+const planning = (c, x, w) => {
+  const cut = (s) => [...s].length > w - 2 ? [...s].slice(0, w - 3).join('') + '…' : s;
+  const say = (y, s, fg, f, bg) => c.put(x + 1, y, cut(s), fg, f, bg);
+  say(5, '> how many commits are left to port? ', 't', '', '4');
+  say(7, '● About five. GitHub counts our main as 27 commits');
+  say(8, '  ahead, but the fork rebuilt most of them its own'); say(9, '  way.');
+  ['Land without asking', 'Uncommitted changes in M-d', 'Sealed review of community PRs', 'Stable note IDs', 'The plan-item project skill'].forEach((s, i) => say(11 + i, '  ' + (i + 1) + '. ' + s));
+  say(17, '> tell me when it reaches parity ', 't', '', '4');
+  c.T(x + 1, 19, ['●', 'g'], [' Monitor', 't', 'b'], '(fork reaching parity)'); say(20, '  Monitor started (expires in 30m)', 'd');
+  c.T(x + 1, 22, ['✱ Brewing…', 'o'], [' (2m 14s · esc to interrupt)', 'd']);
+  c.hl(x, c.H - 4, w); c.put(x + 1, c.H - 3, '>'); c.put(x + 3, c.H - 3, ' ', 'k', '', 'n0'); c.hl(x, c.H - 2, w);
+  c.put(x + 2, c.H - 1, 'Opus 5.5', 'd'); c.R(x + w - 2, c.H - 1, '⏵⏵ auto mode on', 'd');
+};
+BG.n0 = '#c9cdd9';
+
+// ─── THE NATIVE PARTS ────────────────────────────────────────────────────────
+const SF = "font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',Inter,system-ui,sans-serif;";
+const MONO = "font-family:'JetBrains Mono',ui-monospace,monospace;";
+const V = (x, y, w, h, css, runs) => layers.push({ style: 'position:absolute;box-sizing:border-box;left:' + x + 'px;top:' + y + 'px;width:' + w + 'px;height:' + h + 'px;' + SF + (css || ''), inner: '', rows: [], runs: (typeof runs === 'string' ? [[runs]] : runs || []).map(([text, css2]) => ({ text, style: css2 || '' })) });
+// A line of text, cut with … where it ends; o: s size, c color, b weight, r right-aligned, m in the middle, mono.
+const S = (x, y, w, runs, o) => { o = o || {}; const s = o.s || 13; V(x, y, w, Math.round(s * 1.4), 'font-size:' + s + 'px;line-height:' + Math.round(s * 1.4) + 'px;color:' + (FG[o.c || 't'] || o.c) + ';font-weight:' + (o.b || 400) + ';white-space:pre;overflow:hidden;text-overflow:ellipsis;' + (o.r ? 'text-align:right;' : o.m ? 'text-align:center;' : '') + (o.mono ? MONO : ''), runs); };
+// Words that wrap in a box n lines tall.
+const P = (x, y, w, n, runs, o) => { o = o || {}; const s = o.s || 13, l = o.l || Math.round(s * 1.45); V(x, y, w, n * l, 'font-size:' + s + 'px;line-height:' + l + 'px;color:' + (FG[o.c || 't'] || o.c) + ';font-weight:' + (o.b || 400) + ';white-space:pre-wrap;overflow:hidden;' + (o.mono ? MONO : ''), runs); };
+const col = (c, css) => 'color:' + FG[c] + ';' + (css || '');
+const EDGE = 'border:1px solid rgba(255,255,255,.13);';
+// A window: macOS's corners, shadow and traffic lights, its title bar the color of what is under it; back dims its lights.
+const BAR = 28;
+const win = (x, y, w, h, title, o) => {
+  o = o || {};
+  V(x, y, w, h, 'border-radius:11px;background:' + BG[0] + ';box-shadow:0 0 0 1px rgba(255,255,255,.14),0 24px 60px rgba(0,0,0,.6),0 4px 14px rgba(0,0,0,.4)');
+  if (o.side) V(x, y, o.side, h, 'border-radius:11px 0 0 11px;background:' + BG[1]);
+  if (title) S(x + (o.side || 80), y + 5, w - (o.side || 80) * (o.side ? 1 : 2), title, { m: 1, b: 600, c: o.back ? 'f' : 'd' });
+  ['#ff5f57', '#febc2e', '#28c840'].forEach((c, i) => V(x + 12 + i * 20, y + (o.lights || 8), 12, 12, 'border-radius:50%;background:' + (o.back ? '#3a3f52' : c)));
+};
+// A popover: macOS's material over what it covers, no dimming behind; at names where its arrow points from.
+const popover = (x, y, w, h, arrow) => {
+  if (arrow) V(x - 8, y + arrow - 8, 16, 16, 'transform:rotate(45deg);background:#262a3c;border:1px solid rgba(255,255,255,.28)');
+  V(x, y, w, h, 'border-radius:12px;background:rgba(36,40,57,.94);backdrop-filter:blur(30px) saturate(1.5);' + EDGE + 'box-shadow:0 18px 50px rgba(0,0,0,.55),0 2px 8px rgba(0,0,0,.35)');
+  if (arrow) V(x - 1, y + arrow - 11, 4, 22, 'background:#262a3c');
+};
+// The filter of a menu or a list: what / puts the cursor in; typed is null with the cursor in it and nothing typed.
+const field = (x, y, w, h, typed, hint, right) => { V(x, y, w, h, 'border-radius:' + (h > 30 ? 9 : 6) + 'px;background:rgba(0,0,0,.28);' + EDGE); const s = h > 30 ? 15 : 13, t = y + Math.round((h - s * 1.4) / 2); S(x + 10, t, w - 20, typed === null ? [['▏', col('a')], [hint, col('d')]] : typed ? [[typed], ['▏', col('a')]] : [[hint, col('d')]], { s }); if (right) S(x + w - 90, t, 80, right, { s, c: 'd', r: 1 }); };
+// A row of a menu: the chosen one filled with the accent, its words dark on it; its key at the right in the Mac's marks.
+const item = (x, y, w, h, words, key, chosen) => { if (chosen) V(x, y, w, h, 'border-radius:6px;background:' + FG.a); const t = y + Math.round((h - 18) / 2); S(x + 10, t, w - (key ? 80 : 20), words, { c: chosen ? 'k' : 't', b: chosen ? 600 : 400 }); if (key) S(x + w - 90, t, 80, key, { r: 1, c: chosen ? 'k' : 'd' }); };
+// A push button; the default one filled, Enter's.
+const button = (x, y, w, words, main) => { V(x, y, w, 28, 'border-radius:7px;background:' + (main ? FG.a : '#363b52') + ';box-shadow:inset 0 .5px 0 rgba(255,255,255,.18)'); S(x, y + 5, w, words, { m: 1, b: main ? 600 : 500, c: main ? 'k' : 't' }); };
+// A toolbar's button, a glyph on its own round.
+const tool = (x, y, glyph, off) => { V(x, y, 26, 24, 'border-radius:6px;background:rgba(255,255,255,.07)'); S(x, y + 3, 26, glyph, { m: 1, c: off ? 'f' : 't', b: 500 }); };
+const chipN = (x, y, w, text, tone) => { V(x, y, w, 20, 'border-radius:10px;background:' + ({ b: '#20304f', g: '#1d3a2a', y: '#3a3220', r: '#3a1d24', m: '#2a2440' }[tone] || '#2a2e3d')); S(x, y + 2, w, text, { s: 11, m: 1, c: tone || 'd', b: 500 }); };
+// The main window, and where its cells start.
+const WX = 24, WY = 24, COLS = 154, ROWS = 44, TOP = WY + BAR;
+const mainWindow = (title, draw, o) => { win(WX, WY, COLS * CW, BAR + ROWS * LH + 6, title, Object.assign({ side: SB * CW + 4 }, o)); const c = grid(COLS, ROWS); draw(c); c.place(WX, TOP); return c; };
+// The side panel, a native view from column px to the window's edge: its bar, then what it shows from the row under it.
+const PC = 91, PXL = WX + PC * CW, PWD = (COLS - PC) * CW, PBAR = 40;
+const panel = (name, about) => { V(PXL, TOP, PWD, ROWS * LH + 6, 'background:#191b26;border-left:1px solid #3a3f52;border-radius:0 0 11px 0'); V(PXL + 1, TOP, PWD - 1, PBAR, 'background:#20243a;border-bottom:1px solid rgba(0,0,0,.45)'); if (name) S(PXL + 14, TOP + 11, PWD - 100, [[name, 'font-weight:600'], ['   ' + about, col('d')]]); };
+const panelTools = () => { tool(PXL + PWD - 66, TOP + 8, '•••'); tool(PXL + PWD - 34, TOP + 8, '✕'); };
+const withPanel = (c) => { sidebar(c, 1); c.header(35, 56, 1, '⠹', 'planning', '~/switchboard · main'); planning(c, 35, 56); };
+// Mission control's window: its views in a source list grouped as the server groups them, a toolbar over the view in front.
+const MX = 24, MY = 24, MW = 1232, MH = 820, ML = 208, MT = 52;
+const missionControl = (on, about) => {
+  win(MX, MY, MW, MH, '', { side: ML, lights: 20 });
+  V(MX + ML, MY, 1, MH, 'background:#262a3a');
+  let y = MY + 56;
+  for (const [group, rows] of [['Work', [['Tabs', '3 need you', 'y'], ['Landing', '6'], ['Autopilot', '2 working', 'b'], ['Routines', 'next 9:00'], ['Reopen', '5']]], ['Code', [['PRs', '12'], ['Tickets', '3'], ['CI', '1 failing', 'r']]], ['Day', [['Calendar', 'next 3:00'], ['Slack', '2 new', 'a'], ['Inbox', '4 unread', 'a'], ['Notifications', '5', 'a']]], ['System', [['Usage', '$8.41'], ['Resources', ''], ['Settings', ''], ['Keys', '']]]]) {
+    S(MX + 18, y, 150, group, { s: 11, b: 600, c: 'd' }); y += 20;
+    for (const [name, count, tone] of rows) { const lit = name === on; if (lit) V(MX + 10, y, ML - 20, 28, 'border-radius:6px;background:#2c3350'); S(MX + 20, y + 5, 110, name, { b: lit ? 600 : 400, c: lit ? 'w' : 't' }); S(MX + 100, y + 6, ML - 120, count, { s: 12, r: 1, c: tone || 'd' }); y += 28; }
+    y += 14;
+  }
+  V(MX + ML + 1, MY + MT, MW - ML - 1, 1, 'background:#262a3a');
+  S(MX + ML + 20, MY + 9, 300, on, { s: 15, b: 700 }); S(MX + ML + 20, MY + 29, 400, about, { s: 11, c: 'd' });
+  field(MX + MW - 262, MY + 12, 212, 28, '', 'Filter', '/'); tool(MX + MW - 40, MY + 14, '•••');
+};
+const heading = (x, y, w, text, tone, n) => { S(x, y, w, text, { s: 12, b: 700, c: tone }); S(x, y, w, String(n), { s: 12, r: 1, c: tone }); };
+// A card: the chosen one ringed with the accent.
+const cardN = (x, y, w, h, chosen) => V(x, y, w, h, 'border-radius:10px;background:#1d202d;' + (chosen ? 'box-shadow:0 0 0 2px ' + FG.a + ',0 6px 18px rgba(0,0,0,.35);' : 'box-shadow:0 0 0 1px rgba(255,255,255,.08);'));
+// ─────────────────────────────────────────────────────────────────────────────
+
+// ─── THE BOARD ───────────────────────────────────────────────────────────────
+missionControl('PRs', '12 open and merged this week');
+const SIDE = 336, X = MX + ML + 20, PX = MX + MW - SIDE, W = PX - X - 20, GAP = 10, CWD = Math.floor((W - 4 * GAP) / 5), TOPY = MY + MT + 18;
+const pr = (i, y, n, state, tone, title, foot, chosen, faded) => { const x = X + i * (CWD + GAP); cardN(x, y, CWD, 92, chosen); S(x + 10, y + 9, CWD - 34, '#' + n, { s: 12, b: 600, c: faded ? 'd' : 'a' }); if (state) S(x + CWD - 30, y + 9, 20, state, { s: 12, r: 1, c: tone }); P(x + 10, y + 28, CWD - 20, 2, title, { s: 12, l: 17, c: faded ? 'd' : 't', b: chosen ? 600 : 400 }); S(x + 10, y + 67, CWD - 20, foot, { s: 11, c: 'd' }); };
+[['Draft', 'd', [[318, '◌', 'y', 'undo in the notes sidebar', 'tab 8']]], ['In review', 'b', [[2035, '✓', 'g', 'help overlay keys', 'tab 3']]], ['Changes asked', 'r', [[2027, '✕', 'r', 'sidebar header on short screens', 'Ben']]], ['Approved', 'g', [[2019, '✓', 'g', 'image cache', 'Ana, Sam']]], ['Landing', 'm', [[2040, '✓', 'g', 'calendar RSVP from the menu', 'train 3 · CI 6m'], [219, '✓', 'g', 'tab colors', 'train 3 · CI 6m'], [2031, '✓', 'g', 'settings page layout', 'next, train 4', true], [208, '✓', 'g', 'billing page', 'GitHub\'s · 3rd']]]].forEach(([name, tone, prs], i) => {
+  heading(X + i * (CWD + GAP) + 2, TOPY, CWD - 4, name, tone, prs.length);
+  prs.forEach(([n, m, t, title, foot, chosen], j) => pr(i, TOPY + 26 + j * 102, n, m, t, title, foot, chosen));
+});
+const DONE = MY + MH - 160;
+V(X, DONE - 16, W, 1, 'background:#262a3a'); heading(X + 2, DONE, W - 4, 'Merged this week', 'd', 4);
+[[2024, 'undo for a closed tab', '1d ago · Ana'], [2021, 'tips in the corner', '2d ago · you'], [2016, 'hover lights the row', '4d ago · Sam'], [2009, 'respawn keeps the PR', '6d ago · you']].forEach(([n, title, foot], i) => pr(i, DONE + 26, n, '', '', title, foot, false, true));
+// The pane beside: the chosen PR's description, its edge a line that drags.
+V(PX, MY + MT + 1, SIDE, MH - MT - 1, 'background:#191b26;border-left:1px solid #262a3a;border-radius:0 0 11px 0');
+const L = PX + 20, LW = SIDE - 40; let y = TOPY;
+S(L, y, LW, [['#2031  ', col('a')], ['Settings page layout']], { s: 15, b: 700 }); y += 24;
+S(L, y, LW, [['Switchboard\'s merge queue', col('m')], ['  ·  next, train 4']], { s: 12, c: 'd' }); y += 36;
+const part = (s) => { S(L, y, LW, s, { s: 11, b: 600, c: 'd' }); y += 20; };
+part('Summary'); P(L, y, LW, 3, 'Lay the Settings view out in two columns, its categories on the left, options on the right, so a long list no longer scrolls off screen.'); y += 76;
+part('How a change is saved');
+[['Enter', 0, 64], ['settings.json', 92, 104], ['apply', 224, 72]].forEach(([s, x, w], i) => { V(L + x, y, w, 30, 'border-radius:7px;background:#1d202d;box-shadow:0 0 0 1px ' + FG.a); S(L + x, y + 6, w, s, { s: 12, m: 1 }); if (i) S(L + x - 28, y + 6, 28, '→', { m: 1, c: 'd' }); }); y += 50;
+part('Checks'); for (const s of ['Settings view fits a 30-row screen', 'Enter opens the option\'s choices', '/ filters by name and category', 'settings.json keeps only changed keys']) { S(L, y, LW, [['✓  ', col('g')], [s]]); y += 22; } y += 14;
+part('Screenshot'); V(L, y, LW, 200, 'border-radius:8px;background:#0f1017;box-shadow:0 0 0 1px rgba(255,255,255,.08)'); V(L + 10, y + 10, 92, 180, 'border-radius:5px;background:#1b1e29');
+['Sidebar', 'Mission control', 'Notes', 'Integrations', 'Claude'].forEach((s, i) => S(L + 18, y + 18 + i * 20, 80, s, { s: 9, c: i ? 'd' : 'a' }));
+['Condensed sidebar', 'Notifications at the top', 'Group headings in color', 'Two-line tabs', 'Key hints at the bottom', 'Show the filter'].forEach((s, i) => { S(L + 114, y + 18 + i * 28, 120, s, { s: 9 }); V(L + LW - 42, y + 17 + i * 28, 30, 14, 'border-radius:7px;background:' + (i ? '#1d3a2a' : '#2a2e3d')); S(L + LW - 42, y + 18 + i * 28, 30, i ? 'on' : 'off', { s: 8, m: 1, c: i ? 'g' : 'd' }); });
+y += 210; S(L, y, LW, 'settings.png', { s: 11, c: 'd' });
+// ─────────────────────────────────────────────────────────────────────────────
+return { layers: layers };
+}
+}
+</script>
+</body>
+</html>
