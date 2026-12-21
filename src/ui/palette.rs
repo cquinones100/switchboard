@@ -24,6 +24,10 @@
 //! offers them) and the diff's ("Diff: …", from its table of actions,
 //! where it is now). As you type they stay above every other match but a
 //! command picked after exactly what is typed.
+//!
+//! What it lists comes from `commands`, which gives every command as it is
+//! for a client, one it can't use now marked hidden rather than left out;
+//! the palette shows the rest.
 //! Both files are under `~/.local/state/switchboard/palette/`, in a
 //! directory only you can read, since what you type names your work.
 
@@ -53,6 +57,8 @@ pub struct Entry {
     /// The keys bound to it, as tmux's notation writes them, root table
     /// first; the prefix's written after the prefix key.
     pub keys: Vec<String>,
+    /// Whether the palette leaves it out, as it can't be used now.
+    pub hidden: bool,
 }
 
 impl Entry {
@@ -108,10 +114,10 @@ pub fn shown_key(keys: &str) -> String {
         .join(" ")
 }
 
-/// Every command the palette offers, by description: the bound actions
-/// with a note and the actions with no key of their own, leaving out the
-/// palette itself (picking it would only open it again) and a command
-/// tagged `#github` or `#linear` while that service is off; and a
+/// Every command, by description: the bound actions with a note and the
+/// actions with no key of their own, leaving out the palette itself
+/// (picking it would only open it again), a command tagged `#github` or
+/// `#linear` hidden while that service is off; and a
 /// "Mission control: <view>" for each sidebar plugin's view in `plugins`
 /// (the server's), by the title its plugin gives it now.
 pub fn entries(
@@ -136,6 +142,7 @@ pub fn entries(
                     words,
                     tags,
                     keys: Vec::new(),
+                    hidden: false,
                 });
                 by_action.len() - 1
             }
@@ -189,18 +196,19 @@ pub fn entries(
             action,
             tags,
             keys: Vec::new(),
+            hidden: false,
         }
     }));
-    // Left out while every service it is tagged with is off, as
+    // Hidden while every service it is tagged with is off, as
     // `integrations::tagged_off` refuses it.
     let tagged = |tags: &str, tag: &str| tags.split(' ').any(|t| t == tag);
-    by_action.retain(|e| {
+    for e in &mut by_action {
         let services = [("#github", github), ("#linear", linear)]
             .into_iter()
             .filter(|(tag, _)| tagged(&e.tags, tag));
         let mut services = services.peekable();
-        services.peek().is_none() || services.any(|(_, on)| on)
-    });
+        e.hidden = services.peek().is_some() && !services.any(|(_, on)| on);
+    }
     by_action.sort_by(|a, b| {
         (&a.words, &a.tags)
             .cmp(&(&b.words, &b.tags))
@@ -209,14 +217,14 @@ pub fn entries(
     by_action
 }
 
-/// Leaves out what serves developing Switchboard (M-p's "Restart
+/// Hides what serves developing Switchboard (M-p's "Restart
 /// Switchboard on the latest main" and "Try this tab's branch") unless `from_clone`, the running build
 /// having been made from Switchboard's clone (`dev::build_is_from_clone`):
 /// a release build has no clone to build, `switchboard update` offering its
 /// own restart.
-pub fn for_this_build(entries: &mut Vec<Entry>, from_clone: bool) {
-    if !from_clone {
-        entries.retain(|e| !matches!(e.action, Action::Upgrade | Action::TryBranch));
+pub fn for_this_build(entries: &mut [Entry], from_clone: bool) {
+    for e in entries {
+        e.hidden |= !from_clone && matches!(e.action, Action::Upgrade | Action::TryBranch);
     }
 }
 
@@ -233,6 +241,64 @@ pub fn autopilot_on(entries: &mut [Entry], note: &str) {
             crate::autopilot::mode::note_title(note)
         );
     }
+}
+
+/// What decides, for a client now, which commands are hidden and what they
+/// say.
+pub struct Here<Listed: Fn(&Action) -> bool> {
+    pub github: bool,
+    pub linear: bool,
+    /// Settings' `autopilot`.
+    pub autopilot: bool,
+    /// The running build was made from Switchboard's clone
+    /// (`dev::build_is_from_clone`).
+    pub from_clone: bool,
+    /// Whether the diff lists an action (`Diff::palette`).
+    pub diff_lists: Listed,
+    /// The client's pane is in a repository with the skill that reviews a
+    /// contributor's PR.
+    pub reviews: bool,
+    /// The one of pinning and unpinning the tab's number that would do
+    /// nothing (`Server::pin_not_offered`).
+    pub pin_not_offered: Action,
+    /// One view to read again, its service on (`Views::again_listed`).
+    pub again: bool,
+    /// The note autopilot works, by its path, while it is on.
+    pub working: Option<String>,
+}
+
+/// Every command for a client, each with its words, its key and whether it
+/// is hidden.
+pub struct Commands {
+    /// The app in front's own, which lead the palette.
+    pub front: Vec<FrontEntry>,
+    pub entries: Vec<Entry>,
+}
+
+/// Every command as it is `here`, with those of the app in front from what
+/// it answered (`front`).
+pub fn commands<Listed: Fn(&Action) -> bool>(
+    bindings: &Bindings,
+    plugins: &[PluginView],
+    here: &Here<Listed>,
+    front: Option<(Front, &crate::notes::socket::InFront)>,
+) -> Commands {
+    let mut entries = entries(bindings, here.github, here.linear, plugins);
+    for_this_build(&mut entries, here.from_clone);
+    let again = Action::part(crate::views::commands::REFRESH_VIEW);
+    for e in &mut entries {
+        e.hidden |= !(here.diff_lists)(&e.action)
+            || (e.action == Action::ReviewPr && !here.reviews)
+            || e.action == here.pin_not_offered
+            || (e.action == again && !here.again);
+    }
+    if let Some(note) = &here.working {
+        autopilot_on(&mut entries, note);
+    }
+    let front = front.map_or_else(Vec::new, |(app, front)| {
+        front_entries(app, front, here.autopilot, here.github, here.linear)
+    });
+    Commands { front, entries }
 }
 
 /// What a command listed only while its app is in front does.
@@ -254,6 +320,8 @@ pub struct FrontEntry {
     pub item: PickItem,
     pub preview: String,
     pub pick: FrontPick,
+    /// Whether the palette leaves it out, as it can't be used now.
+    pub hidden: bool,
 }
 
 /// What the app in front answered M-p on its socket, and the socket.
@@ -286,8 +354,8 @@ pub fn front_entries(
 
 /// The view's own commands (its manifest's, `When::InFront`) that it
 /// offers now, in the manifest's order, each "PR: <about>" with its key in
-/// the view, leaving out one tagged with a service that is off as the rest
-/// of the palette does.
+/// the view, one tagged with a service that is off hidden as the rest of
+/// the palette's are.
 pub fn view_entries(
     view: &str,
     front: &crate::notes::socket::InFront,
@@ -313,7 +381,7 @@ pub fn view_entries(
     };
     crate::mux::part::commands()
         .filter(|c| c.listed == switchboard_plugin_api::When::InFront(view.into()))
-        .filter(|c| offered(&c.name) && service_on(&c.tags))
+        .filter(|c| offered(&c.name))
         .map(|c| {
             let words = format!("{named}: {}", c.about);
             let key = c.in_app_key.clone().unwrap_or_default();
@@ -337,6 +405,7 @@ pub fn view_entries(
                     value: c.name.clone(),
                 },
                 pick: FrontPick::Act(Action::part(&c.name)),
+                hidden: !service_on(&c.tags),
             }
         })
         .collect()
@@ -367,21 +436,22 @@ pub fn diff_entries(front: &crate::notes::socket::InFront) -> Vec<FrontEntry> {
                     value: format!("diff:{}", c.name),
                 },
                 pick: FrontPick::Run(c.name.clone()),
+                hidden: false,
             }
         })
         .collect()
 }
 
 /// The commands listed while Notes is in front, from what the app answered
-/// (`front`): "Autopilot: work “<note>”" with a note shown and the
-/// autopilot setting on, then the app's own commands, the checklist item's
+/// (`front`): "Autopilot: work “<note>”" with a note shown, hidden with
+/// the autopilot setting off, then the app's own commands, the checklist item's
 /// first, each "Notes: <words>" with its key in Notes.
 pub fn notes_entries(front: &crate::notes::socket::InFront, autopilot: bool) -> Vec<FrontEntry> {
     let mut list = Vec::new();
     let note = front
         .note
         .as_ref()
-        .filter(|n| autopilot && crate::notes::serve::in_notes(n));
+        .filter(|n| crate::notes::serve::in_notes(n));
     if let Some(note) = note {
         let words = format!(
             "Autopilot: work “{}”",
@@ -401,6 +471,7 @@ No key: Notes in front lists it"
                 value: "notes:autopilot".into(),
             },
             pick: FrontPick::WorkNote(note.clone()),
+            hidden: !autopilot,
         });
     }
     list.extend(front.commands.iter().map(|c| {
@@ -420,6 +491,7 @@ No key: Notes in front lists it"
                 value: format!("notes:{}", c.name),
             },
             pick: FrontPick::Run(c.name.clone()),
+            hidden: false,
         }
     }));
     list
@@ -561,6 +633,125 @@ mod tests {
     use super::*;
     use crate::mux::Direction;
 
+    /// The names of the hidden ones.
+    fn hidden(all: &[Entry]) -> Vec<String> {
+        all.iter()
+            .filter(|e| e.hidden)
+            .map(|e| e.action.name())
+            .collect()
+    }
+
+    /// A client with every command but "Unpin this tab's number" to use.
+    fn here() -> Here<fn(&Action) -> bool> {
+        Here {
+            github: true,
+            linear: true,
+            autopilot: true,
+            from_clone: true,
+            diff_lists: |_| true,
+            reviews: true,
+            pin_not_offered: Action::UnpinTabNumber,
+            again: true,
+            working: None,
+        }
+    }
+
+    #[test]
+    fn a_command_a_client_cant_use_is_hidden_and_never_left_out() {
+        let bindings = Bindings::default();
+        let every = entries(&bindings, true, true, &[]);
+        let hides = |here: Here<fn(&Action) -> bool>| {
+            let all = commands(&bindings, &[], &here, None).entries;
+            let names = |l: &[Entry]| l.iter().map(|e| e.action.name()).collect::<Vec<_>>();
+            assert_eq!(names(&all), names(&every), "each still given, in its place");
+            let mut hidden = hidden(&all);
+            hidden.retain(|n| *n != Action::UnpinTabNumber.name());
+            hidden
+        };
+        assert!(hides(here()).is_empty());
+        assert_eq!(
+            hides(Here {
+                reviews: false,
+                ..here()
+            }),
+            [Action::ReviewPr.name()],
+            "outside a repository with the skill"
+        );
+        assert_eq!(
+            hides(Here {
+                again: false,
+                ..here()
+            }),
+            [crate::views::commands::REFRESH_VIEW],
+            "no one view to read again"
+        );
+        assert_eq!(
+            hides(Here {
+                pin_not_offered: Action::PinTabNumber,
+                ..here()
+            }),
+            [Action::PinTabNumber.name()],
+            "a tab already pinned"
+        );
+        assert_eq!(
+            hides(Here {
+                diff_lists: |a| *a != Action::Zoom,
+                ..here()
+            }),
+            [Action::Zoom.name()],
+            "what the diff doesn't list"
+        );
+        let mut from_a_release = hides(Here {
+            from_clone: false,
+            ..here()
+        });
+        from_a_release.sort();
+        assert_eq!(
+            from_a_release,
+            [Action::TryBranch.name(), Action::Upgrade.name()]
+        );
+        let github_off = hides(Here {
+            github: false,
+            ..here()
+        });
+        let only_github: Vec<String> = every
+            .iter()
+            .filter(|e| {
+                let tagged = |tag| e.tags.split(' ').any(|t| t == tag);
+                tagged("#github") && !tagged("#linear")
+            })
+            .map(|e| e.action.name())
+            .collect();
+        assert!(!only_github.is_empty());
+        assert_eq!(github_off, only_github);
+    }
+
+    #[test]
+    fn a_clients_commands_lead_with_the_front_apps_and_name_the_note_worked() {
+        use crate::notes::socket::{InFront, Listed};
+        let bindings = Bindings::default();
+        let front = InFront {
+            note: None,
+            commands: vec![Listed {
+                name: "The Story view".into(),
+                key: "{ }".into(),
+                tag: "diff".into(),
+            }],
+        };
+        let working = Here {
+            working: Some("Work/Ship it.md".into()),
+            ..here()
+        };
+        let all = commands(&bindings, &[], &working, Some((Front::Diff, &front)));
+        assert_eq!(all.front, diff_entries(&front));
+        assert!(
+            all.entries
+                .iter()
+                .any(|e| e.words.contains("show its board for Ship it"))
+        );
+        assert!(commands(&bindings, &[], &here(), None).front.is_empty());
+    }
+
     #[test]
     fn a_default_keys_action_stays_listed_when_keys_json_takes_its_key() {
         let mut bindings = Bindings::default();
@@ -596,16 +787,13 @@ mod tests {
     fn the_restart_and_the_try_are_listed_only_on_a_build_from_switchboard_s_clone() {
         let restart = |from_clone: bool| {
             let mut all = entries(&Bindings::default(), true, true, &[]);
-            let before = all.len();
             for_this_build(&mut all, from_clone);
-            (
-                all.iter().any(|e| e.action == Action::Upgrade),
-                all.iter().any(|e| e.action == Action::TryBranch),
-                before - all.len(),
-            )
+            hidden(&all)
         };
-        assert_eq!(restart(true), (true, true, 0));
-        assert_eq!(restart(false), (false, false, 2));
+        assert!(restart(true).is_empty());
+        let mut off = restart(false);
+        off.sort();
+        assert_eq!(off, [Action::TryBranch.name(), Action::Upgrade.name()]);
     }
 
     #[test]
@@ -907,10 +1095,9 @@ mod tests {
                 .any(|e| e.item.text.contains("resolve-conflicts")),
             "a PR without conflicts lists no /resolve-conflicts"
         );
-        assert!(
-            view_entries("pr-view", &offering(&["read-again"]), false, true).is_empty(),
-            "GitHub off"
-        );
+        let off = view_entries("pr-view", &offering(&["read-again"]), false, true);
+        assert_eq!(off.len(), 1);
+        assert!(off[0].hidden && !pr[0].hidden, "hidden with GitHub off");
         let ticket = view_entries(
             "ticket-view",
             &offering(&["read-again", "open"]),
@@ -1045,7 +1232,12 @@ mod tests {
             (all[1].item.key.as_str(), all[1].item.tags.as_str()),
             ("ga", "#notes #note")
         );
-        assert_eq!(notes_entries(&front, false).len(), 1, "autopilot off");
+        let off = notes_entries(&front, false);
+        assert_eq!(
+            off.iter().map(|n| n.hidden).collect::<Vec<_>>(),
+            [true, false],
+            "autopilot off"
+        );
         let listless = InFront {
             note: None,
             ..front
