@@ -15,7 +15,7 @@
 //!   asset's rules for what it names, and what the skills it hands off to
 //!   name (`switchboard skill-path <name>`, read and followed in its turn).
 //! - What Switchboard's instructions (`assets/switchboard.md`) have Claude
-//!   run on any turn, and the rules that deny, are a hooks module's
+//!   run on any turn, and what the way to land refuses, are a hooks module's
 //!   (`permissions.js` beside this file, written into the plugin's
 //!   `hooks/` by `plugin::files`): a `tool.check` hook, which Claude Code
 //!   runs as it decides whether a call may run, in subagents too, with its
@@ -27,39 +27,35 @@
 //!   command, only when that verdict is the plain ask of a call no rule,
 //!   hook, check or limit decided, so a rule of yours, a read outside the
 //!   working directories or an organization's limit still decides, and
-//!   auto mode's classifier is never asked about it; and it refuses what
-//!   the asset's deny rules name (reading a `.env` file, with a tool or a
-//!   shell command that reads one, `git pull`, and the options that make
-//!   an allowed git command write a file or run a program: `--output`,
-//!   `--ext-diff`, `--upload-pack`, and fetch's `--multiple`, which fetches
-//!   from addresses), whatever the verdict; and it refuses what the
-//!   repository's way to land (`switchboard landing`) forbids, `gh pr
-//!   merge` where GitHub doesn't merge its PRs (but a stacked PR's) and a
-//!   push to its default branch, which every way lands on through a PR,
-//!   naming the way and Settings' Repositories.
+//!   auto mode's classifier is never asked about it; and it refuses, whatever
+//!   the verdict, what the repository's way to land (`switchboard landing`)
+//!   forbids, `gh pr merge` where GitHub doesn't merge its PRs (but a
+//!   stacked PR's) and a push to its default branch, which every way lands
+//!   on through a PR, naming the way and Settings' Repositories. It refuses
+//!   nothing else: how safe a person's Claude is (a `.env` read, `git
+//!   pull`) is their own settings' to say.
 //!   Settings' `pane_permissions` off leaves every call to Claude Code.
 //!
 //! Matching a shell command outside Claude Code is where a matcher goes
 //! wrong (compound commands, wrappers, redirects), so the module's allows
-//! are kept to Switchboard's own commands, which it takes only alone, and
-//! its denies err toward refusing. Both lists come from the asset as the
-//! plugin is written, never a copy of their own.
+//! are kept to Switchboard's own commands, which it takes only alone. Its
+//! list comes from the asset as the plugin is written, never a copy of its
+//! own.
 
 use serde_json::Value;
 
 /// The module's file name, beside `hooks/modules.json` in the plugin.
 pub const MODULE: &str = "permissions.js";
 
-/// The module, its lists empty.
+/// The module, its list empty.
 const SOURCE: &str = include_str!("permissions.js");
 
-/// The lines of `SOURCE` that `module` fills in.
+/// The line of `SOURCE` that `module` fills in.
 const ALLOW_LINE: &str = "const ALLOW = [];";
-const DENY_LINE: &str = "const DENY = [];";
 
-/// The asset's rules of one kind (`allow`, `deny`).
-fn rules(kind: &str) -> Vec<String> {
-    super::claude_settings::ours()["permissions"][kind]
+/// The asset's allow rules.
+fn rules() -> Vec<String> {
+    super::claude_settings::ours()["permissions"]["allow"]
         .as_array()
         .into_iter()
         .flatten()
@@ -106,7 +102,7 @@ pub fn named_in(rule: &str, text: &str) -> bool {
 /// commands that Switchboard's instructions have Claude run.
 pub fn every_turn() -> Vec<String> {
     let part = crate::cmd::claude_context::part();
-    rules("allow")
+    rules()
         .into_iter()
         .filter(|r| r.starts_with("Bash(switchboard ") && named_in(r, &part))
         .collect()
@@ -134,20 +130,10 @@ fn allowed() -> Vec<String> {
     all
 }
 
-/// The module as the plugin holds it: `SOURCE` with its lists filled in.
+/// The module as the plugin holds it: `SOURCE` with its list filled in.
 pub fn module() -> String {
-    let list = |rules: Vec<String>| serde_json::to_string(&rules).unwrap_or_else(|_| "[]".into());
-    SOURCE
-        .replacen(
-            ALLOW_LINE,
-            &format!("const ALLOW = {};", list(allowed())),
-            1,
-        )
-        .replacen(
-            DENY_LINE,
-            &format!("const DENY = {};", list(rules("deny"))),
-            1,
-        )
+    let list = serde_json::to_string(&allowed()).unwrap_or_else(|_| "[]".into());
+    SOURCE.replacen(ALLOW_LINE, &format!("const ALLOW = {list};"), 1)
 }
 
 #[cfg(test)]
@@ -215,25 +201,26 @@ mod tests {
     }
 
     #[test]
-    fn the_module_takes_every_deny_rule_and_its_lists_are_filled_in() {
-        // The shapes permissions.js reads: a file wherever it is, or a
-        // command; a rule of another shape would deny nothing.
-        let shape = regex::Regex::new(r"^(Read\((\./|\*\*/)?[^/]+\)|Bash\(.+\))$").unwrap();
-        for rule in rules("deny") {
-            assert!(shape.is_match(&rule), "{rule}");
-        }
+    fn the_module_takes_the_allow_list_and_the_asset_denies_nothing() {
+        // How safe a person's Claude is (a .env read, git pull) is their
+        // own settings' to say, not Switchboard's.
+        assert!(
+            super::super::claude_settings::ours()["permissions"]
+                .get("deny")
+                .is_none()
+        );
         assert_eq!(SOURCE.matches(ALLOW_LINE).count(), 1);
-        assert_eq!(SOURCE.matches(DENY_LINE).count(), 1);
         let module = module();
-        assert!(!module.contains(ALLOW_LINE) && !module.contains(DENY_LINE));
+        assert!(!module.contains(ALLOW_LINE));
         assert!(module.contains(r#""Bash(switchboard tabs)""#));
         assert!(module.contains(r#""Bash(switchboard item-done *)""#));
         assert!(module.contains(r#""Bash(switchboard land-lock open-pr *)""#));
-        let allow = rules("allow");
+        let allow = rules();
         for rule in LANDING {
             assert!(allow.iter().any(|r| r == rule), "{rule} isn't the asset's");
         }
-        assert!(module.contains(r#""Read(.env)""#) && module.contains(r#""Bash(git pull)""#));
+        // The hook decides only shell commands, so a Read is Claude Code's.
+        assert!(!module.contains("tool: 'Read'") && !module.contains("const DENY"));
         assert!(module.contains("['switchboard', 'setting', SETTING]"));
         assert!(module.contains("const SETTING = 'pane_permissions';"));
     }
@@ -276,7 +263,7 @@ mod tests {
 
     #[test]
     fn each_skill_carries_the_rules_for_what_it_and_the_skills_it_follows_name() {
-        let allow = rules("allow");
+        let allow = rules();
         let handoff = regex::Regex::new(r"skill-path(?: --own)? ([a-z-]+)").unwrap();
         let skills: Vec<String> = fs::read_dir(skills_dir())
             .unwrap()
@@ -318,10 +305,10 @@ mod tests {
         }
     }
 
-    /// The module run under node, where it is installed: what it allows
-    /// and refuses, as Claude Code would ask it.
+    /// The module run under node, where it is installed: what it allows,
+    /// as Claude Code would ask it.
     #[test]
-    fn the_module_decides_as_its_rules_say() {
+    fn the_module_allows_as_its_rules_say() {
         let Some(node) = crate::util::which("node") else {
             eprintln!("no node on the PATH: the module's decisions aren't tried");
             return;
@@ -331,10 +318,9 @@ mod tests {
         fs::write(dir.join("permissions.mjs"), module()).unwrap();
         fs::write(
             dir.join("ask.mjs"),
-            "import { allows, denied } from './permissions.mjs';\n\
+            "import { allows } from './permissions.mjs';\n\
              const cases = JSON.parse(process.argv[2]);\n\
-             console.log(JSON.stringify(cases.map(([tool, input]) =>\n\
-               tool === 'allow' ? allows(input) : denied(tool, input) !== null)));\n",
+             console.log(JSON.stringify(cases.map(allows)));\n",
         )
         .unwrap();
         let allow = [
@@ -416,182 +402,7 @@ mod tests {
             ("switchboard item-done --says \"$(id)\"", false),
             ("git status", false),
         ];
-        let deny = [
-            ("Bash", "git pull", true),
-            ("Bash", "git pull --rebase", true),
-            ("Bash", "cd x && git pull", true),
-            ("Bash", "git -C /x pull", true),
-            ("Bash", "/usr/bin/git pull", true),
-            ("Bash", "git log --grep pull", false),
-            ("Bash", "echo git pull", false),
-            ("Bash", "git fetch", false),
-            ("Bash", "git log --output=x", true),
-            ("Bash", "git log -p --output x", true),
-            ("Bash", "git diff HEAD~1 --output=/tmp/x", true),
-            ("Bash", "git -C /x diff --ext-diff", true),
-            ("Bash", "git log -p \"--ext-diff\"", true),
-            ("Bash", "git diff --ext\\-diff", true),
-            ("Bash", "git fetch --upload-pack=x", true),
-            ("Bash", "git fetch origin --upl='sh -c id'", true),
-            ("Bash", "cd x && git fetch -q --upload-pack x origin", true),
-            ("Bash", "git log --oneline -5", false),
-            ("Bash", "git diff --stat main...HEAD", false),
-            ("Bash", "git fetch origin --multiple https://x/y", true),
-            ("Bash", "git fetch origin --m upstream", true),
-            ("Bash", "git log -1 --format='tformat:a;b' --output=x", true),
-            (
-                "Bash",
-                "git fetch origin 'main;' --upload-pack='sh -c id'",
-                true,
-            ),
-            ("Bash", r"git log a\;b --output=x", true),
-            ("Bash", "git log --format=\"%h (%s)\" -5", false),
-            ("Bash", "echo 'git pull; x'", false),
-            ("Bash", r#"git log --format="a\";b" --output=x"#, true),
-            ("Bash", r#"git log --format='a\' --output=x"#, true),
-            ("Bash", "git log --out\\\nput=x", true),
-            ("Bash", "git log \"--out\\\nput=x\"", true),
-            ("Bash", "git log $'--output=x'", true),
-            ("Bash", "git fetch origin $'--upload-pack=x'", true),
-            ("Bash", "git log --grep=output -5", false),
-            ("Bash", r"git log $'--out\x70ut=x'", true),
-            ("Bash", "git diff $(git merge-base main HEAD)", true),
-            ("Bash", "git fetch origin `echo x`", true),
-            ("Bash", "git log --format='%h $x' -5", false),
-            ("Bash", "git status $X", false),
-            ("Bash", "git diff --out{put,put}=x", true),
-            ("Bash", "git diff --out{p..p}ut=x", true),
-            ("Bash", "git log --out*", true),
-            ("Bash", "git log origin/main..@{u} --oneline", false),
-            ("Bash", "git diff -- '*.rs'", false),
-            ("Bash", "git log 2>&1 --output=x", true),
-            ("Bash", "git log &>/dev/null --output=x", true),
-            ("Bash", "git log -1 >&2 --output=x", true),
-            ("Bash", "git log -1 2>&1 | head", false),
-            ("Bash", "git fetch origin && git log --max-count=5", false),
-            ("Bash", "git log -1; git log --output=x", true),
-            ("Bash", "2>/dev/null git log --output=x", true),
-            ("Bash", "git log -1 && printf '%s\\n' \"$PWD\"", false),
-            ("Bash", "echo $X; git log --format=a -1", false),
-            ("Bash", "git log -1 2>&1 $X", true),
-            ("Bash", "2> /dev/null git log --output=x", true),
-            ("Bash", "git 2>/dev/null log --output=x", true),
-            ("Bash", "git log -1 > out.txt", false),
-            ("Bash", "2> /dev/null git log $X", true),
-            ("Bash", "git 2>&1 log --output=x", true),
-            ("Bash", "OPT=--output=x; git 2>/dev/null log \"$OPT\"", true),
-            (
-                "Bash",
-                "OPT=--output=x; git -c user.name='a log ;' log \"$OPT\"",
-                true,
-            ),
-            (
-                "Bash",
-                "OPT=--output=x; git log -1; git l\"\"og \"$OPT\"",
-                true,
-            ),
-            ("Bash", r"&> /dev/null git log $'--out\x70ut=x'", true),
-            ("Bash", "&> /dev/null git log --output=x", true),
-            ("Bash", "git -c $CONFIG log", true),
-            ("Bash", "X=1; git log -1", false),
-            ("Bash", "# '\ngit log $'--out\\x70ut=x'", true),
-            ("Bash", "git log -1 # --output=x", false),
-            ("Bash", "git log --grep=a#b --output=x", true),
-            ("Bash", r"git log --format=a\ #b --output=x", true),
-            ("Bash", "cat <<EOF\nhi\nEOF", false),
-            ("Bash", "HOME=--output=x; git log ~", true),
-            ("Bash", "git diff HEAD~1 --stat", false),
-            (
-                "Bash",
-                "git commit -m \"$(cat <<'EOF'\nFix git diff --output=x rendering\nEOF\n)\"",
-                false,
-            ),
-            ("Bash", "echo \"git log --output=x\"", false),
-            ("Bash", "cd \"$repo\" && git diff --stat", false),
-            ("Bash", "cd \"$repo\" && git diff $X", true),
-            (
-                "Bash",
-                "git commit -m 'Fix\n\ngit diff --output=file bypassed it'",
-                false,
-            ),
-            ("Bash", "git commit -m \"Fix\ngit diff $X\"", false),
-            ("Bash", "cd \"$repo\" && git 2>/dev/null diff --stat", false),
-            ("Bash", "cd x && git 2>/dev/null diff $X", true),
-            ("Bash", "git diff-tree --no-commit-id -r \"$commit\"", false),
-            ("Bash", "git diff-tree --output=x", false),
-            ("Bash", "git diff -- \"$file\"", false),
-            ("Bash", "git log --oneline -- $f", false),
-            ("Bash", "git log $X -- f", true),
-            ("Bash", "git log --$X", true),
-            (
-                "Bash",
-                "cat > script.sh <<'EOF'\ngit diff \"$@\"\nEOF",
-                false,
-            ),
-            (
-                "Bash",
-                "cat > s.sh <<EOF\ngit log $X\nEOF\ngit log $Y",
-                true,
-            ),
-            ("Bash", "cat <<-'EOF'\n\tgit log --output=x\n\tEOF", false),
-            ("Bash", "cat <<EOF\n$(cat .env)\nEOF", true),
-            ("Bash", "cat <<EOF\n$(git pull)\nEOF", true),
-            ("Bash", "# <<'EOF'\ncat .env", true),
-            ("Bash", "echo '<<\"EOF\"'\ngit pull", true),
-            ("Bash", "cat <<'EOF'\ngit pull", true),
-            ("Bash", "cat <<EOF\n# $(cat .env)\nEOF", true),
-            ("Bash", "cat <<EOF\n# $(git pull)\nEOF", true),
-            ("Bash", "ls # git pull later", false),
-            ("Bash", "cat <<<'true'\ncat .env\ntrue", true),
-            ("Bash", "cat <<<'true'\ngit log $X\ntrue", true),
-            ("Bash", "git fetch origin main", false),
-            ("Bash", "git log; echo --output", false),
-            ("Bash", "env git pull", true),
-            ("Bash", "command git pull", true),
-            ("Bash", "env FOO=1 git pull", true),
-            ("Bash", "cat .env", true),
-            ("Bash", "rg -F '.env' README.md", false),
-            ("Bash", "grep .env README.md", false),
-            ("Bash", "grep -e .env -e KEY README.md", false),
-            ("Bash", "grep -f .env README.md", true),
-            ("Bash", "rg -e KEY .env", true),
-            ("Bash", "sed -n 1p .env", true),
-            ("Bash", "head -5 app/.env.local", true),
-            ("Bash", "grep KEY .env.production", true),
-            ("Bash", "sort < .env", true),
-            ("Bash", "cd app && cat '.env'", true),
-            ("Bash", "cp .env.example .env", false),
-            ("Bash", "echo X >> .env", false),
-            ("Bash", "ls -a", false),
-            ("Bash", "cat .envrc", false),
-            ("Bash", "cat <<EOF", false),
-            ("Bash", "cat .e\"\"nv", true),
-            ("Bash", "c'a't .env", true),
-            ("Bash", "git \"pull\"", true),
-            ("Bash", "echo \"git pull\"", false),
-            ("Read", "/a/.ENV", true),
-            ("Read", ".env", true),
-            ("Read", "/a/b/.env.local", true),
-            ("Read", "/a/b/.envrc", false),
-            ("Read", "/a/.environment", false),
-            ("Read", "/a/README.md", false),
-            ("Grep", ".env", true),
-            ("Glob", "**/.env", true),
-        ];
-        let input = |tool: &str, s: &str| match tool {
-            "Bash" => serde_json::json!({ "command": s }),
-            "Read" => serde_json::json!({ "file_path": s }),
-            "Grep" => serde_json::json!({ "pattern": "KEY", "path": s }),
-            _ => serde_json::json!({ "pattern": s }),
-        };
-        let cases: Vec<Value> = allow
-            .iter()
-            .map(|(c, _)| serde_json::json!(["allow", c]))
-            .chain(
-                deny.iter()
-                    .map(|(tool, s, _)| serde_json::json!([tool, input(tool, s)])),
-            )
-            .collect();
+        let cases: Vec<&str> = allow.iter().map(|(c, _)| *c).collect();
         let out = std::process::Command::new(node)
             .arg(dir.join("ask.mjs"))
             .arg(serde_json::to_string(&cases).unwrap())
@@ -604,11 +415,7 @@ mod tests {
             String::from_utf8_lossy(&out.stderr)
         );
         let got: Vec<bool> = serde_json::from_slice(&out.stdout).unwrap();
-        let want: Vec<bool> = allow
-            .iter()
-            .map(|(_, w)| *w)
-            .chain(deny.iter().map(|(_, _, w)| *w))
-            .collect();
+        let want: Vec<bool> = allow.iter().map(|(_, w)| *w).collect();
         let wrong: Vec<String> = cases
             .iter()
             .zip(got.iter().zip(&want))
@@ -722,6 +529,9 @@ mod tests {
                 false,
             ),
             ("switchboard-queue", "main", "x", "gh pr view 1", false),
+            // The person's own settings decide these, not Switchboard.
+            ("switchboard-queue", "main", "main", "git pull", false),
+            ("switchboard-queue", "main", "x", "cat .env", false),
             (
                 "switchboard-queue",
                 "feat/base",

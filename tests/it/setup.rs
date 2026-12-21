@@ -657,14 +657,15 @@ fn the_guided_setup_writes_the_plugin_and_changes_nothing_the_second_time() {
             && module.contains("['switchboard', 'setting', 'pane_statusline']"),
         "{module}"
     );
-    // The permissions' module, its lists filled in from the asset.
+    // The permissions' module, its allow list filled in from the asset and
+    // no deny list: a .env read or git pull is the person's to decide.
     let module = read(&plugin.join("hooks/permissions.js"));
     assert!(
         module.contains("hook('tool.check', { tool: 'Bash' }"),
         "{module}"
     );
     assert!(
-        module.contains(r#""Bash(switchboard tabs)""#) && module.contains(r#""Bash(git pull)""#),
+        module.contains(r#""Bash(switchboard tabs)""#) && !module.contains(r#""Bash(git pull)""#),
         "{module}"
     );
 

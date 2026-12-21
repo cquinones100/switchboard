@@ -83,20 +83,6 @@
       "mcp__claude_ai_Linear__list_teams",
       "mcp__claude_ai_Linear__list_issue_statuses",
       "mcp__claude_ai_Linear__get_user"
-    ],
-    "deny": [
-      "Read(.env)",
-      "Read(.env.*)",
-      "Read(**/.env)",
-      "Read(**/.env.*)",
-      "Bash(git pull)",
-      "Bash(git pull *)",
-      "Bash(git log *--output*)",
-      "Bash(git diff *--output*)",
-      "Bash(git log *--ext-diff*)",
-      "Bash(git diff *--ext-diff*)",
-      "Bash(git fetch *--upl*)",
-      "Bash(git fetch *--m*)"
     ]
   },
   "hooks": {
