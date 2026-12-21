@@ -1,0 +1,562 @@
+//! A native client (src/mux/native): one of the test's own attached beside
+//! a terminal, sent the screen as data, pictures and PDFs as bytes and a
+//! browser view's page as its address, and handed over by an upgrade.
+
+use std::collections::HashMap;
+use std::io::Write;
+use std::os::unix::net::UnixStream;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use crate::common::{self, TestServer};
+use switchboard::mux::TabId;
+use switchboard::mux::input::{Key, Mouse, MouseButton, MouseKind};
+use switchboard::mux::native::VERSION;
+use switchboard::mux::native::wire::{Data, FromNative, History, Page, Row, Screen, ToNative};
+use switchboard::mux::proto::{self, ClientMsg, ServerMsg};
+
+struct NativeClient {
+    stream: UnixStream,
+    rx: mpsc::Receiver<ServerMsg>,
+    cells: Vec<Vec<String>>,
+    /// The last screen but its cells.
+    screen: Screen,
+    hellos: Vec<u32>,
+    /// Each picture sent, by its key, in order.
+    pictures: Vec<(u64, u32, u32, Vec<u8>)>,
+    files: Vec<(String, Vec<u8>)>,
+    pages: HashMap<TabId, Option<Page>>,
+    pages_told: usize,
+    history: Option<History>,
+    exit: Option<Option<String>>,
+}
+
+impl NativeClient {
+    fn attach(server: &TestServer, cols: u16, rows: u16) -> NativeClient {
+        NativeClient::attach_speaking(server, cols, rows, VERSION)
+    }
+
+    fn attach_speaking(server: &TestServer, cols: u16, rows: u16, version: u32) -> NativeClient {
+        let mut stream = UnixStream::connect(server.socket()).expect("the server answers");
+        stream
+            .write_all(&proto::encode_client(&ClientMsg::Attach {
+                session: None,
+                cols,
+                rows,
+                term: "test-app".into(),
+                xpixel: cols * 10,
+                ypixel: rows * 20,
+                cwd: None,
+                native: Some(version),
+            }))
+            .unwrap();
+        let mut reader = stream.try_clone().unwrap();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            while let Ok(Some(msg)) = proto::read_server(&mut reader) {
+                if tx.send(msg).is_err() {
+                    return;
+                }
+            }
+        });
+        NativeClient {
+            stream,
+            rx,
+            cells: Vec::new(),
+            screen: Screen::default(),
+            hellos: Vec::new(),
+            pictures: Vec::new(),
+            files: Vec::new(),
+            pages: HashMap::new(),
+            pages_told: 0,
+            history: None,
+            exit: None,
+        }
+    }
+
+    fn send(&mut self, sent: FromNative) {
+        let msg = proto::encode_client(&ClientMsg::Native(sent));
+        self.stream.write_all(&msg).unwrap();
+    }
+
+    fn type_text(&mut self, text: &str) {
+        for c in text.chars() {
+            let name = match c {
+                '\n' => "Enter".to_string(),
+                ' ' => "Space".to_string(),
+                c => c.to_string(),
+            };
+            let key = Key::parse(&name).unwrap_or_else(|| panic!("no key {name}"));
+            self.send(FromNative::Key(key));
+        }
+    }
+
+    fn take(&mut self, msg: ServerMsg) {
+        match msg {
+            ServerMsg::Native(ToNative::Hello { version }) => self.hellos.push(version),
+            ServerMsg::Native(ToNative::Frame(mut s)) => {
+                let blank = vec![" ".to_string(); s.cols.into()];
+                if s.whole {
+                    self.cells = vec![blank; s.rows.into()];
+                }
+                put(&mut self.cells, &std::mem::take(&mut s.changed), 0);
+                self.screen = s;
+            }
+            ServerMsg::Native(ToNative::History(h)) => self.history = Some(h),
+            ServerMsg::Native(ToNative::Page { tab, shown }) => {
+                self.pages_told += 1;
+                self.pages.insert(tab, shown);
+            }
+            ServerMsg::Native(_) => {}
+            ServerMsg::NativeData { what, bytes } => match what {
+                Data::Picture { key, width, height } => {
+                    self.pictures.push((key, width, height, bytes));
+                }
+                Data::File { name } => self.files.push((name, bytes)),
+            },
+            ServerMsg::Exit { message } => self.exit = Some(message),
+            other => panic!("a native client was sent {other:?}"),
+        }
+    }
+
+    /// Takes what comes until `pred`.
+    fn wait(&mut self, what: &str, pred: impl Fn(&NativeClient) -> bool) {
+        let deadline = common::deadline(Duration::from_secs(10));
+        while !pred(self) {
+            if let Ok(msg) = self.rx.recv_timeout(Duration::from_millis(50)) {
+                self.take(msg);
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no {what}:\n{}\n{:?}",
+                self.lines().join("\n"),
+                self.exit
+            );
+        }
+    }
+
+    /// Takes what comes for a moment.
+    fn settle(&mut self) {
+        while let Ok(msg) = self.rx.recv_timeout(Duration::from_millis(300)) {
+            self.take(msg);
+        }
+    }
+
+    fn lines(&self) -> Vec<String> {
+        self.cells.iter().map(|row| row.concat()).collect()
+    }
+
+    fn wait_text(&mut self, text: &str) {
+        self.wait(text, |c| c.lines().iter().any(|l| l.contains(text)));
+    }
+}
+
+/// Puts rows numbered from `first` into cells.
+fn put(cells: &mut [Vec<String>], rows: &[Row], first: u32) {
+    for row in rows {
+        for run in &row.runs {
+            for (i, cell) in run.cells.iter().enumerate() {
+                cells[(row.y - first) as usize][usize::from(run.x) + i] = cell.clone();
+            }
+        }
+    }
+}
+
+fn first_pane(server: &TestServer) -> serde_json::Value {
+    server.list()["sessions"][0]["tabs"][0]["panes"][0].clone()
+}
+
+#[test]
+fn a_native_client_gets_data_while_a_terminal_gets_escapes_and_both_type_in_one_pane() {
+    let server = TestServer::start();
+    let mut terminal = server.attach_as("xterm-ghostty", 100, 30);
+    terminal.wait_text("$");
+    let mut native = NativeClient::attach(&server, 90, 24);
+    native.wait_text("$");
+    assert_eq!(native.hellos, [VERSION]);
+    assert_eq!((native.screen.cols, native.screen.rows), (90, 24));
+    native.type_text("echo from''-app\n");
+    native.wait_text("from-app");
+    terminal.wait_text("from-app");
+    // Its grid sizes the panes.
+    let pane = first_pane(&server);
+    let area = native.screen.panes[0].clone();
+    assert_eq!(pane["rows"], area.rows);
+    assert_eq!(pane["cols"], area.cols);
+    assert!(area.rows < 24 && area.cols <= 90, "{area:?}");
+    terminal.type_text("echo from''-terminal\r");
+    terminal.wait_text("from-terminal");
+    native.send(FromNative::Paste("echo past''ed".into()));
+    native.type_text("\n");
+    native.wait_text("pasted");
+    native.wait_text("from-terminal");
+    assert!(common::sent(&terminal.raw, b"\x1b["));
+    // A larger grid sizes them larger.
+    let resize = ClientMsg::Resize {
+        cols: 120,
+        rows: 40,
+        xpixel: 1200,
+        ypixel: 800,
+    };
+    native
+        .stream
+        .write_all(&proto::encode_client(&resize))
+        .unwrap();
+    native.wait("the larger screen", |c| c.screen.rows == 40);
+    native.type_text("true\n");
+    native.wait("a larger pane", |c| c.screen.panes[0].rows > area.rows);
+    assert_eq!(first_pane(&server)["rows"], native.screen.panes[0].rows);
+}
+
+#[test]
+fn a_native_client_of_another_version_is_told_the_servers() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach_speaking(&server, 90, 24, VERSION + 1);
+    native.wait("the end", |c| c.exit.is_some());
+    assert_eq!(native.hellos, [VERSION]);
+    let why = native.exit.clone().flatten().unwrap();
+    assert!(why.contains(&format!("version {VERSION}")), "{why}");
+    assert!(native.cells.is_empty(), "nothing was drawn for it");
+}
+
+#[test]
+fn a_scroll_moves_the_panes_view_and_brings_the_rows_around_it() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 100, 24);
+    native.wait_text("$");
+    native.type_text("seq 1 200; echo do''ne\n");
+    native.wait_text("done");
+    let area = native.screen.panes[0].clone();
+    assert!(area.scrolls);
+    let pane = area.pane;
+    let scroll = |rows| FromNative::Scroll { pane, rows };
+    // The rows around the live view first, as a scroll begins.
+    native.send(scroll(0));
+    native.wait("the rows", |c| c.history.is_some());
+    let live = native.history.clone().unwrap();
+    assert_eq!(live.top + live.visible, live.total);
+    assert_eq!(live.first, live.top - live.visible);
+    native.send(scroll(7));
+    native.wait("7 rows back", |c| {
+        c.history.as_ref().is_some_and(|h| h.top == live.top - 7)
+    });
+    let back = native.history.clone().unwrap();
+    // Each row is where it says: the numbers follow one another, and the
+    // view's first row is the pane's on the screen.
+    let mut cells = vec![vec![" ".to_string(); area.cols.into()]; back.given as usize];
+    put(&mut cells, &back.rows, back.first);
+    let rows: Vec<String> = cells
+        .iter()
+        .map(|r| r.concat().trim().to_string())
+        .collect();
+    let first: u32 = rows[0].parse().unwrap();
+    for (i, row) in rows.iter().enumerate().take(back.visible as usize) {
+        assert_eq!(row.parse::<u32>().unwrap(), first + i as u32);
+    }
+    let shown = &rows[(back.top - back.first) as usize + 1];
+    native.wait("the view moved", |c| {
+        let line = c.cells[usize::from(area.y) + 1][area.x.into()..].concat();
+        line.split_whitespace().next() == Some(shown)
+    });
+    // The wheel moves the same view.
+    native.send(FromNative::Mouse(Mouse {
+        kind: MouseKind::Press,
+        button: MouseButton::WheelUp,
+        col: area.x + 1,
+        row: area.y + 3,
+        mods: Default::default(),
+    }));
+    native.wait("the wheel's rows", |c| {
+        c.history.as_ref().is_some_and(|h| h.top < back.top)
+    });
+    native.send(scroll(-1000));
+    native.wait_text("done");
+}
+
+#[test]
+fn a_panes_picture_reaches_a_native_client_as_pixels_once() {
+    // Whatever is chosen for terminals.
+    let server = TestServer::start_with_settings(r#"{"image_protocol": "kitty"}"#);
+    let mut native = NativeClient::attach(&server, 100, 30);
+    native.wait_text("$");
+    let mut terminal = server.attach_as("xterm-ghostty", 100, 30);
+    terminal.wait_text("$");
+    let pane = first_pane(&server)["id"].as_str().unwrap().to_string();
+    server.ok(&["set", "-t", &pane, "@allow_passthrough", "1"]);
+    let (line, col) = server.show_picture(&mut terminal, &pane);
+    native.wait("the picture", |c| {
+        !c.screen.pictures.is_empty() && !c.pictures.is_empty()
+    });
+    let (key, width, height, pixels) = native.pictures[0].clone();
+    assert_eq!((width, height, pixels.len()), (40, 40, 40 * 40 * 4));
+    let png = image::open(server.dir.path().join("four.png")).unwrap();
+    assert_eq!(pixels, png.to_rgba8().into_raw());
+    let at = &native.screen.pictures[0];
+    assert_eq!((at.key, at.x, at.y), (key, col as u16, line as u16));
+    assert_eq!((at.cols, at.rows, at.of), (4, 2, (4, 2)));
+    assert!(
+        !native.lines().concat().contains('\u{10EEEE}'),
+        "a placeholder"
+    );
+    // Given again, as Notes does, and shown to one attaching later.
+    server.ok(&["send-keys", "-t", &pane, "-l", "clear"]);
+    server.ok(&["send-keys", "-t", &pane, "Enter"]);
+    native.wait("the picture gone", |c| c.screen.pictures.is_empty());
+    let again = format!("cat {}", server.dir.path().join("picture.out").display());
+    server.ok(&["send-keys", "-t", &pane, "-l", &again]);
+    server.ok(&["send-keys", "-t", &pane, "Enter"]);
+    native.wait("the picture again", |c| !c.screen.pictures.is_empty());
+    native.settle();
+    assert_eq!(native.screen.pictures[0].key, key);
+    let sent = native.pictures.iter().filter(|p| p.0 == key).count();
+    assert_eq!(sent, 1, "sent once");
+    let mut later = NativeClient::attach(&server, 100, 30);
+    later.wait("the picture for another", |c| {
+        c.pictures.iter().any(|p| p.0 == key)
+    });
+}
+
+#[test]
+fn the_servers_own_pictures_reach_a_native_client_and_change_at_once() {
+    let server = TestServer::start_with_settings(r#"{"sidebar": false}"#);
+    let mut native = NativeClient::attach(&server, 164, 40);
+    native.wait_text("$");
+    server.ok(&["press", "settings"]);
+    // A switch is four cells by one, of the 10 by 20 pixels it said.
+    let switch = |c: &NativeClient| {
+        let at = c.screen.pictures.iter().find(|p| p.of == (4, 1))?;
+        let sent = c.pictures.iter().find(|p| p.0 == at.key)?;
+        Some((at.stretched, sent.1, sent.2))
+    };
+    native.wait("a switch", |c| switch(c).is_some());
+    assert_eq!(switch(&native), Some((true, 40, 20)));
+    // What they fill is said covered.
+    assert!(native.screen.panes.iter().all(|p| p.covered));
+}
+
+#[test]
+fn look_on_a_pdf_sends_a_native_client_its_bytes() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 100, 30);
+    native.wait_text("$");
+    let pdf = server.dir.path().join("a page.pdf");
+    let bytes = b"%PDF-1.4 \x00\xff not much of one".to_vec();
+    std::fs::write(&pdf, &bytes).unwrap();
+    let said = server.ok(&["look", &pdf.to_string_lossy()]);
+    assert_eq!(said, "", "nothing opened on the desktop");
+    native.wait("the PDF", |c| !c.files.is_empty());
+    assert_eq!(native.files, [("a page.pdf".to_string(), bytes)]);
+}
+
+#[test]
+fn a_native_client_is_still_sent_data_after_an_upgrade() {
+    let (server, _bin) = TestServer::start_from_copy();
+    let mut native = NativeClient::attach(&server, 100, 30);
+    native.wait_text("$");
+    let pane = first_pane(&server)["id"].as_str().unwrap().to_string();
+    server.ok(&["set", "-t", &pane, "@allow_passthrough", "1"]);
+    let mut terminal = server.attach_as("xterm-ghostty", 100, 30);
+    terminal.wait_text("$");
+    server.show_picture(&mut terminal, &pane);
+    terminal.detach();
+    native.wait("the picture", |c| !c.pictures.is_empty());
+    native.settle();
+    let sent = native.pictures.len();
+    let (code, out, err) = server.run(&["upgrade"]);
+    assert_eq!(code, 0, "{out}{err}\nserver log: {}", server.log());
+    native.wait("the new build's word", |c| c.hellos.len() == 2);
+    native.type_text("echo aft''er\n");
+    native.wait_text("after");
+    native.settle();
+    assert!(!native.screen.pictures.is_empty(), "the picture stays");
+    assert_eq!(native.pictures.len(), sent, "none is sent again");
+}
+
+#[cfg(feature = "browser")]
+mod page {
+    use super::*;
+    use std::net::TcpListener;
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::{Arc, Mutex};
+
+    use serde_json::{Value, json};
+    use tokio_tungstenite::tungstenite::{self, Message};
+
+    /// Chrome's DevTools as far as a view needs them to open a page: each
+    /// call it is sent kept (its method, and its address if it has one).
+    fn stand_in_chrome(server: &TestServer) -> Arc<Mutex<Vec<(String, String)>>> {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // As a Chrome running on the profile leaves it, so the view starts
+        // none of its own.
+        let profile = server.state.join("browser");
+        std::fs::create_dir_all(&profile).unwrap();
+        let active = format!("{port}\n/devtools/browser/1\n");
+        std::fs::write(profile.join("DevToolsActivePort"), active).unwrap();
+        // Found, so the view opens, and never run.
+        for chrome in [
+            "bin/google-chrome",
+            "Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        ] {
+            let chrome = server.home.join(chrome);
+            std::fs::create_dir_all(chrome.parent().unwrap()).unwrap();
+            std::fs::write(&chrome, "#!/bin/sh\nexit 1\n").unwrap();
+            std::fs::set_permissions(&chrome, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let kept = calls.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let calls = kept.clone();
+                // One that only looks whether it is there hangs up.
+                std::thread::spawn(move || {
+                    if let Ok(mut ws) = tungstenite::accept(stream) {
+                        answer(&mut ws, &calls);
+                    }
+                });
+            }
+        });
+        calls
+    }
+
+    fn answer<S: std::io::Read + Write>(
+        ws: &mut tungstenite::WebSocket<S>,
+        calls: &Mutex<Vec<(String, String)>>,
+    ) {
+        while let Ok(msg) = ws.read() {
+            let Message::Text(text) = msg else { continue };
+            let call: Value = serde_json::from_str(&text).unwrap();
+            let method = call["method"].as_str().unwrap();
+            let result = match method {
+                "Target.getTargets" => json!({ "targetInfos": [] }),
+                "Target.createTarget" => json!({ "targetId": "T" }),
+                "Target.attachToTarget" => json!({ "sessionId": "S" }),
+                _ => json!({}),
+            };
+            let url = call["params"]["url"].as_str().unwrap_or_default();
+            calls.lock().unwrap().push((method.into(), url.into()));
+            let mut answer = json!({ "id": call["id"], "result": result });
+            if let Some(session) = call.get("sessionId") {
+                answer["sessionId"] = session.clone();
+            }
+            if ws.send(Message::text(answer.to_string())).is_err() {
+                return;
+            }
+        }
+    }
+
+    /// Waits until Chrome was asked `method` with `url` more than `before`
+    /// times.
+    fn wait_call(
+        calls: &Mutex<Vec<(String, String)>>,
+        method: &str,
+        url: &str,
+        before: usize,
+        server: &TestServer,
+    ) {
+        let deadline = common::deadline(Duration::from_secs(10));
+        while count(calls, method, url) <= before {
+            assert!(
+                Instant::now() < deadline,
+                "Chrome wasn't asked {method} {url}: {:?}\n{}",
+                calls.lock().unwrap(),
+                server.list()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn count(calls: &Mutex<Vec<(String, String)>>, method: &str, url: &str) -> usize {
+        let calls = calls.lock().unwrap();
+        calls
+            .iter()
+            .filter(|(m, u)| m == method && u == url)
+            .count()
+    }
+
+    fn browse(server: &TestServer, url: &str) {
+        let pane = first_pane(server)["id"].as_str().unwrap().to_string();
+        let (code, out, err) = server.typed_in(&pane, &["browse-open", url]);
+        assert_eq!(code, 0, "{out}{err}");
+    }
+
+    fn shown(client: &NativeClient) -> Option<&Page> {
+        client.pages.get(&client.screen.tab?)?.as_ref()
+    }
+
+    #[test]
+    fn a_tabs_page_is_a_native_clients_and_chromes_whichever_shows_it() {
+        let server =
+            TestServer::start_with_settings(r#"{"browser_view": true, "lone_pane_width": "100"}"#);
+        let calls = stand_in_chrome(&server);
+        let (first, second) = ("https://example.com/", "https://example.com/two");
+        let mut terminal = server.attach_as("xterm-ghostty", 220, 40);
+        terminal.wait_text("$");
+        let mut native = NativeClient::attach(&server, 220, 40);
+        native.wait_text("$");
+        browse(&server, first);
+        native.wait("the page", |c| shown(c).is_some_and(|p| p.address == first));
+        // Its view is where the client is to lay the page.
+        let view = shown(&native).unwrap().pane;
+        native.wait("the view's place", |c| {
+            c.screen.panes.iter().any(|p| p.pane == view)
+        });
+        // Both show it: Chrome runs, for the terminal.
+        wait_call(&calls, "Page.navigate", first, 0, &server);
+        assert_eq!(count(&calls, "Browser.close", ""), 0);
+
+        // Moved in the native client, it moves in Chrome.
+        let tab = native.screen.tab.unwrap();
+        let told = native.pages_told;
+        let go = |address: &str| FromNative::Page {
+            tab,
+            address: address.into(),
+        };
+        // An address the view may not open first, which would show after.
+        native.send(go("http://example.com/plain"));
+        native.send(go("file:///etc/passwd"));
+        native.send(go(second));
+        wait_call(&calls, "Page.navigate", second, 0, &server);
+        let said = server.ok(&["show", "-t", &tab.to_string(), "@tab_browse"]);
+        assert_eq!(said.trim(), second);
+        for refused in ["http://example.com/plain", "file:///etc/passwd"] {
+            assert_eq!(count(&calls, "Page.navigate", refused), 0, "{refused}");
+        }
+        native.settle();
+        assert_eq!(native.pages_told, told, "it isn't told its own move");
+        // Moved elsewhere, it is told.
+        server.ok(&["set", "-t", &tab.to_string(), "@tab_browse", first]);
+        native.wait("the move", |c| shown(c).is_some_and(|p| p.address == first));
+        native.send(go(second));
+        wait_call(&calls, "Page.navigate", second, 1, &server);
+
+        // The terminal gone, Chrome closes; one attaching starts it again
+        // on the page it was left at.
+        terminal.detach();
+        wait_call(&calls, "Browser.close", "", 0, &server);
+        let third = "https://example.com/three";
+        native.send(go(third));
+        native.settle();
+        assert_eq!(count(&calls, "Page.navigate", third), 0, "Chrome is closed");
+        let mut terminal = server.attach_as("xterm-ghostty", 220, 40);
+        terminal.wait_text("$");
+        wait_call(&calls, "Page.navigate", third, 0, &server);
+    }
+
+    #[test]
+    fn a_view_opened_for_a_native_client_alone_starts_no_chrome() {
+        let server =
+            TestServer::start_with_settings(r#"{"browser_view": true, "lone_pane_width": "100"}"#);
+        let calls = stand_in_chrome(&server);
+        let mut native = NativeClient::attach(&server, 220, 40);
+        native.wait_text("$");
+        browse(&server, "https://example.com/");
+        native.wait("the page", |c| shown(c).is_some());
+        native.settle();
+        native.settle();
+        assert_eq!(*calls.lock().unwrap(), []);
+        let mut terminal = server.attach_as("xterm-ghostty", 220, 40);
+        terminal.wait_text("$");
+        wait_call(&calls, "Page.navigate", "https://example.com/", 0, &server);
+    }
+}

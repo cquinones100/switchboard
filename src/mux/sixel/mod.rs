@@ -21,8 +21,9 @@
 //! panes allowed to send them, as before, and keeps what each image is
 //! (`kitty`: its path or its PNG's data, and its placement), forgetting it
 //! as they delete it, never forwarding them to a terminal that gets sixel.
-//! A picture given inline is taken in unless kitty's protocol is chosen for
-//! every terminal (a terminal getting sixel may attach later), kept as
+//! A picture given inline is taken in whatever is chosen (a terminal
+//! getting sixel, or a native client, src/mux/native, may attach later, and
+//! the program gives it once), kept as
 //! it was sent until its pane deletes it, and named by its transmission
 //! (`Source::Data`), its data handed to the work that decodes and fits it
 //! off the task beside the name (`Make`), so no cache's key keeps it
@@ -128,7 +129,7 @@ const ENCODED_BYTES: usize = 32 << 20;
 const FITTED_BYTES: usize = 96 << 20;
 /// How many pictures are drawn off the task at once; the rest wait for the
 /// next frame, by when a scroll may have made them needless.
-const AT_ONCE: usize = 4;
+pub(super) const AT_ONCE: usize = 4;
 /// The longest sixel string a piece may be (a photo of every colour, the
 /// whole screen wide, could be tens of megabytes): one longer isn't drawn.
 const MOST_BYTES: usize = 8 << 20;
@@ -141,7 +142,7 @@ const HANDED_DATA: usize = if cfg!(test) { 1 << 20 } else { 64 << 20 };
 /// no more colours than a palette holds, are drawn on the server's task as
 /// the frame is (a switch, a meter, a chart), so one that changes is drawn
 /// changed in the same frame, as kitty's are sent; others off it.
-const AT_ONCE_PIXELS: u32 = 160_000;
+pub(super) const AT_ONCE_PIXELS: u32 = 160_000;
 
 /// What a picture is drawn from.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -402,7 +403,7 @@ pub enum SixelEvent {
 
 /// A cache held to a number of bytes, the entry used longest ago going
 /// first.
-struct Lru<K, V> {
+pub(super) struct Lru<K, V> {
     entries: HashMap<K, (V, usize, u64)>,
     bytes: usize,
     limit: usize,
@@ -410,7 +411,7 @@ struct Lru<K, V> {
 }
 
 impl<K: Hash + Eq + Clone, V: Clone> Lru<K, V> {
-    fn new(limit: usize) -> Self {
+    pub(super) fn new(limit: usize) -> Self {
         Lru {
             entries: HashMap::new(),
             bytes: 0,
@@ -419,14 +420,14 @@ impl<K: Hash + Eq + Clone, V: Clone> Lru<K, V> {
         }
     }
 
-    fn get(&mut self, key: &K) -> Option<V> {
+    pub(super) fn get(&mut self, key: &K) -> Option<V> {
         self.clock += 1;
         let entry = self.entries.get_mut(key)?;
         entry.2 = self.clock;
         Some(entry.0.clone())
     }
 
-    fn insert(&mut self, key: K, value: V, bytes: usize) {
+    pub(super) fn insert(&mut self, key: K, value: V, bytes: usize) {
         self.clock += 1;
         if let Some((_, old, _)) = self.entries.insert(key, (value, bytes, self.clock)) {
             self.bytes -= old;
@@ -603,10 +604,6 @@ impl Sixel {
         if commands.is_empty() {
             return;
         }
-        // A picture given inline is kept unless kitty's protocol is chosen
-        // for every terminal: under auto a terminal that gets sixel may
-        // attach after the picture was given, and the program gives it once.
-        let inline = graphics::chosen() != graphics::Chosen::Kitty;
         for command in &commands {
             let Some(c) = kitty::parse(command) else {
                 continue;
@@ -614,7 +611,7 @@ impl Sixel {
             self.serial += 1;
             let serial = self.serial;
             let images = self.images.entry(pane).or_default();
-            images.apply(&c, serial, inline);
+            images.apply(&c, serial);
             if images.is_empty() {
                 self.images.remove(&pane);
             }
@@ -664,7 +661,7 @@ impl Sixel {
                 .get(pane)
                 .is_some_and(|s| super::passthrough::graphics_allowed(&s.opts))
         });
-        if way != Protocol::Sixel && !(ends == graphics::Ends::Spaces && any_allowed) {
+        if way == Protocol::Kitty && !(ends == graphics::Ends::Spaces && any_allowed) {
             return None;
         }
         type Panes = Vec<(PaneId, Rect)>;
@@ -1226,7 +1223,7 @@ mod tests {
                 "A".repeat(len)
             );
             let images = sixel.images.entry(PaneId(pane)).or_default();
-            images.apply(&kitty::parse(c.as_bytes()).unwrap(), serial, true);
+            images.apply(&kitty::parse(c.as_bytes()).unwrap(), serial);
         };
         // The pane opened first holds two older pictures, the one in front
         // a newer one; together more than the handover carries.

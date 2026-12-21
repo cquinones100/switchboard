@@ -109,7 +109,9 @@ const PASTE_START: &[u8] = b"\x1b[200~";
 const PASTE_END: &[u8] = b"\x1b[201~";
 
 /// Modifier keys held with a key or mouse event.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct Mods {
     pub shift: bool,
     pub alt: bool,
@@ -182,7 +184,7 @@ impl Mods {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum KeyCode {
     Char(char),
     Enter,
@@ -206,7 +208,7 @@ pub enum KeyCode {
 
 /// A key and its modifiers. Equality is on the normalized form, so Alt with
 /// Shift and `j` is the same key as Alt with `J`, as tmux's `M-J` is.
-#[derive(Clone, Copy, Debug, Eq)]
+#[derive(Clone, Copy, Debug, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Key {
     pub code: KeyCode,
     pub mods: Mods,
@@ -473,7 +475,7 @@ fn c0_key(byte: u8) -> Key {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MouseButton {
     Left,
     Middle,
@@ -498,7 +500,7 @@ impl MouseButton {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MouseKind {
     Press,
     Release,
@@ -509,7 +511,7 @@ pub enum MouseKind {
 }
 
 /// A mouse event at a cell, counted from 0 at the top left.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Mouse {
     pub kind: MouseKind,
     pub button: MouseButton,

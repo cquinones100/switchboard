@@ -95,7 +95,7 @@ fn open_file(file: &std::path::Path, tx: &ToServer, client: Option<ClientId>) {
 /// (`trust::is_untrusted`, which runs git, so from a task of its own),
 /// said on the client when it is: nothing of such a worktree is decoded
 /// or handed to the desktop.
-fn untrusted(file: &std::path::Path, tx: &ToServer, client: Option<ClientId>) -> bool {
+pub(crate) fn untrusted(file: &std::path::Path, tx: &ToServer, client: Option<ClientId>) -> bool {
     let held = file.parent().is_some_and(crate::trust::is_untrusted);
     if held {
         let _ = tx.send(Event::to::<Ui>(UiEvent::Said {
@@ -110,7 +110,7 @@ fn untrusted(file: &std::path::Path, tx: &ToServer, client: Option<ClientId>) ->
 /// server's task, each as a copy titled with the number of the tab it was
 /// shown in (`looks::open_titled`); `vetted` for files a task already found
 /// in no untrusted worktree.
-fn open_outside(
+pub(crate) fn open_outside(
     files: Vec<std::path::PathBuf>,
     number: usize,
     tx: ToServer,
@@ -839,6 +839,14 @@ impl Server {
         let pictures = files.iter().filter(|(_, k)| *k == Kind::Picture).count();
         #[cfg(feature = "browser")] // A page beside the pane closes for them.
         crate::browser::serve::room_for_pictures(self, tab, pictures, over.is_none());
+        // A native client opens a PDF itself.
+        let is_native = |id: &ClientId| self.clients.get(id).is_some_and(|c| c.native.is_some());
+        if let Some(id) = client.filter(is_native) {
+            crate::mux::native::show_pdfs(&mut files, number, id, &self.tx);
+            if files.is_empty() {
+                return Reply::ok("");
+            }
+        }
         // Why the pictures can't go beside the pane, said back so whoever
         // asked (Claude, mostly) can tell you where they went.
         let outside = match (client, tab) {

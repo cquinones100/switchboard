@@ -11,6 +11,12 @@
 //! (`super::frames`, src/mux/frames.rs), which sends the terminals only
 //! what changed.
 //!
+//! While only native clients show the tab, which draw its page themselves,
+//! the server has the view close Chrome (`ToView::Rest`, src/mux/native),
+//! and start it again on the page the tab has by then once a terminal shows
+//! it; the view, its pane and its address stay. A page one of them goes to
+//! is opened here too (`ToView::Go`).
+//!
 //! The page has the keys while the view has them, Tab and Esc included,
 //! but for M-Esc, which closes the view, M-[ and M-], which go back and
 //! forward, C-l, which edits the address, C-c and y, which copy what is chosen,
@@ -31,8 +37,10 @@
 //! audit.
 
 use std::io::{self, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::{Sender, channel};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{
@@ -43,9 +51,11 @@ use crossterm::terminal;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::cdp::{self, Ask, KeyPress, Size, Update, Vim};
+use super::frames::Heard;
 use super::header::{Header, Press};
 use super::hints::{self, Hints};
 use crate::mux::graphics;
+use crate::mux::proto::ToView;
 use crate::ui::pointer::Pointer;
 
 /// Whether an ask moves the page under you, as the wheel, j and k and a
@@ -80,13 +90,15 @@ const SCROLL: f64 = 80.0;
 /// What the view waits on.
 enum In {
     Term(Event),
-    Page(Update),
+    /// An update of the page, by the number of the Chrome it is open in
+    /// (`Chrome::nth`), so one closed says nothing more.
+    Page(u32, Update),
     /// The workspace hung the pane up or ended it (SIGHUP, SIGTERM).
     Hangup,
-    /// The page's task ended.
-    Done,
+    /// The page's task ended, by the same number.
+    Done(u32),
     /// What the server said of the frames sent it (`super::frames`).
-    Frames(super::frames::Heard),
+    Frames(Heard),
 }
 
 /// The page's cells switched to image `id`, in one synchronized update
@@ -949,40 +961,13 @@ pub fn run() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let launched = match cdp::launch(
-        &chrome,
-        &super::profile_dir(),
-        viewer.size().css,
-        viewer.size().scale,
-    ) {
-        Ok(l) => l,
-        Err(e) => {
-            drop(screen);
-            return say_and_wait(&e);
-        }
-    };
-    crate::notes::app::mark_pane("@allow_passthrough", true);
     let (tx, rx) = channel::<In>();
-    let (asks, asks_rx) = tokio::sync::mpsc::unbounded_channel::<Ask>();
-    start_page(
-        launched.ws.clone(),
-        launched.launched,
-        address,
-        viewer.size(),
-        asks_rx,
-        tx.clone(),
-    );
-    if let Some(fd) = hangup {
-        start_hangup(fd, tx.clone());
-    }
-    let heard: std::sync::Arc<dyn Fn(super::frames::Heard) + Send + Sync> = {
+    let heard: std::sync::Arc<dyn Fn(Heard) + Send + Sync> = {
         let tx = tx.clone();
         std::sync::Arc::new(move |h| {
             let _ = tx.send(In::Frames(h));
         })
     };
-    start_input(tx);
-    let mut hung = false;
     // Two images the cells show in turn (`super::frames`). Neither is
     // deleted until the view closes, since the cells reach the terminal
     // after the frame does.
@@ -992,6 +977,25 @@ pub fn run() -> ExitCode {
     ];
     let pane = std::env::var("SWITCHBOARD_PANE").unwrap_or_default();
     let mut frames = super::frames::Frames::new(pane, ids, heard);
+    // Whether Chrome is to be closed is said as the connection opens, so
+    // it isn't started for nothing; a server that says nothing in a moment
+    // is one from before it did.
+    frames.open();
+    let first = rx.recv_timeout(Duration::from_millis(500));
+    let resting = matches!(first, Ok(In::Frames(Heard::View(ToView::Rest))));
+    let mut page = Chrome::closed(chrome, tx.clone());
+    if resting {
+        frames.rest(true);
+    } else if let Err(e) = page.start(address, viewer.size()) {
+        drop(screen);
+        return say_and_wait(&e);
+    }
+    crate::notes::app::mark_pane("@allow_passthrough", true);
+    if let Some(fd) = hangup {
+        start_hangup(fd, tx.clone());
+    }
+    start_input(tx);
+    let mut hung = false;
     let draw_all = |v: &Viewer, id: u32| {
         let mut out = io::stdout().lock();
         let _ = out.write_all(b"\x1b[2J");
@@ -1001,9 +1005,7 @@ pub fn run() -> ExitCode {
         let _ = out.flush();
     };
     draw_all(&viewer, ids[frames.shown]);
-    let send = |asks: &UnboundedSender<Ask>, ask: Ask| {
-        let _ = asks.send(ask);
-    };
+
     let mut later = std::collections::VecDeque::new();
     // Whether frames come at half size, as you scroll, and when you last
     // did: once SETTLE has passed, a sharp frame is asked for. An animation
@@ -1047,7 +1049,8 @@ pub fn run() -> ExitCode {
         let mut rest = std::collections::VecDeque::with_capacity(later.len());
         for item in later.drain(..) {
             match item {
-                In::Page(Update::Frame(jpeg)) => frames.take(jpeg),
+                In::Page(nth, _) if nth != page.nth => {}
+                In::Page(_, Update::Frame(jpeg)) => frames.take(jpeg),
                 other => rest.push_back(other),
             }
         }
@@ -1056,7 +1059,7 @@ pub fn run() -> ExitCode {
         // (a spinner) always has one.
         if rough && Instant::now() >= last_move + SETTLE {
             rough = false;
-            send(&asks, Ask::Sharp(true));
+            page.ask(Ask::Sharp(true));
         }
         let mut out = io::stdout().lock();
         let switched = frames.tick(viewer.page_cols(), viewer.page_rows(), &mut out);
@@ -1068,6 +1071,27 @@ pub fn run() -> ExitCode {
             continue;
         };
         let act = match got {
+            In::Page(nth, _) if nth != page.nth => Act::Same,
+            In::Frames(Heard::View(ToView::Rest)) => {
+                if page.open {
+                    page.close();
+                    frames.rest(true);
+                    rough = false;
+                }
+                Act::Same
+            }
+            In::Frames(Heard::View(ToView::Wake)) => {
+                if !page.open {
+                    frames.rest(false);
+                    page.start_again(viewer.head.address.clone(), viewer.size());
+                }
+                Act::Same
+            }
+            In::Frames(Heard::View(ToView::Go(to))) => {
+                viewer.put_hints_away();
+                viewer.head.address = to.clone();
+                Act::RedrawAsk(Ask::Navigate(to))
+            }
             In::Frames(heard) => {
                 if let Some(to) = frames.heard(heard) {
                     show(&mut viewer, ids[to]);
@@ -1078,7 +1102,7 @@ pub fn run() -> ExitCode {
             In::Term(Event::Mouse(m)) => {
                 let act = viewer.mouse(m);
                 if let Some((x, y)) = viewer.hover_at.take() {
-                    send(&asks, Ask::Hover { x, y });
+                    page.ask(Ask::Hover { x, y });
                 }
                 point(&mut viewer);
                 act
@@ -1095,56 +1119,59 @@ pub fn run() -> ExitCode {
                 hung = true;
                 Act::Quit
             }
-            In::Done => Act::Same,
+            In::Done(_) => Act::Same,
             In::Term(_) => Act::Same,
-            In::Page(Update::Frame(..)) => Act::Same,
-            In::Page(Update::Title(t)) => {
+            In::Page(_, Update::Frame(..)) => Act::Same,
+            In::Page(_, Update::Title(t)) => {
                 viewer.head.title = t;
                 Act::Redraw
             }
-            In::Page(Update::Hints(at)) => viewer.show_hints(&at),
-            In::Page(Update::Find) => viewer.open_find(),
-            In::Page(Update::Found {
-                query,
-                found,
-                matches,
-            }) => viewer.found(&query, found, matches),
-            In::Page(Update::Chosen(text)) => {
+            In::Page(_, Update::Hints(at)) => viewer.show_hints(&at),
+            In::Page(_, Update::Find) => viewer.open_find(),
+            In::Page(
+                _,
+                Update::Found {
+                    query,
+                    found,
+                    matches,
+                },
+            ) => viewer.found(&query, found, matches),
+            In::Page(_, Update::Chosen(text)) => {
                 viewer.head.note = Some(match crate::platform::copy(&text) {
                     Ok(()) => format!("Copied {} characters", text.chars().count()),
                     Err(e) => format!("Couldn't copy: {e:#}"),
                 });
                 Act::Redraw
             }
-            In::Page(Update::Address(a)) => {
+            In::Page(_, Update::Address(a)) => {
                 went_to(&a);
                 viewer.put_hints_away();
                 viewer.head.address = a;
                 viewer.head.said = None;
                 Act::Redraw
             }
-            In::Page(Update::History { back, forward }) => {
+            In::Page(_, Update::History { back, forward }) => {
                 viewer.head.history = (back, forward);
                 Act::Redraw
             }
-            In::Page(Update::Cursor(c)) => {
+            In::Page(_, Update::Cursor(c)) => {
                 viewer.page_pointer = Pointer::named(&c).unwrap_or(Pointer::Arrow);
                 point(&mut viewer);
                 Act::Same
             }
-            In::Page(Update::Loaded) => {
+            In::Page(_, Update::Loaded) => {
                 if viewer.head.said.as_deref() == Some("Loading…") {
                     viewer.head.said = None;
                 }
                 Act::Redraw
             }
-            In::Page(Update::Failed(e)) => {
+            In::Page(_, Update::Failed(e)) => {
                 viewer.head.said = Some(e);
                 Act::Redraw
             }
             // The page is left as it was drawn, with why, until you close
             // the view, and the tab keeps its address for the next one.
-            In::Page(Update::Gone) => {
+            In::Page(_, Update::Gone) => {
                 // What went wrong before it had a page stays said.
                 if viewer.head.drawn
                     || matches!(viewer.head.said.as_deref(), None | Some("Loading…"))
@@ -1154,13 +1181,24 @@ pub fn run() -> ExitCode {
                 Act::Redraw
             }
         };
+        // With Chrome closed the address alone moves, for when it starts.
+        if let Act::Ask(Ask::Navigate(to))
+        | Act::RedrawAsk(Ask::Navigate(to))
+        | Act::RepaintAsk(Ask::Navigate(to)) = &act
+            && !page.open
+        {
+            viewer.head.address = to.clone();
+            viewer.head.said = None;
+            went_to(to);
+        }
         if let Act::Ask(a) | Act::RedrawAsk(a) | Act::RepaintAsk(a) = &act
+            && page.open
             && scrolls(a)
         {
             last_move = Instant::now();
             if !rough {
                 rough = true;
-                send(&asks, Ask::Sharp(false));
+                page.ask(Ask::Sharp(false));
             }
         }
         match act {
@@ -1173,26 +1211,28 @@ pub fn run() -> ExitCode {
             Act::Repaint => draw_all(&viewer, ids[frames.shown]),
             Act::RepaintAsk(ask) => {
                 draw_all(&viewer, ids[frames.shown]);
-                send(&asks, ask);
+                page.ask(ask);
             }
             Act::RedrawAsk(ask) => {
                 let mut out = io::stdout().lock();
                 let _ = out.write_all(viewer.header().as_bytes());
                 let _ = out.flush();
                 drop(out);
-                send(&asks, ask);
+                page.ask(ask);
             }
-            Act::Ask(ask) => send(&asks, ask),
+            Act::Ask(ask) => page.ask(ask),
             Act::Same => {}
         }
     }
     // The view's page closed, and Chrome with the last view's, before the
     // view ends.
     // Hung up, the pane may be starting another view in its place.
-    send(&asks, Ask::Close { grace: hung });
+    page.ask(Ask::Close { grace: hung });
     let until = Instant::now() + Duration::from_secs(2);
-    while let Ok(got) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
-        if matches!(got, In::Done) {
+    while page.open
+        && let Ok(got) = rx.recv_timeout(until.saturating_duration_since(Instant::now()))
+    {
+        if matches!(got, In::Done(nth) if nth == page.nth) {
             break;
         }
     }
@@ -1218,30 +1258,95 @@ pub fn run() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// The page driven on a runtime of its own, its updates sent to the view.
-fn start_page(
-    ws: String,
-    launched: bool,
-    address: String,
-    size: Size,
-    asks: tokio::sync::mpsc::UnboundedReceiver<Ask>,
+/// The view's page in Chrome, which may be closed and started again.
+struct Chrome {
+    path: PathBuf,
     tx: Sender<In>,
-) {
-    std::thread::spawn(move || {
-        let Ok(rt) = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-        else {
-            let _ = tx.send(In::Page(Update::Failed(
-                "Couldn't start the view's runtime".into(),
-            )));
-            return;
+    /// Counts the times it was started.
+    nth: u32,
+    open: bool,
+    asks: UnboundedSender<Ask>,
+    /// The last page's thread.
+    task: Option<JoinHandle<()>>,
+}
+
+impl Chrome {
+    fn closed(path: PathBuf, tx: Sender<In>) -> Chrome {
+        Chrome {
+            path,
+            tx,
+            nth: 0,
+            open: false,
+            asks: tokio::sync::mpsc::unbounded_channel().0,
+            task: None,
+        }
+    }
+
+    /// Asks the page something; nothing while it is closed.
+    fn ask(&self, ask: Ask) {
+        let _ = self.asks.send(ask);
+    }
+
+    /// Starts Chrome, or finds it running, and opens the page.
+    fn start(&mut self, address: String, size: Size) -> Result<(), String> {
+        let launched = cdp::launch(&self.path, &super::profile_dir(), size.css, size.scale)?;
+        self.run(move || Ok(launched), address, size);
+        Ok(())
+    }
+
+    /// `start` after `close`, on the page's thread, once the last page has
+    /// closed; why it couldn't be is said in the header.
+    fn start_again(&mut self, address: String, size: Size) {
+        let (path, before) = (self.path.clone(), self.task.take());
+        let launch = move || {
+            if let Some(before) = before {
+                let _ = before.join();
+                cdp::wait_closed(&super::profile_dir());
+            }
+            cdp::launch(&path, &super::profile_dir(), size.css, size.scale)
         };
-        rt.block_on(cdp::drive(ws, launched, address, size, asks, |u| {
-            let _ = tx.send(In::Page(u));
+        self.run(launch, address, size);
+    }
+
+    /// The page driven on a runtime of its own in the Chrome `launch`
+    /// gives, its updates sent to the view.
+    fn run(
+        &mut self,
+        launch: impl FnOnce() -> Result<cdp::Launched, String> + Send + 'static,
+        address: String,
+        size: Size,
+    ) {
+        let (asks, asked) = tokio::sync::mpsc::unbounded_channel::<Ask>();
+        self.asks = asks;
+        self.nth += 1;
+        self.open = true;
+        let (nth, tx) = (self.nth, self.tx.clone());
+        self.task = Some(std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|_| "Couldn't start the view's runtime".to_string());
+            match launch().and_then(|l| Ok((l, rt?))) {
+                Ok((l, rt)) => {
+                    rt.block_on(cdp::drive(l.ws, l.launched, address, size, asked, |u| {
+                        let _ = tx.send(In::Page(nth, u));
+                    }));
+                }
+                Err(e) => {
+                    let _ = tx.send(In::Page(nth, Update::Failed(e)));
+                }
+            }
+            let _ = tx.send(In::Done(nth));
         }));
-        let _ = tx.send(In::Done);
-    });
+    }
+
+    /// Closes the page, and Chrome with the last view's; nothing more is
+    /// heard from it.
+    fn close(&mut self) {
+        self.ask(Ask::Close { grace: false });
+        self.open = false;
+        self.nth += 1;
+    }
 }
 
 /// The terminal's input read on a thread of its own.

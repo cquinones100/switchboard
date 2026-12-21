@@ -348,7 +348,7 @@ impl Server {
                         message.unwrap_or_else(|| "the server ended the command".into())
                     ));
                 }
-                Some(ServerMsg::Output(_)) => {}
+                Some(_) => {}
                 None => bail!("the server closed the connection without an answer"),
             }
         }
@@ -414,6 +414,7 @@ pub async fn watch(mut each: impl FnMut(Value)) -> Result<()> {
                 return Err(anyhow!("{}", String::from_utf8_lossy(&stderr).trim()));
             }
             Some(ServerMsg::Exit { .. }) | None => return Err(anyhow!("it hung up")),
+            Some(_) => {}
         }
     }
 }

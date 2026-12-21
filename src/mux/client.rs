@@ -185,6 +185,7 @@ pub fn attach(session: Option<String>) -> Result<ExitCode> {
         cwd: std::env::current_dir()
             .ok()
             .map(|d| d.to_string_lossy().into_owned()),
+        native: None,
     };
     let end = run(stream, libc::STDIN_FILENO, hello, signal_pipe, size, || {
         measure(libc::STDOUT_FILENO)
@@ -293,8 +294,9 @@ fn pump_output<R: Read>(mut sock: R, mut write: impl FnMut(&[u8]) -> io::Result<
                 }
             }
             Ok(Some(ServerMsg::Exit { message })) => return End::Exit(message),
-            // A command's reply means nothing to an attached terminal.
-            Ok(Some(ServerMsg::Reply { .. })) => {}
+            // Anything else, a command's reply or a native client's data,
+            // means nothing to an attached terminal.
+            Ok(Some(_)) => {}
             Ok(None) | Err(_) => return End::ServerGone,
         }
     }
@@ -1148,6 +1150,7 @@ mod tests {
             xpixel: 0,
             ypixel: 0,
             cwd: None,
+            native: None,
         }
     }
 

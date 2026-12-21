@@ -646,6 +646,7 @@ impl TestClient {
                 xpixel: 0,
                 ypixel: 0,
                 cwd: cwd.map(|d| d.to_string_lossy().into_owned()),
+                native: None,
             }))
             .unwrap();
         let mut reader = stream.try_clone().unwrap();
@@ -720,6 +721,7 @@ impl TestClient {
                 }
                 ServerMsg::Exit { message } => self.exit = Some(message),
                 ServerMsg::Reply { .. } => {}
+                other => panic!("a terminal was sent {other:?}"),
             }
             next = self.rx.try_recv().ok();
         }
@@ -872,6 +874,7 @@ pub fn open_frames(server: &TestServer, pane: &str) -> UnixStream {
     stream
         .write_all(&proto::encode_client(&ClientMsg::Frames {
             pane: pane.into(),
+            hears: false,
         }))
         .unwrap();
     stream

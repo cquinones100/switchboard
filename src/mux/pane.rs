@@ -33,6 +33,8 @@
 //! (which `extkeys` watches the output for), the old bytes otherwise, as
 //! tmux's `extended-keys on` gave them.
 
+mod cells;
+
 use std::ffi::OsString;
 use std::io;
 use std::ops::Range;
@@ -47,7 +49,7 @@ use alacritty_terminal::index::{
     Boundary, Column, Direction as SearchWay, Line, Point as GridPoint, Side,
 };
 use alacritty_terminal::selection::{Selection, SelectionType};
-use alacritty_terminal::term::cell::{Cell, Flags, Hyperlink};
+use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::search::RegexSearch;
 use alacritty_terminal::term::{Config, Osc52, Term, TermMode};
@@ -753,71 +755,7 @@ impl Pane {
         let grid = self.term.grid();
         let (cols, rows) = (self.term.columns(), self.term.screen_lines());
         let offset = grid.display_offset();
-        let colors = self.term.colors();
-        let selection = self
-            .term
-            .selection
-            .as_ref()
-            .and_then(|s| s.to_range(&self.term));
-        let mut symbol = String::new();
-
-        for y in visible.top()..visible.bottom() {
-            let row = usize::from(y - area.y);
-            // Whether the cell just drawn was a wide character, whose second
-            // half ratatui leaves blank for it.
-            let mut wide_before = false;
-            for x in visible.left()..visible.right() {
-                let col = usize::from(x - area.x);
-                let Some(out) = buf.cell_mut((x, y)) else {
-                    continue;
-                };
-                out.reset();
-                if row >= rows || col >= cols {
-                    wide_before = false;
-                    continue;
-                }
-                let point = GridPoint::new(Line(row as i32 - offset as i32), Column(col));
-                let cell = &grid[point];
-
-                if cell.flags.contains(Flags::WIDE_CHAR_SPACER) && wide_before {
-                    wide_before = false;
-                    continue;
-                }
-                let wide = cell.flags.contains(Flags::WIDE_CHAR);
-                // A wide character with no room for its second half here, or
-                // the gap at a line's end where one didn't fit, is a blank.
-                let fits = !wide || x + 1 < visible.right();
-                let blank = !fits
-                    || cell
-                        .flags
-                        .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER);
-                symbol.clear();
-                if blank || cell.c == '\t' || cell.c.is_control() {
-                    symbol.push(' ');
-                } else {
-                    symbol.push(cell.c);
-                    if let Some(marks) = cell.zerowidth() {
-                        symbol.extend(marks);
-                    }
-                }
-                out.set_symbol(&symbol);
-                out.fg = to_color(cell.fg, colors);
-                out.bg = to_color(cell.bg, colors);
-                let mut modifier = modifiers(cell);
-                let selected = selection.is_some_and(|range| {
-                    range.contains(point)
-                        || (wide && range.contains(GridPoint::new(point.line, point.column + 1)))
-                });
-                if selected {
-                    modifier.toggle(Modifier::REVERSED);
-                }
-                if view.dim {
-                    modifier.insert(Modifier::DIM);
-                }
-                out.modifier = modifier;
-                wide_before = wide && fits;
-            }
-        }
+        self.draw_lines(buf, area, -(offset as i32), rows, view.dim);
 
         let cursor = grid.cursor.point;
         let shown = view.focused
@@ -848,45 +786,9 @@ impl Pane {
     /// sends them on to the terminal. An address that can't safely go to
     /// the terminal is left out (`Links::safe`).
     pub fn put_links(&self, area: Rect, frame_area: Rect, links: &mut Links) {
-        let visible = area.intersection(frame_area);
-        let grid = self.term.grid();
-        let (cols, rows) = (self.term.columns(), self.term.screen_lines());
-        let offset = grid.display_offset() as i32;
-        // The address last seen, kept whole for the cells after it.
-        let mut last: Option<(Hyperlink, Option<Arc<str>>)> = None;
-        for y in visible.top()..visible.bottom() {
-            let row = usize::from(y - area.y);
-            if row >= rows {
-                break;
-            }
-            for x in visible.left()..visible.right() {
-                let col = usize::from(x - area.x);
-                if col >= cols {
-                    break;
-                }
-                let cell = &grid[GridPoint::new(Line(row as i32 - offset), Column(col))];
-                if cell
-                    .flags
-                    .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
-                {
-                    continue;
-                }
-                let Some(link) = cell.hyperlink() else {
-                    continue;
-                };
-                let uri = match &last {
-                    Some((seen, uri)) if *seen == link => uri.clone(),
-                    _ => {
-                        let uri = Links::safe(link.uri()).then(|| Arc::from(link.uri()));
-                        last = Some((link, uri.clone()));
-                        uri
-                    }
-                };
-                if let Some(uri) = uri {
-                    links.set(x, y, uri);
-                }
-            }
-        }
+        let top = -(self.scrolled() as i32);
+        let rows = self.term.screen_lines();
+        self.link_lines(area, frame_area, top, rows, links);
     }
 
     /// Scrolls the view back (positive) or forward (negative) by lines.

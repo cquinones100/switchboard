@@ -111,7 +111,7 @@ impl Part for Browser {
 }
 
 /// Whether a pane is a browser view.
-fn is_view(ctx: &dyn Ctx, pane: PaneId) -> bool {
+pub fn is_view(ctx: &dyn Ctx, pane: PaneId) -> bool {
     ctx.panes()
         .get(&pane)
         .is_some_and(|s| s.opts.get(BROWSE_VIEW).is_some_and(|v| v == "1"))

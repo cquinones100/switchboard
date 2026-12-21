@@ -28,8 +28,10 @@ use super::compose::{self, Frame, Screen};
 use super::input::{self, Input, Key, KeyCode, Mods, Mouse, MouseButton, MouseKind, Parser};
 use super::keys::{Action, Bindings};
 use super::layout::Layout;
+use super::native::{Handed, Native};
 use super::pane::{Pane, PaneSpawn, PaneView};
 use super::proto::{self, ClientMsg, ServerMsg};
+use super::scroll::leave_wheel_copy_at_bottom;
 use super::trail::{Place, Trail};
 use super::{Direction, PaneEvent, PaneId, TabId, TermNotice, socket};
 use crate::settings;
@@ -126,8 +128,12 @@ pub enum Event {
         hold: mpsc::UnboundedSender<Hold>,
         /// How far behind its connection is (src/mux/frames.rs).
         backlog: Arc<super::frames::Backlog>,
+        /// A native client's version (src/mux/native).
+        native: Option<u32>,
     },
     Input(ClientId, Vec<u8>),
+    /// What a native client did (src/mux/native).
+    Native(ClientId, super::native::wire::FromNative),
     Resize(ClientId, u16, u16),
     /// A cell's width and height in pixels, from a terminal's window size
     /// when it said its pixels (src/mux/terminal.rs).
@@ -366,16 +372,6 @@ pub struct CopyMode {
     pub search: Option<(String, bool)>,
 }
 
-/// Copy mode the wheel brought up ends once the view is back at the bottom,
-/// whether the wheel or the scroll bar took it there; copy mode entered by
-/// hand stays until `q`.
-fn leave_wheel_copy_at_bottom(slot: &mut PaneSlot) {
-    if slot.copy.as_ref().is_some_and(|c| c.exit_at_bottom) && slot.pane.scrolled() == 0 {
-        slot.copy = None;
-        slot.pane.copy_end();
-    }
-}
-
 pub struct PaneSlot {
     pub pane: Pane,
     pub tab: TabId,
@@ -492,6 +488,9 @@ pub struct Client {
     /// Whether the server has set its terminal's own colors to the dark
     /// theme's (the `terminal_colors` setting), to be put back as it goes.
     pub terminal_colors: bool,
+    /// What a native client holds, sent data rather than escape sequences;
+    /// `None` for a terminal (src/mux/native).
+    pub native: Option<Native>,
 }
 
 impl Client {
@@ -975,6 +974,7 @@ async fn connection(stream: tokio::net::UnixStream, tx: mpsc::UnboundedSender<Ev
             xpixel,
             ypixel,
             cwd,
+            native,
         } => {
             let id = ClientId(NEXT_CLIENT.fetch_add(1, Ordering::Relaxed));
             let (otx, orx) = mpsc::unbounded_channel::<ServerMsg>();
@@ -991,6 +991,7 @@ async fn connection(stream: tokio::net::UnixStream, tx: mpsc::UnboundedSender<Ev
                     tx: otx,
                     hold: htx,
                     backlog: backlog.clone(),
+                    native,
                 })
                 .is_err()
             {
@@ -1005,7 +1006,9 @@ async fn connection(stream: tokio::net::UnixStream, tx: mpsc::UnboundedSender<Ev
             let Ok(stream) = r.reunite(w) else {
                 return;
             };
-            serve_client(stream, id, tx, orx, hrx, backlog, Vec::new(), Vec::new()).await;
+            let (input, output) = (Vec::new(), Vec::new());
+            let native = native.is_some();
+            serve_client(stream, id, tx, orx, hrx, backlog, input, output, native).await;
         }
         ClientMsg::Command {
             args,
@@ -1047,9 +1050,9 @@ async fn connection(stream: tokio::net::UnixStream, tx: mpsc::UnboundedSender<Ev
             let _ = w.shutdown().await;
             drop(busy);
         }
-        ClientMsg::Frames { pane } => {
+        ClientMsg::Frames { pane, hears } => {
             drop(busy);
-            super::frames::serve(r, w, pane, tx).await;
+            super::frames::serve(r, w, pane, hears, tx).await;
         }
         _ => {}
     }
@@ -1093,7 +1096,8 @@ const OUTPUT_HELD: usize = 1 << 20;
 /// terminal has left and the server has let it go. Reading into a buffer,
 /// and writing from one, is what lets the connection stop between two
 /// frames and be handed to a new build with the frame read or written half
-/// (`Hold`), and taken up there again with them (`input`, `output`).
+/// (`Hold`), and taken up there again with them (`input`, `output`). A
+/// native client is written nothing meant for a terminal (`native::encode`).
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn serve_client(
     stream: tokio::net::UnixStream,
@@ -1104,6 +1108,7 @@ pub(super) async fn serve_client(
     backlog: Arc<super::frames::Backlog>,
     mut input: Vec<u8>,
     mut output: Vec<u8>,
+    native: bool,
 ) {
     // Taking input, until the terminal leaves or a handover stops it.
     let mut reading = true;
@@ -1125,6 +1130,9 @@ pub(super) async fn serve_client(
         match proto::take_client(input) {
             Ok(Some(ClientMsg::Input(bytes))) => {
                 let _ = tx.send(Event::Input(id, bytes));
+            }
+            Ok(Some(ClientMsg::Native(sent))) => {
+                let _ = tx.send(Event::Native(id, sent));
             }
             Ok(Some(ClientMsg::Resize {
                 cols,
@@ -1165,7 +1173,7 @@ pub(super) async fn serve_client(
                 Some(Hold::Give(back)) => {
                     while let Ok(msg) = out.try_recv() {
                         if exit_at.is_none() {
-                            output.extend_from_slice(&proto::encode_server(&msg));
+                            output.extend(super::native::encode(&msg, native));
                             if matches!(msg, ServerMsg::Exit { .. }) {
                                 exit_at = Some(output.len());
                             }
@@ -1220,7 +1228,7 @@ pub(super) async fn serve_client(
             msg = out.recv(), if !out_closed && output.len() < OUTPUT_HELD => match msg {
                 Some(msg) => {
                     if exit_at.is_none() && !written_up {
-                        output.extend_from_slice(&proto::encode_server(&msg));
+                        output.extend(super::native::encode(&msg, native));
                         if matches!(msg, ServerMsg::Exit { .. }) {
                             exit_at = Some(output.len());
                         }
@@ -1306,7 +1314,11 @@ impl Server {
         };
         if !matches!(
             &event,
-            Event::Input(..) | Event::FlushInput(_) | Event::Frame(..) | Event::FramesOwed(_)
+            Event::Input(..)
+                | Event::Native(..)
+                | Event::FlushInput(_)
+                | Event::Frame(..)
+                | Event::FramesOwed(_)
         ) && !matches!(&event, Event::Part(_, e) if spin(e))
         {
             self.mission_changed();
@@ -1314,7 +1326,11 @@ impl Server {
         // The parts hear that something changed after anything but a key,
         // and their own events (the phone's watchers, sent what changed).
         match &event {
-            Event::Input(..) | Event::FlushInput(_) | Event::Frame(..) | Event::FramesOwed(_) => {}
+            Event::Input(..)
+            | Event::Native(..)
+            | Event::FlushInput(_)
+            | Event::Frame(..)
+            | Event::FramesOwed(_) => {}
             Event::Part(id, _) => self.parts_changed(Some(*id)),
             _ => self.parts_changed(None),
         }
@@ -1329,11 +1345,15 @@ impl Server {
                 tx,
                 hold,
                 backlog,
+                native,
             } => {
-                self.attach(id, session, cols, rows, term, cwd, tx, hold, backlog);
+                self.attach(
+                    id, session, cols, rows, term, cwd, tx, hold, backlog, native,
+                );
                 self.frames_owed(id);
             }
             Event::Input(id, bytes) => self.input(id, &bytes),
+            Event::Native(id, sent) => self.native_input(id, sent),
             Event::Resize(id, cols, rows) => self.resize_client(id, cols, rows),
             Event::Cell(w, h) => self.terminal_cell((w, h)),
             Event::Frame(arrived, sent) => self.frame_arrived(*arrived, sent),
@@ -2641,7 +2661,11 @@ impl Server {
         tx: mpsc::UnboundedSender<ServerMsg>,
         hold: mpsc::UnboundedSender<Hold>,
         backlog: Arc<super::frames::Backlog>,
+        native: Option<u32>,
     ) {
+        let Ok(native) = Native::greet(native.map(Handed::new), &tx) else {
+            return;
+        };
         let name = session.unwrap_or_else(|| {
             self.sessions
                 .first()
@@ -2662,7 +2686,8 @@ impl Server {
             session: name.clone(),
             cols,
             rows,
-            term,
+            term: super::graphics::attached_as(&term, native.is_some()),
+            native,
             parser: Parser::new(),
             prefix: false,
             tab_digits: None,
@@ -2712,6 +2737,7 @@ impl Server {
         idle: Duration,
         input: Vec<u8>,
         output: Vec<u8>,
+        native: Option<Handed>,
     ) -> Result<()> {
         NEXT_CLIENT.fetch_max(id.0.saturating_add(1), Ordering::Relaxed);
         let name = if self.session(session).is_some() {
@@ -2736,7 +2762,12 @@ impl Server {
             backlog.clone(),
             input,
             output,
+            native.is_some(),
         ));
+        // Another version than this build speaks: told so, and let go.
+        let Ok(native) = Native::greet(native, &otx) else {
+            return Ok(());
+        };
         // Whatever the build before asked of the terminal for hover is
         // asked off again, as a client new to this server has it.
         let _ = otx.send(ServerMsg::Output(b"\x1b[?1003l\x1b[?1002h".to_vec()));
@@ -2756,7 +2787,8 @@ impl Server {
             session: name,
             cols,
             rows,
-            term,
+            term: super::graphics::attached_as(&term, native.is_some()),
+            native,
             parser: Parser::new(),
             prefix: false,
             tab_digits: None,
@@ -2826,8 +2858,10 @@ impl Server {
             backlog.clone(),
             held.input,
             held.output,
+            c.native.is_some(),
         ));
         c.tx = otx;
+        c.native = c.native.take().map(|_| Native::default());
         c.hold = htx;
         c.backlog = backlog;
         c.screen.invalidate();
@@ -2954,15 +2988,9 @@ impl Server {
     /// which reaches the computer you're at even over SSH, and the desktop's
     /// own clipboard where there is one.
     pub fn to_clipboard(&mut self, client: Option<ClientId>, text: &str) {
-        let osc = format!("\x1b]52;c;{}\x07", util::base64(text.as_bytes()));
-        let targets: Vec<ClientId> = match client.or_else(|| self.latest_client()) {
-            Some(c) => vec![c],
-            None => Vec::new(),
-        };
-        for id in targets {
-            if let Some(c) = self.clients.get(&id) {
-                let _ = c.tx.send(ServerMsg::Output(osc.clone().into_bytes()));
-            }
+        let to = client.or_else(|| self.latest_client());
+        if let Some(c) = to.and_then(|id| self.clients.get(&id)) {
+            c.send_clipboard(text);
         }
         let text = text.to_string();
         tokio::task::spawn_blocking(move || {
@@ -3000,15 +3028,24 @@ impl Server {
     // ── Input ────────────────────────────────────────────────────────────────
 
     fn input(&mut self, id: ClientId, bytes: &[u8]) {
+        let Some(c) = self.clients.get_mut(&id) else {
+            return;
+        };
+        let parsed = c.parser.feed(bytes);
+        self.take_input(id, parsed);
+        if self.clients.get(&id).is_some_and(|c| c.parser.pending()) {
+            self.flush_later(id, input::ESC_TIMEOUT);
+        }
+    }
+
+    /// Handles what came in one read from a client, parsed from a
+    /// terminal's bytes or as a native client sent it.
+    pub(super) fn take_input(&mut self, id: ClientId, parsed: Vec<input::Parsed>) {
         let w = self.part_mut::<crate::presence::Watch>();
         (w.last_input, w.typed) = (Instant::now(), true);
-        let parsed = match self.clients.get_mut(&id) {
-            Some(c) => {
-                c.activity = Instant::now();
-                c.parser.feed(bytes)
-            }
-            None => return,
-        };
+        if let Some(c) = self.clients.get_mut(&id) {
+            c.activity = Instant::now();
+        }
         self.size_session_to(id);
         let taken = |s: &Server| s.clients.get(&id).map(|c| c.options_taken);
         for p in parsed {
@@ -3019,9 +3056,6 @@ impl Server {
             if taken(self) != before {
                 break;
             }
-        }
-        if self.clients.get(&id).is_some_and(|c| c.parser.pending()) {
-            self.flush_later(id, input::ESC_TIMEOUT);
         }
     }
 
@@ -3251,7 +3285,7 @@ impl Server {
             _ => return,
         };
         c.pointer = shape;
-        let _ = c.tx.send(ServerMsg::Output(send.osc()));
+        c.send_pointer(send);
     }
 
     /// The pointer's shape over a cell of a client's screen: the overlays'
@@ -4236,19 +4270,8 @@ impl Server {
                         let bytes = input::encode_key(&key, &modes).repeat(WHEEL_LINES as usize);
                         let _ = slot.pane.write(&bytes);
                     }
-                } else if let Some(slot) = self.panes.get_mut(&pane) {
-                    // As tmux.conf's wheel does: into copy mode, out again at the bottom.
-                    if up && slot.copy.is_none() {
-                        slot.copy = Some(CopyMode {
-                            exit_at_bottom: true,
-                            search: None,
-                        });
-                    }
-                    slot.pane
-                        .scroll(if up { WHEEL_LINES } else { -WHEEL_LINES });
-                    leave_wheel_copy_at_bottom(slot);
-                    let tab = slot.tab;
-                    self.dirty_tab(tab);
+                } else {
+                    self.scroll_pane(pane, if up { WHEEL_LINES } else { -WHEEL_LINES });
                 }
             }
             (MouseKind::Press, MouseButton::Left) if self.on_pane_scrollbar(pane, col, row) => {
@@ -4614,6 +4637,7 @@ impl Server {
         for id in ids {
             self.draw(id);
         }
+        self.rest_browser_views();
     }
 
     /// Draws a client, in the canvas's colors when its terminal draws
@@ -4648,6 +4672,8 @@ impl Server {
             Some(s) => self.compose(&mut frame, s, c),
             None => Default::default(),
         };
+        // The panes alone, for what covers them to a native client.
+        let under = c.native.is_some().then(|| frame.buf.clone());
         // The coordinator over the tab, under any box (src/coordinator).
         #[cfg(feature = "coordinator")]
         self.part::<crate::coordinator::Coordinator>()
@@ -4677,16 +4703,20 @@ impl Server {
         if let Some(drawn) = &pictures {
             self.with(|s: &mut super::sixel::Sixel, ctx| s.fix_ends(ctx, &mut frame, drawn, ends));
         }
-        let drawn = pictures.filter(|_| way == graphics::Protocol::Sixel);
-        self.with(|s: &mut super::sixel::Sixel, ctx| s.place_pictures(ctx, &mut frame, drawn));
-        // A terminal that draws no pictures gets their cells blank, never
-        // as the placeholder's box (src/mux/graphics.rs).
-        if graphics::pictures_blank(&term) {
-            super::sixel::place::blank(&mut frame.buf);
+        if let Some(under) = under {
+            self.draw_native(id, frame, &under, &panes, pictures);
+        } else {
+            let drawn = pictures.filter(|_| way == graphics::Protocol::Sixel);
+            self.with(|s: &mut super::sixel::Sixel, ctx| s.place_pictures(ctx, &mut frame, drawn));
+            // A terminal that draws no pictures gets their cells blank, never
+            // as the placeholder's box (src/mux/graphics.rs).
+            if graphics::pictures_blank(&term) {
+                super::sixel::place::blank(&mut frame.buf);
+            }
+            let c = self.clients.get_mut(&id).expect("checked above");
+            let bytes = c.screen.render(&frame);
+            let _ = c.tx.send(ServerMsg::Output(bytes));
         }
-        let c = self.clients.get_mut(&id).expect("checked above");
-        let bytes = c.screen.render(&frame);
-        let _ = c.tx.send(ServerMsg::Output(bytes));
         self.sidebar_drawn(id, &session, side);
         self.sync_motion(id);
     }

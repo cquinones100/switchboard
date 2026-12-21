@@ -1331,6 +1331,7 @@ pub fn registry() -> Parts {
     parts.add(crate::ui::Ui::default());
     parts.add(crate::mux::upgrade::Upgrade::default());
     parts.add(crate::mux::sixel::Sixel::new());
+    parts.add(crate::mux::native::NativeClients::default());
     parts.add(crate::status::HeaderClock::default());
     parts.add(crate::mux::behind::Behind::default());
     #[cfg(feature = "coordinator")]
