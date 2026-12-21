@@ -930,7 +930,7 @@
       "page": "design"
     },
     "NativePanelPdf.dc.html": {
-      "title": "233. The native app's side panel with a PDF, in macOS's own PDF view: its pages one under another, scrolled and zoomed by the trackpad, the page in front counted in the bar",
+      "title": "233. The native app's side panel with a PDF, in macOS's own PDF view: its pages one under another, scrolled and zoomed by the trackpad, the page in front counted in the bar, the tab's pane greyed while the PDF has the keys",
       "page": "design"
     },
     "NativePanelPage.dc.html": {
