@@ -461,6 +461,8 @@ pub struct NativeClients {
     views: HashMap<PaneId, View>,
     /// The terminals whose window said it is without the keys.
     behind: HashSet<ClientId>,
+    /// The tab whose wait has come into sight, seen in a moment.
+    looking: Option<TabId>,
 }
 
 struct View {

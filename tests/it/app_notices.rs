@@ -11,6 +11,7 @@
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use switchboard::mux::input::{Key, KeyCode, Mods};
 use switchboard::mux::native::wire::{Ask, FromNative, Notice};
 
 use crate::agent::{hook, session_file};
@@ -427,4 +428,47 @@ fn a_reply_to_a_tab_that_closed_comes_back_with_its_words() {
     let refused = notice(&mut app);
     assert_eq!((refused.tab, refused.title.as_str()), (None, "Claude Code"));
     assert!(refused.text.ends_with("You wrote: Use the other one"));
+}
+
+#[test]
+fn a_wait_under_mission_control_is_seen_once_it_closes() {
+    let server = start(&[]);
+    let mut app = app(&server);
+    let pane = claude(&server, 0);
+    app.send(FromNative::Focus(true));
+    let space = Key::new(KeyCode::Char(' '), Mods::ALT);
+    app.send(FromNative::Key(space));
+    app.wait_text("Notifications");
+    let seen = |a: &NativeClient| {
+        let tabs = a.waiting.as_ref().map(|w| &w.tabs)?;
+        tabs.first().map(|t| t.seen)
+    };
+    let request = json!({"tool_name": "Bash", "tool_use_id": "one"});
+    hook(&server, &pane, "PermissionRequest", request);
+    app.wait("a wait", |a| seen(a).is_some());
+    std::thread::sleep(switchboard::agent::SEEN_DELAY * 2);
+    app.settle();
+    assert_eq!(seen(&app), Some(false));
+    app.send(FromNative::Key(space));
+    app.wait("seen", |a| seen(a) == Some(true));
+}
+
+#[test]
+fn a_form_that_cant_be_read_after_an_answer_still_waits() {
+    let server = start(&[]);
+    let mut app = app(&server);
+    let pane = claude(&server, 0);
+    app.send(FromNative::Focus(false));
+    let form = " MCP server \"tickets\" requests your input\n\n Accept   Decline\n Name: ____\n\n ↑/↓ to navigate · Esc to cancel\n";
+    draw(&server, &pane, QUESTION, form);
+    question_asked(&server, &pane);
+    let ask = notice(&mut app).ask.expect("a wait");
+    app.send(FromNative::Reply {
+        pane: ask.pane,
+        prompt: ask.prompt,
+        text: "Tabs".into(),
+    });
+    let waits = |a: &NativeClient| a.waiting.as_ref().map(|w| w.tabs.len());
+    app.wait("no tab waiting", |a| waits(a) == Some(0));
+    app.wait("waiting again", |a| waits(a) == Some(1));
 }

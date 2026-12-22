@@ -567,7 +567,7 @@ impl Server {
 
     /// Whether a pane's Claude is scrolled back in its fullscreen view, so
     /// a prompt it waits on may be out of sight below.
-    fn scrolled_back(&self, pane: PaneId) -> bool {
+    pub(crate) fn scrolled_back(&self, pane: PaneId) -> bool {
         self.panes
             .get(&pane)
             .is_some_and(|slot| crate::agent::screen::scrolled_back(&slot.pane.text(0)))

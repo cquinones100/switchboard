@@ -57,7 +57,7 @@ const DECLINED_LOOKS: u32 = 20;
 /// What is done in a moment, once a pane has taken what was pressed.
 #[derive(Debug)]
 pub enum Later {
-    /// A tab that came to the front, or whose window took the keys.
+    /// A tab whose wait came into sight.
     LookedAt(TabId),
     /// A prompt answered, by its id: the one it brought, if any, told.
     Next { pane: PaneId, answered: String },
@@ -192,7 +192,6 @@ impl Server {
         let Some(c) = self.clients.get_mut(&id) else {
             return;
         };
-        let session = c.session.clone();
         if let Some(n) = c.native.as_mut() {
             n.behind = !has;
         } else {
@@ -200,13 +199,10 @@ impl Server {
             terminals.retain(|other| *other != id);
             terminals.extend((!has).then_some(id));
         }
-        if has && let Some(tab) = self.session(&session).map(|s| s.current) {
-            self.send_later(SEEN_DELAY, later(Later::LookedAt(tab)));
-        }
     }
 
-    /// Whether a tab is in front in a window that has the keys, as far as
-    /// its terminal says.
+    /// Whether a tab is in front, with mission control closed over it, in a
+    /// window that has the keys, as far as its terminal says.
     fn looked_at(&self, tab: TabId) -> bool {
         let terminals = &self.part::<NativeClients>().behind;
         let is_behind = |c: &Client| match &c.native {
@@ -218,7 +214,7 @@ impl Server {
                 && self
                     .clients
                     .values()
-                    .any(|c| c.session == s.name && !is_behind(c))
+                    .any(|c| c.session == s.name && !is_behind(c) && !self.mission_open(c.id))
         })
     }
 
@@ -243,6 +239,20 @@ impl Server {
             return;
         }
         let waiting = self.waiting_tabs();
+        // A wait that came into sight, however it did (its window took the
+        // keys, its tab the front, mission control closed), is seen once it
+        // has been there a moment.
+        if self.part::<NativeClients>().looking.is_none()
+            && let Some(tab) = waiting
+                .tabs
+                .iter()
+                .filter(|t| !t.seen)
+                .map(|t| t.tab)
+                .find(|tab| self.looked_at(*tab))
+        {
+            self.part_mut::<NativeClients>().looking = Some(tab);
+            self.send_later(SEEN_DELAY, later(Later::LookedAt(tab)));
+        }
         for c in self.clients.values_mut() {
             if let Some(n) = c.native.as_mut()
                 && n.waiting.as_ref() != Some(&waiting)
@@ -345,7 +355,10 @@ impl Server {
 
     pub(crate) fn native_later(&mut self, event: Later) {
         match event {
-            Later::LookedAt(tab) => self.see_waits(tab),
+            Later::LookedAt(tab) => {
+                self.part_mut::<NativeClients>().looking = None;
+                self.see_waits(tab);
+            }
             Later::Next { pane, answered } => self.tell_next(pane, &answered),
             Later::Submit { pane, answered } => {
                 let how = How {
@@ -399,12 +412,16 @@ impl Server {
         if self.agents.state(pane) != Some(State::Waiting) {
             return;
         }
+        // The answer didn't take, or something else is asked, read or not,
+        // or may be below a view scrolled up.
+        if !self.prompt_shown(pane) && !self.scrolled_back(pane) {
+            return;
+        }
+        self.agents.wait_answered(pane, false);
+        self.see_waits(tab);
         let Some(found) = self.part::<Remote>().prompt_of(self, pane) else {
             return;
         };
-        // The answer didn't take, or something else is asked.
-        self.agents.wait_answered(pane, false);
-        self.see_waits(tab);
         if screen::hash_of(&found) == answered || !self.asks_question(pane, &found) {
             return;
         }
