@@ -55,6 +55,9 @@ final class BoxesTests: XCTestCase {
         XCTAssertEqual(
             try sent(.act(box: 4, .close)), #"{"Native":{"Act":{"act":"Close","id":4}}}"#)
         XCTAssertEqual(try sent(.mission(.row(-1))), #"{"Native":{"Mission":{"Row":-1}}}"#)
+        XCTAssertEqual(
+            try sent(.mission(.fits(last: 9, rows: 12))),
+            #"{"Native":{"Mission":{"Fits":{"last":9,"rows":12}}}}"#)
         XCTAssertEqual(try sent(.mission(.filter)), #"{"Native":{"Mission":"Filter"}}"#)
         XCTAssertEqual(try sent(.front(.main)), #"{"Native":{"Front":"Main"}}"#)
         XCTAssertEqual(try sent(.pane(3)), #"{"Native":{"Pane":3}}"#)

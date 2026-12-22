@@ -7,8 +7,8 @@ import SwitchboardKit
 final class Pictures: ObservableObject {
     @Published private(set) var images: [UInt64: CGImage] = [:]
     @Published private(set) var pdfs: [UInt64: PDFDocument] = [:]
-    /// The PDFs sent that PDFKit can't read.
-    @Published private(set) var unreadable: Set<UInt64> = []
+    /// Why the PDFs sent that can't be shown aren't.
+    @Published private(set) var unreadable: [UInt64: String] = [:]
 
     func take(_ key: UInt64, width: Int, height: Int, pixels: Data) {
         images[key] = image(width: width, height: height, pixels: pixels)
@@ -16,18 +16,22 @@ final class Pictures: ObservableObject {
 
     func take(_ key: UInt64, pdf: Data) {
         pdfs[key] = PDFDocument(data: pdf)
-        if pdfs[key] == nil { unreadable.insert(key) }
+        if pdfs[key] == nil {
+            unreadable[key] = "This PDF can't be read"
+        } else if pdfs[key]?.isLocked == true {
+            unreadable[key] = "This PDF needs a password: open it in your PDF viewer from the ⋯ menu"
+        }
     }
 
     func forget(_ keys: [UInt64]) {
         for key in keys {
             images[key] = nil
             pdfs[key] = nil
-            unreadable.remove(key)
+            unreadable[key] = nil
         }
     }
 
-    func clear() { (images, pdfs, unreadable) = ([:], [:], []) }
+    func clear() { (images, pdfs, unreadable) = ([:], [:], [:]) }
 
     private func image(width: Int, height: Int, pixels: Data) -> CGImage? {
         guard width > 0, height > 0, pixels.count >= width * height * 4,

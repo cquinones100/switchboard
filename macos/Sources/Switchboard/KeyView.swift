@@ -68,4 +68,25 @@ final class KeyView: TypingView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override var takesEquivalents: Bool { takesKeys }
+
+    /// Whether the page keys scroll what it shows, for a box whose server's
+    /// side has nothing to scroll.
+    var pages = false
+
+    override func takes(_ key: Key) -> Bool {
+        guard pages, key.mods == Mods(),
+            [.named("PageDown"), .named("PageUp")].contains(key.code)
+        else { return false }
+        func find(_ view: NSView) -> NSScrollView? {
+            view as? NSScrollView ?? view.subviews.lazy.compactMap(find).first
+        }
+        guard let scroll = find(hosting), let document = scroll.documentView else { return false }
+        let clip = scroll.contentView
+        let isDown = (key.code == .named("PageDown")) == document.isFlipped
+        let by = clip.bounds.height * (isDown ? 0.9 : -0.9)
+        let wanted = clip.bounds.offsetBy(dx: 0, dy: by)
+        clip.scroll(to: clip.constrainBoundsRect(wanted).origin)
+        scroll.reflectScrolledClipView(clip)
+        return true
+    }
 }

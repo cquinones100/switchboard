@@ -2314,6 +2314,13 @@ impl Server {
     /// (`described::Act`), as a click on the same part does in a terminal.
     pub(crate) fn mission_act(&mut self, client: ClientId, act: super::described::Act) {
         use super::described::Act;
+        // Said as it lays it out, whichever window has the keys.
+        if let Act::Fits { last, rows } = act {
+            if let Some(m) = self.mission_mut(client) {
+                m.lay_side(last, rows);
+            }
+            return self.mission_dirty(client);
+        }
         let Some(c) = self.clients.get_mut(&client) else {
             return;
         };
@@ -2345,6 +2352,7 @@ impl Server {
             mods: Mods::NONE,
         };
         let then = match act {
+            Act::Fits { .. } => Then::Nothing,
             Act::Close => Then::Close,
             Act::View(at) | Act::ViewMenu(at) if at > views => Then::Nothing,
             Act::View(at) => {
@@ -7140,6 +7148,22 @@ mod tests {
         assert_eq!((m.cursor, m.side_top()), (cursor, 4), "half its 8 rows");
         half_page(&mut m, -1, still);
         assert_eq!((m.cursor, m.side_top()), (cursor, 0), "and back");
+    }
+
+    #[test]
+    fn a_pane_beside_scrolls_as_far_as_a_native_client_laid_it_out() {
+        let mut m = ci_mission();
+        side_rows(&mut m, 2..10, 0);
+        assert_eq!(m.side_last(), Some(0), "it fits its cells");
+        m.lay_side(9, 12);
+        let still = |_: &mut Mission, _| -> bool { panic!("the list stays") };
+        half_page(&mut m, 1, still);
+        assert_eq!(m.side_top(), 6, "half the 12 rows it shows");
+        half_page(&mut m, 1, still);
+        assert_eq!(m.side_top(), 9);
+        // Another item is laid out anew.
+        m.view += 1;
+        assert_ne!(m.side_last(), Some(9));
     }
 
     #[test]

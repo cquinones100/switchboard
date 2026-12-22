@@ -245,7 +245,18 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
         return button
     }
 
-    @objc private func goBack() { web.goBack() }
+    /// Whether a page is still shown under the word of one that didn't open.
+    private var hasPageUnder: Bool { !failure.isHidden && asked != nil && web.url != nil }
+
+    /// Back from a page that didn't open is the one still shown.
+    @objc private func goBack() {
+        guard hasPageUnder else { return _ = web.goBack() }
+        asked = nil
+        failure.isHidden = true
+        back.isEnabled = web.canGoBack
+        wentElsewhere()
+    }
+
     @objc private func goForward() { web.goForward() }
     @objc private func closePage() { close() }
     @objc private func findOnPage() { startFind() }
@@ -376,11 +387,16 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
         sayAddress()
         failure.stringValue = "The page didn't open: \(error.localizedDescription)"
         failure.isHidden = false
+        if hasPageUnder {
+            failure.stringValue += "\n⌥[ goes back to the page before"
+            back.isEnabled = true
+        }
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         failure.isHidden = true
         asked = nil
+        back.isEnabled = web.canGoBack
         wentElsewhere()
     }
 

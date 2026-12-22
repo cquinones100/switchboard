@@ -279,7 +279,9 @@ private struct OneView: View {
             .contentShape(Rectangle())
             .background(RightClick { act(.viewMenu(view.place)) })
             if let beside = view.beside {
-                BesideView(beside: beside, hasKeys: keys == .beside, pictures: pictures, act: act)
+                BesideView(
+                    beside: beside, hasKeys: keys == .beside, isInFront: view.front,
+                    pictures: pictures, act: act)
             }
         }
         .opacity(view.front || isAlone ? 1 : 0.7)
@@ -532,9 +534,15 @@ private struct BesideView: View {
     @Environment(\.look) private var look
     let beside: Mission.Beside
     let hasKeys: Bool
+    let isInFront: Bool
     @ObservedObject var pictures: Pictures
     let act: (MissionAct) -> Void
     @Environment(\.openURL) private var openURL
+
+    /// Told the server, which scrolls it by lines, of the view in front alone.
+    private func fits(_ last: Int, _ rows: Int) {
+        if isInFront { act(.fits(last: last, rows: rows)) }
+    }
     @State private var dragged: CGFloat?
 
     /// A column of the server's, in points.
@@ -545,7 +553,7 @@ private struct BesideView: View {
     private var usual: Int {
         guard case .lines(let lines) = beside.text else { return 48 }
         let longest = lines.map { $0.reduce(0) { $0 + $1.text.count } }.max() ?? 0
-        return min(max(48, longest + 5), 80)
+        return min(max(48, longest + 5), 90)
     }
 
     /// What the edge and the padding leave of it.
@@ -571,12 +579,8 @@ private struct BesideView: View {
                         .foregroundStyle(look.text).fixedSize(horizontal: false, vertical: true)
                 }
                 if !beside.facts.isEmpty { WordsView(words: beside.facts).font(.system(size: 12)) }
-                ScrolledText(top: beside.top, last: beside.last, moved: { act(.scroll($0)) }) {
-                    // A hosting view of its own, which takes none of these.
-                    text.environment(\.look, look).environment(\.openURL, openURL).padding(.trailing, 12).padding(.bottom, 16)
-                        // Its height is what the text takes at this width.
-                        .frame(width: inside, alignment: .topLeading)
-                }
+                // Another item's starts anew, at its own place.
+                text.id(beside.of)
             }
             .padding(.leading, 12).padding(.top, 14)
         }
@@ -586,17 +590,78 @@ private struct BesideView: View {
     @ViewBuilder private var text: some View {
         switch beside.text {
         case .markdown(let text, let diagrams):
-            MarkdownView(text: text, diagrams: diagrams, pictures: pictures)
+            ScrolledText(
+                top: beside.top, last: beside.last, moved: { act(.scroll($0)) }, fits: fits
+            ) {
+                MarkdownView(text: text, diagrams: diagrams, pictures: pictures)
+                    // A hosting view of its own, which takes none of these.
+                    .environment(\.look, look).environment(\.openURL, openURL)
+                    .padding(.trailing, 12).padding(.bottom, 16)
+                    // Its height is what the text takes at this width.
+                    .frame(width: inside, alignment: .topLeading)
+            }
         case .lines(let lines):
-            VStack(alignment: .leading, spacing: 3) {
+            LinesView(
+                lines: lines, top: beside.top - beside.from, total: beside.total,
+                moved: { act(.scroll($0)) }, fits: fits)
+        }
+    }
+}
+
+/// The lines a view drew, of which the server gives those around the first
+/// shown (`top` among them): the trackpad scrolls them as the keys do, by
+/// lines.
+private struct LinesView: View {
+    let lines: [[Mission.Words]]
+    let top: Int
+    let total: Int
+    let moved: (Int) -> Void
+    let fits: (_ last: Int, _ rows: Int) -> Void
+
+    static let line = 17.0
+
+    var body: some View {
+        GeometryReader { room in
+            let rows = max(1, Int(room.size.height / Self.line))
+            VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    if line.isEmpty { Text(" ") } else { WordsView(words: line).fixedSize() }
+                    WordsView(words: line).fixedSize().frame(height: Self.line)
                 }
             }
             .font(.system(size: 11.5, design: .monospaced))
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .offset(y: -CGFloat(max(0, top)) * Self.line)
+            .frame(width: room.size.width, height: room.size.height, alignment: .topLeading)
+            .clipped()
+            .overlay(Wheel(moved: moved))
+            .onChange(of: [total, rows], initial: true) { fits(max(0, total - rows), rows) }
         }
     }
+}
+
+/// The trackpad's or the wheel's scroll over a view, by whole lines.
+private struct Wheel: NSViewRepresentable {
+    let moved: (Int) -> Void
+
+    final class Catcher: NSView {
+        var moved: (Int) -> Void = { _ in }
+        private var left = 0.0
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            NSApp.currentEvent?.type == .scrollWheel ? super.hitTest(point) : nil
+        }
+
+        override func scrollWheel(with event: NSEvent) {
+            if event.phase == .began { left = 0 }
+            left -= event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : LinesView.line)
+            let by = Int(left / LinesView.line)
+            guard by != 0 else { return }
+            left -= Double(by) * LinesView.line
+            moved(by)
+        }
+    }
+
+    func makeNSView(context: Context) -> Catcher { Catcher() }
+    func updateNSView(_ view: Catcher, context: Context) { view.moved = moved }
 }
 
 /// Text scrolled by the trackpad at the display's rate, and by the keys as
@@ -606,16 +671,32 @@ struct ScrolledText<Content: View>: NSViewRepresentable {
     let top: Int
     let last: Int
     let moved: (Int) -> Void
+    /// Told how far it scrolls and how much it shows, in the server's lines.
+    var fits: (_ last: Int, _ rows: Int) -> Void = { _, _ in }
     @ViewBuilder let content: () -> Content
 
     final class Keeper {
         var top = 0
         var last = 0
         var moved: (Int) -> Void = { _ in }
-        var observer: Any?
+        var fits: (Int, Int) -> Void = { _, _ in }
+        var observers: [Any] = []
         private var waiting: DispatchWorkItem?
+        private var told: [Int] = []
 
-        deinit { observer.map(NotificationCenter.default.removeObserver) }
+        deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+
+        /// Its text or its room is of another height.
+        func laidOut(_ scroll: NSScrollView) {
+            let shows = scroll.contentView.bounds.height
+            guard shows > 0, scroll.documentView?.frame.height ?? 0 > 0 else { return }
+            let over = Int((max(0, Keeper.room(scroll)) / 17).rounded(.up))
+            let now = [over, max(1, Int(shows / 17))]
+            if now != told {
+                told = now
+                fits(now[0], now[1])
+            }
+        }
 
         func scrolled(_ scroll: NSScrollView) {
             waiting?.cancel()
@@ -665,18 +746,26 @@ struct ScrolledText<Content: View>: NSViewRepresentable {
         ])
         clip.postsBoundsChangedNotifications = true
         let keeper = context.coordinator
-        keeper.observer = NotificationCenter.default.addObserver(
-            forName: NSView.boundsDidChangeNotification, object: clip, queue: .main
-        ) { [weak keeper, weak scroll] _ in
-            if let scroll { keeper?.scrolled(scroll) }
+        document.postsFrameChangedNotifications = true
+        clip.postsFrameChangedNotifications = true
+        let watch = { (name: NSNotification.Name, view: NSView, act: @escaping (Keeper, NSScrollView) -> Void) in
+            NotificationCenter.default.addObserver(forName: name, object: view, queue: .main) {
+                [weak keeper, weak scroll] _ in
+                if let keeper, let scroll { act(keeper, scroll) }
+            }
         }
+        keeper.observers = [
+            watch(NSView.boundsDidChangeNotification, clip) { $0.scrolled($1) },
+            watch(NSView.frameDidChangeNotification, clip) { $0.laidOut($1) },
+            watch(NSView.frameDidChangeNotification, document) { $0.laidOut($1) },
+        ]
         return scroll
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         (scroll.documentView as? NSHostingView<Content>)?.rootView = content()
         let keeper = context.coordinator
-        (keeper.last, keeper.moved) = (last, moved)
+        (keeper.last, keeper.moved, keeper.fits) = (last, moved, fits)
         guard top != keeper.top else { return }
         keeper.top = top
         DispatchQueue.main.async {

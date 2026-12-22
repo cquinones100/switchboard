@@ -852,8 +852,11 @@ impl Server {
         if self.tab_opt(tab, TAB_BROWSE).as_ref() == Some(&address) {
             return;
         }
-        let counted = address.clone();
-        tokio::task::spawn_blocking(move || cdp::count(&counted));
+        // One it is told to go to is counted as it is told.
+        if is_there {
+            let counted = address.clone();
+            tokio::task::spawn_blocking(move || cdp::count(&counted));
+        }
         if is_there && let Some(n) = self.clients.get_mut(&id).and_then(|c| c.native.as_mut()) {
             // It is there already, so it isn't told.
             let address = address.clone();

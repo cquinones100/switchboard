@@ -1099,17 +1099,26 @@ mod page {
         native.settle();
         assert!(!native.lines().concat().contains("Loading"));
         // The app's request, which no Chrome counts, is.
-        let counted = || {
+        let counted = |host: &str| {
+            let line = format!("\t{host}\t");
             std::fs::read_dir(server.state.join("requests"))
                 .into_iter()
                 .flatten()
                 .flatten()
                 .filter_map(|e| std::fs::read_to_string(e.path()).ok())
-                .any(|day| day.contains("\texample.com\t"))
+                .map(|day| day.lines().filter(|l| l.contains(&line)).count())
+                .sum::<usize>()
         };
-        native.wait("the page counted", |_| counted());
-        // Behind another tab, an upgrade starts none either.
+        native.wait("the page counted", |_| counted("example.com") == 1);
+        // One typed in its address bar is counted once too.
         let tab = native.screen.tab.unwrap();
+        let typed = "https://example.org/".into();
+        native.send(FromNative::Go { tab, typed });
+        native.wait("that page counted", |_| counted("example.org") > 0);
+        native.settle();
+        std::thread::sleep(Duration::from_millis(300) * common::patience());
+        assert_eq!(counted("example.org"), 1);
+        // Behind another tab, an upgrade starts none either.
         server.ok(&["new-tab"]);
         native.wait("another tab", |c| shown(c).is_none());
         let (code, out, err) = server.run(&["upgrade"]);

@@ -168,6 +168,7 @@ final class BoxPresenter {
             sheet.isReleasedWhenClosed = false
             sheet.appearance = container.window?.appearance
             let host = KeyView(typing: typing)
+            host.pages = true
             sheet.contentView = host
             return .sheet(sheet, host)
         }

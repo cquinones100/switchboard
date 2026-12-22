@@ -175,20 +175,23 @@ struct QuestionView: View {
             Text(question.text).font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(look.text).fixedSize(horizontal: false, vertical: true)
             if !question.list.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(Array(question.list.prefix(14).enumerated()), id: \.offset) { _, line in
-                        Text(line).lineLimit(2)
+                let isLong = question.list.count > 12
+                let lines = VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(question.list.enumerated()), id: \.offset) { _, line in
+                        Text(line).fixedSize(horizontal: false, vertical: true)
                     }
-                    if question.list.count > 14 {
-                        Text("\(question.list.count - 14) more").foregroundStyle(look.dim)
-                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Group {
+                    if isLong { ScrollView { lines }.frame(height: 260) } else { lines }
                 }
                 .font(.system(size: 12.5)).foregroundStyle(look.text).padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(look.field, in: RoundedRectangle(cornerRadius: 8))
             }
             HStack(spacing: 10) {
-                Text("↵ or y Yes   esc or n No").font(.system(size: 11.5))
+                let pages = question.list.count > 12 ? "   page down for the rest of \(question.list.count)" : ""
+                Text("↵ or y Yes   esc or n No" + pages).font(.system(size: 11.5))
                     .foregroundStyle(look.dim)
                 Spacer()
                 button("No", .no, isChosen: question.chosen != .yes, fill: look.line, look.text)

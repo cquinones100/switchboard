@@ -492,6 +492,8 @@ pub struct Mission {
     /// over it): the view and the item it was scrolled on, and its first
     /// line shown. Another view or item shows its pane from the top.
     pub side: Option<(usize, String, usize)>,
+    /// How a native client laid that pane out itself.
+    pub fits: Option<page::Fits>,
     /// The pane's scroll bar is being dragged (`Spot::PaneBar`), from where
     /// (`kit::scroll_grab`).
     pub pane_bar_drag: Option<crate::ui::kit::Grab>,
@@ -646,6 +648,7 @@ impl Mission {
             reopen_kind: Default::default(),
             alone: Default::default(),
             side: None,
+            fits: None,
             pane_bar_drag: None,
             side_widths: HashMap::new(),
             side_drag: None,
@@ -905,7 +908,7 @@ impl Mission {
     /// What the pane beside shows, which its scroll is kept for: the chosen
     /// item, or none (the Calendar's next day on an empty one); in the
     /// Reminders view with the chosen day too, which it may not be on.
-    fn side_key(&self) -> Option<String> {
+    pub(super) fn side_key(&self) -> Option<String> {
         if let Some(v) = self.current().filter(|v| v.id == reminders::ID) {
             return Some(reminders::scroll_key(self, v));
         }
@@ -1326,13 +1329,6 @@ impl Mission {
             }
         }
         out
-    }
-
-    pub fn side_last(&self) -> Option<usize> {
-        self.hits.iter().find_map(|h| match h.spot {
-            Spot::Side(last) => Some(last),
-            _ => None,
-        })
     }
 
     /// The view in front, after the tabs; `None` on the tabs.

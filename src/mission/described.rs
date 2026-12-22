@@ -158,10 +158,15 @@ pub struct Beside {
     pub title: String,
     pub facts: Vec<Words>,
     pub text: Text,
+    /// Which item's it is.
+    pub of: String,
     /// The first of its lines shown, and the most that can be, by the lines
     /// the server scrolls it by.
     pub top: usize,
     pub last: usize,
+    /// The first of the lines given (`Text::Lines`), of how many there are.
+    pub from: usize,
+    pub total: usize,
     /// The columns it was resized to, for a pane that is.
     pub cols: Option<usize>,
 }
@@ -206,6 +211,12 @@ pub enum Act {
     /// The pane beside scrolled by this many lines, or made this wide.
     Scroll(i32),
     Resize(usize),
+    /// How the pane beside was laid out: the most its first line shown can
+    /// be, and the lines it shows.
+    Fits {
+        last: usize,
+        rows: usize,
+    },
     /// The window closed.
     Close,
 }
@@ -598,6 +609,9 @@ fn beside(m: &super::Mission, v: &View, drawn: &Buffer) -> Option<Beside> {
         text: Text::Lines(Vec::new()),
         top: m.side_top().min(last),
         last,
+        from: 0,
+        total: 0,
+        of: m.side_key().unwrap_or_default(),
         cols: m.side_widths.get(&v.key()).copied(),
     };
     if let Some((text, place)) = render::description_beside(m)
@@ -638,6 +652,12 @@ fn beside(m: &super::Mission, v: &View, drawn: &Buffer) -> Option<Beside> {
     while lines.last().is_some_and(blank) {
         lines.pop();
     }
+    let drawn_last = m.side_drawn_last().unwrap_or(0);
+    shown.from = m.side_top().min(drawn_last);
+    shown.total = match drawn_last {
+        0 => lines.len(),
+        more => more + rows.len(),
+    };
     shown.text = Text::Lines(lines);
     (!rows.is_empty()).then_some(shown)
 }

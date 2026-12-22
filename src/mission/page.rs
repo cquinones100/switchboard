@@ -111,6 +111,44 @@ pub fn mark_heights(
     }
 }
 
+/// How a native client laid out the pane beside, whose text takes other
+/// room in its own look than in cells: for which view's item, the most its
+/// first line shown can be, and the lines it shows.
+#[derive(Clone, Debug)]
+pub struct Fits {
+    of: (usize, Option<String>),
+    last: usize,
+    rows: usize,
+}
+
+impl Mission {
+    /// The most the first line shown of the pane beside can be, while one
+    /// is shown.
+    pub fn side_last(&self) -> Option<usize> {
+        let drawn = self.side_drawn_last()?;
+        Some(self.side_fits().map_or(drawn, |f| f.last))
+    }
+
+    /// The same as its cells were drawn, whatever a native client shows.
+    pub(super) fn side_drawn_last(&self) -> Option<usize> {
+        self.hits.iter().find_map(|h| match h.spot {
+            Spot::Side(last) => Some(last),
+            _ => None,
+        })
+    }
+
+    fn side_fits(&self) -> Option<&Fits> {
+        let of = (self.view, self.side_key());
+        self.fits.as_ref().filter(|f| f.of == of)
+    }
+
+    /// Takes how a native client laid the pane beside out.
+    pub(super) fn lay_side(&mut self, last: usize, rows: usize) {
+        let of = (self.view, self.side_key());
+        self.fits = Some(Fits { of, last, rows });
+    }
+}
+
 /// C-d (`dir` 1) and C-u (-1). A detail drawn in the list's place,
 /// whatever pane has the focus, or a pane beside the list with more than it
 /// shows, while it or the list has the focus, scrolls half the rows the last draw gave it, as `J`
@@ -124,7 +162,8 @@ pub fn half_page(m: &mut Mission, dir: isize, mut own: impl FnMut(&mut Mission, 
         side_last.is_some_and(|last| last > 0) && m.pane_now() == Pane::List;
     if in_place || scrolls_beside_the_list || m.pane_now() == Pane::Beside {
         if let Some(last) = side_last {
-            let rows = drawn_rows(m, |s| matches!(s, Spot::Side(_))).len();
+            let drawn = drawn_rows(m, |s| matches!(s, Spot::Side(_))).len();
+            let rows = m.side_fits().map_or(drawn, |f| f.rows);
             m.scroll_side(dir * (rows / 2).max(1) as isize, last);
         }
         return;

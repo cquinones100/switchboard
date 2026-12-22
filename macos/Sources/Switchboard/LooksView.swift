@@ -108,8 +108,8 @@ struct LooksView: View {
     }
 
     @ViewBuilder private func pdf(_ item: Looks.Item, _ at: Int) -> some View {
-        if pictures.unreadable.contains(item.key) {
-            Text("This PDF can't be read").font(.system(size: 13)).foregroundStyle(look.dim)
+        if let why = pictures.unreadable[item.key] {
+            Text(why).font(.system(size: 13)).foregroundStyle(look.dim)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             PDFPages(

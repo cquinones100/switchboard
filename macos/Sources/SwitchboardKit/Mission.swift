@@ -65,8 +65,13 @@ public struct Mission: Decodable, Equatable {
         public let title: String
         public let facts: [Words]
         public let text: Text
+        /// Which item's it is.
+        public let of: String
         public let top: Int
         public let last: Int
+        /// The first of the lines given, of how many there are.
+        public let from: Int
+        public let total: Int
         public let cols: Int?
     }
     public struct Diagram: Decodable, Equatable {
@@ -116,8 +121,13 @@ extension Mission.Text: Decodable {
 public enum MissionAct: Encodable, Equatable {
     case view(Int), viewMenu(Int), row(Int), rowMenu(Int), cell(Int), scroll(Int), resize(Int)
     case filter, viewsFilter, close
+    /// The most the pane beside scrolls, and the lines it shows.
+    case fits(last: Int, rows: Int)
 
     public func encode(to encoder: Encoder) throws {
+        if case .fits(let last, let rows) = self {
+            return try ["Fits": ["last": last, "rows": rows]].encode(to: encoder)
+        }
         let (name, number): (String, Int?) =
             switch self {
             case .view(let place): ("View", place)
@@ -130,6 +140,7 @@ public enum MissionAct: Encodable, Equatable {
             case .filter: ("Filter", nil)
             case .viewsFilter: ("ViewsFilter", nil)
             case .close: ("Close", nil)
+            case .fits: ("Fits", nil)
             }
         guard let number else { return try name.encode(to: encoder) }
         try [name: number].encode(to: encoder)
