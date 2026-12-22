@@ -175,9 +175,12 @@ fn a_reply_is_the_questions_answer_or_a_message_once_a_prompt_is_declined() {
         let says = "Claude needs your permission";
         notified(&server, &pane, "permission_prompt", says);
     };
-    // An edit's change isn't in its notification, which can't allow it.
-    asked("Edit", json!({"file_path": "/work/a.rs"}));
-    assert!(notice(&mut app).ask.unwrap().answers.is_empty());
+    // Told of another request than the prompt's, it shows the prompt's own
+    // words, and can't allow it.
+    asked("Bash", json!({"command": "cargo run"}));
+    let other = notice(&mut app);
+    assert!(other.text.ends_with("\ncargo test"), "{other:?}");
+    assert!(other.ask.unwrap().answers.is_empty());
     asked("Bash", json!({"command": "cargo test"}));
     let told = notice(&mut app);
     assert!(told.text.ends_with("\ncargo test"), "{told:?}");

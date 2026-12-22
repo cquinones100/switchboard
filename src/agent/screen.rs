@@ -727,6 +727,30 @@ pub fn footer_shown(text: &str) -> bool {
         .any(|l| FOOTER.is_match(l.replace(['│', '┃'], " ").trim_end()))
 }
 
+/// What a Bash permission's prompt asks to run, as the screen shows it: the
+/// command's lines and the description under it, whole. `None` for any
+/// other prompt, and for one of more lines than its id is made of
+/// (`hash_of`), whose first ones could change with the id the same.
+pub fn command_asked(text: &str) -> Option<Vec<String>> {
+    const HEADER: &str = "Bash command";
+    let lines: Vec<String> = text
+        .lines()
+        .map(|l| l.replace(['│', '┃'], " ").trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
+    let first = lines
+        .iter()
+        .rposition(|l| OPTION.captures(l).is_some_and(|m| &m[1] == "1"))?;
+    let header = lines[..first].iter().rposition(|l| l == HEADER)?;
+    // A command may hold the header's words itself.
+    if lines.iter().filter(|l| *l == HEADER).count() > 1 {
+        return None;
+    }
+    let (question, asked) = lines[header + 1..first].split_last()?;
+    let is_whole = question == "Do you want to proceed?" && (1..=2).contains(&asked.len());
+    is_whole.then(|| asked.to_vec())
+}
+
 /// An MCP server's input prompt (an elicitation), from the screen's lines:
 /// its title (`ELICITATION`), the question under it, and Accept and
 /// Decline side by side, with Claude Code's footer under them. Only the
@@ -1303,9 +1327,24 @@ mod tests {
             found.cursor, None,
             "a permission prompt has no ❯ of its own to follow"
         );
+        assert_eq!(command_asked(PERMISSION).unwrap(), ["git push origin main"]);
         assert_eq!(options_in("$ ls\nfoo bar\n$ "), None);
         assert_eq!(options_in("1. only one"), None);
         assert!(found.more.is_empty(), "every label shown whole");
+    }
+
+    #[test]
+    fn a_command_asked_for_is_read_only_whole() {
+        let asked = |title: &str, lines: &str| {
+            command_asked(&format!(
+                "⏺ Bash(cargo test)\n\n {title}\n\n{lines}\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n"
+            ))
+        };
+        let described = asked("Bash command", "   cargo test\n   Run the tests");
+        assert_eq!(described.unwrap(), ["cargo test", "Run the tests"]);
+        assert_eq!(asked("Edit file", "   a.rs"), None);
+        assert_eq!(asked("Bash command", "   a\n   b\n   c"), None);
+        assert_eq!(asked("Bash command", "   a\n Bash command\n   b"), None);
     }
 
     #[test]

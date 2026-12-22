@@ -214,7 +214,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "notify",
         run: notify::main,
-        about: "Text sent to you: your Slack app's DM, else the phone, else Notifications",
+        about: "Text sent to you: your Slack app's DM, else the macOS app, else the phone, else Notifications",
     },
     #[cfg(feature = "phone")]
     Command {

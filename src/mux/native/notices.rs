@@ -21,7 +21,8 @@
 //! (`Later::Next`).
 //!
 //! A permission has its answers only when the notification shows all it
-//! would allow: a short Bash command the screen shows too. An edit's change,
+//! would allow: a short Bash command, in the words of the very prompt an
+//! answer goes to, since another request may have come after it. An edit's change,
 //! a connector's input or a long command, which macOS cuts, is answered in
 //! the tab, as mission control's menus leave them to it.
 //!
@@ -43,7 +44,8 @@ use crate::settings::{self, Key};
 /// Who answered, as the server's log names it after "from your".
 const APP: &str = "Mac app";
 
-/// The longest command a notification is sure to show whole.
+/// The most of a command and its description a notification is sure to show
+/// whole.
 const COMMAND_SHOWN: usize = 100;
 
 /// How long an answer has to bring the next question.
@@ -122,37 +124,39 @@ impl Server {
     }
 
     /// What a waiting pane's notification offers, and the words it asks
-    /// about: a permission's whole command or path, else the question.
+    /// about, read off the prompt an answer would go to, so they can't be
+    /// another request's: a permission's command, else the question.
     pub(crate) fn ask_of(&self, pane: PaneId) -> (Ask, Option<String>) {
         let found = self.part::<Remote>().prompt_of(self, pane);
-        let is_question = found.as_ref().is_some_and(is_question);
-        let permission = self
-            .agents
-            .get(pane)
-            .and_then(|a| a.ask.as_ref())
-            .filter(|w| !is_question && w.kind == WaitKind::Permission && !w.words.is_empty());
-        let is_shown_whole = permission.is_some_and(|w| {
-            let screen = self.panes.get(&pane).map(|slot| slot.pane.text(0));
-            w.tool == "Bash" && shows_whole(&w.words, &screen.unwrap_or_default())
-        });
-        let answers = match &found {
-            Some(found) if is_question => answers_of(found),
-            Some(found) if is_shown_whole => {
+        let agent_ask = self.agents.get(pane).and_then(|a| a.ask.as_ref());
+        let permission = agent_ask.filter(|w| w.kind == WaitKind::Permission);
+        let screen = self.panes.get(&pane).map(|slot| slot.pane.text(0));
+        let command = found
+            .as_ref()
+            .filter(|f| !is_question(f))
+            .and(screen.as_deref().and_then(screen::command_asked));
+        let answers = match (&found, &command) {
+            (Some(found), _) if is_question(found) => answers_of(found),
+            (Some(found), Some(shown))
+                if permission.is_some_and(|w| w.tool == "Bash" && shows_whole(&w.words, shown)) =>
+            {
                 let mut whole = found.clone();
                 whole.options.retain(|o| !found.more.contains(&o.n));
                 answers_of(&whole)
             }
             _ => Vec::new(),
         };
-        let about = permission
-            .map(|w| w.words.clone())
-            .or_else(|| found.as_ref().map(|p| p.question.clone()));
+        let about = match (&found, command) {
+            (_, Some(shown)) => Some(shown.join("\n")),
+            (Some(found), None) => Some(found.question.clone()),
+            (None, None) => permission.map(|w| w.words.clone()),
+        };
         let ask = Ask {
             pane,
             prompt: found.as_ref().map(screen::hash_of),
             answers,
         };
-        (ask, about)
+        (ask, about.filter(|words| !words.is_empty()))
     }
 
     /// The title a tab's notifications have, as the banner's.
@@ -401,12 +405,14 @@ fn is_question(found: &screen::Prompt) -> bool {
     found.free.is_some() || !found.steps.is_empty()
 }
 
-/// Whether a notification shows all of a command, and the screen, whose
-/// prompt an answer goes to, shows the same one, however it wraps it.
-fn shows_whole(command: &str, screen: &str) -> bool {
+/// Whether a prompt's lines (`screen::command_asked`) are few enough for a
+/// notification to show whole, and are the request the hook told of.
+fn shows_whole(command: &str, shown: &[String]) -> bool {
     let solid = |text: &str| -> String { text.split_whitespace().collect() };
-    let is_plain = !command.chars().any(char::is_control);
-    is_plain && command.chars().count() <= COMMAND_SHOWN && solid(screen).contains(&solid(command))
+    let length: usize = shown.iter().map(|l| l.chars().count()).sum();
+    !command.trim().is_empty()
+        && length <= COMMAND_SHOWN
+        && solid(&shown.concat()).starts_with(&solid(command))
 }
 
 /// The answers a notification can give a prompt with one press: its options
@@ -449,12 +455,12 @@ mod tests {
     }
 
     #[test]
-    fn only_a_short_command_the_screen_shows_is_shown_whole() {
-        let screen = "Bash command\n   cargo test\n   --all\n Do you want to proceed?";
-        assert!(shows_whole("cargo test --all", screen));
-        assert!(!shows_whole("cargo run", screen), "another's request");
-        assert!(!shows_whole("cargo test\n--all", screen), "lines");
+    fn a_command_is_shown_whole_when_it_is_short_and_the_one_told_of() {
+        let shown = ["cargo test".to_string(), "Run the tests".to_string()];
+        assert!(shows_whole("cargo test", &shown));
+        assert!(!shows_whole("cargo run", &shown), "another request's");
+        assert!(!shows_whole("", &shown));
         let long = format!("echo {}", "a".repeat(COMMAND_SHOWN));
-        assert!(!shows_whole(&long, &long));
+        assert!(!shows_whole(&long, std::slice::from_ref(&long)));
     }
 }
