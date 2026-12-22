@@ -163,7 +163,8 @@ impl Server {
     /// too, since a command can draw a question's lines in its own prompt.
     fn asks_question(&self, pane: PaneId, found: &screen::Prompt) -> bool {
         let agent_ask = self.agents.get(pane).and_then(|a| a.ask.as_ref());
-        agent_ask.is_some_and(|w| w.kind == WaitKind::Question)
+        // By its tool, as Claude Code may ask leave for the question too.
+        agent_ask.is_some_and(|w| w.tool == "AskUserQuestion")
             && (found.free.is_some() || !found.steps.is_empty())
     }
 

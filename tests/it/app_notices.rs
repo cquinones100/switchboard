@@ -94,7 +94,8 @@ fn notified(server: &TestServer, pane: &str, kind: &str, message: &str) {
 fn question_asked(server: &TestServer, pane: &str) {
     let input = json!({"questions": [{"question": "Which?", "options": []}]});
     let call = json!({"tool_name": "AskUserQuestion", "tool_input": input});
-    hook(server, pane, "PreToolUse", call);
+    hook(server, pane, "PreToolUse", call.clone());
+    hook(server, pane, "PermissionRequest", call);
     notified(server, pane, "permission_prompt", "Claude has a question");
 }
 

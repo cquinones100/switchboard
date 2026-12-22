@@ -1631,8 +1631,8 @@ mod tests {
             coordinator: None,
             #[cfg(feature = "coordinator")]
             coordinator_state: Default::default(),
-            #[cfg(feature = "phone")]
             behind: vec![2],
+            #[cfg(feature = "phone")]
             phone_looks: vec![(
                 PaneId(4),
                 vec![crate::phone::looks::Kept {
