@@ -1113,7 +1113,9 @@ pub fn through_shell(command: Vec<String>) -> Vec<String> {
     let shell = work_shell();
     // The program's file is looked up and run by its path, since zsh's
     // `exec` would take a function (`init`'s `claude`) or a builtin
-    // (`log`) of its name first.
+    // (`log`) of its name first. The words are run as they are only when
+    // there is no file: an interactive bash goes on past an `exec` that
+    // fails, and mustn't run the arguments as a command.
     let file_of = if shell.ends_with("bash") {
         "type -P"
     } else {
@@ -1121,8 +1123,8 @@ pub fn through_shell(command: Vec<String>) -> Vec<String> {
     };
     let line = format!(
         "PATH={}:\"$PATH\"; \
-         if sb_file=$({file_of} -- \"$1\"); then shift; exec \"$sb_file\" \"$@\"; fi; \
-         \"$@\"; exec {} -i",
+         if sb_file=$({file_of} -- \"$1\"); then shift; exec \"$sb_file\" \"$@\"; \
+         else \"$@\"; fi; exec {} -i",
         shell_quote(&crate::cmd::slot::bin_dir().to_string_lossy()),
         shell_quote(&shell)
     );
@@ -1430,6 +1432,11 @@ mod tests {
         let through = through_shell(named.clone());
         assert_eq!(through[1..3], words(&["-i", "-c"]));
         assert!(!through[3].contains("idea"), "{}", through[3]);
+        assert!(
+            through[3].contains("else \"$@\"; fi; exec "),
+            "{}",
+            through[3]
+        );
         assert_eq!(through[5..], named);
         // A shell that reads your rc already isn't put in another.
         let wt = tab_running("worktree-from-ticket", "wt", &words(&["x"]));
