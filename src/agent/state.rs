@@ -857,7 +857,10 @@ impl Agents {
         }
         if call_ended
             && let Some(agent) = self.panes.get_mut(&pane)
-            && agent.asked_since == Some((hook.waiter(), hook.call.clone()))
+            && agent.asked_since.as_ref().is_some_and(|(by, call)| {
+                let is_its_call = call.is_empty() || hook.call.is_empty() || *call == hook.call;
+                *by == hook.waiter() && is_its_call
+            })
         {
             agent.asked_since = None;
         }
@@ -1760,6 +1763,9 @@ mod tests {
         a.waits_seen(&[P]);
         let auto = json!({"agent_id": "a1", "permission_mode": "auto", "tool_use_id": "c"});
         on(&mut a, "PermissionRequest", auto.clone(), 161);
+        on(&mut a, "PostToolUse", auto.clone(), 161);
+        let unnamed = json!({"agent_id": "a1", "permission_mode": "auto"});
+        on(&mut a, "PermissionRequest", unnamed, 161);
         on(&mut a, "PostToolUse", auto, 161);
         let own = json!({"tool_name": "AskUserQuestion", "permission_mode": "auto"});
         on(&mut a, "PermissionRequest", own, 161);
