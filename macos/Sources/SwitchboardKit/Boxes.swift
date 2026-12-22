@@ -145,6 +145,9 @@ public struct ListBox: Decodable, Equatable {
 public struct MessageBox: Decodable, Equatable {
     public let text: String
     public let list: [Fact]
+    /// How many of its rows are scrolled past, and the most that can be.
+    public let top: Int
+    public let last: Int
 }
 
 /// A box of a kind of its own, as cells.

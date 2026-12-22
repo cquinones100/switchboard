@@ -114,14 +114,18 @@ impl Message {
 
     /// Moves the rows shown by `by`, while there are more than fit.
     fn scroll(&mut self, by: isize) -> Step {
-        let last = self.count.saturating_sub(self.room);
-        let to = self.top.saturating_add_signed(by).min(last);
+        let to = self.top.saturating_add_signed(by).min(self.last());
         if to == self.top {
             Step::Same
         } else {
             self.top = to;
             Step::Redraw
         }
+    }
+
+    /// The most rows that can be scrolled past.
+    fn last(&self) -> usize {
+        self.count.saturating_sub(self.room)
     }
 
     /// Whether the box is taller than the screen, so `j` and `k` scroll it.
@@ -157,12 +161,15 @@ impl Overlay for Message {
         Some(Described::Message(describe::Message {
             text: self.text.clone(),
             list: list.collect(),
+            top: self.top,
+            last: self.last(),
         }))
     }
 
     fn act(&mut self, act: Act) -> Step {
         match act {
             Act::Close => Step::Close(Outcome::Dismissed),
+            Act::Go(to) => self.scroll(to as isize - self.top as isize),
             _ => Step::Same,
         }
     }

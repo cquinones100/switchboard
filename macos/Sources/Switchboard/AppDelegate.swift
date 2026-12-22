@@ -175,6 +175,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         take(.off)
         (boxes, shownMission) = (nil, nil)
         mission.close()
+        // A question's sheet would cover the button.
+        workspace.clear()
         status.show(said)
         window.title = "Switchboard"
         window.contentView = status
@@ -208,7 +210,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func attach(to server: Server, home: URL) {
         self.server = server
         DispatchQueue.global(qos: .utility).async { server.drops.removeOld() }
-        workspace.clear()
         connection = Connection(
             to: server, size: workspace.grid(in: window), home: home,
             receive: { [weak self] in self?.receive($0) },

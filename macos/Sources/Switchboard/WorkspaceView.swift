@@ -526,7 +526,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
         guard let held = looks?.held, let chosen = held.chosen, boxes?.isBlocking == false,
             held.items.indices.contains(chosen), held.items[chosen].pdf
         else { return false }
-        return pdfScroller.press(key, isAlone: held.items.count == 1)
+        return pdfScroller.press(key, at: chosen, isAlone: held.items.count == 1)
     }
 
     /// Only easy mode has something to cut, and takes the key itself.

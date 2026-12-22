@@ -57,7 +57,21 @@ struct MenuBoxView: View {
     let menu: MenuBox
     let act: (BoxAct) -> Void
 
-    private static let row = 26.0, heading = 24.0, most = 420.0
+    private static let row = 26.0, heading = 24.0
+
+    /// The options scroll in what a long request above them leaves, never
+    /// the request, which an option may approve.
+    private var most: CGFloat {
+        let lines = menu.body.split(separator: "\n", omittingEmptySubsequences: false).count
+        return max(140, 420 - CGFloat(max(0, lines - 6)) * 15)
+    }
+
+    /// Room for the server's 72 columns where a line needs it.
+    private var width: CGFloat {
+        let lines = menu.body.split(separator: "\n").map(\.count)
+        let labels = menu.options.map { $0.label.count + $0.aside.count }
+        return (lines.max() ?? 0) > 42 || (labels.max() ?? 0) > 42 ? 560 : 340
+    }
 
     private func height(_ option: MenuBox.Option) -> CGFloat {
         Self.row + (option.detail.isEmpty ? 0 : 16)
@@ -74,7 +88,8 @@ struct MenuBoxView: View {
                 Text(menu.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(look.text)
             }
             if !menu.body.isEmpty {
-                Text(menu.body).font(.system(size: 12)).foregroundStyle(look.dim).lineLimit(8)
+                Text(menu.body).font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(look.dim)
                     .fixedSize(horizontal: false, vertical: true)
             }
             search
@@ -91,7 +106,7 @@ struct MenuBoxView: View {
                         }
                     }
                 }
-                .frame(height: min(height, Self.most))
+                .frame(height: min(height, most))
                 .onChange(of: menu.chosen, initial: true) { scroll.scrollTo(menu.chosen) }
             }
             if let about = menu.about {
@@ -104,7 +119,7 @@ struct MenuBoxView: View {
             if let foot = menu.foot { Facts(facts: [foot]) }
         }
         .padding(12)
-        .frame(width: 340)
+        .frame(width: width)
     }
 
     private var search: some View {
@@ -126,7 +141,8 @@ struct MenuBoxView: View {
         return Button { act(.take(at)) } label: {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 8) {
-                    Text(option.label.withMacKeys).fontWeight(isChosen ? .semibold : .regular).lineLimit(1)
+                    Text(option.label.withMacKeys).fontWeight(isChosen ? .semibold : .regular)
+                        .lineLimit(1).minimumScaleFactor(0.6).layoutPriority(1)
                         .foregroundStyle(isChosen ? look.onAccent : look.text)
                     Spacer(minLength: 0)
                     Text(option.aside).font(.system(size: 11.5)).lineLimit(1)
@@ -330,13 +346,28 @@ struct ListBoxView: View {
 struct NoticeView: View {
     @Environment(\.look) private var look
     let notice: MessageBox
+    let act: (BoxAct) -> Void
+
+    private static let width = 520.0
 
     var body: some View {
+        if notice.last > 0 {
+            // As tall as the window lets it be.
+            ScrolledText(top: notice.top, last: notice.last, moved: { act(.go(notice.top + $0)) }) {
+                words.environment(\.look, look)
+            }
+            .frame(width: Self.width, height: nil).frame(minHeight: 60, idealHeight: 4000)
+        } else {
+            words
+        }
+    }
+
+    private var words: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(notice.text.withMacKeys).font(.system(size: 13)).foregroundStyle(look.text)
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             if !notice.list.isEmpty { Facts(facts: notice.list) }
         }
-        .padding(18).frame(width: 440, alignment: .leading)
+        .padding(18).frame(width: Self.width, alignment: .leading)
     }
 }

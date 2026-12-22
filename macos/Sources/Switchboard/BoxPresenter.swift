@@ -103,7 +103,7 @@ final class BoxPresenter {
         case .menu(let menu): view = MenuBoxView(menu: menu, act: act)
         case .question(let question): view = QuestionView(question: question, act: act)
         case .list(let list): view = ListBoxView(list: list, act: act)
-        case .message(let notice): view = NoticeView(notice: notice)
+        case .message(let notice): view = NoticeView(notice: notice, act: act)
         case .cells(let cells): return show(cells, box.id)
         case .looks, .other: return
         }

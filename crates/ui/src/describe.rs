@@ -29,7 +29,7 @@ pub enum Described {
 /// whole list shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Act {
-    /// The choice goes to a row.
+    /// The choice goes to a row, or a message is scrolled to it.
     Go(usize),
     /// A row is taken, as Enter on it takes it.
     Take(usize),
@@ -175,6 +175,10 @@ pub struct Message {
     pub text: String,
     /// Each line of its list: a commit's hash, empty for none, and words.
     pub list: Vec<Fact>,
+    /// How many of its rows are scrolled past, and the most that can be:
+    /// none for one that fits the screen, as last drawn.
+    pub top: usize,
+    pub last: usize,
 }
 
 #[cfg(test)]

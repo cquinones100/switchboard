@@ -20,7 +20,7 @@ struct LooksView: View {
             bar
             Divider()
             if let lone, lone.pdf {
-                pdf(lone).onReceive(NotificationCenter.default.publisher(for: .PDFViewPageChanged)) {
+                pdf(lone, 0).onReceive(NotificationCenter.default.publisher(for: .PDFViewPageChanged)) {
                     guard let view = $0.object as? PDFView, let now = view.currentPage else { return }
                     guard view.document === pictures.pdfs[lone.key] else { return }
                     page = (view.document?.index(for: now) ?? 0) + 1
@@ -84,7 +84,7 @@ struct LooksView: View {
             }
             Group {
                 if item.pdf {
-                    pdf(item).frame(height: 480)
+                    pdf(item, at).frame(height: 480)
                 } else if let image = pictures.images[item.key] {
                     // No larger than its own pixels.
                     Image(decorative: image, scale: 1).resizable().interpolation(.high)
@@ -107,21 +107,22 @@ struct LooksView: View {
         .onRightClick { act(.take(at)) }
     }
 
-    private func pdf(_ item: Looks.Item) -> some View {
+    private func pdf(_ item: Looks.Item, _ at: Int) -> some View {
         PDFPages(
-            document: pictures.pdfs[item.key], scroller: scroller, background: look.list,
+            document: pictures.pdfs[item.key], at: at, scroller: scroller, background: look.list,
             openLink: openLink)
     }
 }
 
 /// The last PDF drawn, which the keys scroll while it is chosen.
 final class PDFScroller {
-    fileprivate weak var view: PDFView?
+    /// Each PDF shown, by its place in the panel.
+    fileprivate let views = NSMapTable<NSNumber, PDFView>.strongToWeakObjects()
 
     /// Whether a key moved it: half a page, a page, or with nothing else to
     /// choose, a few lines.
-    func press(_ key: Key, isAlone: Bool) -> Bool {
-        guard let view, let scroll = view.documentView?.enclosingScrollView else { return false }
+    func press(_ key: Key, at place: Int, isAlone: Bool) -> Bool {
+        guard let view = views.object(forKey: place as NSNumber), let scroll = view.documentView?.enclosingScrollView else { return false }
         let page = scroll.contentView.bounds.height
         let by: CGFloat
         switch (key.code, key.mods) {
@@ -151,6 +152,7 @@ final class PDFScroller {
 
 private struct PDFPages: NSViewRepresentable {
     let document: PDFDocument?
+    let at: Int
     let scroller: PDFScroller
     let background: Color
     let openLink: (URL) -> Void
@@ -179,6 +181,6 @@ private struct PDFPages: NSViewRepresentable {
         view.backgroundColor = NSColor(background)
         context.coordinator.open = openLink
         if view.document !== document { view.document = document }
-        scroller.view = view
+        scroller.views.setObject(view, forKey: at as NSNumber)
     }
 }

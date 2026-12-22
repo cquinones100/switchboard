@@ -761,7 +761,8 @@ impl Server {
     /// off the server's task. Where there
     /// are no such columns on a terminal that draws the server's images (a
     /// split, a wide pane), or with more than `pictures::MOST` of them, each opens with what the desktop opens it with, printing why,
-    /// as a video or a PDF always does, and a picture this can't decode, from a
+    /// as a video always does and a PDF does but in a native client, which
+    /// draws its pages itself, and a picture this can't decode, from a
     /// copy named `tab-<n> <file name>` (`looks::open_titled`), the video and that
     /// picture in the macOS app's Quick Look while it is attached. Anything else is
     /// refused, by the ending of the file a name leads to with links

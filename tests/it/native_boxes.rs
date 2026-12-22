@@ -347,3 +347,43 @@ fn a_pane_clicked_through_what_is_drawn_over_it_takes_the_focus() {
     key(&mut native, "M-p");
     native.wait("a box with the keys instead", |c| focused(c).is_none());
 }
+
+#[test]
+fn mission_control_and_a_box_left_open_close_with_an_upgrade() {
+    let (server, _bin) = TestServer::start_from_copy();
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    server.ok(&["press", "mission-control"]);
+    native.wait("mission control", |c| c.mission.is_some());
+    native.send(FromNative::Front(Window::Main));
+    native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
+    key(&mut native, "M-p");
+    native.wait("the palette", |c| list(c).is_some());
+    let (code, out, err) = server.run(&["upgrade"]);
+    assert_eq!(code, 0, "{out}{err}\nserver log: {}", server.log());
+    native.wait("both closed", |c| {
+        c.mission.is_none() && c.boxes.shown.is_empty()
+    });
+}
+
+#[test]
+fn a_message_taller_than_the_screen_scrolls() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 100, 20);
+    native.wait_text("$");
+    let long: Vec<String> = (0..60).map(|n| format!("line {n}")).collect();
+    server.ok(&["say", &long.join("\n")]);
+    let message = |c: &NativeClient| match &top(c, Window::Main)?.what {
+        What::Described(Described::Message(m)) => Some((m.top, m.last)),
+        _ => None,
+    };
+    native.wait("the message", |c| message(c).is_some());
+    let (at, last) = message(&native).unwrap();
+    assert!(at == 0 && last > 30, "{last}");
+    key(&mut native, "j");
+    native.wait("a row down", |c| message(c) == Some((1, last)));
+    act(&mut native, Window::Main, describe::Act::Go(last + 9));
+    native.wait("its end", |c| message(c) == Some((last, last)));
+    key(&mut native, "x");
+    native.wait("nothing", |c| message(c).is_none());
+}

@@ -59,9 +59,9 @@
 //!                                        narrow lone pane or column, stacked when
 //!                                        several; in the desktop's viewer
 //!                                        with no room there (over the
-//!                                        diff, asked from it), and a video
-//!                                        (in the macOS app while attached)
-//!                                        or a PDF always (src/ui/pictures.rs)
+//!                                        diff, asked from it), a video (in
+//!                                        the macOS app while attached), or a
+//!                                        PDF off the app (src/ui/pictures.rs)
 //! preview <file>                         the file in Quick Look: the macOS
 //!                                        app's while it is attached, else
 //!                                        the desktop's
@@ -285,7 +285,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "look",
-        "look [-t pane] [--over] [--before-after <before> <after> | <file>...]: pictures shown in the side panel beside the tab's narrow lone pane or panes stacked one above another, stacked when there are several, the two --before-after takes headed tab-<n> Before and after, M-Esc or the × closing them, a click choosing one and giving them the keys; opened with the desktop's viewer where there is no room beside it, printing why, and a video (the macOS app's Quick Look while it is attached) or a PDF always; --over is for a pane asking for you, as the diff does: they show over it where there is no room beside it, and aren't sent to the phone",
+        "look [-t pane] [--over] [--before-after <before> <after> | <file>...]: pictures shown in the side panel beside the tab's narrow lone pane or panes stacked one above another, stacked when there are several, the two --before-after takes headed tab-<n> Before and after, M-Esc or the × closing them, a click choosing one and giving them the keys; opened with the desktop's viewer where there is no room beside it, printing why, a video always (in the macOS app's Quick Look while it is attached), and a PDF unless that app shows the tab; --over is for a pane asking for you, as the diff does: they show over it where there is no room beside it, and aren't sent to the phone",
     ),
     (
         "preview",

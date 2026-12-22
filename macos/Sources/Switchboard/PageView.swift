@@ -13,6 +13,9 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
 
     private(set) var pane: Int
     private var address = ""
+    /// The address asked for, until its page opens: kept when it doesn't,
+    /// for the reload to ask for again.
+    private var asked: String?
     private let moved: (String) -> Void
     private let openLink: (URL, Int?) -> Void
     private let close: () -> Void
@@ -96,6 +99,7 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
     private func load(_ text: String) {
         guard let url = URL(string: text), PageAddress.isAllowed(url) else { return }
         address = text
+        asked = text
         failure.isHidden = true
         web.load(URLRequest(url: url))
     }
@@ -115,11 +119,16 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
 
     private func wentElsewhere() {
         sayAddress()
-        guard let url = web.url, PageAddress.isAllowed(url), url.absoluteString != address else {
+        guard asked == nil, let url = web.url, PageAddress.isAllowed(url), url.absoluteString != address else {
             return
         }
         address = url.absoluteString
         moved(address)
+    }
+
+    /// Where it is, or is going.
+    private var current: URL? {
+        asked.flatMap { URL(string: $0) } ?? web.url ?? URL(string: address)
     }
 
     private var isEditing: Bool { field.currentEditor() != nil }
@@ -127,7 +136,7 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
     /// Where it is and its title, or while it is edited, the address alone.
     private func sayAddress() {
         guard !isEditing else { return }
-        let url = web.url ?? URL(string: address)
+        let url = current
         let port = url?.port.map { ":\($0)" } ?? ""
         let host = (url?.host(percentEncoded: false) ?? "") + port
         let path = url?.path(percentEncoded: false) ?? ""
@@ -228,16 +237,16 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
 
     @objc private func reload() {
         failure.isHidden = true
-        if web.url == nil { load(address) } else { web.reload() }
+        if let asked { load(asked) } else if web.url == nil { load(address) } else { web.reload() }
     }
 
     @objc private func openInBrowser() {
-        if let url = web.url ?? URL(string: address) { openLink(url, pane) }
+        if let url = current { openLink(url, pane) }
     }
 
     @objc private func copyAddress() {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(web.url?.absoluteString ?? address, forType: .string)
+        NSPasteboard.general.setString(current?.absoluteString ?? address, forType: .string)
     }
 
     @objc private func showMenu() {
@@ -305,13 +314,24 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
         let error = error as NSError
         let isGivenUp = error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled
         // WebKit's own for a policy that canceled it (102).
-        if isGivenUp || error.domain == "WebKitErrorDomain" { return }
+        let failed = (error.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.absoluteString
+        if isGivenUp || error.domain == "WebKitErrorDomain" {
+            if let asked, failed == nil || URL(string: asked) == URL(string: failed ?? "") {
+                self.asked = nil
+                wentElsewhere()
+            }
+            return
+        }
+        asked = asked ?? failed
+        sayAddress()
         failure.stringValue = "The page didn't open: \(error.localizedDescription)"
         failure.isHidden = false
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         failure.isHidden = true
+        asked = nil
+        wentElsewhere()
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }

@@ -534,6 +534,7 @@ private struct BesideView: View {
     let hasKeys: Bool
     @ObservedObject var pictures: Pictures
     let act: (MissionAct) -> Void
+    @Environment(\.openURL) private var openURL
     @State private var dragged: CGFloat?
 
     /// A column of the server's, in points.
@@ -571,7 +572,8 @@ private struct BesideView: View {
                 }
                 if !beside.facts.isEmpty { WordsView(words: beside.facts).font(.system(size: 12)) }
                 ScrolledText(top: beside.top, last: beside.last, moved: { act(.scroll($0)) }) {
-                    text.environment(\.look, look).padding(.trailing, 12).padding(.bottom, 16)
+                    // A hosting view of its own, which takes none of these.
+                    text.environment(\.look, look).environment(\.openURL, openURL).padding(.trailing, 12).padding(.bottom, 16)
                         // Its height is what the text takes at this width.
                         .frame(width: inside, alignment: .topLeading)
                 }
@@ -600,7 +602,7 @@ private struct BesideView: View {
 /// Text scrolled by the trackpad at the display's rate, and by the keys as
 /// far down as the server has it: the two are kept at one place, by how much
 /// of the way down it is.
-private struct ScrolledText<Content: View>: NSViewRepresentable {
+struct ScrolledText<Content: View>: NSViewRepresentable {
     let top: Int
     let last: Int
     let moved: (Int) -> Void

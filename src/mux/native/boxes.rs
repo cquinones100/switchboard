@@ -37,11 +37,13 @@ use switchboard_ui::describe::Act;
 pub const COLS: u16 = 180;
 pub const ROWS: u16 = 60;
 
-/// What a client was last sent of them.
+/// What a client was last sent of them; nothing yet, it is sent both even
+/// when none is up, since one an upgrade handed on still shows the old
+/// build's.
 #[derive(Default)]
 pub struct Told {
     boxes: Option<Boxes>,
-    mission: Option<Box<Mission>>,
+    mission: Option<Option<Box<Mission>>>,
     /// The corner each box sent as cells was cut from, by its id.
     cut: HashMap<u64, (u16, u16)>,
 }
@@ -123,12 +125,18 @@ impl Server {
         };
         let front = c.overlays.front();
         let look = *c.overlays.look();
+        let size = Rect::new(0, 0, c.cols, c.rows);
         let mut held: Vec<(Shown, Held)> = Vec::new();
         for window in [Window::Main, Window::Mission] {
             for layer in c.overlays.of_mut(window) {
                 let is_mission = layer.overlay.kind() == "mission";
                 if is_mission {
                     continue;
+                }
+                if layer.overlay.as_any().is::<crate::ui::Message>() {
+                    // Whether it is taller than the screen, so its keys
+                    // scroll it, is known once it is drawn.
+                    layer.overlay.draw(&mut Buffer::empty(size), &look);
                 }
                 let what = if let Some(said) = layer.overlay.described() {
                     Held::Said(What::Described(said))
@@ -210,8 +218,7 @@ impl Server {
             && let Some(n) = &mut c.native
         {
             n.boxes.cut = cut;
-            let nothing_yet = n.boxes.boxes.is_none() && boxes == Boxes::default();
-            if !nothing_yet && n.boxes.boxes.as_ref() != Some(&boxes) {
+            if n.boxes.boxes.as_ref() != Some(&boxes) {
                 n.boxes.boxes = Some(boxes.clone());
                 let _ = c.tx.send(ServerMsg::Native(ToNative::Boxes(boxes)));
             }
@@ -293,9 +300,9 @@ impl Server {
             return;
         };
         if let Some(n) = &mut c.native
-            && n.boxes.mission != said
+            && n.boxes.mission.as_ref() != Some(&said)
         {
-            n.boxes.mission = said.clone();
+            n.boxes.mission = Some(said.clone());
             let _ = c.tx.send(ServerMsg::Native(ToNative::Mission(said)));
         }
     }

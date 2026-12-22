@@ -580,7 +580,7 @@ impl Server {
     }
 
     /// What the last action did, in mission control's footer when it is
-    /// open, else in a box.
+    /// open and has the keys, else in a box.
     pub fn mission_note(&mut self, client: ClientId, note: impl Into<String>) {
         let note = note.into();
         if note.trim().is_empty() {
@@ -594,7 +594,11 @@ impl Server {
             usize::from(c.cols.saturating_sub(side))
         });
         let cut = crate::ui::draw::width(&note) + 2 > room;
-        match self.mission_mut(client) {
+        // Behind the workspace, in a native client's window of its own, its
+        // footer may be out of sight.
+        let has_keys = |c: &crate::mux::server::Client| c.overlays.mission().is_some();
+        let in_front = self.clients.get(&client).is_some_and(has_keys);
+        match self.mission_mut(client).filter(|_| in_front) {
             Some(m) => {
                 m.note = Some(note.clone());
                 if let Some(c) = self.clients.get_mut(&client) {
