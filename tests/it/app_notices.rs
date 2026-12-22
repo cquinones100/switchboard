@@ -148,12 +148,10 @@ fn a_question_is_told_in_the_app_with_its_answers_and_answered_from_there() {
     });
     assert!(server.log().contains("from your Mac app: tab 1 ("));
 
-    // Answered, it is off the badge, with no hook yet to say it is over.
-    let is_seen = |a: &NativeClient| {
-        let tabs = a.waiting.as_ref().map(|w| &w.tabs);
-        tabs.is_some_and(|t| t.len() == 1 && t[0].seen)
-    };
-    app.wait("off the badge", is_seen);
+    // Answered, it waits no more, with no hook yet to say so.
+    app.wait("no tab waiting", |a| {
+        a.waiting.as_ref().is_some_and(|w| w.tabs.is_empty())
+    });
 
     // An idle notice has nothing to answer.
     notified(

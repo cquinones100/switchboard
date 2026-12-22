@@ -707,7 +707,8 @@ pub fn options_in(text: &str) -> Option<Prompt> {
         multi,
         preview,
         free,
-        cursor: free.and(cursor),
+        // Your own words in 2.1.341's free option hide that it is one.
+        cursor: cursor.filter(|_| free.is_some() || multi),
         more,
         steps,
         shown,
@@ -1451,6 +1452,20 @@ mod tests {
             "the rule isn't 4's, and the hints aren't 5's"
         );
         assert_eq!(found.more, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn an_answer_of_your_own_typed_in_is_submitted_from_where_it_is() {
+        let screen = include_str!("screens/claude-code-2.1.341/multi-select.txt")
+            .replace("❯ 1. [ ] Red", "  1. [ ] Red")
+            .replace("  4. [ ] Type something else", "❯ 4. [✔] Teal");
+        let found = options_in(&screen).expect("a prompt");
+        assert_eq!(found.free, None, "its label is gone");
+        let key = |code| Press::Key(Key::new(code, Mods::NONE));
+        assert_eq!(
+            presses(&found, &Answer::Submit),
+            [key(KeyCode::Down), key(KeyCode::Enter)]
+        );
     }
 
     #[test]

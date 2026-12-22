@@ -184,6 +184,9 @@ pub struct PaneAgent {
     /// Whether you have looked at its tab since it began to wait, which
     /// takes it off the macOS app's badge (src/mux/native/notices.rs).
     pub wait_seen: bool,
+    /// Whether it was answered from a notification, no hook telling of a
+    /// permission allowed until its command ends.
+    pub wait_answered: bool,
     /// Whether auto mode took a request up while the pane waited on another:
     /// one it doesn't allow is told by a Notification alone.
     pub asked_since: bool,
@@ -906,7 +909,7 @@ impl Agents {
             );
             // Another request than the one looked at, as far as is told.
             if call.is_none() || (&agent.wait_by, &agent.wait_call) != (&by, &call) {
-                agent.wait_seen = false;
+                (agent.wait_seen, agent.wait_answered) = (false, false);
             }
             (agent.wait_by, agent.wait_call) = (by, call);
         }
@@ -928,7 +931,7 @@ impl Agents {
         let already = agent.state == Some(State::Waiting);
         let changed = set_state(agent, Some(State::Waiting), now, front);
         if std::mem::take(&mut agent.asked_since) {
-            agent.wait_seen = false;
+            (agent.wait_seen, agent.wait_answered) = (false, false);
         }
         // A request auto mode kept as work reached you after all, unless
         // the pane already waited on something else.
@@ -1029,13 +1032,21 @@ impl Agents {
         changed
     }
 
-    /// The waits of these panes have been looked at, or, with `seen` off,
-    /// ask something new.
-    pub fn waits_seen(&mut self, panes: &[PaneId], seen: bool) {
+    /// The waits of these panes have been looked at.
+    pub fn waits_seen(&mut self, panes: &[PaneId]) {
         for pane in panes {
             if let Some(agent) = self.panes.get_mut(pane) {
-                agent.wait_seen = seen && agent.state == Some(State::Waiting);
+                agent.wait_seen = agent.state == Some(State::Waiting);
             }
+        }
+    }
+
+    /// A pane's wait has been answered from a notification, or, with
+    /// `answered` off, a prompt still waits there.
+    pub fn wait_answered(&mut self, pane: PaneId, answered: bool) {
+        if let Some(agent) = self.panes.get_mut(&pane) {
+            let answered = answered && agent.state == Some(State::Waiting);
+            (agent.wait_seen, agent.wait_answered) = (answered, answered);
         }
     }
 
@@ -1311,7 +1322,7 @@ fn set_state(agent: &mut PaneAgent, state: Option<State>, now: i64, front: bool)
     };
     let changed = agent.state != state;
     agent.state = state;
-    agent.wait_seen = false;
+    (agent.wait_seen, agent.wait_answered) = (false, false);
     agent.asked_since = false;
     agent.since = if state.is_some() { now } else { 0 };
     changed
@@ -1720,12 +1731,12 @@ mod tests {
         assert!(on(&mut a, "PostToolUse", json!({"agent_id": "a2"}), 161));
         // Each is one nobody has looked at yet, though it names no call.
         on(&mut a, "PermissionRequest", json!({}), 161);
-        a.waits_seen(&[P], true);
+        a.waits_seen(&[P]);
         on(&mut a, "PermissionRequest", json!({}), 161);
         assert!(!a.get(P).unwrap().wait_seen);
         // In auto mode one is told by its Notification, and a late one of
         // the request looked at changes nothing.
-        a.waits_seen(&[P], true);
+        a.waits_seen(&[P]);
         a.wait(P, 161, false, true);
         assert!(a.get(P).unwrap().wait_seen);
         let auto = json!({"agent_id": "a1", "permission_mode": "auto"});
