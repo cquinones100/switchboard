@@ -1,6 +1,6 @@
 # The design of UX 2.0
 
-The boards of the UX 2.0 design, "Switchboard UX", as web pages: each one a screen of the workspace (160 × 45 cells), of Slack or the phone app, or of the native macOS app's windows, with made-up data. GitHub Pages serves them at https://cquinones100.github.io/switchboard/design/, starting from the kit's first board, every page beside a sidebar of them all. Drawn from the boards' sources in [`src/`](https://github.com/cquinones100/switchboard/tree/main/docs/design/src) on 2026-12-21 by the `design-docs` project skill (`.claude/skills/design-docs/`), which writes every page again: a board is changed in its source, never in its page.
+The boards of the UX 2.0 design, "Switchboard UX", as web pages: each one a screen of the workspace (160 × 45 cells), of Slack or the phone app, or of the native macOS app's windows, with made-up data. GitHub Pages serves them at https://cquinones100.github.io/switchboard/design/, starting from the kit's first board, every page beside a sidebar of them all. Drawn from the boards' sources in [`src/`](https://github.com/cquinones100/switchboard/tree/main/docs/design/src) on 2026-12-22 by the `design-docs` project skill (`.claude/skills/design-docs/`), which writes every page again: a board is changed in its source, never in its page.
 
 ## The kit and the index
 
@@ -444,6 +444,7 @@ The relay's DM, threads and Home tab.
 - [238. Mission control in the native app, a window of its own: its views in a source list grouped Work, Code, Day and System with what each holds, greyed while the view has the keys, and the view in front (Tabs) under a toolbar with its filter (/) and its actions (•••, or m)](https://cquinones100.github.io/switchboard/design/238.html)
 - [239. A mission control view with a pane beside it in the native app, PRs: the source list, the board of columns, and the chosen PR's description in a third column whose edge drags](https://cquinones100.github.io/switchboard/design/239.html)
 - [240. A tab torn out into a window of its own: its header and its pane, with no sidebar; in the main window's sidebar its row keeps its state's mark and carries ⧉ at its right edge, and choosing it brings that window forward](https://cquinones100.github.io/switchboard/design/240.html)
+- [241. The native macOS app's icon: a window with the sidebar's tabs, a pane and a prompt, in the phone app's colors](https://cquinones100.github.io/switchboard/design/241.html)
 
 ## Other boards
 

@@ -523,11 +523,11 @@ fn on_a_short_screen_the_header_stays_and_a_click_on_more_scrolls_half_a_screen(
         "-t",
         tabs(&server.list())[0]["id"].as_str().unwrap(),
     ]);
-    let screen = client.wait_for("tabs cut below", |s| {
-        s.iter()
-            .any(|l| left(l, 34).contains("▼") && left(l, 34).contains("more"))
+    let screen = client.wait_for("all 8 tabs counted, some cut below", |s| {
+        left(&s[0], 34).contains("8 tabs")
+            && s.iter()
+                .any(|l| left(l, 34).contains("▼") && left(l, 34).contains("more"))
     });
-    assert!(left(&screen[0], 34).contains("8 tabs"), "{:?}", screen[0]);
     assert!(!screen.iter().any(|l| left(l, 34).contains("▲")));
     let down = row_of(&mut client, "▼");
     // A click on it: half a screen down, the count still at the

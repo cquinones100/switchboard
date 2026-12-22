@@ -23,6 +23,21 @@ cp "$products/Switchboard" "$app/Contents/MacOS/Switchboard"
 # license.
 mkdir -p "$app/Contents/Resources"
 cp -R Fonts "$app/Contents/Resources/Fonts"
+
+# The icon (Info.plist's CFBundleIconFile), at each size macOS asks for, from
+# AppIcon.png. That is AppIcon.svg at 1024 pixels, committed since nothing
+# here renders SVG; after changing the SVG, render it again:
+# rsvg-convert -w 1024 -h 1024 AppIcon.svg -o AppIcon.png
+iconset=build/AppIcon.iconset
+rm -rf "$iconset"
+mkdir -p "$iconset" "$app/Contents/Resources"
+for size in 16 32 128 256 512; do
+  double=$((size * 2))
+  sips -z "$size" "$size" AppIcon.png --out "$iconset/icon_${size}x${size}.png" > /dev/null
+  sips -z "$double" "$double" AppIcon.png --out "$iconset/icon_${size}x${size}@2x.png" > /dev/null
+done
+iconutil -c icns -o "$app/Contents/Resources/AppIcon.icns" "$iconset"
+
 sed "s/@VERSION@/$version/" Info.plist > "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
