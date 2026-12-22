@@ -36,7 +36,7 @@ fn start(extra: Value) -> TestServer {
 }
 
 /// Runs git in `dir` with an identity of its own.
-fn git(dir: &Path, args: &[&str]) {
+pub(crate) fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
         .arg("-C")
         .arg(dir)

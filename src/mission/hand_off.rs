@@ -21,7 +21,7 @@ use super::choices::{self, Do, Handoff};
 use super::{MissionEvent, MissionState, summary};
 use crate::items::{Item, Target};
 use crate::mux::TabId;
-use crate::mux::part::Ctx as _;
+use crate::mux::part::{Ctx as _, CtxExt as _};
 use crate::mux::server::{ClientId, Event, Server};
 use crate::tabs::TabNames;
 use crate::ui::draw;
@@ -247,7 +247,12 @@ impl Server {
         sends: bool,
         suggested: Option<&[Suggestion]>,
     ) {
-        self.mission_close(client);
+        // In a window of its own, mission control stays under the picker until
+        // a tab is chosen, so none opens over a pane being typed in.
+        let apart = |c: &crate::mux::server::Client| c.overlays.mission_apart();
+        if !self.clients.get(&client).is_some_and(apart) {
+            self.mission_close(client);
+        }
         let tabs = self.claude_tab_rows();
         if tabs.is_empty() {
             self.say(Some(client), "No tab runs Claude to send it to.");
@@ -271,6 +276,7 @@ impl Server {
             let Some(value) = picked.map(|p| p.value) else {
                 return;
             };
+            server.mission_close(client);
             if value == NEW {
                 server.mission_do(client, Do::TabFor(Box::new(h)), "Open a tab for it");
                 return;
@@ -419,11 +425,13 @@ impl Server {
         if !latest || !still_asking {
             return;
         }
-        self.close_overlays(client, ASKING);
-        match found {
-            Ok(suggested) => self.send_to_tab(client, handoff, true, Some(&suggested)),
-            Err(why) => self.tab_not_suggested(client, handoff, &why),
-        }
+        self.in_window(client, self.window_with(client, ASKING), |server| {
+            server.close_overlays(client, ASKING);
+            match found {
+                Ok(suggested) => server.send_to_tab(client, handoff, true, Some(&suggested)),
+                Err(why) => server.tab_not_suggested(client, handoff, &why),
+            }
+        });
     }
 
     fn tab_not_suggested(&mut self, client: ClientId, handoff: Handoff, why: &str) {

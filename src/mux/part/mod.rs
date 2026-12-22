@@ -31,6 +31,7 @@ use crate::agent::State;
 use crate::mux::server::{Client, ClientId, Event, Opened, PaneSlot, Session, Tab};
 use crate::mux::upgrade::Handover;
 use crate::tabs::prs::TabPr;
+use crate::ui::windows::Window;
 use crate::ui::{Outcome, Overlay};
 
 /// One feature of the server, ticked and handed its events by the registry.
@@ -1096,8 +1097,38 @@ pub trait CtxExt: Ctx {
         self.open(client, Box::new(picker), Some(then));
     }
 
+    /// The client's window with an overlay of this kind.
+    fn window_with(&self, client: ClientId, kind: &str) -> Option<Window> {
+        self.clients().get(&client)?.overlays.holding(kind)
+    }
+
+    /// Does what comes after a wait in the window it was started from, while
+    /// that one is still open, the keys staying in the one they are in by
+    /// now.
+    fn in_window(
+        &mut self,
+        client: ClientId,
+        window: Option<Window>,
+        then: impl FnOnce(&mut Self),
+    ) {
+        let away_from = self.clients_mut().get_mut(&client).and_then(|c| {
+            let front = c.overlays.front();
+            let elsewhere = window.filter(|w| c.overlays.mission_apart() && *w != front)?;
+            c.overlays.bring(elsewhere);
+            Some(front)
+        });
+        then(self);
+        if let Some(front) = away_from
+            && let Some(c) = self.clients_mut().get_mut(&client)
+            && c.overlays.mission_apart()
+        {
+            c.overlays.bring(front);
+        }
+    }
+
     /// Runs `work` off the server's task and `then` with what it gives,
-    /// back on it, while the client is still attached.
+    /// back on it, while the client is still attached, in the window it was
+    /// started from.
     fn off_task<T: Send + 'static>(
         &self,
         client: ClientId,
@@ -1107,14 +1138,19 @@ pub trait CtxExt: Ctx {
         if tokio::runtime::Handle::try_current().is_err() {
             return;
         }
-        let tx = self.queue();
-        tokio::task::spawn_blocking(move || {
-            let found = work();
-            let _ = tx.send(Event::Run(Box::new(move |ctx| {
-                if ctx.clients().contains_key(&client) {
-                    then(ctx, client, found);
-                }
-            })));
+        // The window is read once the command has run, which may open mission
+        // control for what comes to stand over (autopilot's settings).
+        self.soon(move |ctx| {
+            let window = ctx.clients().get(&client).map(|c| c.overlays.front());
+            let tx = ctx.queue();
+            tokio::task::spawn_blocking(move || {
+                let found = work();
+                let _ = tx.send(Event::Run(Box::new(move |ctx| {
+                    if ctx.clients().contains_key(&client) {
+                        ctx.in_window(client, window, |ctx| then(ctx, client, found));
+                    }
+                })));
+            });
         });
     }
 

@@ -355,7 +355,7 @@ impl Server {
 
     /// Leaves the keys with the window that had them, after what the mouse
     /// did in the other without a click.
-    pub(crate) fn keys_back(&mut self, id: ClientId, before: Window) {
+    fn keys_back(&mut self, id: ClientId, before: Window) {
         if let Some(c) = self.clients.get_mut(&id)
             && c.overlays.mission_apart()
         {

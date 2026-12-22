@@ -4,8 +4,10 @@
 //! its key does in a terminal.
 
 use crate::common::TestServer;
-use crate::mission::{slack_connector, slack_with_a_message};
+use crate::mission::{ask_where_to_send_held, slack_connector, slack_with_a_message};
 use crate::native::NativeClient;
+#[cfg(feature = "net")]
+use crate::tabs::git;
 use switchboard::mission::described::{Act, Entry, Mission};
 use switchboard::mux::input::{Key, Mouse, MouseButton, MouseKind};
 use switchboard::mux::native::wire::{FromNative, Looks, Shown, What, Window};
@@ -381,6 +383,104 @@ fn what_follows_a_send_opens_where_it_was_started_and_leaves_the_keys() {
     assert!(top(&native, Window::Main).is_none());
     native.type_text("echo still''-typing\n");
     native.wait_text("still-typing");
+}
+
+/// "Ask Claude where to send this" on the Slack message, asked in mission
+/// control's window and answered once the workspace has the keys: the picker
+/// is over mission control, and what is typed goes to the shell.
+fn a_tab_is_asked_for_in_its_window(result: &str, is_error: bool) {
+    let (server, _terminal, given) = ask_where_to_send_held(result, is_error);
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    key(&mut native, "M-Space");
+    native.wait("mission control", |c| c.mission.is_some());
+    let groups = mission(&native).groups.clone();
+    let mut views = groups.into_iter().flat_map(|g| g.views);
+    let slack = views.find(|v| v.title == "Slack").unwrap();
+    native.send(FromNative::Mission(Act::View(slack.place)));
+    native.wait("the message", |c| {
+        mission(c).title == "Slack" && !entries(mission(c)).is_empty()
+    });
+    key(&mut native, "Enter");
+    pick(&mut native, "Ask Claude where to send this");
+    native.wait("Claude being asked", |c| {
+        top(c, Window::Mission).is_some() && menu(c, Window::Mission).is_none()
+    });
+    native.send(FromNative::Front(Window::Main));
+    native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
+    std::fs::remove_file(given.with_extension("held")).unwrap();
+    native.wait("the tabs to send it to", |c| {
+        let own = c.boxes.shown.iter().filter(|b| b.window == Window::Mission);
+        own.clone()
+            .any(|b| matches!(&b.what, What::Described(Described::List(l)) if l.title.contains("Send to")))
+    });
+    assert_eq!(native.boxes.front, Window::Main);
+    assert!(top(&native, Window::Main).is_none());
+    assert!(native.mission.is_some());
+    native.type_text("echo still''-typing\n");
+    native.wait_text("still-typing");
+}
+
+#[test]
+fn the_tab_claude_was_asked_for_is_picked_in_the_window_it_was_asked_in() {
+    a_tab_is_asked_for_in_its_window(r#"[{"tab": 3, "why": "It is on ABC-3."}]"#, false);
+}
+
+#[test]
+fn no_answer_from_claude_leaves_the_picker_in_the_window_it_was_asked_in() {
+    a_tab_is_asked_for_in_its_window("Not logged in", true);
+}
+
+#[cfg(feature = "net")]
+#[test]
+fn a_list_read_off_the_task_opens_in_the_window_it_was_asked_for_in() {
+    use crate::common::http::{Fake, Reply};
+    let held = std::sync::Arc::new(std::sync::Mutex::new(()));
+    let waits = held.clone();
+    let github = Fake::github("test-token", move |request| {
+        let asked = request.path() == "/graphql" && request.text().contains("issues(states: OPEN");
+        asked.then(|| {
+            drop(waits.lock());
+            let issue = serde_json::json!({ "number": 12, "title": "An issue", "assignees": { "nodes": [] } });
+            Reply::json(
+                200,
+                serde_json::json!({ "data": { "viewer": { "login": "me" },
+                    "repository": { "issues": { "nodes": [issue] } } } }),
+            )
+        })
+    });
+    let server = TestServer::start_with_env(&[
+        ("GH_TOKEN", "test-token"),
+        ("SWITCHBOARD_GITHUB_GRAPHQL", &github.graphql_url()),
+        ("SWITCHBOARD_GITHUB_API", &github.url),
+    ]);
+    let repo = server.home.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "start"]);
+    let origin = "https://github.com/acme/widgets.git";
+    git(&repo, &["remote", "add", "origin", origin]);
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    let first = native.screen.tab;
+    server.ok(&["new-tab", "-c", repo.to_str().unwrap()]);
+    native.wait("the repository's tab", |c| c.screen.tab != first);
+    native.wait_text("$");
+    let holds = held.lock().unwrap();
+    server.ok(&["press", "work-on-issue"]);
+    native.wait("the repositories", |c| list(c).is_some());
+    key(&mut native, "Enter");
+    native.wait("the repository picked", |c| list(c).is_none());
+    key(&mut native, "M-Space");
+    native.wait("mission control in front", |c| {
+        c.mission.is_some() && c.boxes.front == Window::Mission
+    });
+    drop(holds);
+    native.wait("the issues, over the workspace", |c| {
+        list(c).is_some_and(|l| l.rows.iter().any(|r| r.text.contains("#12 An issue")))
+    });
+    assert_eq!(native.boxes.front, Window::Mission);
+    assert!(top(&native, Window::Mission).is_none());
 }
 
 #[test]

@@ -1335,9 +1335,7 @@ impl Server {
                 note,
                 after,
             } => {
-                let started = self.clients.get(&client);
-                let started = started.and_then(|c| c.overlays.holding("busy"));
-                self.in_window(client, started, |server| {
+                self.in_window(client, self.window_with(client, "busy"), |server| {
                     server.close_overlays(client, "busy");
                     if let Some(after) = after {
                         server.mission_after(client, after);
@@ -3873,28 +3871,6 @@ impl Server {
                 after,
             }));
         });
-    }
-
-    /// Does what comes after a wait in the window it was started from, the
-    /// keys staying in the one they are in by now.
-    fn in_window(
-        &mut self,
-        client: ClientId,
-        window: Option<Window>,
-        then: impl FnOnce(&mut Self),
-    ) {
-        let before = self.clients.get_mut(&client).and_then(|c| {
-            let before = c.overlays.front();
-            // Mission control's has gone once it closes.
-            if c.overlays.mission_apart() {
-                c.overlays.bring(window?);
-            }
-            Some(before)
-        });
-        then(self);
-        if let Some(before) = before {
-            self.keys_back(client, before);
-        }
     }
 
     /// What a busy option leaves the server to do once it has answered.

@@ -1848,7 +1848,10 @@ fn ask_where_to_send(result: &str, is_error: bool) -> (TestServer, TestClient, P
 
 /// The same with Claude's answer held back until the file it was given's
 /// `.held` is removed.
-fn ask_where_to_send_held(result: &str, is_error: bool) -> (TestServer, TestClient, PathBuf) {
+pub(crate) fn ask_where_to_send_held(
+    result: &str,
+    is_error: bool,
+) -> (TestServer, TestClient, PathBuf) {
     let server = TestServer::start();
     let given = claude_answering(&server, result, is_error);
     std::fs::write(given.with_extension("held"), "").unwrap();
