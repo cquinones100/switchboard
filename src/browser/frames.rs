@@ -105,6 +105,10 @@ pub struct Frames {
     swap: bool,
     /// Whether Chrome is closed (`rest`).
     resting: bool,
+    /// Whether this connection's server has said where the tab's page is,
+    /// so it takes where the page went on it; one from before it did would
+    /// close the connection at it.
+    pub counts: bool,
     heard: Arc<dyn Fn(Heard) + Send + Sync>,
 }
 
@@ -132,6 +136,7 @@ impl Frames {
             refused: false,
             swap: false,
             resting: false,
+            counts: false,
             heard,
         }
     }
@@ -144,8 +149,11 @@ impl Frames {
     }
 
     /// Tells the server where the page went, `moves` of a native client's
-    /// taken by then; false with no connection to say it on.
+    /// taken by then; false with no connection that takes it.
     pub fn went(&mut self, address: &str, moves: u64) -> bool {
+        if !self.counts {
+            return false;
+        }
         let went = ClientMsg::Went {
             address: address.to_string(),
             moves,
@@ -327,6 +335,7 @@ impl Frames {
         // A new connection's server holds no image: both sent anew.
         self.looks = [None, None];
         self.answered = false;
+        self.counts = false;
         self.conn = Some((stream, n));
     }
 }

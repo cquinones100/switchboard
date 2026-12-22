@@ -896,8 +896,8 @@ fn point(viewer: &mut Viewer) {
 /// Keeps an address the page went to as the tab's page, `tabs`, when the
 /// view may open it (`cdp` counted its request as it was made): said on the
 /// frames' connection with the native clients' moves taken so far, so the
-/// server drops one a later move overtook, or, with none open, set as the
-/// option it is.
+/// server drops one a later move overtook, or, with none open or a server
+/// from before it took them, set as the option it is.
 fn went_to(address: &str, tabs: &mut String, moves: u64, frames: &mut Frames) {
     if let Ok(ok) = super::check_address(address)
         && (frames.went(&ok, moves)
@@ -1143,7 +1143,7 @@ pub fn run() -> ExitCode {
                 Act::Redraw
             }
             In::Frames(Heard::View(ToView::At(to))) if to == tabs => {
-                moves = 0;
+                (moves, frames.counts) = (0, true);
                 Act::Same
             }
             In::Frames(Heard::View(said @ (ToView::Go(..) | ToView::At(_)))) => {
@@ -1153,7 +1153,7 @@ pub fn run() -> ExitCode {
                         to
                     }
                     ToView::At(to) => {
-                        moves = 0;
+                        (moves, frames.counts) = (0, true);
                         to
                     }
                     ToView::Rest | ToView::Wake => continue,
