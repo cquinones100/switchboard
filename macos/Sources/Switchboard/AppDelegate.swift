@@ -16,9 +16,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private lazy var waiting = WaitingMenu { [weak self] in self?.open(tab: $0) }
     /// Whether macOS lets the app show notifications, once it has said.
     private var mayNotify: Bool?
-    /// The tab a notification was clicked for with nothing attached, as when
-    /// the click opened the app: opened once attached.
-    private var clicked: ToServer?
+    /// What was chosen on notifications with nothing attached, as when the
+    /// choice opened the app: sent once attached, the server refusing an
+    /// answer whose prompt has changed.
+    private var unsent: [ToServer] = []
     private var connection: Connection?
     private var server: Server?
     /// Whether the server was upgraded for the attach under way.
@@ -58,13 +59,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func choose(_ choice: Notice.Choice, on notice: Notice) {
-        // Attached to nothing, the window says why an answer went nowhere.
+        // Attached to nothing, the window says why it has to wait.
         if choice == .click || connection == nil { bringForward() }
         guard let message = notice.message(for: choice) else { return }
         if let connection {
             connection.send(message)
-        } else if choice == .click {
-            clicked = message
+        } else {
+            unsent.append(message)
         }
     }
 
@@ -135,8 +136,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             end: { [weak self] in self?.end($0) })
         guard let connection else { return end(.gone) }
         if let mayNotify { connection.send(.notices(mayNotify)) }
-        if let clicked { connection.send(clicked) }
-        clicked = nil
+        unsent.forEach(connection.send)
+        unsent = []
     }
 
     /// The workspace takes the window with its first screen, so nothing is

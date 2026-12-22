@@ -119,6 +119,8 @@ fn a_question_is_told_in_the_app_with_its_answers_and_answered_from_there() {
     let mut app = app(&server);
     let pane = claude(&server, 0);
     draw(&server, &pane, QUESTION, BOX);
+    app.send(FromNative::Focus(false));
+    app.settle();
     question_asked(&server, &pane);
     let told = notice(&mut app);
     assert!(told.title.starts_with("Claude Code: 1:"), "{told:?}");
@@ -145,6 +147,13 @@ fn a_question_is_told_in_the_app_with_its_answers_and_answered_from_there() {
         screen(&server, &pane).lines().any(|l| l.trim() == "2")
     });
     assert!(server.log().contains("from your Mac app: tab 1 ("));
+
+    // Answered, it is off the badge, with no hook yet to say it is over.
+    let is_seen = |a: &NativeClient| {
+        let tabs = a.waiting.as_ref().map(|w| &w.tabs);
+        tabs.is_some_and(|t| t.len() == 1 && t[0].seen)
+    };
+    app.wait("off the badge", is_seen);
 
     // An idle notice has nothing to answer.
     notified(
@@ -253,6 +262,12 @@ fn the_app_is_told_the_tabs_waiting_and_which_were_looked_at() {
     app.wait("the second in front", |a| a.screen.tab == Some(tab));
     app.send(FromNative::Focus(true));
     app.wait("the second seen", |a| seen(a) == [(1, false), (2, true)]);
+    // Another request there while nobody looks counts again.
+    app.send(FromNative::Focus(false));
+    app.settle();
+    let request = json!({"tool_name": "Bash", "tool_use_id": "another"});
+    hook(&server, &second, "PermissionRequest", request);
+    app.wait("the second again", |a| seen(a) == [(1, false), (2, false)]);
     // Answered, it is gone from the menu.
     hook(&server, &second, "Stop", json!({}));
     app.wait("the first alone", |a| seen(a) == [(1, false)]);

@@ -204,7 +204,7 @@ impl Server {
             self.agents.apply(pane, &hook, now, front)
         };
         // Begun while you look at its tab, a wait is seen already.
-        if changed && self.agents.state(pane) == Some(State::Waiting) {
+        if self.agents.state(pane) == Some(State::Waiting) {
             self.see_waits(tab);
         }
         if hook.event == "Notification" {

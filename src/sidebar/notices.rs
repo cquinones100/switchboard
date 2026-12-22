@@ -42,7 +42,7 @@ pub const MARK: &str = "@notices_window";
 /// what autopilot has to say, the landed tabs it closed
 /// without your seeing them, the tabs whose diff finished loading while
 /// you were elsewhere, suggestions, and what `switchboard notify` sent
-/// with neither Slack nor the phone to take it. A source not named here
+/// with neither Slack, the macOS app nor the phone to take it. A source not named here
 /// goes after them.
 pub const ORDER: &[&str] = &[
     "meeting",

@@ -896,8 +896,15 @@ impl Agents {
         let changed = set_state(agent, state, now, front);
         // Whoever asked last owns the wait, as its words are the ones shown.
         if (asks || hook.event == "PermissionRequest") && agent.state == Some(State::Waiting) {
-            agent.wait_by = Some(hook.waiter());
-            agent.wait_call = (!hook.call.is_empty()).then(|| hook.call.clone());
+            let (by, call) = (
+                Some(hook.waiter()),
+                (!hook.call.is_empty()).then(|| hook.call.clone()),
+            );
+            // Another request than the one looked at.
+            if (&agent.wait_by, &agent.wait_call) != (&by, &call) {
+                agent.wait_seen = false;
+            }
+            (agent.wait_by, agent.wait_call) = (by, call);
         }
         details(agent, state, hook, now);
         if agent.is_empty() {
@@ -1015,11 +1022,12 @@ impl Agents {
         changed
     }
 
-    /// The waits of these panes have been looked at.
-    pub fn waits_seen(&mut self, panes: &[PaneId]) {
+    /// The waits of these panes have been looked at, or, with `seen` off,
+    /// ask something new.
+    pub fn waits_seen(&mut self, panes: &[PaneId], seen: bool) {
         for pane in panes {
             if let Some(agent) = self.panes.get_mut(pane) {
-                agent.wait_seen = agent.state == Some(State::Waiting);
+                agent.wait_seen = seen && agent.state == Some(State::Waiting);
             }
         }
     }

@@ -227,7 +227,13 @@ impl Server {
     /// A tab's waits have been seen, here or from elsewhere.
     pub(crate) fn waits_seen(&mut self, tab: TabId) {
         let panes = self.tab_panes(tab);
-        self.agents.waits_seen(&panes);
+        self.agents.waits_seen(&panes, true);
+    }
+
+    /// A pane's wait answered from a notification, which takes it off the
+    /// badge: no hook tells of a permission allowed until its command ends.
+    fn answered_away(&mut self, pane: PaneId) {
+        self.agents.waits_seen(&[pane], true);
     }
 
     /// Tells the native clients what each draw may have changed for them:
@@ -297,7 +303,10 @@ impl Server {
             ..How::default()
         };
         match self.with(|r: &mut Remote, ctx| r.answer(ctx, pane, reply, false, how)) {
-            Ok(_) => self.next_later(pane, prompt),
+            Ok(_) => {
+                self.answered_away(pane);
+                self.next_later(pane, prompt);
+            }
             Err(why) => self.not_given(pane, "Your answer wasn't given", &why, None),
         }
     }
@@ -307,6 +316,9 @@ impl Server {
         let expect = prompt.as_deref();
         let done = self.with(|r: &mut Remote, ctx| r.reply(ctx, pane, &text, expect, APP));
         let answered = prompt.unwrap_or_default();
+        if done.is_ok() {
+            self.answered_away(pane);
+        }
         match done {
             Ok(Replied::Sent) => {}
             Ok(Replied::Answered) => self.next_later(pane, answered),
@@ -374,11 +386,11 @@ impl Server {
 
     /// The question an answer brought, told as the one before it was. A
     /// permission it brought has a hook of its own to tell it.
-    fn tell_next(&self, pane: PaneId, answered: &str) {
+    fn tell_next(&mut self, pane: PaneId, answered: &str) {
         let Some(tab) = self.panes.get(&pane).map(|s| s.tab) else {
             return;
         };
-        if self.agents.state(pane) != Some(State::Waiting) || !notifications_on() {
+        if self.agents.state(pane) != Some(State::Waiting) {
             return;
         }
         let found = self.part::<Remote>().prompt_of(self, pane);
@@ -387,6 +399,11 @@ impl Server {
         }
         let (ask, about) = self.ask_of(pane);
         if ask.prompt.as_deref().is_none_or(|id| id == answered) {
+            return;
+        }
+        self.agents.waits_seen(&[pane], false);
+        self.see_waits(tab);
+        if !notifications_on() {
             return;
         }
         self.tell_app(Notice {
