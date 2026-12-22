@@ -384,17 +384,30 @@ fn an_mcp_servers_prompt_is_accepted_only_where_it_is_shown_whole() {
         &prompt("File the ticket?"),
         &prompt(&"File it? ".repeat(12)),
     );
+    app.send(FromNative::Focus(false));
+    app.settle();
     let asked = || notified(&server, &pane, "elicitation_dialog", "Input needed");
     asked();
     let ask = notice(&mut app).ask.expect("a wait");
     assert_eq!(labels(&ask), ["Accept", "Decline"]);
-    server.ok(&["send-keys", "-t", &pane, "Enter"]);
+    app.send(FromNative::Answer {
+        pane: ask.pane,
+        prompt: ask.prompt.unwrap(),
+        reply: ask.answers[0].reply.clone(),
+    });
+    app.wait("no tab waiting", |a| {
+        a.waiting.as_ref().is_some_and(|w| w.tabs.is_empty())
+    });
     wait_until(&server, "the longer one", || {
         screen(&server, &pane).contains("File it? File it?")
     });
     asked();
     let ask = notice(&mut app).ask.expect("a wait");
     assert!(ask.prompt.is_some() && ask.answers.is_empty(), "{ask:?}");
+    app.wait("waiting again", |a| {
+        let tabs = a.waiting.as_ref().map(|w| &w.tabs);
+        tabs.is_some_and(|t| t.len() == 1 && !t[0].seen)
+    });
 }
 
 #[test]

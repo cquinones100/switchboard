@@ -197,6 +197,12 @@ impl Server {
             // the turn is over it is a late notice, unless a prompt still
             // shows (a background agent's, asked as the turn ended).
             QUESTION_KINDS.contains(&hook.kind.as_str()) && {
+                // An MCP server's request has no other hook, and any prompt
+                // shown after an answer is another's.
+                let is_answered = self.agents.get(pane).is_some_and(|a| a.wait_answered);
+                if hook.kind.starts_with("elicitation_") || is_answered && self.prompt_shown(pane) {
+                    self.agents.wait_answered(pane, false);
+                }
                 let shown = self.agents.turn_over(pane) && self.prompt_shown(pane);
                 self.agents.wait(pane, now, front, shown)
             }

@@ -382,6 +382,7 @@ impl Server {
                 };
                 let sent = self.with(|r: &mut Remote, ctx| r.answer(ctx, pane, &text, true, how));
                 if let Err(why) = sent {
+                    self.agents.wait_answered(pane, false);
                     let what = "It was declined, but your reply wasn't sent";
                     self.not_given(pane, what, &why, Some(&text));
                 }
@@ -401,14 +402,10 @@ impl Server {
         let Some(found) = self.part::<Remote>().prompt_of(self, pane) else {
             return;
         };
-        // The answer didn't take, or brought another question.
-        let is_still_asked = screen::hash_of(&found) == answered;
-        if !is_still_asked && !self.asks_question(pane, &found) {
-            return;
-        }
+        // The answer didn't take, or something else is asked.
         self.agents.wait_answered(pane, false);
         self.see_waits(tab);
-        if is_still_asked {
+        if screen::hash_of(&found) == answered || !self.asks_question(pane, &found) {
             return;
         }
         let (ask, about) = self.ask_of(pane);
