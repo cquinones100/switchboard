@@ -400,7 +400,10 @@ fn an_mcp_servers_prompt_is_accepted_only_where_it_is_shown_whole() {
         a.waiting.as_ref().is_some_and(|w| w.tabs.is_empty())
     });
     wait_until(&server, "the longer one", || {
-        screen(&server, &pane).contains("File it? File it?")
+        let shown = screen(&server, &pane);
+        shown
+            .split_once("File it? File it?")
+            .is_some_and(|(_, below)| below.contains("Esc to cancel"))
     });
     asked();
     let ask = notice(&mut app).ask.expect("a wait");
