@@ -1353,13 +1353,13 @@ impl Server {
                 note,
             } => {
                 let found = self.prompt_of(tab);
-                if found.is_some() && self.clients.contains_key(&client) {
-                    self.in_window(client, window, |server| {
+                self.in_window(client, window, |server| {
+                    if found.is_some() && server.clients.contains_key(&client) {
                         server.open_answer(client, tab, Some(note));
-                    });
-                } else {
-                    self.mission_note(client, note);
-                }
+                    } else {
+                        server.mission_note(client, note);
+                    }
+                });
             }
             MissionEvent::TabSuggested(answered) => self.tab_suggested(*answered),
             MissionEvent::Worktrees(found, landings) => {

@@ -254,6 +254,9 @@ pub trait Ctx {
     /// The server's queue, for a part's task to send to (`To::new`).
     fn queue(&self) -> mpsc::UnboundedSender<Event>;
 
+    /// Handles an event now, as when it comes off the queue.
+    fn handle(&mut self, event: Event);
+
     /// Sends an event after a wait.
     fn send_later(&self, after: Duration, event: Event);
 
@@ -1126,6 +1129,19 @@ pub trait CtxExt: Ctx {
         }
     }
 
+    /// The server's queue for a task that answers this client: each event is
+    /// handled in the window the client asked in, as `in_window` does.
+    fn answers(&self, client: impl Into<Option<ClientId>>) -> Answers {
+        let asked = client.into().and_then(|id| {
+            let c = self.clients().get(&id)?;
+            Some((id, c.overlays.front()))
+        });
+        Answers {
+            tx: self.queue(),
+            asked,
+        }
+    }
+
     /// Runs `work` off the server's task and `then` with what it gives,
     /// back on it, while the client is still attached, in the window it was
     /// started from.
@@ -1189,6 +1205,29 @@ pub trait CtxExt: Ctx {
 }
 
 impl<C: Ctx + ?Sized> CtxExt for C {}
+
+/// The server's queue for a client's answers (`CtxExt::answers`).
+#[derive(Clone)]
+pub struct Answers {
+    tx: mpsc::UnboundedSender<Event>,
+    asked: Option<(ClientId, Window)>,
+}
+
+impl Answers {
+    pub fn send(&self, event: Event) {
+        let _ = self.tx.send(match self.asked {
+            Some((client, window)) => Event::Run(Box::new(move |ctx| {
+                ctx.in_window(client, Some(window), |ctx| ctx.handle(event));
+            })),
+            None => event,
+        });
+    }
+
+    /// The queue itself, for what no window is about.
+    pub fn queue(&self) -> &mpsc::UnboundedSender<Event> {
+        &self.tx
+    }
+}
 
 /// Something run on the server's task, sent from off it (`Event::Run`).
 pub type Run = Box<dyn FnOnce(&mut dyn Ctx) + Send>;

@@ -38,7 +38,7 @@ use super::shown::{self, Shown};
 use super::{ViewsEvent, page, seen};
 use crate::integrations::{github, linear};
 use crate::items::Item;
-use crate::mux::part::{Ctx, CtxExt, Part};
+use crate::mux::part::{Answers, Ctx, CtxExt, Part};
 use crate::mux::server::{ClientId, Event};
 use crate::mux::{Direction, PaneId, TabId};
 use crate::net::{self, ErrorKind};
@@ -960,28 +960,19 @@ impl Views {
     }
 
     /// Says something on `client` from off the task.
-    fn say_later(tx: &tokio::sync::mpsc::UnboundedSender<Event>, client: ClientId, text: String) {
-        let _ = tx.send(Event::to::<Views>(ViewsEvent::Say { client, text }));
+    fn say_later(tx: &Answers, client: ClientId, text: String) {
+        tx.send(Event::to::<Views>(ViewsEvent::Say { client, text }));
     }
 
     /// `open_link` from a task off the server's.
-    fn open_link_later(
-        tx: &tokio::sync::mpsc::UnboundedSender<Event>,
-        client: ClientId,
-        url: String,
-    ) {
+    fn open_link_later(tx: &Answers, client: ClientId, url: String) {
         Self::open_where_later(tx, client, url, false);
     }
 
     /// A link opened later, in the browser view beside the client's pane
     /// when `beside`, else as `open_link` opens one.
-    fn open_where_later(
-        tx: &tokio::sync::mpsc::UnboundedSender<Event>,
-        client: ClientId,
-        url: String,
-        beside: bool,
-    ) {
-        let _ = tx.send(Event::to::<Views>(ViewsEvent::Open {
+    fn open_where_later(tx: &Answers, client: ClientId, url: String, beside: bool) {
+        tx.send(Event::to::<Views>(ViewsEvent::Open {
             client,
             url,
             beside,
@@ -1052,15 +1043,15 @@ impl Views {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        let tx = ctx.queue();
+        let tx = ctx.answers(client);
         runtime.spawn_blocking(move || {
             let words = links::opening_words(&url, &links::Via::Link);
-            let _ = tx.send(Event::to::<Views>(ViewsEvent::Opening {
+            tx.send(Event::to::<Views>(ViewsEvent::Opening {
                 client,
                 words: words.clone(),
             }));
             let shown = links::open_url_watched(&url, &links::Via::Link).map_err(|e| e.to_string());
-            let _ = tx.send(Event::to::<Views>(ViewsEvent::Opened {
+            tx.send(Event::to::<Views>(ViewsEvent::Opened {
                 client,
                 words,
                 shown,
@@ -1112,7 +1103,7 @@ impl Views {
         let Some((_, _, dir)) = Self::here(ctx, client) else {
             return;
         };
-        let tx = ctx.queue();
+        let tx = ctx.answers(client);
         tokio::spawn(async move {
             let what = if repo { "the repository" } else { "the PR" };
             let repo_url = |r: github::Repo| format!("https://github.com/{r}");
@@ -1228,7 +1219,7 @@ impl Views {
             self.open_link_where(ctx, client, url, beside);
             return;
         }
-        let tx = ctx.queue();
+        let tx = ctx.answers(client);
         tokio::spawn(async move {
             match found.link("M-l open ticket").await {
                 Ok(Some(url)) => Self::open_where_later(&tx, client, url, beside),
@@ -1276,11 +1267,11 @@ impl Views {
             self.copy_said(ctx, client, &link);
             return;
         }
-        let tx = ctx.queue();
+        let tx = ctx.answers(client);
         tokio::spawn(async move {
             let said = match found.link("copy the ticket's URL").await {
                 Ok(Some(text)) => {
-                    let _ = tx.send(Event::to::<Views>(ViewsEvent::Copy { client, text }));
+                    tx.send(Event::to::<Views>(ViewsEvent::Copy { client, text }));
                     return;
                 }
                 Ok(None) => found.no_link_words(),
@@ -1295,12 +1286,12 @@ impl Views {
         let Some((_, _, dir)) = Self::here(ctx, client) else {
             return;
         };
-        let tx = ctx.queue();
+        let tx = ctx.answers(client);
         tokio::spawn(async move {
             let said = match github::pr_for_branch(&dir, "copy the PR").await {
                 Ok(Some(pr)) => {
                     let text = if url { pr.url } else { pr.number.to_string() };
-                    let _ = tx.send(Event::to::<Views>(ViewsEvent::Copy { client, text }));
+                    tx.send(Event::to::<Views>(ViewsEvent::Copy { client, text }));
                     return;
                 }
                 Ok(None) => "This branch has no pull request.".to_string(),
@@ -1316,7 +1307,7 @@ impl Views {
         let Some((_, _, dir)) = Self::here(ctx, client) else {
             return;
         };
-        let tx = ctx.queue();
+        let tx = ctx.answers(client);
         tokio::spawn(async move {
             let source = "open the merge queue";
             let queue = match github::pr_for_branch(&dir, source).await {
@@ -1361,7 +1352,7 @@ impl Views {
             Some(client),
             &format!("Looking up the Linear project for {id}..."),
         );
-        let tx = ctx.queue();
+        let tx = ctx.answers(client);
         tokio::spawn(async move {
             let said = match linear::project_url(&id, "open the ticket's project").await {
                 Ok(Some(url)) => {
@@ -2349,12 +2340,12 @@ impl Views {
                 if !file.is_file() {
                     return server.say(Some(client), &format!("{} is gone", paths::tilde(&file)));
                 }
-                let tx = server.queue();
+                let tx = server.answers(client);
                 tokio::task::spawn_blocking(move || {
                     let opened = if folder {
                         crate::platform::reveal(&file)
                     } else if quick_look.contains(&target) {
-                        crate::mux::native::preview::show(&file, &tx)
+                        crate::mux::native::preview::show(&file, tx.queue())
                     } else {
                         crate::platform::open(&target)
                     };

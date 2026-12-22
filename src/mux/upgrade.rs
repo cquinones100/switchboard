@@ -64,6 +64,7 @@ use tokio::sync::oneshot;
 
 use super::build_row::{Build, Shown, Steps};
 use super::pane::{HandedPane, Pane, PaneAdopt};
+use super::part::CtxExt as _;
 use super::persist::Saved;
 use super::proto::{self, ServerMsg};
 use super::server::{Answer, ClientId, Event, Held, Hold, Loop, PaneSlot, Reply, Server};
@@ -668,13 +669,15 @@ impl Server {
         }
         let u = self.part_mut::<Upgrade>();
         (u.building, u.latest_asker) = (true, asker);
-        let tx = self.tx.clone();
+        let tx = self.answers(client);
         tokio::task::spawn_blocking(move || {
             let report = |report: super::latest::Report| {
-                let _ = tx.send(Event::to::<Upgrade>(UpgradeEvent::Progress(report)));
+                let _ = tx
+                    .queue()
+                    .send(Event::to::<Upgrade>(UpgradeEvent::Progress(report)));
             };
             let result = super::latest::bring_up_to_date(&paths::home(), &binary, &report);
-            let _ = tx.send(Event::to::<Upgrade>(UpgradeEvent::Built(client, result)));
+            tx.send(Event::to::<Upgrade>(UpgradeEvent::Built(client, result)));
         });
     }
 

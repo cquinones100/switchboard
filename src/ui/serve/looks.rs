@@ -61,7 +61,7 @@ pub(super) fn read(file: &Path, kind: Kind, native: bool) -> Option<pictures::Sh
 pub(super) fn open_titled(
     files: &[(PathBuf, bool)],
     number: usize,
-    tx: &ToServer,
+    tx: &Answers,
     client: Option<ClientId>,
 ) {
     let dir = crate::paths::cache_dir().join("look");
@@ -75,7 +75,7 @@ pub(super) fn open_titled(
         .filter(|(_, is_for_quick_look)| *is_for_quick_look)
         .map(|(f, _)| f.as_path())
         .collect();
-    let in_app = !quick.is_empty() && crate::mux::native::preview::in_app(&quick, tx);
+    let in_app = !quick.is_empty() && crate::mux::native::preview::in_app(&quick, tx.queue());
     for (file, is_for_quick_look) in &files {
         if !(in_app && *is_for_quick_look) {
             open_file(file, tx, client);
@@ -221,7 +221,7 @@ impl Server {
             return self.say(Some(client), &not_here(why));
         }
         let native = self.is_native(client);
-        let tx = self.tx.clone();
+        let tx = self.answers(client);
         tokio::task::spawn_blocking(move || {
             let mut shown = Vec::new();
             let mut pdfs = 0;
@@ -265,9 +265,9 @@ impl Server {
                 }
             };
             let left_out = pdfs > 0 && matches!(event, UiEvent::Look { .. });
-            let _ = tx.send(Event::to::<Ui>(event));
+            tx.send(Event::to::<Ui>(event));
             if left_out {
-                let _ = tx.send(Event::to::<Ui>(UiEvent::Said {
+                tx.send(Event::to::<Ui>(UiEvent::Said {
                     client: Some(client),
                     text: only_there.to_string(),
                 }));

@@ -165,6 +165,10 @@ impl Ctx for Server {
         self.tx.clone()
     }
 
+    fn handle(&mut self, event: Event) {
+        Server::handle(self, event);
+    }
+
     fn persist_tick(&mut self) {
         crate::mux::persist::tick(self);
     }

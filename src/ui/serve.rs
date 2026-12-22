@@ -9,7 +9,7 @@
 //! commands.
 
 use crate::mux::part::Ctx as _;
-use crate::mux::part::CtxExt;
+use crate::mux::part::{Answers, CtxExt};
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
@@ -80,9 +80,6 @@ impl Kind {
     }
 }
 
-/// What reaches the server's task from one of its own.
-type ToServer = tokio::sync::mpsc::UnboundedSender<Event>;
-
 /// Whether the macOS app shows a file in its Quick Look while attached: one
 /// the server can't draw, or nothing on a client that draws no images
 /// (`draws`), but a PDF. Reads the file, so from a task of its own.
@@ -95,9 +92,9 @@ fn is_for_quick_look(file: &std::path::Path, draws: bool) -> bool {
 /// Opens a file with what the desktop opens it with, from a task of its
 /// own; one it couldn't open is said on the client, since whoever asked
 /// was already told it would show.
-fn open_file(file: &std::path::Path, tx: &ToServer, client: Option<ClientId>) {
+fn open_file(file: &std::path::Path, tx: &Answers, client: Option<ClientId>) {
     if let Err(why) = crate::platform::open(&file.to_string_lossy()) {
-        let _ = tx.send(Event::to::<Ui>(UiEvent::Said {
+        tx.send(Event::to::<Ui>(UiEvent::Said {
             client,
             text: format!("{why:#}"),
         }));
@@ -108,10 +105,10 @@ fn open_file(file: &std::path::Path, tx: &ToServer, client: Option<ClientId>) {
 /// (`trust::is_untrusted`, which runs git, so from a task of its own),
 /// said on the client when it is: nothing of such a worktree is decoded
 /// or handed to the desktop.
-pub(crate) fn untrusted(file: &std::path::Path, tx: &ToServer, client: Option<ClientId>) -> bool {
+pub(crate) fn untrusted(file: &std::path::Path, tx: &Answers, client: Option<ClientId>) -> bool {
     let held = file.parent().is_some_and(crate::trust::is_untrusted);
     if held {
-        let _ = tx.send(Event::to::<Ui>(UiEvent::Said {
+        tx.send(Event::to::<Ui>(UiEvent::Said {
             client,
             text: format!("look: {} is in a PR's untrusted worktree", file.display()),
         }));
@@ -126,7 +123,7 @@ pub(crate) fn untrusted(file: &std::path::Path, tx: &ToServer, client: Option<Cl
 pub(crate) fn open_outside(
     files: Vec<std::path::PathBuf>,
     number: usize,
-    tx: ToServer,
+    tx: Answers,
     client: Option<ClientId>,
     vetted: bool,
     draws: bool,
@@ -730,7 +727,14 @@ impl Server {
                     }
                     let files = shown.into_iter().map(|s| s.file).collect();
                     let number = self.tab_number(tab);
-                    open_outside(files, number, self.tx.clone(), Some(client), true, true);
+                    open_outside(
+                        files,
+                        number,
+                        self.answers(client),
+                        Some(client),
+                        true,
+                        true,
+                    );
                     return;
                 }
                 if !brought_back {
@@ -889,7 +893,7 @@ impl Server {
                 let files = files.into_iter().map(|(f, _)| f).collect();
                 let on = client.and_then(|c| self.clients.get(&c));
                 let draws = on.is_none_or(|c| self.graphics_of(c).is_some());
-                open_outside(files, number, self.tx.clone(), client, false, draws);
+                open_outside(files, number, self.answers(client), client, false, draws);
                 let place = match draws || !crate::mux::native::has_quick_look(&self.clients) {
                     true => "the desktop's viewer",
                     false => "the app's Quick Look",
@@ -900,7 +904,7 @@ impl Server {
                 );
             }
         };
-        let tx = self.tx.clone();
+        let tx = self.answers(client);
         tokio::task::spawn_blocking(move || {
             let (mut shown, mut outside) = (Vec::new(), Vec::new());
             for (file, kind) in files {
@@ -917,7 +921,7 @@ impl Server {
                 }
             }
             looks::open_titled(&outside, number, &tx, Some(client));
-            let _ = tx.send(Event::to::<Ui>(UiEvent::Look {
+            tx.send(Event::to::<Ui>(UiEvent::Look {
                 client,
                 tab,
                 shown,
@@ -1091,12 +1095,12 @@ impl Server {
             client,
             Menu::of(title, &options),
             move |server, client, chose| {
-                let tx = server.tx.clone();
+                let tx = server.answers(client);
                 match chose {
                     Some(0) => {
                         tokio::task::spawn_blocking(move || {
                             if let Err(e) = crate::platform::reveal(&file) {
-                                let _ = tx.send(Event::to::<Ui>(UiEvent::Said {
+                                tx.send(Event::to::<Ui>(UiEvent::Said {
                                     client: Some(client),
                                     text: format!("Couldn't show it: {e:#}"),
                                 }));
@@ -1192,16 +1196,16 @@ impl Server {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let tx = self.tx.clone();
+        let tx = self.answers(client);
         tokio::task::spawn_blocking(move || {
             let read = picture::decode(&file);
             // A file this can't draw (a kind the decoder doesn't read)
             // opens in Quick Look or the desktop's viewer, as it did
             // before, since the asker was already told it would show.
-            if read.is_err() && crate::mux::native::preview::show(&file, &tx).is_ok() {
+            if read.is_err() && crate::mux::native::preview::show(&file, tx.queue()).is_ok() {
                 return;
             }
-            let _ = tx.send(Event::to::<Ui>(UiEvent::Picture {
+            tx.send(Event::to::<Ui>(UiEvent::Picture {
                 client,
                 pane,
                 title,
@@ -1415,13 +1419,10 @@ impl Server {
             self.open_palette_with(client, None);
             return;
         };
-        self.in_background(
+        self.off_task(
+            client,
             move || palette::ask(app, &socket),
-            move |server, front| {
-                if server.clients().contains_key(&client) {
-                    server.open_palette_with(client, front);
-                }
-            },
+            |server, client, front| server.open_palette_with(client, front),
         );
     }
 

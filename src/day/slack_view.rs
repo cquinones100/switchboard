@@ -15,6 +15,7 @@ use crate::mission::view_acts::{Facts, Whole};
 use crate::mission::views::{Group, View, ViewId};
 use crate::mission::{After, Focus, Mission, MissionEvent, Pane, Spot};
 use crate::mux::input::{Key, KeyCode};
+use crate::mux::part::CtxExt as _;
 use crate::mux::server::{ClientId, Event, Server};
 use crate::settings;
 use crate::ui::kit::Tone;
@@ -803,16 +804,16 @@ impl Server {
         // box wraps it.
         let shown: String = name.chars().filter(|c| !c.is_control()).collect();
         let shown = crate::ui::draw::cut(&shown, 60);
-        let (tx, row, over) = (self.tx.clone(), item.id.clone(), note.clone());
+        let (tx, row, over) = (self.answers(client), item.id.clone(), note.clone());
         self.part_mut::<MissionState>().slack_launches += 1;
         let launch = self.part::<MissionState>().slack_launches;
         m.slack_launch = launch;
         tokio::task::spawn_blocking(move || {
-            if let Err(why) = crate::mux::native::preview::show(&file, &tx) {
+            if let Err(why) = crate::mux::native::preview::show(&file, tx.queue()) {
                 eprintln!(
                     "switchboard server: Slack file {id} chosen from {row}: showing {shown}: {why:#}"
                 );
-                let _ = tx.send(Event::to::<MissionState>(MissionEvent::SlackUnshown {
+                tx.send(Event::to::<MissionState>(MissionEvent::SlackUnshown {
                     client,
                     launch,
                     over,

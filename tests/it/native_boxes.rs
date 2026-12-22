@@ -433,14 +433,14 @@ fn no_answer_from_claude_leaves_the_picker_in_the_window_it_was_asked_in() {
 
 #[cfg(feature = "net")]
 #[test]
-fn a_list_read_off_the_task_opens_in_the_window_it_was_asked_for_in() {
+fn what_github_answers_opens_in_the_window_it_was_asked_for_in() {
     use crate::common::http::{Fake, Reply};
     let held = std::sync::Arc::new(std::sync::Mutex::new(()));
     let waits = held.clone();
     let github = Fake::github("test-token", move |request| {
+        drop(waits.lock());
         let asked = request.path() == "/graphql" && request.text().contains("issues(states: OPEN");
         asked.then(|| {
-            drop(waits.lock());
             let issue = serde_json::json!({ "number": 12, "title": "An issue", "assignees": { "nodes": [] } });
             Reply::json(
                 200,
@@ -478,6 +478,26 @@ fn a_list_read_off_the_task_opens_in_the_window_it_was_asked_for_in() {
     drop(holds);
     native.wait("the issues, over the workspace", |c| {
         list(c).is_some_and(|l| l.rows.iter().any(|r| r.text.contains("#12 An issue")))
+    });
+    assert_eq!(native.boxes.front, Window::Mission);
+    assert!(top(&native, Window::Mission).is_none());
+    // What a view's command says once GitHub answers, the same.
+    native.send(FromNative::Front(Window::Main));
+    native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
+    for _ in 0..3 {
+        key(&mut native, "Escape");
+    }
+    native.wait("no box", |c| top(c, Window::Main).is_none());
+    let holds = held.lock().unwrap();
+    server.ok(&["press", "copy-pr-number"]);
+    native.send(FromNative::Front(Window::Mission));
+    native.wait("mission control in front", |c| {
+        c.boxes.front == Window::Mission
+    });
+    assert!(top(&native, Window::Main).is_none(), "not answered yet");
+    drop(holds);
+    native.wait("the answer, over the workspace", |c| {
+        top(c, Window::Main).is_some()
     });
     assert_eq!(native.boxes.front, Window::Mission);
     assert!(top(&native, Window::Mission).is_none());

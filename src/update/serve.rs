@@ -29,7 +29,7 @@ use ratatui::buffer::Buffer;
 use super::{Decision, Release, Version, Why};
 use crate::mux::PaneId;
 use crate::mux::input::{Key, Mouse};
-use crate::mux::part::{Ctx, Part};
+use crate::mux::part::{Ctx, CtxExt, Part};
 use crate::mux::server::{ClientId, Event};
 use crate::ui::{Look, Menu, MenuOption, Outcome, Overlay, Step};
 use crate::{paths, settings, util};
@@ -229,12 +229,12 @@ impl Updates {
         if why == Why::Asked {
             ctx.say(client, "Looking for Switchboard updates…");
         }
-        let tx = ctx.queue();
+        let tx = ctx.answers(client);
         tokio::spawn(async move {
             let found = super::release::list("Switchboard update check")
                 .await
                 .map_err(|e| e.to_string());
-            let _ = tx.send(Event::to::<Updates>(UpdateEvent::Checked {
+            tx.send(Event::to::<Updates>(UpdateEvent::Checked {
                 why,
                 client,
                 found,
