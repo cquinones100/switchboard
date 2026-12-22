@@ -574,6 +574,8 @@ impl Server {
             pictures,
             tab,
             panes: areas,
+            title: tab.map(|t| self.tab_label(t)).unwrap_or_default(),
+            light: crate::status::theme::light(),
         };
         let Some(c) = self.clients.get_mut(&id) else {
             return;

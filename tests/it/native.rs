@@ -209,6 +209,22 @@ fn a_native_client_gets_data_while_a_terminal_gets_escapes_and_both_type_in_one_
 }
 
 #[test]
+fn a_screen_names_its_tab_and_says_whether_it_is_light() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 90, 24);
+    native.wait_text("$");
+    assert!(!native.screen.light);
+    let tab = server.list()["sessions"][0]["tabs"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    server.ok(&["set", "-t", &tab, "@tab_name", "planning"]);
+    native.wait("the tab's name", |c| c.screen.title.contains("planning"));
+    common::write_settings(&server.home, serde_json::json!({ "theme": "light" }));
+    native.wait("a light screen", |c| c.screen.light);
+}
+
+#[test]
 fn a_native_client_of_another_version_is_told_the_servers() {
     let server = TestServer::start();
     let mut native = NativeClient::attach_speaking(&server, 90, 24, VERSION + 1);

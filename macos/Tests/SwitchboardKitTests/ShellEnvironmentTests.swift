@@ -57,8 +57,9 @@ final class ShellEnvironmentTests: XCTestCase {
         let broken = try program("exit 3", at: home.appending(path: "shell"))
         for shell in [broken.path, "/nowhere/shell"] {
             XCTAssertNil(ShellEnvironment.read(from: own(shell: shell)))
-            let status = Status.check(home: home, own: own(shell: shell))
-            XCTAssertEqual(status.title, "The server isn't running")
+            let found = Status.findServer(home: home, own: own(shell: shell))
+            guard case .failure(let why) = found else { return XCTFail("a server was started") }
+            XCTAssertEqual(why.status.title, "The server isn't running")
         }
         XCTAssertFalse(
             FileManager.default.fileExists(atPath: home.appending(path: "started").path))

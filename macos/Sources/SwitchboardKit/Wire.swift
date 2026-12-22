@@ -1,0 +1,295 @@
+import Foundation
+
+/// What the app and the server say to each other: src/mux/native/wire.rs's
+/// messages, as its JSON writes them. Every place on the screen is in cells,
+/// from 0 at the top left.
+public enum Wire {
+    /// The version of the protocol the app speaks (`native::VERSION`).
+    public static let version = 1
+}
+
+public struct Mods: Encodable, Equatable {
+    public var shift = false
+    public var alt = false
+    public var ctrl = false
+
+    public init(shift: Bool = false, alt: Bool = false, ctrl: Bool = false) {
+        (self.shift, self.alt, self.ctrl) = (shift, alt, ctrl)
+    }
+}
+
+/// A key as the server's input names one (crates/ui/src/input.rs).
+public struct Key: Encodable, Equatable {
+    public enum Code: Encodable, Equatable {
+        case char(Unicode.Scalar)
+        case function(Int)
+        /// One with a name: `Enter`, `Tab`, `Left`.
+        case named(String)
+
+        private enum Tag: String, CodingKey { case Char, F }
+
+        public func encode(to encoder: Encoder) throws {
+            switch self {
+            case .char(let scalar):
+                var tagged = encoder.container(keyedBy: Tag.self)
+                try tagged.encode(String(Character(scalar)), forKey: .Char)
+            case .function(let number):
+                var tagged = encoder.container(keyedBy: Tag.self)
+                try tagged.encode(number, forKey: .F)
+            case .named(let name):
+                var plain = encoder.singleValueContainer()
+                try plain.encode(name)
+            }
+        }
+    }
+
+    public let code: Code
+    public let mods: Mods
+
+    public init(_ code: Code, _ mods: Mods = Mods()) {
+        (self.code, self.mods) = (code, mods)
+    }
+}
+
+public struct Mouse: Encodable, Equatable {
+    public enum Kind: String, Encodable { case press = "Press", release = "Release", drag = "Drag", move = "Move" }
+    public enum Button: String, Encodable {
+        case left = "Left", middle = "Middle", right = "Right", none = "None"
+        case wheelUp = "WheelUp", wheelDown = "WheelDown"
+        case wheelLeft = "WheelLeft", wheelRight = "WheelRight"
+    }
+
+    public let kind: Kind
+    public let button: Button
+    public let col: Int
+    public let row: Int
+    public let mods: Mods
+
+    public init(_ kind: Kind, _ button: Button, col: Int, row: Int, mods: Mods = Mods()) {
+        (self.kind, self.button, self.col, self.row, self.mods) = (kind, button, col, row, mods)
+    }
+}
+
+/// How many cells the window has, and their size together in the display's
+/// pixels.
+public struct GridSize: Encodable, Equatable {
+    public let cols: Int
+    public let rows: Int
+    public let xpixel: Int
+    public let ypixel: Int
+}
+
+/// What the app sends (`ClientMsg`, and `FromNative` in its `Native`).
+public enum ToServer: Encodable, Equatable {
+    case attach(GridSize, cwd: String)
+    case resize(GridSize)
+    case key(Key)
+    case mouse(Mouse)
+    case paste(String)
+    case focus(Bool)
+    /// A pane scrolled this many rows back, forward when negative.
+    case scroll(pane: Int, rows: Int)
+
+    private enum Outer: String, CodingKey { case Attach, Resize, Native }
+    private enum Inner: String, CodingKey { case Key, Mouse, Paste, Focus, Scroll }
+
+    private struct Attach: Encodable {
+        let session: String? = nil
+        let cols: Int
+        let rows: Int
+        let term = "switchboard-app"
+        let xpixel: Int
+        let ypixel: Int
+        let cwd: String
+        let native = Wire.version
+    }
+
+    private struct Scroll: Encodable {
+        let pane: Int
+        let rows: Int
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var outer = encoder.container(keyedBy: Outer.self)
+        switch self {
+        case .attach(let size, let cwd):
+            let attach = Attach(
+                cols: size.cols, rows: size.rows, xpixel: size.xpixel, ypixel: size.ypixel,
+                cwd: cwd)
+            return try outer.encode(attach, forKey: .Attach)
+        case .resize(let size):
+            return try outer.encode(size, forKey: .Resize)
+        default:
+            break
+        }
+        var inner = outer.nestedContainer(keyedBy: Inner.self, forKey: .Native)
+        switch self {
+        case .key(let key): try inner.encode(key, forKey: .Key)
+        case .mouse(let mouse): try inner.encode(mouse, forKey: .Mouse)
+        case .paste(let text): try inner.encode(text, forKey: .Paste)
+        case .focus(let has): try inner.encode(has, forKey: .Focus)
+        case .scroll(let pane, let rows):
+            try inner.encode(Scroll(pane: pane, rows: rows), forKey: .Scroll)
+        case .attach, .resize: break
+        }
+    }
+}
+
+/// What the server sends the app.
+public enum FromServer: Equatable {
+    /// Bytes for a terminal, which only a server from before the native
+    /// protocol sends the app.
+    case output
+    case exit(message: String?)
+    case hello(version: Int)
+    case screen(Screen)
+    case history(History)
+    /// The page of a tab's browser view, `nil` once the view closes.
+    case page(tab: Int, Page?)
+    case pointer(String)
+    case clipboard(String)
+    case forget([UInt64])
+    case picture(key: UInt64, width: Int, height: Int, pixels: Data)
+    case file(name: String, Data)
+    /// One the app has no use for, or a later server's.
+    case other
+}
+
+/// A color: the app's own text or background, one of the 256, or its pixels.
+public enum CellColor: Decodable, Hashable {
+    case standard
+    case index(UInt8)
+    case rgb(UInt8, UInt8, UInt8)
+
+    public init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        if value.decodeNil() {
+            self = .standard
+        } else if let index = try? value.decode(UInt8.self) {
+            self = .index(index)
+        } else {
+            let parts = try value.decode([UInt8].self)
+            guard parts.count == 3 else {
+                throw DecodingError.dataCorruptedError(in: value, debugDescription: "not a color")
+            }
+            self = .rgb(parts[0], parts[1], parts[2])
+        }
+    }
+}
+
+public struct Attributes: OptionSet, Hashable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+
+    public static let bold = Attributes(rawValue: 1)
+    public static let dim = Attributes(rawValue: 2)
+    public static let italic = Attributes(rawValue: 4)
+    public static let underlined = Attributes(rawValue: 8)
+    public static let reversed = Attributes(rawValue: 64)
+    public static let hidden = Attributes(rawValue: 128)
+    public static let crossedOut = Attributes(rawValue: 256)
+}
+
+/// Cells side by side that look alike.
+public struct Run: Decodable, Equatable {
+    public let x: Int
+    /// Each cell's text, empty for one the wide character before it covers.
+    public let cells: [String]
+    public let fg: CellColor
+    public let bg: CellColor
+    public let attributes: Attributes
+    public let link: String?
+
+    private enum Name: String, CodingKey { case x, cells, fg, bg, attrs, link }
+
+    public init(from decoder: Decoder) throws {
+        let run = try decoder.container(keyedBy: Name.self)
+        x = try run.decode(Int.self, forKey: .x)
+        cells = try run.decode([String].self, forKey: .cells)
+        fg = try run.decodeIfPresent(CellColor.self, forKey: .fg) ?? .standard
+        bg = try run.decodeIfPresent(CellColor.self, forKey: .bg) ?? .standard
+        attributes = Attributes(rawValue: try run.decodeIfPresent(Int.self, forKey: .attrs) ?? 0)
+        link = try run.decodeIfPresent(String.self, forKey: .link)
+    }
+}
+
+public struct Row: Decodable, Equatable {
+    public let y: Int
+    public let runs: [Run]
+}
+
+public struct Cursor: Decodable, Equatable {
+    public enum Shape: String, Decodable {
+        case standard = "Default", block = "Block", underline = "Underline", bar = "Bar"
+    }
+    public let x: Int
+    public let y: Int
+    public let shape: Shape
+    public let blinks: Bool
+}
+
+/// A part of a picture on the screen: the picture fills a box of `of` cells,
+/// of which the part from `from` shows at `x`, `y`, `cols` by `rows` cells.
+public struct Placed: Decodable, Equatable {
+    public let key: UInt64
+    public let x: Int
+    public let y: Int
+    public let cols: Int
+    public let rows: Int
+    /// Columns, then rows.
+    public let from: [Int]
+    public let of: [Int]
+    /// Stretched to its box, else as large as fits in the box's middle.
+    public let stretched: Bool
+}
+
+public struct PaneArea: Decodable, Equatable {
+    public let pane: Int
+    public let x: Int
+    public let y: Int
+    public let cols: Int
+    public let rows: Int
+    /// Whether the server scrolls it, rather than its program.
+    public let scrolls: Bool
+    /// Whether something is drawn over some of it.
+    public let covered: Bool
+}
+
+/// A screen, as what changed since the last one.
+public struct Screen: Decodable, Equatable {
+    public let cols: Int
+    public let rows: Int
+    /// Every cell not in `changed` is blank, rather than as it was.
+    public let whole: Bool
+    public let changed: [Row]
+    public let cursor: Cursor?
+    public let pictures: [Placed]
+    public let tab: Int?
+    public let panes: [PaneArea]
+    /// The name of the tab in front; none from a server a version behind.
+    public let title: String?
+    public let light: Bool?
+}
+
+/// A pane's rows from as many above its view as the view has to as many
+/// below, numbered from its oldest.
+public struct History: Decodable, Equatable {
+    public let pane: Int
+    /// Every row it has.
+    public let total: Int
+    /// The view's first row, and how many it has.
+    public let top: Int
+    public let visible: Int
+    /// The first row given, and how many: one not in `rows` is blank.
+    public let first: Int
+    public let given: Int
+    public let rows: [Row]
+
+    /// The view's first row while it isn't scrolled back.
+    public var live: Int { max(0, total - visible) }
+}
+
+public struct Page: Decodable, Equatable {
+    public let pane: Int
+    public let address: String
+}
