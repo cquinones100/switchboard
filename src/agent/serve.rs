@@ -9,6 +9,7 @@
 //! only when a pane's state changes and a second after a focus, never on
 //! every tool call, since most tool calls change nothing.
 
+use crate::mux::native::wire::Notice;
 use crate::mux::part::CtxExt;
 use crate::settings::Key;
 use std::time::{Duration, Instant};
@@ -195,15 +196,28 @@ impl Server {
             // auto mode it is this one that makes the request a wait. Once
             // the turn is over it is a late notice, unless a prompt still
             // shows (a background agent's, asked as the turn ended).
-            let waits = QUESTION_KINDS.contains(&hook.kind.as_str()) && {
+            QUESTION_KINDS.contains(&hook.kind.as_str()) && {
+                // An MCP server's request has no other hook, and any prompt
+                // shown after an answer is another's.
+                let is_answered = self.agents.get(pane).is_some_and(|a| a.wait_answered);
+                if hook.kind.starts_with("elicitation_") || is_answered && self.prompt_shown(pane) {
+                    self.agents.wait_answered(pane, false);
+                }
                 let shown = self.agents.turn_over(pane) && self.prompt_shown(pane);
                 self.agents.wait(pane, now, front, shown)
-            };
-            self.banner(tab, &hook.message);
-            waits
+            }
         } else {
             self.agents.apply(pane, &hook, now, front)
         };
+        // Begun while you look at its tab, a wait is seen already.
+        if self.agents.state(pane) == Some(State::Waiting) {
+            self.see_waits(tab);
+        }
+        if hook.event == "Notification" {
+            let asks = QUESTION_KINDS.contains(&hook.kind.as_str())
+                && self.agents.state(pane) == Some(State::Waiting);
+            self.banner(tab, &hook.message, asks.then_some(pane));
+        }
         if hook.agent.is_empty() {
             self.agents.heard(pane, &hook, util::now_ms());
         }
@@ -553,7 +567,7 @@ impl Server {
 
     /// Whether a pane's Claude is scrolled back in its fullscreen view, so
     /// a prompt it waits on may be out of sight below.
-    fn scrolled_back(&self, pane: PaneId) -> bool {
+    pub(crate) fn scrolled_back(&self, pane: PaneId) -> bool {
         self.panes
             .get(&pane)
             .is_some_and(|slot| crate::agent::screen::scrolled_back(&slot.pane.text(0)))
@@ -711,6 +725,7 @@ impl Server {
     /// marked pane, in every tab, is checked for a Claude that ended without
     /// saying so.
     pub fn agent_seen(&mut self, tab: TabId) {
+        self.see_waits(tab);
         if self.tab_in_front(tab) {
             self.mark_seen(tab);
             // A tab of autopilot, landed and back in the main
@@ -742,28 +757,37 @@ impl Server {
         }
     }
 
-    /// A banner (platform::notify) naming the tab, so you know where to go;
-    /// none with the notifications setting off. Sent off the server task,
-    /// since macOS's takes a process.
-    fn banner(&self, tab: TabId, message: &str) {
+    /// A notification naming the tab, so you know where to go: the macOS
+    /// app's while it is attached, with the answers of the wait in `asks`'s
+    /// pane, else a banner (platform::notify), sent off the server task,
+    /// since macOS's takes a process. None with the notifications setting
+    /// off.
+    fn banner(&self, tab: TabId, message: &str, asks: Option<PaneId>) {
         if !setting_on(Key::NOTIFICATIONS) {
             return;
         }
         if self.session_of_tab(tab).is_none() {
             return;
         }
-        let index = self.tab_number(tab);
-        let name = self
-            .tabs
-            .get(&tab)
-            .map(|t| t.display_name().to_string())
-            .unwrap_or_default();
-        let title = format!("Claude Code: {index}:{name}");
+        let title = self.notice_title(tab);
         let text = if message.is_empty() {
             "Claude Code needs your attention".to_string()
         } else {
             message.to_string()
         };
+        let (ask, about) = asks.map(|pane| self.ask_of(pane)).unzip();
+        let notice = Notice {
+            title: title.clone(),
+            text: match about.flatten() {
+                Some(about) => format!("{text}\n{about}"),
+                None => text.clone(),
+            },
+            tab: Some(tab),
+            ask,
+        };
+        if self.tell_app(notice) {
+            return;
+        }
         if tokio::runtime::Handle::try_current().is_ok() {
             tokio::task::spawn_blocking(move || crate::platform::notify(&title, &text));
         }

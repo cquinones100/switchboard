@@ -13,16 +13,18 @@ use switchboard::mux::TabId;
 use switchboard::mux::input::{Key, Mouse, MouseButton, MouseKind};
 use switchboard::mux::native::VERSION;
 use switchboard::mux::native::wire::{
-    Command, Data, FromNative, History, Keys, Page, Row, Screen, ToNative,
+    Command, Data, FromNative, History, Keys, Notice, Page, Row, Screen, ToNative, Waiting,
 };
 use switchboard::mux::proto::{self, ClientMsg, ServerMsg};
 
-struct NativeClient {
+pub struct NativeClient {
     stream: UnixStream,
     rx: mpsc::Receiver<ServerMsg>,
     cells: Vec<Vec<String>>,
     /// The last screen but its cells.
-    screen: Screen,
+    pub screen: Screen,
+    pub notices: Vec<Notice>,
+    pub waiting: Option<Waiting>,
     hellos: Vec<u32>,
     /// Each picture sent, by its key, in order.
     pictures: Vec<(u64, u32, u32, Vec<u8>)>,
@@ -37,7 +39,7 @@ struct NativeClient {
 }
 
 impl NativeClient {
-    fn attach(server: &TestServer, cols: u16, rows: u16) -> NativeClient {
+    pub fn attach(server: &TestServer, cols: u16, rows: u16) -> NativeClient {
         NativeClient::attach_speaking(server, cols, rows, VERSION)
     }
 
@@ -69,6 +71,8 @@ impl NativeClient {
             rx,
             cells: Vec::new(),
             screen: Screen::default(),
+            notices: Vec::new(),
+            waiting: None,
             hellos: Vec::new(),
             pictures: Vec::new(),
             files: Vec::new(),
@@ -82,7 +86,7 @@ impl NativeClient {
         }
     }
 
-    fn send(&mut self, sent: FromNative) {
+    pub fn send(&mut self, sent: FromNative) {
         let msg = proto::encode_client(&ClientMsg::Native(sent));
         self.stream.write_all(&msg).unwrap();
     }
@@ -118,6 +122,8 @@ impl NativeClient {
             ServerMsg::Native(ToNative::Keys(keys)) => self.keys = Some(keys),
             ServerMsg::Native(ToNative::Commands(list)) => self.commands = list,
             ServerMsg::Native(ToNative::Clipboard(text)) => self.clipboard.push(text),
+            ServerMsg::Native(ToNative::Notice(notice)) => self.notices.push(notice),
+            ServerMsg::Native(ToNative::Waiting(waiting)) => self.waiting = Some(waiting),
             ServerMsg::Native(_) => {}
             ServerMsg::NativeData { what, bytes } => match what {
                 Data::Picture { key, width, height } => {
@@ -131,7 +137,7 @@ impl NativeClient {
     }
 
     /// Takes what comes until `pred`.
-    fn wait(&mut self, what: &str, pred: impl Fn(&NativeClient) -> bool) {
+    pub fn wait(&mut self, what: &str, pred: impl Fn(&NativeClient) -> bool) {
         let deadline = common::deadline(Duration::from_secs(10));
         while !pred(self) {
             if let Ok(msg) = self.rx.recv_timeout(Duration::from_millis(50)) {
@@ -147,7 +153,7 @@ impl NativeClient {
     }
 
     /// Takes what comes for a moment.
-    fn settle(&mut self) {
+    pub fn settle(&mut self) {
         while let Ok(msg) = self.rx.recv_timeout(Duration::from_millis(300)) {
             self.take(msg);
         }
@@ -157,7 +163,7 @@ impl NativeClient {
         self.cells.iter().map(|row| row.concat()).collect()
     }
 
-    fn wait_text(&mut self, text: &str) {
+    pub fn wait_text(&mut self, text: &str) {
         self.wait(text, |c| c.lines().iter().any(|l| l.contains(text)));
     }
 }

@@ -210,6 +210,10 @@ pub struct Handover {
     #[cfg(feature = "phone")]
     #[serde(default)]
     pub phone_looks: Vec<(PaneId, Vec<crate::phone::looks::Kept>)>,
+    /// The clients, terminals, whose window is without the keys
+    /// (src/mux/native/notices.rs).
+    #[serde(default)]
+    pub behind: Vec<u32>,
 }
 
 impl Handover {
@@ -1095,6 +1099,7 @@ pub(super) async fn hand_over(server: &mut Server, lp: &mut Loop<'_>) {
         coordinator_state: Default::default(),
         #[cfg(feature = "phone")]
         phone_looks: Vec::new(),
+        behind: Vec::new(),
         clients: held
             .iter()
             .filter_map(|(id, held)| {
@@ -1570,6 +1575,8 @@ mod tests {
                     pictures: vec![(u64::MAX, 64)],
                     scrolled: vec![PaneId(4)],
                     pages: Vec::new(),
+                    notices: true,
+                    behind: true,
                 }),
             }],
             next_pane: 9,
@@ -1624,6 +1631,7 @@ mod tests {
             coordinator: None,
             #[cfg(feature = "coordinator")]
             coordinator_state: Default::default(),
+            behind: vec![2],
             #[cfg(feature = "phone")]
             phone_looks: vec![(
                 PaneId(4),

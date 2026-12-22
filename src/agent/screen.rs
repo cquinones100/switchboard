@@ -707,7 +707,8 @@ pub fn options_in(text: &str) -> Option<Prompt> {
         multi,
         preview,
         free,
-        cursor: free.and(cursor),
+        // Your own words in 2.1.341's free option hide that it is one.
+        cursor: cursor.filter(|_| free.is_some() || multi),
         more,
         steps,
         shown,
@@ -725,6 +726,30 @@ pub fn footer_shown(text: &str) -> bool {
         .filter(|l| !l.trim().is_empty())
         .take(2)
         .any(|l| FOOTER.is_match(l.replace(['│', '┃'], " ").trim_end()))
+}
+
+/// What a Bash permission's prompt asks to run, as the screen shows it: the
+/// command's lines and the description under it, whole. `None` for any
+/// other prompt, and for one of more lines than its id is made of
+/// (`hash_of`), whose first ones could change with the id the same.
+pub fn command_asked(text: &str) -> Option<Vec<String>> {
+    const HEADER: &str = "Bash command";
+    let lines: Vec<String> = text
+        .lines()
+        .map(|l| l.replace(['│', '┃'], " ").trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
+    let first = lines
+        .iter()
+        .rposition(|l| OPTION.captures(l).is_some_and(|m| &m[1] == "1"))?;
+    let header = lines[..first].iter().rposition(|l| l == HEADER)?;
+    // A command may hold the header's words itself.
+    if lines.iter().filter(|l| *l == HEADER).count() > 1 {
+        return None;
+    }
+    let (question, asked) = lines[header + 1..first].split_last()?;
+    let is_whole = question == "Do you want to proceed?" && (1..=2).contains(&asked.len());
+    is_whole.then(|| asked.to_vec())
 }
 
 /// An MCP server's input prompt (an elicitation), from the screen's lines:
@@ -1303,9 +1328,24 @@ mod tests {
             found.cursor, None,
             "a permission prompt has no ❯ of its own to follow"
         );
+        assert_eq!(command_asked(PERMISSION).unwrap(), ["git push origin main"]);
         assert_eq!(options_in("$ ls\nfoo bar\n$ "), None);
         assert_eq!(options_in("1. only one"), None);
         assert!(found.more.is_empty(), "every label shown whole");
+    }
+
+    #[test]
+    fn a_command_asked_for_is_read_only_whole() {
+        let asked = |title: &str, lines: &str| {
+            command_asked(&format!(
+                "⏺ Bash(cargo test)\n\n {title}\n\n{lines}\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n"
+            ))
+        };
+        let described = asked("Bash command", "   cargo test\n   Run the tests");
+        assert_eq!(described.unwrap(), ["cargo test", "Run the tests"]);
+        assert_eq!(asked("Edit file", "   a.rs"), None);
+        assert_eq!(asked("Bash command", "   a\n   b\n   c"), None);
+        assert_eq!(asked("Bash command", "   a\n Bash command\n   b"), None);
     }
 
     #[test]
@@ -1412,6 +1452,20 @@ mod tests {
             "the rule isn't 4's, and the hints aren't 5's"
         );
         assert_eq!(found.more, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn an_answer_of_your_own_typed_in_is_submitted_from_where_it_is() {
+        let screen = include_str!("screens/claude-code-2.1.341/multi-select.txt")
+            .replace("❯ 1. [ ] Red", "  1. [ ] Red")
+            .replace("  4. [ ] Type something else", "❯ 4. [✔] Teal");
+        let found = options_in(&screen).expect("a prompt");
+        assert_eq!(found.free, None, "its label is gone");
+        let key = |code| Press::Key(Key::new(code, Mods::NONE));
+        assert_eq!(
+            presses(&found, &Answer::Submit),
+            [key(KeyCode::Down), key(KeyCode::Enter)]
+        );
     }
 
     #[test]

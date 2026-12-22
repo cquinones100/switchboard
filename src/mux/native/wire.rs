@@ -13,7 +13,7 @@ use crate::mux::input::{Key, Mouse};
 use crate::mux::{PaneId, TabId};
 
 /// This protocol's version, which each side names as a client attaches.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// What a native client sends.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +46,24 @@ pub enum FromNative {
     Commands,
     /// A command chosen in the menu bar, by its name.
     Run(String),
+    /// Whether the client can show notifications, as macOS allows it: said
+    /// once it knows and as it changes. Until then none is sent to it.
+    Notices(bool),
+    /// A tab to bring to the front, chosen in a notification or the menu.
+    Open(TabId),
+    /// An answer chosen on a notification (`Answer::reply`), for the prompt
+    /// it was shown for.
+    Answer {
+        pane: PaneId,
+        prompt: String,
+        reply: String,
+    },
+    /// A reply typed on a notification, for the prompt it was shown for.
+    Reply {
+        pane: PaneId,
+        prompt: Option<String>,
+        text: String,
+    },
 }
 
 /// What the server sends a native client.
@@ -76,6 +94,10 @@ pub enum ToNative {
     Keys(Keys),
     /// The palette's commands, for the menu bar.
     Commands(Vec<Command>),
+    /// A notification to show.
+    Notice(Notice),
+    /// The tabs waiting on you, each time they change.
+    Waiting(Waiting),
 }
 
 /// How the workspace's keys are pressed in the app, Cmd written as Alt
@@ -103,6 +125,55 @@ pub struct Command {
     pub written: String,
     /// It can't be used now.
     pub hidden: bool,
+}
+
+/// A notification.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notice {
+    pub title: String,
+    pub text: String,
+    /// The tab it is about, which a click on it opens.
+    pub tab: Option<TabId>,
+    /// What to answer, for a Claude waiting on you.
+    pub ask: Option<Ask>,
+}
+
+/// What a waiting Claude can be told from a notification: one of `answers`,
+/// and always words of your own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ask {
+    pub pane: PaneId,
+    /// The prompt its screen shows, by its id, `None` when it can't be read.
+    pub prompt: Option<String>,
+    pub answers: Vec<Answer>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answer {
+    /// What `FromNative::Answer` sends back.
+    pub reply: String,
+    pub label: String,
+}
+
+/// The tabs waiting on you, in the order of their numbers.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Waiting {
+    /// Whether the badge and the menu show at all (Settings'
+    /// `notifications`).
+    pub on: bool,
+    pub tabs: Vec<WaitingTab>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingTab {
+    pub tab: TabId,
+    pub number: usize,
+    pub name: String,
+    /// What it waits on, in a few words; empty when nothing said.
+    pub about: String,
+    /// Whether you have looked at it since it began to wait, which takes it
+    /// off the badge.
+    pub seen: bool,
 }
 
 /// What the bytes of a `ServerMsg::NativeData` are.

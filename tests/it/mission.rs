@@ -492,11 +492,11 @@ fn the_settings_view_changes_a_setting_in_the_settings_file() {
         s.iter().any(|l| l.contains("GitHub") && l.contains(" on "))
     });
     // / narrows it; Esc clears the filter, then closes it.
-    client.type_text("/push notif\r");
-    // Push notifications is on the screen before the filter too, so what
+    client.type_text("/desktop notif\r");
+    // Desktop notifications is on the screen before the filter too, so what
     // is waited for is the rest gone.
     client.wait_for("the list narrowed", |s| {
-        s.iter().any(|l| l.contains("Push notifications"))
+        s.iter().any(|l| l.contains("Desktop notifications"))
             && !s.iter().any(|l| l.contains("INTEGRATIONS"))
     });
     client.type_text("\x1b");
@@ -4189,10 +4189,10 @@ fn c_w_j_and_k_move_between_the_sections_a_view_stacks() {
     // Integrations, its menu naming it.
     client.type_text("j");
     client.type_text("\x17j\r");
-    client.wait_text("─ Push notifications ─");
+    client.wait_text("─ Desktop notifications ─");
     client.type_text("\x1b");
     client.wait_for("the menu closed", |s| {
-        !s.iter().any(|l| l.contains("─ Push notifications ─"))
+        !s.iter().any(|l| l.contains("─ Desktop notifications ─"))
     });
     // C-w k: back to the section before's first option.
     client.type_text("\x17k\r");

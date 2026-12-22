@@ -12,6 +12,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let workspace = WorkspaceView()
     private let menuBar = MenuBar()
     private lazy var status = StatusView { [weak self] in self?.act($0) }
+    private let notifications = Notifications()
+    private lazy var waiting = WaitingMenu { [weak self] in self?.open(tab: $0) }
+    /// Whether macOS lets the app show notifications, once it has said.
+    private var mayNotify: Bool?
+    /// What was chosen on notifications, until the server can take it: the
+    /// choice may have opened the app, or the server may not take this
+    /// one's version. It refuses an answer whose prompt has changed.
+    private var unsent: [ToServer] = []
     private var connection: Connection?
     private var server: Server?
     /// Whether the server was upgraded for the attach under way.
@@ -35,14 +43,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.setFrameAutosaveName("workspace")
         workspace.send = { [weak self] in self?.connection?.send($0) }
         workspace.openLink = { [weak self] in self?.server?.open($0, from: $1) }
+        notifications.allowed = { [weak self] in self?.tell(mayNotify: $0) }
+        notifications.choose = { [weak self] in self?.choose($1, on: $0) }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
+        notifications.askLeave()
         attach()
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) { notifications.look() }
+
+    private func tell(mayNotify may: Bool) {
+        if mayNotify != may { connection?.send(.notices(may)) }
+        mayNotify = may
+        sendUnsent()
+    }
+
+    /// Sends what was chosen once the workspace is shown, so the server has
+    /// taken the app, and knows whether it can say one was refused.
+    private func sendUnsent() {
+        guard let connection, window.contentView === workspace, mayNotify != nil else { return }
+        unsent.forEach(connection.send)
+        unsent = []
+    }
+
+    private func choose(_ choice: Notice.Choice, on notice: Notice) {
+        // Attached to nothing, the window says why it has to wait.
+        if choice == .click || connection == nil { bringForward() }
+        guard let message = notice.message(for: choice) else { return }
+        unsent.append(message)
+        sendUnsent()
+    }
+
+    private func open(tab: Int) {
+        bringForward()
+        connection?.send(.open(tab: tab))
+    }
+
+    private func bringForward() {
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+
+    private func take(_ now: Waiting) {
+        waiting.show(now)
+        notifications.keep(now)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
     }
+
+    func applicationWillTerminate(_ notification: Notification) { notifications.letGo() }
 
     func windowDidBecomeKey(_ notification: Notification) { workspace.focusChanged() }
     func windowDidResignKey(_ notification: Notification) { workspace.focusChanged() }
@@ -50,6 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func show(_ said: Status) {
         connection = nil
         menuBar.show([])
+        take(.off)
         status.show(said)
         window.title = "Switchboard"
         window.contentView = status
@@ -87,13 +140,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             to: server, size: workspace.grid(in: window), home: home,
             receive: { [weak self] in self?.receive($0) },
             end: { [weak self] in self?.end($0) })
-        if connection == nil { end(.gone) }
+        guard let connection else { return end(.gone) }
+        if let mayNotify { connection.send(.notices(mayNotify)) }
     }
 
     /// The workspace takes the window with its first screen, so nothing is
     /// drawn for a server that turns out to speak another version.
     private func receive(_ message: FromServer) {
         if case .commands(let commands) = message { return menuBar.show(commands) }
+        switch message {
+        case .notice(let notice): return notifications.show(notice)
+        case .waiting(let now): return take(now)
+        default: break
+        }
         guard case .screen = message, window.contentView !== workspace else {
             return workspace.take(message)
         }
@@ -103,6 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         workspace.take(message)
         window.makeFirstResponder(workspace)
         workspace.focusChanged()
+        sendUnsent()
     }
 
     private func end(_ why: Connection.End) {

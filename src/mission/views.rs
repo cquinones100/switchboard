@@ -1864,14 +1864,14 @@ mod tests {
             },
             loaded: true,
         };
-        let narrowed = shown(&view, "push notif", None, &Folds::default());
+        let narrowed = shown(&view, "desktop notif", None, &Folds::default());
         let titles: Vec<&str> = narrowed
             .data
             .items
             .iter()
             .map(|i| i.title.as_str())
             .collect();
-        assert_eq!(titles[..2], ["Notifications", "Push notifications"]);
+        assert_eq!(titles[..2], ["Notifications", "Desktop notifications"]);
         assert!(!titles.contains(&"Integrations"));
     }
 

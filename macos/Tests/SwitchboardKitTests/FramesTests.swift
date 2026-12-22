@@ -148,5 +148,13 @@ final class FramesTests: XCTestCase {
         XCTAssertEqual(try encoded(.run("diff")), ["Native": ["Run": "diff"]])
         XCTAssertEqual(try encoded(.copy), ["Native": "Copy"])
         XCTAssertEqual(try encoded(.commands), ["Native": "Commands"])
+        XCTAssertEqual(try encoded(.notices(false)), ["Native": ["Notices": false]])
+        XCTAssertEqual(try encoded(.open(tab: 7)), ["Native": ["Open": 7]])
+        XCTAssertEqual(
+            try encoded(.answer(pane: 4, prompt: "p1", reply: "2")),
+            ["Native": ["Answer": ["pane": 4, "prompt": "p1", "reply": "2"]]])
+        XCTAssertEqual(
+            try encoded(.reply(pane: 4, prompt: nil, text: "later")),
+            ["Native": ["Reply": ["pane": 4, "text": "later"]]])
     }
 }

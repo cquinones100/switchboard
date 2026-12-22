@@ -44,11 +44,14 @@
 //! (`Server::rest_browser_views`). In between (neither has it in front) it
 //! stays as it is, so moving between tabs doesn't start and stop it.
 //!
+//! Notifications, their answers and the tabs waiting on you are `notices`'s.
+//!
 //! An upgrade hands on that a client is native and the pictures it holds
 //! (`Handed`); the new build says its version and sends the screen whole.
 
 mod commands;
 mod mac_keys;
+pub mod notices;
 mod pictures;
 pub mod wire;
 
@@ -69,6 +72,7 @@ use super::proto::{self, ServerMsg, ToView};
 use super::server::{Client, ClientId, Event, Server};
 use super::sixel::place::Drawn;
 use super::terminal::Colors;
+use super::upgrade::Handover;
 use super::{MouseReporting, PaneId, PaneModes, TabId};
 use crate::ui::pointer::Pointer;
 use crate::ui::serve::{open_outside, untrusted};
@@ -144,6 +148,12 @@ pub struct Native {
     menu: commands::Menu,
     /// The key being handled is for the pane's program alone.
     for_program: bool,
+    /// Whether it can show notifications, as it last said.
+    notices: bool,
+    /// Whether its window is without the keys.
+    behind: bool,
+    /// The tabs waiting on you it was last told.
+    waiting: Option<wire::Waiting>,
 }
 
 /// A native client as an upgrade hands it on.
@@ -161,6 +171,12 @@ pub struct Handed {
     /// The page it knows of in each tab, which isn't told it again.
     #[serde(default)]
     pub pages: Vec<(TabId, wire::Page)>,
+    /// Whether it can show notifications, and whether its window is without
+    /// the keys, neither of which it says again.
+    #[serde(default)]
+    pub notices: bool,
+    #[serde(default)]
+    pub behind: bool,
 }
 
 impl Handed {
@@ -226,6 +242,8 @@ impl Native {
             pictures: Sent::of(handed.pictures),
             asked: handed.scrolled.into_iter().collect(),
             pages: handed.pages.into_iter().collect(),
+            notices: handed.notices,
+            behind: handed.behind,
             ..Native::default()
         }))
     }
@@ -247,6 +265,8 @@ impl Native {
             pictures: self.pictures.held(),
             scrolled: self.histories.keys().copied().collect(),
             pages: self.pages.iter().map(|(t, p)| (*t, p.clone())).collect(),
+            notices: self.notices,
+            behind: self.behind,
         }
     }
 
@@ -439,6 +459,10 @@ pub struct NativeClients {
     pictures: Pictures,
     /// Each browser view's connection, by its pane.
     views: HashMap<PaneId, View>,
+    /// The terminals whose window said it is without the keys.
+    behind: HashSet<ClientId>,
+    /// The tab whose wait has come into sight, seen in a moment.
+    looking: Option<TabId>,
 }
 
 struct View {
@@ -476,11 +500,23 @@ pub enum NativeEvent {
         bytes: Vec<u8>,
     },
     Pictures(PicturesEvent),
+    /// Something of a notification's to do now (src/mux/native/notices.rs).
+    Later(notices::Later),
 }
 
 impl Part for NativeClients {
     fn name(&self) -> &'static str {
         "native clients"
+    }
+
+    /// The terminals whose window is without the keys, which one says only
+    /// as it changes.
+    fn hand_over(&self, handover: &mut Handover) {
+        handover.behind = self.behind.iter().map(|id| id.0).collect();
+    }
+
+    fn take_up(&mut self, _: &mut dyn Ctx, handover: &Handover) {
+        self.behind = handover.behind.iter().map(|id| ClientId(*id)).collect();
     }
 
     fn on_event(&mut self, ctx: &mut dyn Ctx, event: Box<dyn std::any::Any + Send>) {
@@ -526,6 +562,9 @@ impl Part for NativeClients {
                     let _ = c.tx.send(ServerMsg::NativeData { what, bytes });
                 }
             }
+            NativeEvent::Later(event) => {
+                ctx.when_back::<NativeClients>(move |ctx| ctx.native_later(event));
+            }
             NativeEvent::Pictures(event) => {
                 self.pictures.event(event);
                 for c in ctx.clients_mut().values_mut() {
@@ -557,6 +596,21 @@ impl Server {
             FromNative::Copy => return self.native_copy(id),
             FromNative::Commands => return self.ask_native_commands(id, 0),
             FromNative::Run(name) => return self.run_native_command(id, &name),
+            FromNative::Notices(can) => {
+                if let Some(n) = self.clients.get_mut(&id).and_then(|c| c.native.as_mut()) {
+                    n.notices = can;
+                }
+                return;
+            }
+            FromNative::Open(tab) => return self.native_open(id, tab),
+            FromNative::Answer {
+                pane,
+                prompt,
+                reply,
+            } => return self.native_answer(pane, prompt, &reply),
+            FromNative::Reply { pane, prompt, text } => {
+                return self.native_reply(pane, prompt, text);
+            }
         };
         let raw = raw_of(&input);
         self.take_input(id, vec![Parsed { input, raw }]);
@@ -764,7 +818,7 @@ impl Server {
 
     /// Has each browser view close Chrome while a native client has its tab
     /// in front and no terminal does, and start it again once one does.
-    pub(super) fn rest_browser_views(&mut self) {
+    fn rest_browser_views(&mut self) {
         if self.part::<NativeClients>().views.is_empty() {
             return;
         }

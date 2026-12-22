@@ -17,8 +17,10 @@
 //!
 //! A prompt is read and answered with mission control's own reader and
 //! keys (`agent::screen`), so a front-end presses exactly what the
-//! answer box would. Nothing here reaches a pane that isn't running
-//! Claude: each command refuses one.
+//! answer box would. The macOS app's notifications answer through the same
+//! code (src/mux/native/notices.rs), with `reply` for words typed on one.
+//! Nothing here reaches a pane that isn't running Claude: each command
+//! refuses one.
 
 use std::path::{Path, PathBuf};
 
@@ -50,6 +52,19 @@ pub enum RemoteEvent {
         from: String,
         reply: oneshot::Sender<Answer>,
     },
+}
+
+/// What a reply did (`Remote::reply`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Replied {
+    /// Sent as a message.
+    Sent,
+    /// The question's answer.
+    Answered,
+    /// Ticked in a question of several answers, still to be submitted.
+    Ticked,
+    /// The prompt declined, the reply still to be sent.
+    Declined,
 }
 
 /// `claude-tab`'s arguments: `-s <from>`, `-c <place>`, `-a` (any place,
@@ -348,6 +363,74 @@ impl Remote {
             self.did(ctx, from, tab, &short(&said));
         }
         Ok(Reply::ok(format!("{said}\n")))
+    }
+
+    /// A reply typed away from the prompt it was asked for (`expect`, its
+    /// id, none for one that couldn't be read), as the macOS app's
+    /// notifications take one: the prompt's own answer where it takes your
+    /// words, else the prompt declined with Esc for the reply to follow as
+    /// a message (`Replied::Declined`), else, with nothing asked, the
+    /// message. Refused once another prompt shows.
+    pub(crate) fn reply(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        pane: PaneId,
+        text: &str,
+        expect: Option<&str>,
+        from: &str,
+    ) -> Result<Replied, String> {
+        self.claude_pane(ctx, pane)?;
+        if text.trim().is_empty() {
+            return Err("nothing to send".into());
+        }
+        if self.scrolled_back(ctx, pane) {
+            return Err(
+                "its Claude's view is scrolled up past what it waits on: scroll it down at the computer".into(),
+            );
+        }
+        if !self.asking(ctx, pane) || self.at_its_box(ctx, pane) {
+            let how = How {
+                from: Some(from),
+                ..How::default()
+            };
+            return self
+                .answer(ctx, pane, text, true, how)
+                .map(|_| Replied::Sent);
+        }
+        let found = self.prompt_of(ctx, pane);
+        if found.as_ref().map(screen::hash_of).as_deref() != expect {
+            return Err("its prompt changed since: look at it again".into());
+        }
+        let (presses, said, replied) = match found {
+            Some(found) if found.free.is_some() => {
+                let answer = screen::Answer::Free(text.trim().to_string());
+                let replied = if found.multi {
+                    Replied::Ticked
+                } else {
+                    Replied::Answered
+                };
+                let presses = screen::presses(&found, &answer);
+                (presses, screen::answer_said(&answer), replied)
+            }
+            _ => (
+                vec![screen::Press::Key(Key::new(KeyCode::Esc, Mods::NONE))],
+                "Declined".to_string(),
+                Replied::Declined,
+            ),
+        };
+        ctx.press(pane, presses);
+        if let Some(tab) = ctx.pane(pane).map(|slot| slot.tab) {
+            self.did(ctx, from, tab, &short(&said));
+        }
+        Ok(replied)
+    }
+
+    /// Whether a pane's Claude is at its prompt box, asking nothing.
+    pub(crate) fn at_its_box(&self, ctx: &dyn Ctx, pane: PaneId) -> bool {
+        ctx.pane(pane)
+            .is_some_and(|slot| screen::shows_prompt_box(&slot.pane.text(0)))
+            && !self.unread_prompt(ctx, pane)
+            && self.dialog(ctx, pane).is_none()
     }
 
     /// `kill-tab -s from`: the tab of a pane running Claude closed for

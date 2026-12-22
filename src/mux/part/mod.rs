@@ -307,6 +307,7 @@ pub trait Ctx {
     fn statusline_tick(&mut self);
     fn unprompted_tick(&mut self);
     fn agent_seen(&mut self, tab: TabId);
+    fn native_later(&mut self, event: crate::mux::native::notices::Later);
     fn ui_event(&mut self, event: crate::ui::UiEvent);
     fn upgrade_event(&mut self, event: crate::mux::upgrade::UpgradeEvent);
 
