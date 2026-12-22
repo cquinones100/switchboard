@@ -95,7 +95,12 @@ impl Extras {
     /// the diff or Notes in front, and the characters Option types where it isn't
     /// Alt, which bring their tip once and go on to the pane.
     pub fn key(&mut self, ctx: &mut dyn Ctx, client: ClientId, key: Key) -> KeyFate {
-        if self.nav.remove(&client) {
+        let is_for_program = ctx.clients().get(&client).is_some_and(|c| c.for_program());
+        let was_waiting = self.nav.remove(&client);
+        if is_for_program {
+            return KeyFate::ToPane;
+        }
+        if was_waiting {
             let dir = match key.code {
                 KeyCode::Char('h') => Some(Direction::Left),
                 KeyCode::Char('j') => Some(Direction::Down),
@@ -161,6 +166,8 @@ impl Extras {
             && key.mods.is_empty()
             && OPTION_CHARS.contains(&c)
             && !ctx.tip_was_seen("option-alt")
+            // In the app, Option types letters.
+            && ctx.clients().get(&client).is_some_and(|c| c.native.is_none())
         {
             ctx.tip("option-alt", Some(client));
         }

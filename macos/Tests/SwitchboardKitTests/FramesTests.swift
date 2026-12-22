@@ -129,7 +129,7 @@ final class FramesTests: XCTestCase {
             [
                 "Attach": [
                     "cols": 80, "rows": 24, "xpixel": 1280, "ypixel": 840, "cwd": "/home",
-                    "term": "switchboard-app", "native": 1,
+                    "term": "switchboard-app", "native": Wire.version,
                 ]
             ])
         XCTAssertEqual(
@@ -145,5 +145,8 @@ final class FramesTests: XCTestCase {
             try encoded(.scroll(pane: 3, rows: -4)),
             ["Native": ["Scroll": ["pane": 3, "rows": -4]]])
         XCTAssertEqual(try encoded(.focus(true)), ["Native": ["Focus": true]])
+        XCTAssertEqual(try encoded(.run("diff")), ["Native": ["Run": "diff"]])
+        XCTAssertEqual(try encoded(.copy), ["Native": "Copy"])
+        XCTAssertEqual(try encoded(.commands), ["Native": "Commands"])
     }
 }

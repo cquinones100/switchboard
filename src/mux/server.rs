@@ -3482,18 +3482,19 @@ impl Server {
     /// which reaches the workspace's bindings alone, never the pane.
     fn key(&mut self, id: ClientId, key: Key, raw: &[u8], held: bool) {
         let prefix_pending = self.clients.get(&id).is_some_and(|c| c.prefix);
+        let for_program = self.for_program(id);
         if prefix_pending {
             if let Some(c) = self.clients.get_mut(&id) {
                 c.prefix = false;
             }
             // Not counted for the habits, as tmux.conf's `used` alias was
             // on the root table's keys alone.
-            if let Some(action) = self.bindings.prefix.get(&key).cloned() {
+            if !for_program && let Some(action) = self.bindings.prefix.get(&key).cloned() {
                 self.act(id, action);
             }
             return;
         }
-        if key == self.bindings.prefix_key {
+        if !for_program && key == self.bindings.prefix_key {
             if let Some(c) = self.clients.get_mut(&id) {
                 c.prefix = true;
             }

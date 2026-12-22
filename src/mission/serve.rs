@@ -1604,9 +1604,11 @@ impl Server {
     fn mission_key_in(&mut self, client: ClientId, m: &mut Mission, key: Key) {
         // A key may move the cursor; one that shows a view says so again.
         m.at_top = false;
+        // One a native client sent for the program is no binding's here either.
+        let is_bindable = !self.for_program(client);
         let context_menu =
             self.bindings.root.get(&key) == Some(&crate::mux::keys::Action::ContextMenu);
-        let k = if context_menu {
+        let k = if is_bindable && context_menu {
             context_menu_key(m)
         } else {
             key.normalized()
@@ -1620,6 +1622,7 @@ impl Server {
             .root
             .get(&k)
             .or_else(|| self.bindings.root.get(&key))
+            .filter(|_| is_bindable)
         {
             Some(crate::mux::keys::Action::SelectTab(n)) => {
                 let n = *n;
@@ -1715,8 +1718,9 @@ impl Server {
         // a filter being typed or not,
         // the pane resize keys move the sidebar's edge, which the list
         // shares.
-        if let Some(by) =
-            nav_resize_key(&self.bindings, m, k).or_else(|| nav_resize_key(&self.bindings, m, key))
+        if let Some(by) = nav_resize_key(&self.bindings, m, k)
+            .or_else(|| nav_resize_key(&self.bindings, m, key))
+            .filter(|_| is_bindable)
         {
             // It is a C-w's second key, which ends the C-w.
             m.window_key = None;
@@ -1753,7 +1757,7 @@ impl Server {
         }
         // The pane resize keys, once a C-w waiting for its direction has
         // had it.
-        if resize_key(&self.bindings, m, k) || resize_key(&self.bindings, m, key) {
+        if is_bindable && (resize_key(&self.bindings, m, k) || resize_key(&self.bindings, m, key)) {
             return;
         }
         let mut k = k;
@@ -1794,7 +1798,7 @@ impl Server {
             _ => {}
         }
         // A resize key pressed from the footer with Tab's focus on it.
-        if resize_key(&self.bindings, m, k.normalized()) {
+        if is_bindable && resize_key(&self.bindings, m, k.normalized()) {
             return;
         }
         // The focused pane's own keys, typed or pressed from the footer;

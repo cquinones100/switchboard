@@ -25,14 +25,15 @@
 //! Ctrl+Alt+Shift keys (CSI u), which no binding takes:
 //! they reach the pane only while it is marked `@notes_cmd_keys`, as they
 //! came, and are dropped anywhere else, so no other program reads them as
-//! Ctrl keys.
+//! Ctrl keys. The macOS app, told whether the pane takes them
+//! (`native::wire::Screen::easy`), sends the same keys.
 
 use std::collections::BTreeMap;
 
-use super::TabId;
 use super::input::Key;
 use super::proto::ServerMsg;
 use super::server::{ClientId, Server};
+use super::{PaneId, TabId};
 
 /// The longest command kept while it comes; a longer one is dropped whole.
 /// kitty's own chunks are 4096 bytes of data.
@@ -189,21 +190,19 @@ impl Server {
     /// A Cmd key pressed in a client: to its current pane, as it came, when
     /// that pane takes them, else nowhere.
     pub(super) fn cmd_key(&mut self, client: ClientId, raw: &[u8]) {
-        let Some(session) = self.clients.get(&client).map(|c| c.session.clone()) else {
-            return;
-        };
-        if self.sidebar_focused(&session) {
-            return;
-        }
-        let Some(pane) = self.current_pane(client) else {
-            return;
-        };
-        if let Some(slot) = self.panes.get_mut(&pane)
-            && slot.copy.is_none()
-            && takes_cmd_keys(&slot.opts)
-        {
+        let pane = self.cmd_keys_pane(client);
+        if let Some(slot) = pane.and_then(|p| self.panes.get_mut(&p)) {
             let _ = slot.pane.write(raw);
         }
+    }
+
+    /// The client's current pane, when it takes the Cmd keys now.
+    pub(super) fn cmd_keys_pane(&self, client: ClientId) -> Option<PaneId> {
+        let session = &self.clients.get(&client)?.session;
+        let pane = self.current_pane(client)?;
+        let slot = self.panes.get(&pane)?;
+        let takes_them = slot.copy.is_none() && takes_cmd_keys(&slot.opts);
+        (takes_them && !self.sidebar_focused(session)).then_some(pane)
     }
 }
 

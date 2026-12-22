@@ -456,6 +456,10 @@ impl Overlay for HistoryView {
         "history"
     }
 
+    fn passes_chords_on(&self) -> bool {
+        self.typing.is_none()
+    }
+
     fn draw(&mut self, _buf: &mut Buffer, _look: &Look) {}
 
     fn draw_frame(&mut self, canvas: &mut dyn crate::ui::Canvas, look: &Look) {

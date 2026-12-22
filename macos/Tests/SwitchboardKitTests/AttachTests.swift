@@ -77,6 +77,8 @@ final class AttachTests: XCTestCase {
         var cells = Cells()
         var screen: Screen?
         var history: History?
+        var keys: KeyTable?
+        var commands: [Command] = []
         var end: Connection.End?
 
         init(_ server: Server, home: URL, patience: Double = Connection.patience) {
@@ -92,6 +94,8 @@ final class AttachTests: XCTestCase {
                 self.screen = screen
                 _ = cells.take(screen)
             case .history(let history): self.history = history
+            case .keys(let keys): self.keys = keys
+            case .commands(let commands): self.commands = commands
             default: break
             }
         }
@@ -117,6 +121,30 @@ final class AttachTests: XCTestCase {
         try wait("what two pasted") { one.shows("from-two") }
         XCTAssertEqual(one.screen?.light, false)
         XCTAssertEqual(one.screen?.title?.isEmpty, false)
+    }
+
+    func testTheMenuBarsCommandsAndTypedTextReachTheServer() throws {
+        let server = try startServer()
+        let window = Window(server, home: home)
+        try wait("the commands") { !window.commands.isEmpty && window.shows("$") }
+        let keys = try XCTUnwrap(window.keys)
+        let claude = try XCTUnwrap(window.commands.first { $0.name == "focus-claude" })
+        XCTAssertEqual(claude.key, Key(.char("c"), Mods(alt: true, ctrl: true)))
+        XCTAssertEqual(keys.bound[try XCTUnwrap(claude.key)], Key(.char("c"), Mods(alt: true)))
+        // Each has a key a menu can show, in the form the app looks one up by.
+        for pressed in keys.bound.keys {
+            XCTAssertEqual(pressed.normalized, pressed)
+            XCTAssertNotNil(pressed.equivalent)
+        }
+        let menus = CommandMenus(window.commands)
+        XCTAssertTrue(menus.bar.contains { $0.title == "Tabs" })
+        for key in KeyMap.keys(typing: "echo 日本é''x") { window.connection?.send(.key(key)) }
+        window.connection?.send(.program(Key(.named("Enter"))))
+        try wait("the text") { window.cells.rows.contains { $0.map(\.text).joined().contains("本éx") } }
+        window.connection?.send(.commands)
+        window.connection?.send(.copy)
+        window.connection?.send(.run("split-right"))
+        try wait("two panes") { window.screen?.panes.count == 2 }
     }
 
     func testAPaneScrollsAndTheServerFollows() throws {

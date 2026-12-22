@@ -24,7 +24,7 @@ It is opinionated: the defaults are how it is meant to be used, and Settings (`M
 - Linux on x86_64 (another architecture builds from source), or macOS on Apple silicon or Intel. On Linux it uses the desktop's keyring, notifications and idle time where there are any, and does without them where there aren't.
 - [Claude Code](https://claude.com/claude-code), which the tabs run, 2.1.280 or later, which loads Switchboard as a plugin, and git.
 - To install a release, OpenSSH's `ssh-keygen`, 8.1 or later, which the installer checks the release's signature with. macOS and most Linux distributions ship it; a minimal Linux image may need its OpenSSH client package.
-- A terminal with 24-bit color. On a Mac, Option has to act as Alt, since every `M-` key is Alt: in Ghostty, `macos-option-as-alt = true`; in iTerm2, Settings, Profiles, Keys, "Left Option key: Esc+"; in Terminal, Settings, Profiles, Keyboard, "Use Option as Meta key". `switchboard setup` offers to set it in Ghostty, Terminal and iTerm2, and in Ghostty to send the Cmd keys Notes' easy mode reads. Pictures in notes need a terminal that draws kitty's graphics protocol, such as Ghostty or kitty, or one that draws sixel and says so when asked (Windows Terminal 1.22 or later, foot, WezTerm, xterm with sixel), for which the workspace draws them as sixel by default; for one that draws sixel but doesn't say, set Settings' "Image protocol" to sixel.
+- A terminal with 24-bit color. On a Mac, Option has to act as Alt, since every `M-` key is Alt (but in the macOS app, where Cmd is): in Ghostty, `macos-option-as-alt = true`; in iTerm2, Settings, Profiles, Keys, "Left Option key: Esc+"; in Terminal, Settings, Profiles, Keyboard, "Use Option as Meta key". `switchboard setup` offers to set it in Ghostty, Terminal and iTerm2, and in Ghostty to send the Cmd keys Notes' easy mode reads. Pictures in notes need a terminal that draws kitty's graphics protocol, such as Ghostty or kitty, or one that draws sixel and says so when asked (Windows Terminal 1.22 or later, foot, WezTerm, xterm with sixel), for which the workspace draws them as sixel by default; for one that draws sixel but doesn't say, set Settings' "Image protocol" to sixel.
 
 Nothing else has to be installed. The phone app alone needs [Tailscale](https://tailscale.com), on a Mac, with HTTPS certificates on for the tailnet, and the browser view (a web page, such as a Claude artifact, in the side panel; off by default) needs Google Chrome or Chromium. GitHub, Linear, the calendar, Slack and Codex each turn on a part of it when you have them; the [guide](docs/guide.md) says what each needs.
 
@@ -46,7 +46,7 @@ sh install.sh)
 
 Then set Switchboard up, as a step of its own, with the line the installer ends on (`~/.local/bin/switchboard setup`, or the folder `SWITCHBOARD_BIN_DIR` named). With `SWITCHBOARD_SETUP=1` set, `install.sh` runs it once installed.
 
-The macOS app, `Switchboard.app` in `~/Applications`, is for macOS 14 or later on Apple silicon and Intel, signed and notarized by Apple. It opens the workspace in a window of its own, starting the server when none runs, with the same tabs a terminal shows, in a font you choose (JetBrains Mono, which it carries under the SIL Open Font License, until you do); a terminal can be attached at the same time. [The guide](docs/guide.md#the-macos-app) says how to use it.
+The macOS app, `Switchboard.app` in `~/Applications`, is for macOS 14 or later on Apple silicon and Intel, signed and notarized by Apple. It opens the workspace in a window of its own, starting the server when none runs, with the same tabs a terminal shows, in a font you choose (JetBrains Mono, which it carries under the SIL Open Font License, until you do); a terminal can be attached at the same time. There Cmd is `M-` (`⌘D` for `M-d`) and Option types letters, so nothing needs setting up, but the keys every Mac app has stay the Mac's (`⌘C`, `⌘W`), Switchboard's own gaining Ctrl (`⌃⌘C` for `M-c`); the menu bar lists every command with its key. [The guide](docs/guide.md#the-macos-app) says how to use it.
 
 Or download a release yourself: each one on the repository's Releases page has `switchboard-<version>-<target>.tar.gz` for `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin` and `x86_64-apple-darwin`, with its `.sha256` and its signature, `.sig`, beside the release's `install.sh`. To check the signature, put the key from [`src/update/release-signing-keys.pub`](src/update/release-signing-keys.pub) in a file as `switchboard-release namespaces="switchboard-release" ssh-ed25519 <key>` and run `ssh-keygen -Y verify -f <that file> -I switchboard-release -n switchboard-release -s <archive>.sig < <archive>`. Unpack it, put `switchboard` on your PATH, and run `switchboard setup`.
 
@@ -90,7 +90,7 @@ sh install.sh --notes)
 
 ## First keys
 
-`M` is Alt (Option on a Mac), and a capital letter is with Shift: `M-N` is Alt+Shift+n.
+`M` is Alt (Option on a Mac, Cmd in the macOS app), and a capital letter is with Shift: `M-N` is Alt+Shift+n.
 
 | Key | What it does |
 |---|---|

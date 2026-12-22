@@ -74,6 +74,7 @@ pub mod images;
 pub mod keylist;
 pub mod layout;
 pub mod palette;
+mod picked;
 pub mod picture;
 pub mod pictures;
 pub mod serve;
@@ -164,6 +165,11 @@ impl Stack {
     /// included), so its pane is drawn focused, its cursor shown.
     pub fn lets_through(&self) -> bool {
         self.layers.iter().all(|l| l.overlay.lets_through())
+    }
+
+    /// Whether a chord no overlay up has a use for reaches the tab.
+    pub fn passes_chords_on(&self) -> bool {
+        self.layers.iter().all(|l| l.overlay.passes_chords_on())
     }
 
     pub fn len(&self) -> usize {

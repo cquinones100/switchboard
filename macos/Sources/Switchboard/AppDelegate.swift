@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
         backing: .buffered, defer: false)
     private let workspace = WorkspaceView()
+    private let menuBar = MenuBar()
     private lazy var status = StatusView { [weak self] in self?.act($0) }
     private var connection: Connection?
     private var server: Server?
@@ -17,7 +18,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var wasUpgraded = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.mainMenu = mainMenu()
+        // A letter held repeats, as in a terminal, rather than offering its
+        // accents.
+        UserDefaults.standard.register(defaults: ["ApplePressAndHoldEnabled": false])
+        NSApp.mainMenu = menuBar.menu
+        NSApp.helpMenu = menuBar.helpMenu
+        menuBar.run = { [weak self] in self?.connection?.send(.run($0)) }
+        menuBar.opening = { [weak self] in self?.connection?.send(.commands) }
         window.title = "Switchboard"
         window.titlebarAppearsTransparent = true
         window.appearance = NSAppearance(named: .darkAqua)
@@ -42,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func show(_ said: Status) {
         connection = nil
+        menuBar.show([])
         status.show(said)
         window.title = "Switchboard"
         window.contentView = status
@@ -85,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// The workspace takes the window with its first screen, so nothing is
     /// drawn for a server that turns out to speak another version.
     private func receive(_ message: FromServer) {
+        if case .commands(let commands) = message { return menuBar.show(commands) }
         guard case .screen = message, window.contentView !== workspace else {
             return workspace.take(message)
         }
@@ -111,55 +120,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.attach()
             }
         }
-    }
-
-    private func mainMenu() -> NSMenu {
-        let menu = NSMenu()
-        menu.addItem(
-            submenu("Switchboard", [
-                item("About Switchboard", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
-                .separator(),
-                item("Hide Switchboard", #selector(NSApplication.hide(_:)), "h"),
-                .separator(),
-                item("Quit Switchboard", #selector(NSApplication.terminate(_:)), "q"),
-            ]))
-        menu.addItem(
-            submenu("Edit", [
-                item("Copy", #selector(NSText.copy(_:)), "c"),
-                item("Paste", #selector(NSText.paste(_:)), "v"),
-            ]))
-        menu.addItem(
-            submenu("View", [
-                item("Font…", #selector(WorkspaceView.pickFont)),
-                item("Larger Text", #selector(WorkspaceView.makeTextLarger), "+"),
-                sameWithoutShift(#selector(WorkspaceView.makeTextLarger), "="),
-                item("Smaller Text", #selector(WorkspaceView.makeTextSmaller), "-"),
-                item("Usual Size", #selector(WorkspaceView.makeTextUsualSize), "0"),
-            ]))
-        menu.addItem(
-            submenu("Window", [
-                item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
-                item("Close", #selector(NSWindow.performClose(_:)), "w"),
-            ]))
-        return menu
-    }
-
-    private func item(_ title: String, _ action: Selector, _ key: String = "") -> NSMenuItem {
-        NSMenuItem(title: title, action: action, keyEquivalent: key)
-    }
-
-    /// The key an item has, for a layout that types it only with Shift.
-    private func sameWithoutShift(_ action: Selector, _ key: String) -> NSMenuItem {
-        let item = item("", action, key)
-        item.isHidden = true
-        item.allowsKeyEquivalentWhenHidden = true
-        return item
-    }
-
-    private func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
-        let item = NSMenuItem()
-        item.submenu = NSMenu(title: title)
-        item.submenu?.items = items
-        return item
     }
 }

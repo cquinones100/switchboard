@@ -10,7 +10,7 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
     /// Opens a link from a pane.
     var openLink: (URL, Int?) -> Void = { _, _ in }
 
-    private var painter: CellPainter
+    private(set) var painter: CellPainter
     private var cells = Cells()
     private var screen: Screen?
     private var pictures: [UInt64: CGImage] = [:]
@@ -20,6 +20,16 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
     /// The panes the server has scrolled back.
     private var scrolledBack: Set<Int> = []
     private let pageView = PageView()
+
+    /// How the keys are pressed, once the server has said.
+    private var keys: KeyTable?
+    /// What the text input is composing, the key it was given, and whether
+    /// it made anything of it (TextInput.swift).
+    var composed = ""
+    var composing: NSEvent?
+    var isTaken = false
+    /// Where the cursor is, or last was.
+    private(set) var lastCursor = (x: 0, y: 0)
 
     private var sentSize: GridSize?
     private var pointer = NSCursor.iBeam
@@ -79,7 +89,8 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
         case .file(let name, let bytes): open(bytes, name)
-        case .output, .exit, .hello, .other: break
+        case .keys(let table): keys = table
+        case .commands, .output, .exit, .hello, .other: break
         }
     }
 
@@ -87,6 +98,7 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
     func clear() {
         (cells, screen, pictures, pages) = (Cells(), nil, [:], [:])
         (scrolledBack, lastMove, sentSize) = ([], nil, nil)
+        (composed, keys) = ("", nil)
         for pane in scrolled.keys { endScroll(pane) }
         placePage()
     }
@@ -102,6 +114,10 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
         if theme != painter.theme {
             painter.theme = theme
             window?.appearance = NSAppearance(named: theme.isLight ? .aqua : .darkAqua)
+        }
+        if let cursor = now.cursor {
+            if !composed.isEmpty, lastCursor != (cursor.x, cursor.y) { needsDisplay = true }
+            lastCursor = (cursor.x, cursor.y)
         }
         let title = now.title ?? ""
         window?.title = title.isEmpty ? "Switchboard" : title
@@ -262,7 +278,7 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
     // MARK: Drawing
 
     /// The rectangle some cells fill.
-    private func rect(_ x: Int, _ y: Int, _ cols: Int, _ rows: Int) -> NSRect {
+    func rect(_ x: Int, _ y: Int, _ cols: Int, _ rows: Int) -> NSRect {
         let metrics = painter.metrics
         return NSRect(
             x: CGFloat(x) * metrics.width, y: bar + CGFloat(y) * metrics.height,
@@ -277,6 +293,7 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
         }
         for placed in screen?.pictures ?? [] { draw(placed, context) }
         drawThinCursor(context)
+        drawComposed()
     }
 
     /// The title bar and what the grid leaves of the window, the color of
@@ -376,6 +393,7 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
 
     /// The window took or lost the keys.
     func focusChanged() {
+        if !hasKeys { commitComposed() }
         send(.focus(hasKeys))
         isCursorOn = true
         redrawCursor(cursor)
@@ -384,40 +402,72 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
 
     // MARK: The keyboard
 
-    override func keyDown(with event: NSEvent) {
-        let keys = KeyMap.keys(for: event)
-        if keys.isEmpty { return super.keyDown(with: event) }
-        NSCursor.setHiddenUntilMouseMoves(true)
-        settleFocused()
-        for key in keys { send(.key(key)) }
+    private func press(of event: NSEvent) -> KeyMap.Press {
+        KeyMap.press(for: event, keys: keys, isEasy: screen?.easy == true)
     }
 
-    /// The keys macOS would take for a control or a menu: any with Ctrl, and
-    /// easy mode's Cmd keys.
+    override func keyDown(with event: NSEvent) {
+        let press = press(of: event)
+        if press == .mac { return super.keyDown(with: event) }
+        NSCursor.setHiddenUntilMouseMoves(true)
+        // What is being composed has every key until it is done.
+        if press == .text || hasMarkedText() { return compose(event) }
+        sendKey(press)
+    }
+
+    func sendKey(_ press: KeyMap.Press) {
+        settleFocused()
+        switch press {
+        case .key(let key): send(.key(key))
+        case .program(let key): send(.program(key))
+        case .text, .mac: break
+        }
+    }
+
+    /// The keys macOS would take for a control or a menu: any with Ctrl, a
+    /// function key, and Cmd's but for those left to it.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let isOurs =
-            event.modifierFlags.contains(.command)
-            ? !KeyMap.keys(for: event).isEmpty : event.modifierFlags.contains(.control)
-        guard isOurs, window?.firstResponder === self else {
+        let press = press(of: event)
+        let isCommand = event.modifierFlags.contains(.command)
+        var isOurs = event.modifierFlags.contains(.control)
+        if case .key(let key) = press, case .function = key.code { isOurs = true }
+        guard isCommand ? press != .mac : isOurs, window?.firstResponder === self else {
             return super.performKeyEquivalent(with: event)
         }
-        keyDown(with: event)
+        if isCommand {
+            commitComposed()
+            sendKey(press)
+        } else {
+            keyDown(with: event)
+        }
         return true
     }
 
+    /// Only easy mode has something to cut, and takes the key itself.
+    @objc func cut(_ sender: Any?) {
+        sendKey(.key(Key(.char("x"), Mods(shift: true, alt: true, ctrl: true))))
+    }
+
+    @objc func copy(_ sender: Any?) { send(.copy) }
+
     @objc func paste(_ sender: Any?) {
         guard let text = NSPasteboard.general.string(forType: .string) else { return }
+        commitComposed()
         settleFocused()
         send(.paste(text))
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        item.action != #selector(paste) || NSPasteboard.general.string(forType: .string) != nil
+        switch item.action {
+        case #selector(paste): NSPasteboard.general.string(forType: .string) != nil
+        case #selector(cut): screen?.easy == true
+        default: true
+        }
     }
 
     /// Puts the pane with the keys back on whole rows, as the server has it,
     /// since a key may select or search in it; one beside it stays.
-    private func settleFocused() {
+    func settleFocused() {
         for (pane, view) in scrolled where view.tint == nil { endScroll(pane) }
     }
 
@@ -466,6 +516,7 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
             if button == .left { pressBar(event) }
             return
         }
+        commitComposed()
         let mouse = mouse(.press, button, event)
         let area = pane(at: convert(event.locationInWindow, from: nil))
         if event.modifierFlags.contains(.command), button == .left,

@@ -1399,12 +1399,7 @@ impl Server {
             return;
         };
         self.in_background(
-            move || {
-                crate::notes::socket::send(&socket, "palette")
-                    .ok()
-                    .and_then(|reply| crate::notes::socket::InFront::read(&reply))
-                    .map(|front| (app, front, socket))
-            },
+            move || palette::ask(app, &socket),
             move |server, front| {
                 if server.clients().contains_key(&client) {
                     server.open_palette_with(client, front);
@@ -1418,7 +1413,10 @@ impl Server {
     /// control over it: the notes app (one started by hand found by the
     /// notes' lock), the PR view or the ticket view with the keys, or the
     /// diff in place of the pane.
-    fn app_in_front(&mut self, client: ClientId) -> Option<(palette::Front, std::path::PathBuf)> {
+    pub(crate) fn app_in_front(
+        &mut self,
+        client: ClientId,
+    ) -> Option<(palette::Front, std::path::PathBuf)> {
         let session = self.clients.get(&client).map(|c| c.session.clone())?;
         if self.sidebar_focused(&session) || self.mission_open(client) {
             return None;
@@ -1533,40 +1531,14 @@ impl Server {
             };
             if let Some(n) = notes.get(picked.index) {
                 palette::remember(&picked.value, &picked.query);
-                match &n.pick {
-                    palette::FrontPick::WorkNote(note) => {
-                        server.with(|this: &mut crate::work::serve::StartWork, ctx| {
-                            this.note(ctx, client, note.clone())
-                        })
-                    }
-                    palette::FrontPick::Run(name) => {
-                        if let Some(socket) = &socket {
-                            crate::notes::serve::tell_at(socket.clone(), format!("run {name}"))
-                        }
-                    }
-                    palette::FrontPick::Act(action) => server.act(client, action.clone()),
-                }
+                server.run_front(client, &n.pick, socket.as_deref());
                 return;
             }
             let Some(entry) = entries.get(picked.index - firsts) else {
                 return;
             };
             palette::remember(&picked.value, &picked.query);
-            server.part_mut::<crate::usage::Usage>().count_pick(entry);
-            // Over mission control, a pick that isn't one of its views runs
-            // in the pane it was opened over, once it has closed; one that
-            // reads the view in front keeps it while a view is.
-            let reads_the_view = matches!(&entry.action, crate::mux::keys::Action::Part(c) if crate::mux::part::command(c).is_some_and(|(_, c)| c.reads_view))
-                && crate::views::Views::shown_in_mission(server, client);
-            if server.mission_open(client) && !entry.action.in_mission() && !reads_the_view {
-                server.mission_close(client);
-            }
-            let action = entry.action.clone();
-            server.reopens_with(
-                client,
-                std::sync::Arc::new(move |s, c| s.act(c, action.clone())),
-            );
-            server.act(client, entry.action.clone());
+            server.run_entry(client, entry);
             if let Some(key) = entry.keys.first() {
                 server.key_tip_later(client, key);
             }

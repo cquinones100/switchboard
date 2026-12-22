@@ -675,6 +675,13 @@ pub trait Ctx {
         client: crate::mux::server::ClientId,
         front: Option<crate::ui::palette::Answered>,
     );
+    /// The app in front of a native client answered for its menu bar.
+    fn native_answered(
+        &mut self,
+        client: crate::mux::server::ClientId,
+        asked_for: crate::mux::native::InFront,
+        answered: Option<crate::ui::palette::Answered>,
+    );
 
     /// A tab left as you set it: nothing more opens beside its pane.
     fn beside_done(&mut self, tab: crate::mux::TabId);
