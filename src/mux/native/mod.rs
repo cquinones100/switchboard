@@ -600,7 +600,10 @@ impl Server {
             FromNative::Act { id: on, act } => return self.native_act(id, on, act),
             FromNative::Over { id: on, mouse } => return self.native_over(id, on, mouse),
             FromNative::Mission(act) => {
-                self.take_input(id, Vec::new());
+                // Said by the app itself, with nobody there.
+                if !matches!(act, crate::mission::described::Act::Fits { .. }) {
+                    self.take_input(id, Vec::new());
+                }
                 return self.mission_act(id, act);
             }
         };

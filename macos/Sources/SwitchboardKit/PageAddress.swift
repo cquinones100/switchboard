@@ -16,4 +16,15 @@ public enum PageAddress {
     public static func isAllowedInFrame(_ url: URL?) -> Bool {
         isAllowed(url) || ["about", "blob", "data"].contains(url?.scheme?.lowercased())
     }
+
+    /// Whether `to` is another part of the page shown, which moves there
+    /// without loading anything.
+    public static func isPart(_ to: URL, of shown: URL?) -> Bool {
+        guard let shown, to != shown, to.fragment != nil else { return false }
+        return whole(to) == whole(shown)
+    }
+
+    private static func whole(_ url: URL) -> Substring? {
+        url.absoluteString.split(separator: "#", maxSplits: 1).first
+    }
 }

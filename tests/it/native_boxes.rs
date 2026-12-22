@@ -390,6 +390,52 @@ fn a_box_drawn_only_as_cells_is_cut_out_over_mission_control() {
 }
 
 #[test]
+fn a_click_outside_a_box_drawn_as_cells_is_the_boxs_own() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    server.ok(&["press", "mission-control"]);
+    native.wait("mission control", |c| c.mission.is_some());
+    server.ok(&["press", "new-routine"]);
+    let says = |c: &NativeClient, words: &str| {
+        top(c, Window::Mission).is_some_and(|s| match &s.what {
+            What::Cells(cells) => cells.lines.iter().any(|line| {
+                let text: String = line.runs.iter().map(|r| r.cells.concat()).collect();
+                text.contains(words)
+            }),
+            _ => false,
+        })
+    };
+    native.wait("the box", |c| says(c, "New routine"));
+    native.type_text("Words");
+    native.wait("what was typed", |c| says(c, "Words"));
+    // It asks before what was typed is lost.
+    act(&mut native, Window::Mission, describe::Act::Close);
+    native.settle();
+    assert!(says(&native, "Words"));
+    act(&mut native, Window::Mission, describe::Act::Close);
+    native.wait("it closed", |c| top(c, Window::Mission).is_none());
+}
+
+#[test]
+fn how_much_the_app_lays_out_is_not_you_typing() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    server.ok(&["press", "mission-control"]);
+    native.wait("mission control", |c| c.mission.is_some());
+    let mut other = NativeClient::attach(&server, 120, 30);
+    other.wait_text("$");
+    other.type_text("echo in''-use\n");
+    other.wait_text("in-use");
+    native.send(FromNative::Mission(Act::Fits { last: 4, rows: 9 }));
+    native.settle();
+    // What names no client goes to the one used last.
+    server.ok(&["press", "mission-control"]);
+    other.wait("mission control", |c| c.mission.is_some());
+}
+
+#[test]
 fn a_pane_clicked_through_what_is_drawn_over_it_takes_the_focus() {
     let server = TestServer::start();
     let mut native = NativeClient::attach(&server, 120, 30);

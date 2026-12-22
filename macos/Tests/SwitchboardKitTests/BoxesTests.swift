@@ -81,6 +81,17 @@ final class BoxesTests: XCTestCase {
         XCTAssertTrue(PageAddress.isAllowed(URL(string: "http://[::1]:5173/")))
     }
 
+    func testAnotherPartOfThePageShownLoadsNothing() {
+        let page = URL(string: "https://example.com/doc")!
+        let part = URL(string: "https://example.com/doc#install")!
+        XCTAssertTrue(PageAddress.isPart(part, of: page))
+        XCTAssertTrue(PageAddress.isPart(part, of: URL(string: "https://example.com/doc#top")))
+        for loaded in [part, URL(string: "https://example.com/other"), nil] {
+            XCTAssertFalse(PageAddress.isPart(part, of: loaded))
+        }
+        XCTAssertFalse(PageAddress.isPart(page, of: part))
+    }
+
     func testMarkdownIsReadAsBlocks() {
         let text = """
             <!-- a comment -->

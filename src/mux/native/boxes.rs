@@ -25,7 +25,7 @@ use super::wire::{Boxes, Cells, Look, Looks, Mission, Shown, ToNative, What, Win
 use super::{cursor_of, rows_of};
 use crate::mission::described;
 use crate::mux::compose::{Frame, Links};
-use crate::mux::input::{Input, Mouse, MouseKind, Parsed};
+use crate::mux::input::{Input, Mods, Mouse, MouseButton, MouseKind, Parsed};
 use crate::mux::proto::ServerMsg;
 use crate::mux::server::{ClientId, Server};
 use crate::ui::pictures::Pictures;
@@ -380,6 +380,19 @@ impl Server {
 
     /// What the mouse did to a box the client draws.
     pub(super) fn native_act(&mut self, id: ClientId, on: u64, act: Act) {
+        let is_cells = |n: &super::Native| n.boxes.cut.contains_key(&on);
+        let of = self.clients.get(&id).and_then(|c| c.native.as_ref());
+        // One drawn in cells says itself what a click outside it does.
+        if act == Act::Close && of.is_some_and(is_cells) {
+            let outside = Mouse {
+                kind: MouseKind::Press,
+                button: MouseButton::Left,
+                col: u16::MAX,
+                row: u16::MAX,
+                mods: Mods::NONE,
+            };
+            return self.native_over(id, on, outside);
+        }
         let Some(before) = self.box_on_top(id, on) else {
             return;
         };

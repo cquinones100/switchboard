@@ -115,7 +115,8 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
             failure.isHidden = false
             return
         }
-        asked = text
+        let isPart = PageAddress.isPart(url, of: web.backForwardList.currentItem?.url)
+        asked = isPart ? nil : text
         web.load(URLRequest(url: url))
     }
 
