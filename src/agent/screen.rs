@@ -37,13 +37,14 @@ static SUBMIT_ROW: LazyLock<Regex> =
 static RULE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[\s\x{2500}-\x{257F}—-]+$").expect("a regex"));
 /// The line Claude Code draws over a prompt, or its box's top: box-drawing
-/// alone, so a command's own `---` is none.
-static TOP_RULE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\s*[\x{2500}-\x{257F}][\s\x{2500}-\x{257F}]*$").expect("a regex")
-});
-/// What starts a line of the transcript: Claude's words, a tool's output,
-/// what you typed.
-const TRANSCRIPT: [char; 4] = ['⏺', '⎿', '✻', '❯'];
+/// from the first column, where a command, set in under its title, draws
+/// none of its own.
+static TOP_RULE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[\x{2500}-\x{257F}][\s\x{2500}-\x{257F}]*$").expect("a regex"));
+/// The start of a line of the transcript (Claude's words, a tool's output,
+/// what you typed), further out than a prompt's command is set in.
+static TRANSCRIPT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s{0,2}[⏺⎿✻❯]").expect("a regex"));
 static QUESTION_TABS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[☐☒]").expect("a regex"));
 /// Claude Code 2.1.341's line of a question's name, `Ask · Colors`, or of
 /// several, `Ask  Colors ✔   Size   Submit`, each answered one with ✔
@@ -675,7 +676,7 @@ pub fn options_in(text: &str) -> Option<Prompt> {
     // is an earlier one's.
     let top = (0..first)
         .rev()
-        .take_while(|&i| !lines[i].trim_start().starts_with(TRANSCRIPT))
+        .take_while(|&i| !TRANSCRIPT.is_match(lines[i]))
         .find(|&i| TOP_RULE.is_match(lines[i]))
         .filter(|_| !named);
     let mut steps = names_at.map(|i| steps_in(lines[i])).unwrap_or_default();

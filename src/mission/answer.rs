@@ -126,19 +126,23 @@ impl Overlay for AnswerBox {
                 .split('\n')
                 .flat_map(|line| draw::wrap(line, inner.saturating_sub(2)))
                 .collect();
-            // While searching, a question too long for the screen gives up
-            // its last rows, so the search and a match still fit in the box
-            // (four rows of its own and two of keys).
-            // While typing, it gives them up so the options, a blank and a
-            // row of the field (and the note) still fit under it.
+            // A question too long for the screen (a permission prompt's
+            // long command) gives up its last rows, so a blank and the
+            // options (and the note) still fit under it in the box (four
+            // rows of its own and two of keys): while searching, the search
+            // and a match, and while typing, a blank and a row of the field
+            // too.
             let room = (buf.area.height as usize).saturating_sub(6);
-            let most = if typing {
-                let below = if self.note.is_some() { 2 } else { 0 };
-                room.saturating_sub(found.options.len() + 3 + below).max(1)
+            let below = if self.note.is_some() { 2 } else { 0 };
+            let kept = if self.filter.is_open() {
+                4
+            } else if typing {
+                found.options.len() + 3 + below
             } else {
-                room.saturating_sub(4).max(1)
+                found.options.len() + 1 + below
             };
-            if (self.filter.is_open() || typing) && asked.len() > most {
+            let most = room.saturating_sub(kept).max(1);
+            if asked.len() > most {
                 asked.truncate(most - 1);
                 asked.push("…".into());
             }
@@ -503,6 +507,29 @@ mod tests {
             b.key(Key::new(KeyCode::Enter, Mods::NONE), &look),
             Step::Close(Outcome::Picked(p)) if p.value == "hi there"
         ));
+    }
+
+    #[test]
+    fn a_long_question_is_cut_so_its_options_still_show() {
+        let look = Look::default();
+        let long = Prompt {
+            question: "node scripts/publish.js --dry-run ".repeat(100),
+            ..options_in(PERMISSION).unwrap()
+        };
+        for note in [None, Some("a note".to_string())] {
+            let mut b = AnswerBox::new("Answer 2 fix".into(), Some(long.clone()), note.clone());
+            let mut buf = Buffer::empty(ratatui::layout::Rect::new(0, 0, 100, 24));
+            b.draw(&mut buf, &look);
+            let s = crate::ui::draw::tests::screen(&buf);
+            for shows in ["…", "1  Yes", "3  No, and tell Claude"] {
+                assert!(s.iter().any(|l| l.contains(shows)), "{shows}: {s:#?}");
+            }
+            assert_eq!(
+                s.iter().any(|l| l.contains("a note")),
+                note.is_some(),
+                "{s:#?}"
+            );
+        }
     }
 
     #[test]
