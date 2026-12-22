@@ -8,7 +8,7 @@ public enum Wire {
     public static let version = 1
 }
 
-public struct Mods: Encodable, Equatable {
+public struct Mods: Codable, Hashable {
     public var shift = false
     public var alt = false
     public var ctrl = false
@@ -19,14 +19,32 @@ public struct Mods: Encodable, Equatable {
 }
 
 /// A key as the server's input names one (crates/ui/src/input.rs).
-public struct Key: Encodable, Equatable {
-    public enum Code: Encodable, Equatable {
+public struct Key: Codable, Hashable {
+    public enum Code: Codable, Hashable {
         case char(Unicode.Scalar)
         case function(Int)
         /// One with a name: `Enter`, `Tab`, `Left`.
         case named(String)
 
         private enum Tag: String, CodingKey { case Char, F }
+
+        public init(from decoder: Decoder) throws {
+            if let name = try? decoder.singleValueContainer().decode(String.self) {
+                self = .named(name)
+                return
+            }
+            let tagged = try decoder.container(keyedBy: Tag.self)
+            if let number = try tagged.decodeIfPresent(Int.self, forKey: .F) {
+                self = .function(number)
+                return
+            }
+            let text = try tagged.decode(String.self, forKey: .Char)
+            guard let scalar = text.unicodeScalars.first else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .Char, in: tagged, debugDescription: "no character")
+            }
+            self = .char(scalar)
+        }
 
         public func encode(to encoder: Encoder) throws {
             switch self {
@@ -84,14 +102,24 @@ public enum ToServer: Encodable, Equatable {
     case attach(GridSize, cwd: String)
     case resize(GridSize)
     case key(Key)
+    /// A key for the pane's program, which no binding takes.
+    case program(Key)
     case mouse(Mouse)
     case paste(String)
     case focus(Bool)
     /// A pane scrolled this many rows back, forward when negative.
     case scroll(pane: Int, rows: Int)
+    /// What is selected in the pane, for the clipboard.
+    case copy
+    /// The menu bar is opening: the commands as they are now.
+    case commands
+    /// A command chosen in the menu bar, by its name.
+    case run(String)
 
     private enum Outer: String, CodingKey { case Attach, Resize, Native }
-    private enum Inner: String, CodingKey { case Key, Mouse, Paste, Focus, Scroll }
+    private enum Inner: String, CodingKey {
+        case Key, Program, Mouse, Paste, Focus, Scroll, Run
+    }
 
     private struct Attach: Encodable {
         let session: String? = nil
@@ -119,18 +147,25 @@ public enum ToServer: Encodable, Equatable {
             return try outer.encode(attach, forKey: .Attach)
         case .resize(let size):
             return try outer.encode(size, forKey: .Resize)
+        // One with nothing in it is its name alone.
+        case .copy:
+            return try outer.encode("Copy", forKey: .Native)
+        case .commands:
+            return try outer.encode("Commands", forKey: .Native)
         default:
             break
         }
         var inner = outer.nestedContainer(keyedBy: Inner.self, forKey: .Native)
         switch self {
         case .key(let key): try inner.encode(key, forKey: .Key)
+        case .program(let key): try inner.encode(key, forKey: .Program)
+        case .run(let name): try inner.encode(name, forKey: .Run)
         case .mouse(let mouse): try inner.encode(mouse, forKey: .Mouse)
         case .paste(let text): try inner.encode(text, forKey: .Paste)
         case .focus(let has): try inner.encode(has, forKey: .Focus)
         case .scroll(let pane, let rows):
             try inner.encode(Scroll(pane: pane, rows: rows), forKey: .Scroll)
-        case .attach, .resize: break
+        case .attach, .resize, .copy, .commands: break
         }
     }
 }
@@ -149,6 +184,8 @@ public enum FromServer: Equatable {
     case pointer(String)
     case clipboard(String)
     case forget([UInt64])
+    case keys(KeyTable)
+    case commands([Command])
     case picture(key: UInt64, width: Int, height: Int, pixels: Data)
     case file(name: String, Data)
     /// One the app has no use for, or a later server's.
@@ -269,6 +306,8 @@ public struct Screen: Decodable, Equatable {
     /// The name of the tab in front; none from a server a version behind.
     public let title: String?
     public let light: Bool?
+    /// Whether the pane in front takes easy mode's Cmd keys.
+    public let easy: Bool?
 }
 
 /// A pane's rows from as many above its view as the view has to as many

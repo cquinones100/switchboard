@@ -75,6 +75,8 @@ public enum Frames {
         if let shape = native.Pointer { return .pointer(shape) }
         if let text = native.Clipboard { return .clipboard(text) }
         if let keys = native.Forget { return .forget(keys) }
+        if let keys = native.Keys { return .keys(keys) }
+        if let commands = native.Commands { return .commands(commands) }
         return .other
     }
 
@@ -94,6 +96,8 @@ public enum Frames {
             let Pointer: String?
             let Clipboard: String?
             let Forget: [UInt64]?
+            let Keys: KeyTable?
+            let Commands: [Command]?
         }
         let Exit: Exit?
         let Output: [UInt8]?

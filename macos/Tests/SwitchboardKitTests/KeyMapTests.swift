@@ -4,32 +4,99 @@ import XCTest
 @testable import SwitchboardKit
 
 final class KeyMapTests: XCTestCase {
-    private func keys(_ code: UInt16, _ typed: String, _ flags: NSEvent.ModifierFlags = []) throws -> [Key] {
+    /// As the server sends the defaults, cut short.
+    private func table() throws -> KeyTable {
+        let json = """
+            {"kept":[\(key(#"{"Char":"c"}"#, "alt")),\(key(#"{"Char":" "}"#, "alt"))],
+             "bound":[[\(key(#"{"Char":"c"}"#, "alt", "ctrl")),\(key(#"{"Char":"c"}"#, "alt"))],
+              [\(key(#"{"Char":" "}"#, "alt", "ctrl", "shift")),\(key(#"{"Char":" "}"#, "alt"))],
+              [\(key(#"{"Char":"d"}"#, "alt")),\(key(#"{"Char":"d"}"#, "alt"))],
+              [\(key(#"{"Char":"="}"#, "alt")),\(key(#"{"Char":"="}"#, "alt"))],
+              [\(key(#""BackTab""#, "alt", "ctrl")),\(key(#"{"F":10}"#, "ctrl"))]]}
+            """
+        return try JSONDecoder().decode(KeyTable.self, from: Data(json.utf8))
+    }
+
+    private func key(_ code: String, _ held: String...) -> String {
+        let mods = ["shift", "alt", "ctrl"].map { "\"\($0)\":\(held.contains($0))" }
+        return "{\"code\":\(code),\"mods\":{\(mods.joined(separator: ","))}}"
+    }
+
+    private func press(
+        _ code: UInt16, _ typed: String, _ flags: NSEvent.ModifierFlags = [], isEasy: Bool = false
+    ) throws -> KeyMap.Press {
         let event = try XCTUnwrap(
             NSEvent.keyEvent(
                 with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
                 context: nil, characters: typed, charactersIgnoringModifiers: typed, isARepeat: false,
                 keyCode: code))
-        return KeyMap.keys(for: event)
+        return KeyMap.press(for: event, keys: try table(), isEasy: isEasy)
     }
 
-    func testAKeyIsItsCharacterOrItsName() throws {
-        XCTAssertEqual(try keys(0, "a"), [Key(.char("a"))])
-        XCTAssertEqual(try keys(36, "\r", .shift), [Key(.named("Enter"), Mods(shift: true))])
-        XCTAssertEqual(try keys(48, "\u{19}", .shift), [Key(.named("Tab"), Mods(shift: true))])
-        XCTAssertEqual(try keys(122, "\u{F704}"), [Key(.function(1))])
-        XCTAssertEqual(try keys(126, "\u{F700}", .option), [Key(.named("Up"), Mods(alt: true))])
+    private let cmd = Mods(alt: true)
+
+    func testAKeyThatTypesIsTheTextInputsAndTheRestGoByName() throws {
+        XCTAssertEqual(try press(0, "a"), .text)
+        XCTAssertEqual(try press(36, "\r", .shift), .key(Key(.named("Enter"), Mods(shift: true))))
+        XCTAssertEqual(try press(48, "\u{19}", .shift), .key(Key(.named("Tab"), Mods(shift: true))))
+        XCTAssertEqual(try press(122, "\u{F704}"), .key(Key(.function(1))))
+        XCTAssertEqual(try press(0, "\u{1}", .control), .key(Key(.char("a"), Mods(ctrl: true))))
     }
 
-    func testShiftStaysOnlyWithALetter() {
+    func testOptionTypesAndItsOtherKeysAreTheProgramsAlone() throws {
+        XCTAssertEqual(try press(14, "´", .option), .text)
+        XCTAssertEqual(try press(51, "\u{7F}", .option), .program(Key(.named("Backspace"), cmd)))
+        XCTAssertEqual(try press(123, "\u{F702}", .option), .program(Key(.char("b"), cmd)))
+        XCTAssertEqual(try press(124, "\u{F703}", .option), .program(Key(.char("f"), cmd)))
+        XCTAssertEqual(try press(126, "\u{F700}", .option), .program(Key(.named("Up"), cmd)))
+    }
+
+    func testCmdIsTheServersAltButForTheKeysTheMacKeeps() throws {
+        XCTAssertEqual(try press(2, "d", .command), .key(Key(.char("d"), cmd)))
+        XCTAssertEqual(try press(123, "\u{F702}", .command), .key(Key(.named("Left"), cmd)))
+        XCTAssertEqual(try press(8, "c", .command), .mac)
+        XCTAssertEqual(try press(8, "c", [.command, .control]), .key(Key(.char("c"), cmd)))
         XCTAssertEqual(
-            KeyMap.key("P", Mods(shift: true, ctrl: true)),
-            Key(.char("P"), Mods(shift: true, ctrl: true)))
-        XCTAssertEqual(KeyMap.key("{", Mods(shift: true, alt: true)), Key(.char("{"), Mods(alt: true)))
-        XCTAssertNil(KeyMap.key("\u{F739}", Mods()))
+            try press(49, " ", [.command, .control, .shift]), .key(Key(.char(" "), cmd)))
+        XCTAssertEqual(
+            try press(48, "\t", [.command, .control, .shift]),
+            .key(Key(.function(10), Mods(ctrl: true))))
+        XCTAssertEqual(try press(2, "d", [.command, .option]), .mac)
+        // The text's size, unless a binding has the key.
+        XCTAssertEqual(try press(29, "0", .command), .mac)
+        XCTAssertEqual(try press(24, "=", .command), .key(Key(.char("="), cmd)))
     }
 
-    func testCmdIsTheMacsButForEasyModesKeys() throws {
-        XCTAssertEqual(try keys(12, "q", .command), [])
+    func testEasyModesKeysReachAPaneThatTakesThem() throws {
+        let all = Mods(shift: true, alt: true, ctrl: true)
+        XCTAssertEqual(try press(1, "s", .command, isEasy: true), .key(Key(.char("s"), all)))
+        XCTAssertEqual(try press(7, "x", .command, isEasy: true), .key(Key(.char("x"), all)))
+        XCTAssertEqual(try press(1, "s", .command), .key(Key(.char("s"), cmd)))
+    }
+
+    func testNoCmdKeyIsSentToAServerThatHasNotSaidWhichAreIts() throws {
+        let event = try XCTUnwrap(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                windowNumber: 0, context: nil, characters: "d", charactersIgnoringModifiers: "d",
+                isARepeat: false, keyCode: 2))
+        XCTAssertEqual(KeyMap.press(for: event, keys: nil, isEasy: true), .mac)
+    }
+
+    func testTextIsTheKeysThatTypeIt() {
+        XCTAssertEqual(KeyMap.keys(typing: "é日P"), ["é", "日", "P"].map { Key(.char($0)) })
+        XCTAssertEqual(KeyMap.keys(typing: "\u{F739}"), [])
+    }
+
+    func testAKeyIsAMenusEquivalent() throws {
+        let equivalent = { (key: Key) in try XCTUnwrap(key.equivalent) }
+        var it = try equivalent(Key(.char("H"), cmd))
+        XCTAssertEqual(it.key, "h")
+        XCTAssertEqual(it.modifiers, [.command, .shift])
+        it = try equivalent(Key(.char("c"), Mods(shift: true, alt: true, ctrl: true)))
+        XCTAssertEqual(it.modifiers, [.command, .control, .shift])
+        it = try equivalent(Key(.function(10), Mods(shift: true)))
+        XCTAssertEqual(it.key, "\u{F70D}")
+        XCTAssertEqual(it.modifiers, .shift)
     }
 }

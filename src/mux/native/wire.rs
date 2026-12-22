@@ -17,10 +17,13 @@ pub const VERSION: u32 = 1;
 /// What a native client sends.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FromNative {
-    /// A key pressed, as the server's input names one. Easy mode's Cmd keys
-    /// come as the Ctrl-Alt-Shift ones Ghostty sends for them
-    /// (src/mux/passthrough.rs).
+    /// A key pressed, as the server's input names one, or a character
+    /// typed. Easy mode's Cmd keys come as the Ctrl-Alt-Shift ones Ghostty
+    /// sends for them (src/mux/passthrough.rs).
     Key(Key),
+    /// A key for the program in the pane alone, which no binding takes (one
+    /// pressed with Option, which isn't the app's `M-`).
+    Program(Key),
     /// The mouse, its movement with no button held too, the wheel a press a
     /// notch.
     Mouse(Mouse),
@@ -35,6 +38,13 @@ pub enum FromNative {
     Scroll { pane: PaneId, rows: i32 },
     /// The page of the tab's browser view moved to this address.
     Page { tab: TabId, address: String },
+    /// What is selected in the pane, for the clipboard.
+    Copy,
+    /// The menu bar is opening: the commands as they are now, sent when
+    /// they differ from the last.
+    Commands,
+    /// A command chosen in the menu bar, by its name.
+    Run(String),
 }
 
 /// What the server sends a native client.
@@ -60,6 +70,38 @@ pub enum ToNative {
     /// Pictures the client may let go of: the server sends one again before
     /// it places it again.
     Forget(Vec<u64>),
+    /// How the keys are pressed, as the client attaches and as the bindings
+    /// change.
+    Keys(Keys),
+    /// The palette's commands, for the menu bar.
+    Commands(Vec<Command>),
+}
+
+/// How the workspace's keys are pressed in the app, Cmd written as Alt
+/// (src/mux/native/mac_keys.rs).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Keys {
+    /// The keys left to macOS and the app's own menus.
+    pub kept: Vec<Key>,
+    /// Each bound key, as it is pressed and the key to send for it. One in
+    /// neither is sent as it is.
+    pub bound: Vec<(Key, Key)>,
+}
+
+/// A command of the palette's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Command {
+    pub name: String,
+    pub words: String,
+    /// The menu it is in: its first tag.
+    pub menu: String,
+    /// The one key that runs it, as it is pressed, Cmd written as Alt.
+    pub key: Option<Key>,
+    /// Its key in the Mac's marks, for one `key` can't say: keys pressed
+    /// one after another, or the front app's own. Empty with none.
+    pub written: String,
+    /// It can't be used now.
+    pub hidden: bool,
 }
 
 /// What the bytes of a `ServerMsg::NativeData` are.
@@ -94,6 +136,10 @@ pub struct Screen {
     /// text and background then follow, else for a dark one.
     #[serde(default)]
     pub light: bool,
+    /// Whether the pane in front takes easy mode's Cmd keys
+    /// (src/mux/passthrough.rs).
+    #[serde(default)]
+    pub easy: bool,
 }
 
 /// Cells of one row.

@@ -327,6 +327,13 @@ pub struct FrontEntry {
 /// What the app in front answered M-p on its socket, and the socket.
 pub type Answered = (Front, crate::notes::socket::InFront, std::path::PathBuf);
 
+/// Asks the app in front for its commands, on its socket.
+pub fn ask(app: Front, socket: &std::path::Path) -> Option<Answered> {
+    let reply = crate::notes::socket::send(socket, "palette").ok()?;
+    let front = crate::notes::socket::InFront::read(&reply)?;
+    Some((app, front, socket.to_path_buf()))
+}
+
 /// Which app with commands of its own is in front.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Front {

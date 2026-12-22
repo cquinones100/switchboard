@@ -12,7 +12,9 @@ use crate::common::{self, TestServer};
 use switchboard::mux::TabId;
 use switchboard::mux::input::{Key, Mouse, MouseButton, MouseKind};
 use switchboard::mux::native::VERSION;
-use switchboard::mux::native::wire::{Data, FromNative, History, Page, Row, Screen, ToNative};
+use switchboard::mux::native::wire::{
+    Command, Data, FromNative, History, Keys, Page, Row, Screen, ToNative,
+};
 use switchboard::mux::proto::{self, ClientMsg, ServerMsg};
 
 struct NativeClient {
@@ -28,6 +30,9 @@ struct NativeClient {
     pages: HashMap<TabId, Option<Page>>,
     pages_told: usize,
     history: Option<History>,
+    keys: Option<Keys>,
+    commands: Vec<Command>,
+    clipboard: Vec<String>,
     exit: Option<Option<String>>,
 }
 
@@ -70,6 +75,9 @@ impl NativeClient {
             pages: HashMap::new(),
             pages_told: 0,
             history: None,
+            keys: None,
+            commands: Vec::new(),
+            clipboard: Vec::new(),
             exit: None,
         }
     }
@@ -107,6 +115,9 @@ impl NativeClient {
                 self.pages_told += 1;
                 self.pages.insert(tab, shown);
             }
+            ServerMsg::Native(ToNative::Keys(keys)) => self.keys = Some(keys),
+            ServerMsg::Native(ToNative::Commands(list)) => self.commands = list,
+            ServerMsg::Native(ToNative::Clipboard(text)) => self.clipboard.push(text),
             ServerMsg::Native(_) => {}
             ServerMsg::NativeData { what, bytes } => match what {
                 Data::Picture { key, width, height } => {
@@ -149,6 +160,11 @@ impl NativeClient {
     fn wait_text(&mut self, text: &str) {
         self.wait(text, |c| c.lines().iter().any(|l| l.contains(text)));
     }
+}
+
+/// A key by its notation, as the app sends one.
+fn key(notation: &str) -> FromNative {
+    FromNative::Key(Key::parse(notation).unwrap())
 }
 
 /// Puts rows numbered from `first` into cells.
@@ -222,6 +238,159 @@ fn a_screen_names_its_tab_and_says_whether_it_is_light() {
     native.wait("the tab's name", |c| c.screen.title.contains("planning"));
     common::write_settings(&server.home, serde_json::json!({ "theme": "light" }));
     native.wait("a light screen", |c| c.screen.light);
+}
+
+#[test]
+fn the_menu_bar_lists_the_palettes_commands_by_the_keys_they_are_pressed_with() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 100, 24);
+    native.wait("the commands", |c| !c.commands.is_empty());
+    let list = native.commands.clone();
+    let bindings = switchboard::mux::keys::Bindings::default();
+    let palette = switchboard::ui::palette::entries(&bindings, true, true, &[]);
+    let missing: Vec<&str> = palette
+        .iter()
+        .filter(|e| !list.iter().any(|c| c.name == e.action.name()))
+        .map(|e| e.words.as_str())
+        .collect();
+    assert_eq!(missing, Vec::<&str>::new());
+    let one = |list: &[Command], name: &str| list.iter().find(|c| c.name == name).cloned();
+    assert!(!one(&list, "diff").unwrap().hidden);
+    let pressed = |keys: &Keys, key: &str| {
+        let key = Key::parse(key).unwrap();
+        keys.bound.iter().find(|(_, k)| *k == key).map(|(p, _)| *p)
+    };
+    let keys = native
+        .keys
+        .clone()
+        .expect("the keys come before the commands");
+    assert_eq!(pressed(&keys, "M-c"), Key::parse("C-M-c"));
+    // keys.json read again, with a key of the Mac's own bound, and the key
+    // another would have moved to.
+    std::fs::write(
+        server.home.join(".config/switchboard/keys.json"),
+        r#"{"root": {"C-M-c": "zoom", "M-d": null, "M-q": "diff"}}"#,
+    )
+    .unwrap();
+    native.wait("the new keys", |c| {
+        c.commands
+            .iter()
+            .any(|c| c.name == "diff" && c.key == Key::parse("C-M-S-q"))
+    });
+    let keys = native.keys.clone().unwrap();
+    assert_eq!(pressed(&keys, "M-c"), Key::parse("C-M-S-c"));
+    assert_eq!(pressed(&keys, "M-d"), None);
+}
+
+#[test]
+fn a_command_chosen_in_the_menu_bar_runs_and_a_hidden_one_doesnt() {
+    let server = TestServer::start_with_settings(r#"{"linear": false}"#);
+    let mut native = NativeClient::attach(&server, 100, 24);
+    native.wait_text("$");
+    native.wait("the commands", |c| !c.commands.is_empty());
+    let search = native.commands.iter().find(|c| c.name == "search-linear");
+    assert!(search.expect("listed though Linear is off").hidden);
+    native.send(FromNative::Run("search-linear".into()));
+    native.send(FromNative::Run("split-right".into()));
+    native.wait("two panes", |c| c.screen.panes.len() == 2);
+    // A key after the prefix, as the app sends the two.
+    native.send(key("M-b"));
+    native.send(key("%"));
+    native.wait("three panes", |c| c.screen.panes.len() == 3);
+    assert!(!native.lines().concat().contains("Search Linear"));
+}
+
+#[test]
+fn the_app_in_fronts_commands_are_listed_while_it_is_in_front() {
+    let server = TestServer::start();
+    let notes = server.home.join("Notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::write(notes.join("Plan.md"), "# Plan\n\n- [ ] a thing\n").unwrap();
+    let mut native = NativeClient::attach(&server, 200, 40);
+    native.wait_text("$");
+    native.wait("the commands", |c| !c.commands.is_empty());
+    let of_notes = |c: &NativeClient| c.commands.iter().any(|c| c.words == "Notes: New note");
+    assert!(!of_notes(&native));
+    let first = native.screen.tab.unwrap().to_string();
+    server.ok(&["new-tab", "-n", "notes", "--", common::BIN, "notes"]);
+    native.wait("Notes' own commands", of_notes);
+    let new = native
+        .commands
+        .iter()
+        .find(|c| c.words == "Notes: New note");
+    assert_eq!(new.unwrap().menu, "notes");
+    // One runs in the app.
+    let find = native
+        .commands
+        .iter()
+        .find(|c| c.words == "Notes: Find a note");
+    let find = find.unwrap().clone();
+    assert_eq!(find.written, "⌃F");
+    native.send(FromNative::Run(find.name));
+    native.wait_text("Find a note");
+    server.ok(&["select-tab", "-t", &first]);
+    native.wait("Notes' commands gone", |c| !of_notes(c));
+    // Asked again as the menu bar opens, what is the same isn't sent.
+    native.settle();
+    native.commands.clear();
+    native.send(FromNative::Commands);
+    native.settle();
+    assert!(native.commands.is_empty());
+}
+
+#[test]
+fn a_pane_that_takes_easy_modes_keys_is_said_and_gets_them_as_ghostty_sends_them() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 100, 24);
+    native.wait_text("$");
+    assert!(!native.screen.easy);
+    native.type_text("cat -v\n");
+    let pane = native.screen.panes[0].pane.to_string();
+    server.ok(&["set", "-t", &pane, "@notes_cmd_keys", "1"]);
+    native.wait("easy mode's pane", |c| c.screen.easy);
+    native.send(key("C-M-S-s"));
+    native.type_text("saved\n");
+    native.wait_text("^[[115;8usaved");
+    // Not while the sidebar has the keys.
+    native.send(key("M-s"));
+    native.wait("the sidebar's keys", |c| !c.screen.easy);
+}
+
+#[test]
+fn a_key_for_the_program_passes_the_bindings_and_typed_text_reaches_it() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 100, 24);
+    native.wait_text("$");
+    native.type_text("cat -v\n");
+    // M-b is the prefix, and M-Left another pane.
+    native.send(FromNative::Program(Key::parse("M-b").unwrap()));
+    native.send(FromNative::Program(Key::parse("M-Left").unwrap()));
+    native.type_text("d\n");
+    native.wait_text("^[b^[[1;3Dd");
+    native.type_text("\u{4}");
+    native.type_text("echo 日本é''x\n");
+    native.wait_text("日本éx");
+}
+
+#[test]
+fn what_is_selected_in_a_pane_is_copied_when_asked() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 100, 24);
+    native.wait_text("$");
+    native.send(FromNative::Copy);
+    native.type_text("echo cop''ied\n");
+    native.wait_text("copied");
+    // Selected in copy mode, which copies nothing by itself.
+    native.send(key("M-b"));
+    native.send(key("["));
+    for k in ["k", "0", "v", "$"] {
+        native.send(key(k));
+    }
+    native.settle();
+    assert_eq!(native.clipboard, Vec::<String>::new());
+    native.send(FromNative::Copy);
+    native.wait("the copy", |c| !c.clipboard.is_empty());
+    assert_eq!(native.clipboard[0].trim(), "copied");
 }
 
 #[test]

@@ -74,6 +74,7 @@ pub mod images;
 pub mod keylist;
 pub mod layout;
 pub mod palette;
+mod picked;
 pub mod picture;
 pub mod pictures;
 pub mod serve;

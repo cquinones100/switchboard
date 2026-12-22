@@ -1,0 +1,40 @@
+import XCTest
+
+@testable import SwitchboardKit
+
+final class CommandsTests: XCTestCase {
+    private func command(_ name: String, _ menu: String) -> Command {
+        Command(name: name, words: name, menu: menu, key: nil, written: "", hidden: false)
+    }
+
+    func testACommandIsReadAndItsKeyWrittenWhereAMenuCantShowIt() throws {
+        let json = #"""
+            {"Native":{"Commands":[
+              {"name":"diff","words":"Open the diff","menu":"git","key":{"code":{"Char":"d"},
+               "mods":{"shift":false,"alt":true,"ctrl":false}},"written":"⌘D","hidden":false},
+              {"name":"detach","words":"Detach","menu":"session","key":null,"written":"⌘B D",
+               "hidden":true}]}}
+            """#
+        guard case .commands(let list) = try Frames.decode(tag: 2, payload: Data(json.utf8)) else {
+            return XCTFail("not the commands")
+        }
+        XCTAssertEqual(list.map(\.title), ["Open the diff", "Detach  ⌘B D"])
+        XCTAssertEqual(list[0].key, Key(.char("d"), Mods(alt: true)))
+        XCTAssertEqual(list.map(\.hidden), [false, true])
+    }
+
+    func testATagWithFewCommandsIsInMore() {
+        let tabs = (0..<4).map { command("tab-\($0)", "tabs") }
+        let git = (0..<5).map { command("git-\($0)", "github") }
+        let menus = CommandMenus(
+            tabs + git + [
+                command("a", "theme"), command("b", "aws"), command("c", "help"),
+                command("d", "switchboard"),
+            ])
+        XCTAssertEqual(menus.bar.map(\.title), ["GitHub", "Tabs"])
+        XCTAssertEqual(menus.bar[1].commands, tabs)
+        XCTAssertEqual(menus.more.map(\.title), ["AWS", "Theme"])
+        XCTAssertEqual(menus.help.map(\.name), ["c"])
+        XCTAssertEqual(menus.app.map(\.name), ["d"])
+    }
+}

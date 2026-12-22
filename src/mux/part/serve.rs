@@ -203,6 +203,7 @@ impl Ctx for Server {
 
     fn set_bindings(&mut self, bindings: crate::mux::keys::Bindings) {
         self.bindings = bindings;
+        self.native_keys_changed();
     }
 
     fn client_mut(&mut self, id: ClientId) -> Option<&mut Client> {
@@ -734,6 +735,11 @@ impl Ctx for Server {
         fn open_palette_with(
             client: ClientId,
             front: Option<crate::ui::palette::Answered>,
+        );
+        fn native_answered(
+            client: ClientId,
+            asked_for: crate::mux::native::InFront,
+            answered: Option<crate::ui::palette::Answered>,
         );
         fn beside_done(tab: TabId);
         fn break_pane_to(pane: PaneId, select: bool) -> anyhow::Result<TabId>;

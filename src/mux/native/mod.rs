@@ -19,7 +19,9 @@
 //!   pane's, one for every client, as with the wheel in a terminal;
 //! - a PDF `switchboard look` shows, whole (`send_file`);
 //! - the address of the page a tab's browser view shows, which the client
-//!   opens in a view of its own: it gets none of the browser view's frames.
+//!   opens in a view of its own: it gets none of the browser view's frames;
+//! - how the workspace's keys are pressed on a Mac (`mac_keys`), and the
+//!   palette's commands for its menu bar (`commands`).
 //!
 //! What it sends is structured too (`FromNative`): keys, the mouse and
 //! pastes go where a terminal's go once parsed (`Server::take_input`), so
@@ -45,6 +47,8 @@
 //! An upgrade hands on that a client is native and the pictures it holds
 //! (`Handed`); the new build says its version and sends the screen whole.
 
+mod commands;
+mod mac_keys;
 mod pictures;
 pub mod wire;
 
@@ -106,6 +110,7 @@ pub fn colors(light: bool) -> Colors {
     }
 }
 
+pub use commands::InFront;
 pub use wire::VERSION;
 
 /// The largest file sent whole, leaving room in a frame for what it is.
@@ -136,6 +141,9 @@ pub struct Native {
     histories: HashMap<PaneId, History>,
     asked: HashSet<PaneId>,
     pictures: Sent,
+    menu: commands::Menu,
+    /// The key being handled is for the pane's program alone.
+    for_program: bool,
 }
 
 /// A native client as an upgrade hands it on.
@@ -170,6 +178,11 @@ impl Handed {
 pub(super) struct Refused;
 
 impl Client {
+    /// Whether the key it pressed is for the pane's program alone.
+    pub(crate) fn for_program(&self) -> bool {
+        self.native.as_ref().is_some_and(|n| n.for_program)
+    }
+
     /// Sets the mouse pointer's shape, as its terminal or a native client
     /// takes it.
     pub(super) fn send_pointer(&self, shape: Pointer) {
@@ -223,6 +236,7 @@ impl Native {
         Native {
             cells: None,
             screen: Screen::default(),
+            menu: commands::Menu::default(),
             ..self
         }
     }
@@ -530,6 +544,7 @@ impl Server {
         }
         let input = match sent {
             FromNative::Key(key) => Input::Key(key.normalized()),
+            FromNative::Program(key) => return self.native_program_key(id, key.normalized()),
             FromNative::Mouse(m) => Input::Mouse(m),
             FromNative::Paste(text) => Input::Paste(text),
             FromNative::Focus(true) => Input::FocusIn,
@@ -539,9 +554,44 @@ impl Server {
             FromNative::Page { tab, address } => return self.native_page(id, tab, &address),
             #[cfg(not(feature = "browser"))]
             FromNative::Page { .. } => return,
+            FromNative::Copy => return self.native_copy(id),
+            FromNative::Commands => return self.ask_native_commands(id, 0),
+            FromNative::Run(name) => return self.run_native_command(id, &name),
         };
         let raw = raw_of(&input);
         self.take_input(id, vec![Parsed { input, raw }]);
+    }
+
+    /// A key past the bindings, to whatever has the keys: a box, else the
+    /// pane's program.
+    fn native_program_key(&mut self, id: ClientId, key: input::Key) {
+        self.set_for_program(id, true);
+        let input = Input::Key(key);
+        let raw = raw_of(&input);
+        self.take_input(id, vec![Parsed { input, raw }]);
+        self.set_for_program(id, false);
+    }
+
+    /// Whether the key a client pressed is for the pane's program alone.
+    pub(super) fn for_program(&self, id: ClientId) -> bool {
+        self.clients.get(&id).is_some_and(Client::for_program)
+    }
+
+    fn set_for_program(&mut self, id: ClientId, is: bool) {
+        if let Some(n) = self.clients.get_mut(&id).and_then(|c| c.native.as_mut()) {
+            n.for_program = is;
+        }
+    }
+
+    fn native_copy(&mut self, id: ClientId) {
+        let selected = self
+            .current_pane(id)
+            .and_then(|p| self.panes.get(&p))
+            .and_then(|s| s.pane.selection_text())
+            .filter(|t| !t.is_empty());
+        if let Some(text) = selected {
+            self.to_clipboard(Some(id), &text);
+        }
     }
 
     fn native_scroll(&mut self, id: ClientId, pane: PaneId, rows: i32) {
@@ -612,7 +662,9 @@ impl Server {
             panes: areas,
             title: tab.map(|t| self.tab_label(t)).unwrap_or_default(),
             light: crate::status::theme::light(),
+            easy: self.cmd_keys_pane(id).is_some(),
         };
+        self.native_menu(id);
         let Some(c) = self.clients.get_mut(&id) else {
             return;
         };

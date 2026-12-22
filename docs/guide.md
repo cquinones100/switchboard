@@ -154,7 +154,7 @@ Each notification Claude Code sends (it waits on your permission or an answer, o
 
 ## Keys
 
-`M-` is Alt: Option on a Mac. A capital letter after `M-` is Alt with Shift (`M-H` is Alt+Shift+h). These keys work from any pane; a key not bound here goes to the program in the pane.
+`M-` is Alt: Option on a Mac, or Cmd in [the macOS app](#the-macos-app). A capital letter after `M-` is Alt with Shift (`M-H` is Alt+Shift+h). These keys work from any pane; a key not bound here goes to the program in the pane.
 
 | Key | What it does |
 |---|---|
@@ -2203,8 +2203,13 @@ Opening `Switchboard.app` attaches to the workspace, starting its server when no
 
 It draws the workspace itself rather than through a terminal: text in the font you choose with its ligatures joined, pictures (`switchboard look`, a note's) at the display's full resolution, and a pane's history scrolled with the trackpad a pixel at a time, with a scroll bar to drag. It has no setting of its own in Settings; the theme and everything else you set are the workspace's, but for the `system` theme, which goes by the last terminal's background and is dark until a terminal has attached.
 
-- Every key does what it does in a terminal, with Option as `M-`. Easy mode's `Cmd` keys (`⌘S`, `⌘Z`, `⇧⌘Z`, `⌘X`) reach Notes, and `⌘V` pastes.
-- The View menu's Font… picks the font and its size, `⌘+` and `⌘-` change the size, and `⌘0` puts it back to 13 points. The app keeps your choice. It starts in JetBrains Mono, which it carries.
+- Cmd is `M-`: `⌘D` for `M-d`, `⇧⌘H` for `M-H`, `⌃⌘U` for `C-M-u`, `⌘B` then `D` for `M-b d`. A key with no `M-` (`S-F10`, `C-w`) is itself, and a Cmd key nothing is bound to goes to the pane's program as its `M-` key.
+- The keys macOS and every Mac app have stay theirs: `⌘C`, `⌘V`, `⌘X`, `⌘H`, `⌘Q`, `⌘W`, `⌘M`, `⌘Tab` and `⌘Space`; `⌃⌘D`, `⌃⌘F`, `⌃⌘Q` and `⌃⌘Space`; and every Cmd key with Option. A binding that would land on one, a default or yours in `keys.json`, gains Ctrl, or Shift where it has Ctrl, until it lands on a key that is free: `M-c` is `⌃⌘C`, `M-w` `⌃⌘W`, `M-h` `⌃⌘H`, `M-m` `⌃⌘M`, `M-Tab` `⌃⌘Tab`, `M-Space` `⌃⇧⌘Space` and `C-M-d` `⌃⇧⌘D`. A key you bind keeps its place: with `C-M-c` bound, `M-c` is `⌃⇧⌘C`.
+- `⌘C` copies what is selected in the pane, and `⌘V` pastes. In Notes' easy mode `⌘S`, `⌘Z`, `⇧⌘Z` and `⌘X` save, undo, redo and cut; anywhere else `⌘S` and `⌘Z` are `M-s` and `M-z`.
+- Option is Option: `⌥E` then `E` types `é`. With a key that types nothing it goes to the pane's program and never to a binding: `⌥←` and `⌥→` move by a word, `⌥⌫` deletes one, and `⌥↩` is a new line in Claude's prompt.
+- An input method and dictation work in every pane: what you compose shows underlined at the cursor, and is typed once you commit it.
+- The menu bar has every command `M-p` lists, with its key: a menu for each first tag with four commands or more, the others under More, those about Switchboard in the app's own menu and the help in Help, whose search finds any of them. The commands of the app in front (the diff, Notes, the PR and ticket views) are there while it is, and one that can't be used now is greyed. A key after the prefix, or one of the front app's own, is written after the command's name.
+- The View menu's Font… picks the font and its size, `⌘+` and `⌘-` change the size, and `⌘0` puts it back to 13 points, unless you bind their `M-` keys (`⌘=` is `M-=`, which zooms the pane). The app keeps your choice. It starts in JetBrains Mono, which it carries.
 - `⌘` and a click opens a link, or a web address written in a pane, in the Chrome profile `browser.json` gives its site.
 - A PDF `switchboard look` shows opens in the desktop's viewer, and a tab's browser view shows its page's address with a button that opens it in your browser.
 

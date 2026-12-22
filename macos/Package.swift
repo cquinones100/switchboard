@@ -11,5 +11,6 @@ let package = Package(
         .target(name: "SwitchboardKit"),
         .executableTarget(name: "Switchboard", dependencies: ["SwitchboardKit"]),
         .testTarget(name: "SwitchboardKitTests", dependencies: ["SwitchboardKit"]),
+        .testTarget(name: "SwitchboardTests", dependencies: ["Switchboard"]),
     ]
 )
