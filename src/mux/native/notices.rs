@@ -459,11 +459,12 @@ impl Server {
 }
 
 /// Whether a prompt's lines (`screen::command_asked`) are few enough for a
-/// notification to show whole, and are the request the hook told of.
+/// notification to show whole, and are the request the hook told of, a
+/// command of one line.
 fn shows_whole(command: &str, shown: &[String]) -> bool {
     let solid = |text: &str| -> String { text.split_whitespace().collect() };
     let length: usize = shown.iter().map(|l| l.chars().count()).sum();
-    !command.trim().is_empty()
+    command.trim().lines().count() == 1
         && length <= SHOWN_WHOLE
         && solid(&shown.concat()).starts_with(&solid(command))
 }
@@ -513,6 +514,8 @@ mod tests {
         assert!(shows_whole("cargo test", &shown));
         assert!(!shows_whole("cargo run", &shown), "another request's");
         assert!(!shows_whole("", &shown));
+        let two = ["cd build".to_string(), "rm -rf out".to_string()];
+        assert!(!shows_whole("cd build\nrm -rf out", &two), "two lines");
         let long = format!("echo {}", "a".repeat(SHOWN_WHOLE));
         assert!(!shows_whole(&long, std::slice::from_ref(&long)));
     }
