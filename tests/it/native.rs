@@ -41,7 +41,7 @@ pub struct NativeClient {
     clipboard: Vec<String>,
     exit: Option<Option<String>>,
     /// The files it was asked to show in Quick Look.
-    previews: Vec<Vec<String>>,
+    pub previews: Vec<Vec<String>>,
     /// Whether Spotlight's index is to be kept, each time it was said, and
     /// how many times the tabs were said to change.
     spotlight: Vec<bool>,

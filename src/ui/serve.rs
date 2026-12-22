@@ -49,6 +49,9 @@ enum Spare {
 /// Why pictures can't go beside a tab no client shows.
 const NO_TAB: &str = "no workspace on screen shows the tab";
 
+/// Why pictures aren't shown on a client the server draws no images for.
+const NO_IMAGES: &str = "this terminal doesn't draw the workspace's images";
+
 /// Why pictures can't go beside a tab whose pane leaves no room.
 const NO_SIDE_PANEL: &str =
     "the tab has no side panel (a split side by side, or a pane too wide to leave room beside it)";
@@ -726,7 +729,8 @@ impl Server {
                 // hidden until the tab is in front again; ones M-g brings
                 // back say so instead of opening outside, and only those
                 // shown beside the pane are kept for it.
-                let spare = self.look_spare(client, tab, over);
+                let pdfs = shown.iter().all(|s| s.pdf.is_some());
+                let spare = self.look_spare(client, tab, over, pdfs);
                 if let Spare::Gone(why) = spare {
                     if brought_back {
                         return self.say(Some(client), &looks::not_here(why));
@@ -874,20 +878,36 @@ impl Server {
             let files = files.iter().map(|(f, _)| f.clone()).collect();
             crate::phone::serve::Phone::look(self, tab, files, before_after);
         }
-        // A native client shows a PDF beside the pane too.
+        // A native client shows a PDF beside the pane too, drawing its pages
+        // itself with the server's images off, when only its pictures go
+        // elsewhere.
         let native = client.is_some_and(|id| self.is_native(id));
-        let beside = |k: &Kind| *k == Kind::Picture || native && *k == Kind::Pdf;
+        let on = client.and_then(|c| self.clients.get(&c));
+        let draws = on.is_none_or(|c| self.graphics_of(c).is_some());
+        let has = |kind: Kind| files.iter().any(|(_, k)| *k == kind);
+        let left_out = native && !draws && has(Kind::Picture);
+        let beside = |k: &Kind| match k {
+            Kind::Picture => !left_out,
+            Kind::Pdf => native,
+            Kind::Viewer => false,
+        };
+        let quick_look = !draws && crate::mux::native::has_quick_look(&self.clients);
+        let place = match quick_look && (has(Kind::Picture) || has(Kind::Viewer)) {
+            false => "the desktop's viewer",
+            true if has(Kind::Pdf) => "the app's Quick Look, a PDF in the desktop's viewer",
+            true => "the app's Quick Look",
+        };
         let pictures = files.iter().filter(|(_, k)| beside(k)).count();
         #[cfg(feature = "browser")] // A page beside the pane closes for them.
         crate::browser::serve::room_for_pictures(self, tab, pictures, over.is_none());
         // Why the pictures can't go beside the pane, said back so whoever
         // asked (Claude, mostly) can tell you where they went.
         let outside = match (client, tab) {
-            _ if pictures == 0 => Err(None),
+            _ if pictures == 0 => Err(left_out.then(|| NO_IMAGES.to_string())),
             _ if pictures > pictures::MOST => {
                 Err(Some(format!("more than {} pictures", pictures::MOST)))
             }
-            (Some(client), Some(tab)) => match self.look_spare(client, tab, over) {
+            (Some(client), Some(tab)) => match self.look_spare(client, tab, over, native) {
                 Spare::Gone(why) => Err(Some(why.to_string())),
                 _ => Ok((client, tab)),
             },
@@ -897,13 +917,7 @@ impl Server {
             Ok(beside) => beside,
             Err(why) => {
                 let files = files.into_iter().map(|(f, _)| f).collect();
-                let on = client.and_then(|c| self.clients.get(&c));
-                let draws = on.is_none_or(|c| self.graphics_of(c).is_some());
                 open_outside(files, number, self.answers(client), client, false, draws);
-                let place = match draws || !crate::mux::native::has_quick_look(&self.clients) {
-                    true => "the desktop's viewer",
-                    false => "the app's Quick Look",
-                };
                 return Reply::ok(
                     why.map(|why| format!("Opening in {place}: {why}\n"))
                         .unwrap_or_default(),
@@ -917,7 +931,7 @@ impl Server {
                 if untrusted(&file, &tx, Some(client)) {
                     continue;
                 }
-                match looks::read(&file, kind, native) {
+                match looks::read(&file, kind, native, draws) {
                     Some(read) => shown.push(read),
                     // In Quick Look a picture this couldn't decode too.
                     None => {
@@ -936,7 +950,14 @@ impl Server {
                 over,
             }));
         });
-        Reply::ok("")
+        if !left_out {
+            return Reply::ok("");
+        }
+        let place = match quick_look {
+            true => "the app's Quick Look",
+            false => "the desktop's viewer",
+        };
+        Reply::ok(format!("Opening the pictures in {place}: {NO_IMAGES}\n"))
     }
 
     /// Where pictures shown beside a tab's pane go on a client: the empty
@@ -946,8 +967,9 @@ impl Server {
     /// over the screen is in front of columns the tab has. With no such
     /// columns, a tool the pictures were asked for from (`over`: the diff,
     /// which takes the side panel itself, or stands in a pane's place)
-    /// holds them over it until they are closed.
-    fn look_spare(&self, client: ClientId, tab: TabId, over: Option<PaneId>) -> Spare {
+    /// holds them over it until they are closed. `pdfs` where they are all
+    /// PDFs, whose pages a native client draws with the server's images off.
+    fn look_spare(&self, client: ClientId, tab: TabId, over: Option<PaneId>, pdfs: bool) -> Spare {
         let Some(c) = self.clients.get(&client) else {
             return Spare::Gone(NO_TAB);
         };
@@ -958,8 +980,8 @@ impl Server {
         if !s.tabs.contains(&tab) {
             return Spare::Gone(NO_TAB);
         }
-        if self.graphics_of(c).is_none() {
-            return Spare::Gone("this terminal doesn't draw the workspace's images");
+        if self.graphics_of(c).is_none() && !(pdfs && self.is_native(client)) {
+            return Spare::Gone(NO_IMAGES);
         }
         // A zoomed pane covers the side panel the tab has once zoomed out.
         let (spread, pane) = s.unzoomed_areas(t);
@@ -1003,18 +1025,18 @@ impl Server {
         let Some(c) = self.clients.get(&id) else {
             return;
         };
-        let tabs: Vec<(TabId, Option<PaneId>)> = c
+        let tabs: Vec<(TabId, Option<PaneId>, bool)> = c
             .overlays
             .main()
             .iter()
-            .filter_map(|l| pictures_of(l).map(|p| (p.tab, p.over)))
+            .filter_map(|l| pictures_of(l).map(|p| (p.tab, p.over, p.only_pdfs())))
             .collect();
         if tabs.is_empty() {
             return;
         }
         let spares: Vec<(TabId, Spare)> = tabs
             .into_iter()
-            .map(|(tab, over)| (tab, self.look_spare(id, tab, over)))
+            .map(|(tab, over, pdfs)| (tab, self.look_spare(id, tab, over, pdfs)))
             .collect();
         let gone: Vec<TabId> = spares
             .iter()

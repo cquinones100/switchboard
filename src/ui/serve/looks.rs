@@ -32,11 +32,12 @@ pub(super) fn not_here(why: &str) -> String {
 }
 
 /// Reads a file to show beside a pane: a picture, or for a native client a
-/// PDF a frame to it holds. None for what the desktop's viewer opens.
-pub(super) fn read(file: &Path, kind: Kind, native: bool) -> Option<pictures::Shown> {
+/// PDF a frame to it holds. None for what is opened outside: a picture too
+/// where the server's images aren't drawn (`draws`).
+pub(super) fn read(file: &Path, kind: Kind, native: bool, draws: bool) -> Option<pictures::Shown> {
     let holds = |m: std::fs::Metadata| m.len() <= crate::mux::native::MOST_FILE;
     let (img, pdf) = match kind {
-        Kind::Picture => (picture::decode(file).ok()?, None),
+        Kind::Picture if draws => (picture::decode(file).ok()?, None),
         Kind::Pdf if native && std::fs::metadata(file).is_ok_and(holds) => {
             let bytes = std::fs::read(file).ok()?;
             (image::RgbaImage::new(1, 1), Some(bytes.into()))
@@ -217,10 +218,13 @@ impl Server {
         if kept.is_empty() {
             return self.say(Some(client), NONE_KEPT);
         }
-        if let Spare::Gone(why) = self.look_spare(client, tab, None) {
+        let has_pdf = kept.iter().any(|f| crate::mux::native::is_pdf(f));
+        if let Spare::Gone(why) = self.look_spare(client, tab, None, has_pdf) {
             return self.say(Some(client), &not_here(why));
         }
         let native = self.is_native(client);
+        let on = self.clients.get(&client);
+        let draws = on.is_some_and(|c| self.graphics_of(c).is_some());
         let tx = self.answers(client);
         tokio::task::spawn_blocking(move || {
             let mut shown = Vec::new();
@@ -242,7 +246,7 @@ impl Server {
                     pdfs += 1;
                     continue;
                 }
-                if let Some(mut read) = read(&file, kind, native) {
+                if let Some(mut read) = read(&file, kind, native, draws) {
                     read.img = pictures::scaled_to_side(read.img);
                     shown.push(read);
                 }

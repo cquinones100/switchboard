@@ -227,6 +227,31 @@ fn look_shows_a_picture_and_a_pdf_beside_the_pane() {
 }
 
 #[test]
+fn look_shows_a_pdf_beside_the_pane_with_the_servers_images_off() {
+    let on = r#"{"lone_pane_width": "100", "server_images": false}"#;
+    let server = TestServer::start_with_settings(on);
+    let mut native = NativeClient::attach(&server, 220, 40);
+    native.wait_text("$");
+    let png = server.dir.path().join("a shot.png");
+    crate::common::four_colours(&png, 64);
+    let pdf = server.dir.path().join("a page.pdf");
+    std::fs::write(&pdf, b"%PDF-1.4 not much of one").unwrap();
+    let (png, pdf) = (png.to_str().unwrap(), pdf.to_str().unwrap());
+    let (_, said, _) = server.run(&["look", pdf]);
+    assert_eq!(said, "");
+    native.wait("the PDF", |c| looks(c).is_some_and(|l| l.items[0].pdf));
+    assert!(native.previews.is_empty());
+    // A picture beside it goes where one alone does, and is said to.
+    let (_, said, _) = server.run(&["look", png, pdf]);
+    let words = "Opening the pictures in the app's Quick Look";
+    assert!(said.starts_with(words), "{said}");
+    native.wait("the picture", |c| c.previews.len() == 1);
+    native.wait("the PDF alone", |c| {
+        looks(c).is_some_and(|l| l.items.len() == 1 && l.items[0].pdf)
+    });
+}
+
+#[test]
 fn mission_control_has_a_window_of_its_own_beside_the_workspaces() {
     let server = TestServer::start();
     let mut native = NativeClient::attach(&server, 160, 40);

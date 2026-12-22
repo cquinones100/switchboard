@@ -244,6 +244,11 @@ impl Pictures {
         }
     }
 
+    /// Whether every one is a PDF, which the macOS app draws itself.
+    pub fn only_pdfs(&self) -> bool {
+        self.items.iter().all(|i| i.pdf.is_some())
+    }
+
     /// What is shown now, for a client that draws it itself; none while
     /// hidden. How many fit is worked out here, as nothing else is drawn.
     pub fn panel(&mut self) -> Option<Panel> {
