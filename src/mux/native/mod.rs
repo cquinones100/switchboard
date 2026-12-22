@@ -72,6 +72,7 @@ use super::proto::{self, ServerMsg, ToView};
 use super::server::{Client, ClientId, Event, Server};
 use super::sixel::place::Drawn;
 use super::terminal::Colors;
+use super::upgrade::Handover;
 use super::{MouseReporting, PaneId, PaneModes, TabId};
 use crate::ui::pointer::Pointer;
 use crate::ui::serve::{open_outside, untrusted};
@@ -504,6 +505,16 @@ pub enum NativeEvent {
 impl Part for NativeClients {
     fn name(&self) -> &'static str {
         "native clients"
+    }
+
+    /// The terminals whose window is without the keys, which one says only
+    /// as it changes.
+    fn hand_over(&self, handover: &mut Handover) {
+        handover.behind = self.behind.iter().map(|id| id.0).collect();
+    }
+
+    fn take_up(&mut self, _: &mut dyn Ctx, handover: &Handover) {
+        self.behind = handover.behind.iter().map(|id| ClientId(*id)).collect();
     }
 
     fn on_event(&mut self, ctx: &mut dyn Ctx, event: Box<dyn std::any::Any + Send>) {

@@ -133,10 +133,9 @@ impl Server {
         let screen = self.panes.get(&pane).map(|slot| slot.pane.text(0));
         let command = found
             .as_ref()
-            .filter(|f| !is_question(f))
             .and(screen.as_deref().and_then(screen::command_asked));
         let answers = match (&found, &command) {
-            (Some(found), _) if is_question(found) => answers_of(found),
+            (Some(found), None) if self.asks_question(pane, found) => answers_of(found),
             (Some(found), Some(shown))
                 if permission.is_some_and(|w| w.tool == "Bash" && shows_whole(&w.words, shown)) =>
             {
@@ -157,6 +156,15 @@ impl Server {
             answers,
         };
         (ask, about.filter(|words| !words.is_empty()))
+    }
+
+    /// Whether a pane's prompt is a question Claude asked, or a step of
+    /// several, rather than something it wants allowed: as its hook told it
+    /// too, since a command can draw a question's lines in its own prompt.
+    fn asks_question(&self, pane: PaneId, found: &screen::Prompt) -> bool {
+        let agent_ask = self.agents.get(pane).and_then(|a| a.ask.as_ref());
+        agent_ask.is_some_and(|w| w.kind == WaitKind::Question)
+            && (found.free.is_some() || !found.steps.is_empty())
     }
 
     /// The title a tab's notifications have, as the banner's.
@@ -363,12 +371,17 @@ impl Server {
         }
     }
 
-    /// The question an answer brought, told as the one before it was.
+    /// The question an answer brought, told as the one before it was. A
+    /// permission it brought has a hook of its own to tell it.
     fn tell_next(&self, pane: PaneId, answered: &str) {
         let Some(tab) = self.panes.get(&pane).map(|s| s.tab) else {
             return;
         };
         if self.agents.state(pane) != Some(State::Waiting) || !notifications_on() {
+            return;
+        }
+        let found = self.part::<Remote>().prompt_of(self, pane);
+        if !found.is_some_and(|f| self.asks_question(pane, &f)) {
             return;
         }
         let (ask, about) = self.ask_of(pane);
@@ -397,12 +410,6 @@ impl Server {
             ask: None,
         });
     }
-}
-
-/// Whether a prompt is a question Claude asked, or a step of several, rather
-/// than something it wants allowed.
-fn is_question(found: &screen::Prompt) -> bool {
-    found.free.is_some() || !found.steps.is_empty()
 }
 
 /// Whether a prompt's lines (`screen::command_asked`) are few enough for a
