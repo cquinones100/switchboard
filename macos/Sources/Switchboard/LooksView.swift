@@ -107,14 +107,19 @@ struct LooksView: View {
         .onRightClick { act(.take(at)) }
     }
 
-    private func pdf(_ item: Looks.Item, _ at: Int) -> some View {
-        PDFPages(
-            document: pictures.pdfs[item.key], at: at, scroller: scroller, background: look.list,
-            openLink: openLink)
+    @ViewBuilder private func pdf(_ item: Looks.Item, _ at: Int) -> some View {
+        if pictures.unreadable.contains(item.key) {
+            Text("This PDF can't be read").font(.system(size: 13)).foregroundStyle(look.dim)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            PDFPages(
+                document: pictures.pdfs[item.key], at: at, scroller: scroller,
+                background: look.list, openLink: openLink)
+        }
     }
 }
 
-/// The last PDF drawn, which the keys scroll while it is chosen.
+/// The PDFs drawn, the chosen one scrolled by the keys.
 final class PDFScroller {
     /// Each PDF shown, by its place in the panel.
     fileprivate let views = NSMapTable<NSNumber, PDFView>.strongToWeakObjects()

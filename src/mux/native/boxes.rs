@@ -128,6 +128,7 @@ impl Server {
         let size = Rect::new(0, 0, c.cols, c.rows);
         let mut held: Vec<(Shown, Held)> = Vec::new();
         let mut over: Vec<Rect> = Vec::new();
+        let mut over_has_keys = false;
         for window in [Window::Main, Window::Mission] {
             for layer in c.overlays.of_mut(window) {
                 let is_mission = layer.overlay.kind() == "mission";
@@ -156,6 +157,7 @@ impl Server {
                         drawn_in(&alone.buf)
                     }));
                     if !layer.overlay.lets_through() {
+                        over_has_keys = true;
                         held.retain(|(_, h)| matches!(h, Held::Panel(_)));
                     }
                     continue;
@@ -214,7 +216,7 @@ impl Server {
                         title: panel.title,
                         tab: panel.tab,
                         items,
-                        chosen: panel.chosen,
+                        chosen: panel.chosen.filter(|_| !over_has_keys),
                         first: panel.first,
                         under: over
                             .iter()

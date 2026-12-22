@@ -400,14 +400,18 @@ fn a_box_drawn_as_cells_is_let_through_the_pictures_it_is_over() {
     server.ok(&["look", png.to_str().unwrap()]);
     native.wait("the picture", |c| looks(c).is_some());
     assert!(looks(&native).unwrap().under.is_empty());
+    act(&mut native, Window::Main, describe::Act::Go(0));
+    native.wait("it chosen", |c| looks(c).unwrap().chosen == Some(0));
     server.ok(&["press", "rename-tab"]);
     native.wait("the box over it", |c| {
         looks(c).is_some_and(|l| !l.under.is_empty())
     });
+    // What is typed is the box's, so the picture has no keys to take.
+    assert_eq!(looks(&native).unwrap().chosen, None);
     let [x, _, cols, _] = looks(&native).unwrap().under[0];
     assert!(x + cols > looks(&native).unwrap().x);
     key(&mut native, "Escape");
     native.wait("the picture alone", |c| {
-        looks(c).is_some_and(|l| l.under.is_empty())
+        looks(c).is_some_and(|l| l.under.is_empty() && l.chosen == Some(0))
     });
 }

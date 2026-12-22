@@ -7,21 +7,27 @@ import SwitchboardKit
 final class Pictures: ObservableObject {
     @Published private(set) var images: [UInt64: CGImage] = [:]
     @Published private(set) var pdfs: [UInt64: PDFDocument] = [:]
+    /// The PDFs sent that PDFKit can't read.
+    @Published private(set) var unreadable: Set<UInt64> = []
 
     func take(_ key: UInt64, width: Int, height: Int, pixels: Data) {
         images[key] = image(width: width, height: height, pixels: pixels)
     }
 
-    func take(_ key: UInt64, pdf: Data) { pdfs[key] = PDFDocument(data: pdf) }
+    func take(_ key: UInt64, pdf: Data) {
+        pdfs[key] = PDFDocument(data: pdf)
+        if pdfs[key] == nil { unreadable.insert(key) }
+    }
 
     func forget(_ keys: [UInt64]) {
         for key in keys {
             images[key] = nil
             pdfs[key] = nil
+            unreadable.remove(key)
         }
     }
 
-    func clear() { (images, pdfs) = ([:], [:]) }
+    func clear() { (images, pdfs, unreadable) = ([:], [:], []) }
 
     private func image(width: Int, height: Int, pixels: Data) -> CGImage? {
         guard width > 0, height > 0, pixels.count >= width * height * 4,
