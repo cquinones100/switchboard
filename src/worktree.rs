@@ -1091,10 +1091,14 @@ pub fn tab_command(script: &str, name: &str, args: &[String]) -> Vec<String> {
 /// `respawn-pane` are given one) started through an interactive shell, which
 /// reads your rc for the PATH: the server keeps the environment it started
 /// with, whose PATH may lack `~/.local/bin` or your Node, and Claude's hooks
-/// need both. The shell gives way to the program (`exec`), so the pane runs
-/// the program itself and closes when it ends. A command that is an
-/// interactive shell already (`tab_command`'s) is left as it is: it reads your rc
-/// itself, and `opens_work` reads its words.
+/// need both. The stand-ins for cargo, npm and pnpm go first on that PATH
+/// again, since a program named here has no session-start hook to put them
+/// back. The shell gives way to the program (`exec`), so the pane runs the
+/// program itself and closes when it ends; one the PATH lacks leaves the
+/// shell there under its error, so a mistyped `respawn-pane` doesn't close
+/// the pane. A command that is an interactive shell already
+/// (`tab_command`'s) is left as it is: it reads your rc itself, and
+/// `opens_work` reads its words.
 pub fn through_shell(command: Vec<String>) -> Vec<String> {
     let reads_your_rc = matches!(
         command.as_slice(),
@@ -1107,8 +1111,15 @@ pub fn through_shell(command: Vec<String>) -> Vec<String> {
         return command;
     }
     let shell = work_shell();
+    // An alias of the program's name would pass `command -v` and not `exec`.
+    let line = format!(
+        "PATH={}:\"$PATH\"; unalias -- \"$1\" 2>/dev/null; \
+         command -v -- \"$1\" >/dev/null && exec \"$@\"; \"$@\"; exec {} -i",
+        shell_quote(&crate::cmd::slot::bin_dir().to_string_lossy()),
+        shell_quote(&shell)
+    );
     let name = shell.clone();
-    let mut words = vec![shell, "-i".into(), "-c".into(), "exec \"$@\"".into(), name];
+    let mut words = vec![shell, "-i".into(), "-c".into(), line, name];
     words.extend(command);
     words
 }
@@ -1409,7 +1420,8 @@ mod tests {
         let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let named = words(&["claude", "an \"idea\" and $(dollars)"]);
         let through = through_shell(named.clone());
-        assert_eq!(through[1..4], words(&["-i", "-c", "exec \"$@\""]));
+        assert_eq!(through[1..3], words(&["-i", "-c"]));
+        assert!(!through[3].contains("idea"), "{}", through[3]);
         assert_eq!(through[5..], named);
         // A shell that reads your rc already isn't put in another.
         let wt = tab_running("worktree-from-ticket", "wt", &words(&["x"]));

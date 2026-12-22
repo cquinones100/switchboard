@@ -362,6 +362,39 @@ fn a_named_program_has_your_rcs_path_and_its_arguments_as_given() {
     client.wait_for("the split's program replaced", |_| !has_started(split));
     server.ok(&["respawn-pane", "-k", "-t", split, "--", "rc-tool", given]);
     client.wait_for("the respawned program", |_| has_started(split));
+
+    // A cargo your rc puts first is still behind Switchboard's own.
+    server.ok(&[
+        "respawn-pane",
+        "-k",
+        "-t",
+        split,
+        "--",
+        "sh",
+        "-c",
+        "echo \"first=${PATH%%:*}\"; sleep 30",
+    ]);
+    client.wait_for("the stand-ins first on the PATH", |_| {
+        server
+            .ok(&["capture-pane", "-t", split])
+            .replace('\n', "")
+            .contains(".local/share/switchboard/bin")
+    });
+
+    // One that isn't there leaves a shell in the pane, not the pane closed.
+    server.ok(&["respawn-pane", "-k", "-t", split, "--", "no-such-tool"]);
+    client.wait_for("the shell's error", |_| {
+        server
+            .ok(&["capture-pane", "-t", split])
+            .contains("not found")
+    });
+    server.ok(&["send-keys", "-t", split, "-l", "echo still-$((40+2))"]);
+    server.ok(&["send-keys", "-t", split, "Enter"]);
+    client.wait_for("a shell in its place", |_| {
+        server
+            .ok(&["capture-pane", "-t", split])
+            .contains("still-42")
+    });
 }
 
 #[test]
