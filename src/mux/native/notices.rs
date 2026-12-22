@@ -44,9 +44,8 @@ use crate::settings::{self, Key};
 /// Who answered, as the server's log names it after "from your".
 const APP: &str = "Mac app";
 
-/// The most of a command and its description a notification is sure to show
-/// whole.
-const COMMAND_SHOWN: usize = 100;
+/// The most of what is asked a notification is sure to show whole.
+const SHOWN_WHOLE: usize = 100;
 
 /// How long an answer has to bring the next question.
 const NEXT_QUESTION: Duration = Duration::from_secs(1);
@@ -142,6 +141,12 @@ impl Server {
                 let mut whole = found.clone();
                 whole.options.retain(|o| !found.more.contains(&o.n));
                 answers_of(&whole)
+            }
+            // What an MCP server asks for, its question read whole.
+            (Some(found), None)
+                if found.arrows && found.question.chars().count() <= SHOWN_WHOLE =>
+            {
+                answers_of(found)
             }
             _ => Vec::new(),
         };
@@ -421,12 +426,18 @@ impl Server {
             return;
         };
         let typed = typed.map(|t| format!("\nYou wrote: {t}"));
-        self.tell_app(Notice {
-            title: self.notice_title(tab),
-            text: format!("{what}: {why}{}", typed.unwrap_or_default()),
+        let title = self.notice_title(tab);
+        let text = format!("{what}: {why}{}", typed.unwrap_or_default());
+        let notice = Notice {
+            title: title.clone(),
+            text: text.clone(),
             tab: Some(tab),
             ask: None,
-        });
+        };
+        // The app may have gone, or lost macOS's leave, since.
+        if !self.tell_app(notice) {
+            tokio::task::spawn_blocking(move || crate::platform::notify(&title, &text));
+        }
     }
 }
 
@@ -436,7 +447,7 @@ fn shows_whole(command: &str, shown: &[String]) -> bool {
     let solid = |text: &str| -> String { text.split_whitespace().collect() };
     let length: usize = shown.iter().map(|l| l.chars().count()).sum();
     !command.trim().is_empty()
-        && length <= COMMAND_SHOWN
+        && length <= SHOWN_WHOLE
         && solid(&shown.concat()).starts_with(&solid(command))
 }
 
@@ -485,7 +496,7 @@ mod tests {
         assert!(shows_whole("cargo test", &shown));
         assert!(!shows_whole("cargo run", &shown), "another request's");
         assert!(!shows_whole("", &shown));
-        let long = format!("echo {}", "a".repeat(COMMAND_SHOWN));
+        let long = format!("echo {}", "a".repeat(SHOWN_WHOLE));
         assert!(!shows_whole(&long, std::slice::from_ref(&long)));
     }
 }

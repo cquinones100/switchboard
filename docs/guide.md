@@ -2219,7 +2219,7 @@ While it is attached, it tells you what the desktop's notifications would, in th
 
 - A click on a notification opens its tab.
 - One for a Claude waiting on you shows the question, with a button for each answer and Reply… for words of your own. Where the question takes your own words, the reply is its answer. Anywhere else (a permission, a prompt that can't be read) the reply declines the prompt, as `Esc` does, and is then sent as a message.
-- A permission has its buttons only where the notification shows all it would allow, a Bash command and its description of up to 100 characters together. An edit, a connector's call or a longer command has Reply… alone, as a question that takes several answers does: click it to answer in the tab. After an answer, the next question of the same prompt comes as a notification of its own.
+- A permission has its buttons only where the notification shows all it would allow, a Bash command and its description of up to 100 characters together. What an MCP server asks you to accept or decline has them as short. An edit, a connector's call or a longer request has Reply… alone, as a question that takes several answers does: click it to answer in the tab. After an answer, the next question of the same prompt comes as a notification of its own.
 - An answer for a prompt that has changed since is not sent, and a notification says so, with your words in it.
 - The Dock's badge counts the tabs waiting on you that you haven't looked at since they began to wait. The menu bar item counts and lists every tab waiting on you until it is answered, each opening its tab.
 

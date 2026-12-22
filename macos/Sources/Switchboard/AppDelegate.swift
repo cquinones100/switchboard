@@ -16,9 +16,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private lazy var waiting = WaitingMenu { [weak self] in self?.open(tab: $0) }
     /// Whether macOS lets the app show notifications, once it has said.
     private var mayNotify: Bool?
-    /// What was chosen on notifications with nothing attached, as when the
-    /// choice opened the app: sent once attached, the server refusing an
-    /// answer whose prompt has changed.
+    /// What was chosen on notifications, until the server can take it: the
+    /// choice may have opened the app, or the server may not take this
+    /// one's version. It refuses an answer whose prompt has changed.
     private var unsent: [ToServer] = []
     private var connection: Connection?
     private var server: Server?
@@ -56,17 +56,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func tell(mayNotify may: Bool) {
         if mayNotify != may { connection?.send(.notices(may)) }
         mayNotify = may
+        sendUnsent()
+    }
+
+    /// Sends what was chosen once the workspace is shown, so the server has
+    /// taken the app, and knows whether it can say one was refused.
+    private func sendUnsent() {
+        guard let connection, window.contentView === workspace, mayNotify != nil else { return }
+        unsent.forEach(connection.send)
+        unsent = []
     }
 
     private func choose(_ choice: Notice.Choice, on notice: Notice) {
         // Attached to nothing, the window says why it has to wait.
         if choice == .click || connection == nil { bringForward() }
         guard let message = notice.message(for: choice) else { return }
-        if let connection {
-            connection.send(message)
-        } else {
-            unsent.append(message)
-        }
+        unsent.append(message)
+        sendUnsent()
     }
 
     private func open(tab: Int) {
@@ -136,8 +142,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             end: { [weak self] in self?.end($0) })
         guard let connection else { return end(.gone) }
         if let mayNotify { connection.send(.notices(mayNotify)) }
-        unsent.forEach(connection.send)
-        unsent = []
     }
 
     /// The workspace takes the window with its first screen, so nothing is
@@ -158,6 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         workspace.take(message)
         window.makeFirstResponder(workspace)
         workspace.focusChanged()
+        sendUnsent()
     }
 
     private func end(_ why: Connection.End) {

@@ -184,6 +184,9 @@ pub struct PaneAgent {
     /// Whether you have looked at its tab since it began to wait, which
     /// takes it off the macOS app's badge (src/mux/native/notices.rs).
     pub wait_seen: bool,
+    /// Whether auto mode took a request up while the pane waited on another:
+    /// one it doesn't allow is told by a Notification alone.
+    pub asked_since: bool,
     /// When the conversation itself last ran a hook (ms), which tells work
     /// you interrupted from work a prompt came after.
     pub heard: i64,
@@ -874,6 +877,7 @@ impl Agents {
         // One made while the pane already waits on you leaves that wait.
         if hook.event == "PermissionRequest" && hook.permission_mode == "auto" {
             if agent.state == Some(State::Waiting) {
+                agent.asked_since = true;
                 return false;
             }
             agent.asked = Some(Asked {
@@ -900,8 +904,8 @@ impl Agents {
                 Some(hook.waiter()),
                 (!hook.call.is_empty()).then(|| hook.call.clone()),
             );
-            // Another request than the one looked at.
-            if (&agent.wait_by, &agent.wait_call) != (&by, &call) {
+            // Another request than the one looked at, as far as is told.
+            if call.is_none() || (&agent.wait_by, &agent.wait_call) != (&by, &call) {
                 agent.wait_seen = false;
             }
             (agent.wait_by, agent.wait_call) = (by, call);
@@ -923,6 +927,9 @@ impl Agents {
         let agent = self.panes.entry(pane).or_default();
         let already = agent.state == Some(State::Waiting);
         let changed = set_state(agent, Some(State::Waiting), now, front);
+        if std::mem::take(&mut agent.asked_since) {
+            agent.wait_seen = false;
+        }
         // A request auto mode kept as work reached you after all, unless
         // the pane already waited on something else.
         if let Some(asked) = agent.asked.take()
@@ -1305,6 +1312,7 @@ fn set_state(agent: &mut PaneAgent, state: Option<State>, now: i64, front: bool)
     let changed = agent.state != state;
     agent.state = state;
     agent.wait_seen = false;
+    agent.asked_since = false;
     agent.since = if state.is_some() { now } else { 0 };
     changed
 }
@@ -1710,6 +1718,22 @@ mod tests {
         on(&mut a, "PermissionRequest", json!({"agent_id": "a2"}), 159);
         assert!(!on(&mut a, "PostToolUse", json!({"agent_id": "a1"}), 160));
         assert!(on(&mut a, "PostToolUse", json!({"agent_id": "a2"}), 161));
+        // Each is one nobody has looked at yet, though it names no call.
+        on(&mut a, "PermissionRequest", json!({}), 161);
+        a.waits_seen(&[P], true);
+        on(&mut a, "PermissionRequest", json!({}), 161);
+        assert!(!a.get(P).unwrap().wait_seen);
+        // In auto mode one is told by its Notification, and a late one of
+        // the request looked at changes nothing.
+        a.waits_seen(&[P], true);
+        a.wait(P, 161, false, true);
+        assert!(a.get(P).unwrap().wait_seen);
+        let auto = json!({"agent_id": "a1", "permission_mode": "auto"});
+        on(&mut a, "PermissionRequest", auto, 161);
+        assert!(a.get(P).unwrap().wait_seen, "it may be allowed");
+        a.wait(P, 161, false, true);
+        assert!(!a.get(P).unwrap().wait_seen);
+        on(&mut a, "PostToolUse", json!({}), 161);
         // An automatic compaction leaves a subagent's wait with the subagent.
         on(&mut a, "PermissionRequest", json!({"agent_id": "a1"}), 162);
         assert!(!on(&mut a, "PreCompact", json!({"trigger": "auto"}), 163));

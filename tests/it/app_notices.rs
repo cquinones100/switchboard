@@ -369,3 +369,32 @@ fn a_command_drawn_as_a_question_has_no_answers() {
     assert!(ask.prompt.is_some());
     assert!(ask.answers.is_empty(), "{ask:?}");
 }
+
+#[test]
+fn an_mcp_servers_prompt_is_accepted_only_where_it_is_shown_whole() {
+    let server = start(&[]);
+    let mut app = app(&server);
+    let pane = claude(&server, 0);
+    let prompt = |question: &str| {
+        format!(
+            " MCP server \"tickets\" requests your input\n\n {question}\n\n ❯ Accept   Decline\n\n ↑/↓ to navigate · Esc to cancel\n"
+        )
+    };
+    draw(
+        &server,
+        &pane,
+        &prompt("File the ticket?"),
+        &prompt(&"File it? ".repeat(12)),
+    );
+    let asked = || notified(&server, &pane, "elicitation_dialog", "Input needed");
+    asked();
+    let ask = notice(&mut app).ask.expect("a wait");
+    assert_eq!(labels(&ask), ["Accept", "Decline"]);
+    server.ok(&["send-keys", "-t", &pane, "Enter"]);
+    wait_until(&server, "the longer one", || {
+        screen(&server, &pane).contains("File it? File it?")
+    });
+    asked();
+    let ask = notice(&mut app).ask.expect("a wait");
+    assert!(ask.prompt.is_some() && ask.answers.is_empty(), "{ask:?}");
+}
