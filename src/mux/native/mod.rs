@@ -399,9 +399,19 @@ struct View {
     /// Whether it was told anything: a new connection always is, since a
     /// view starting waits to hear whether to start Chrome.
     told: bool,
+    /// How many moves of native clients it was told since it connected.
+    #[cfg_attr(not(feature = "browser"), allow(dead_code))]
+    moves: u64,
 }
 
 pub enum NativeEvent {
+    /// A browser view's page went here, in Chrome, once it had taken so
+    /// many moves of native clients.
+    Went {
+        pane: PaneId,
+        address: String,
+        moves: u64,
+    },
     /// A browser view's connection opened.
     View {
         pane: PaneId,
@@ -429,9 +439,33 @@ impl Part for NativeClients {
         };
         match *event {
             NativeEvent::View { pane, resting, tx } => {
-                let told = false;
-                self.views.insert(pane, View { tx, resting, told });
+                let view = View {
+                    tx,
+                    resting,
+                    told: false,
+                    moves: 0,
+                };
+                self.views.insert(pane, view);
             }
+            // Dropped once a native client has moved the page since, which
+            // the view is about to hear of: Chrome may still be opening the
+            // page before, and the page moved last leads.
+            #[cfg(feature = "browser")]
+            NativeEvent::Went {
+                pane,
+                address,
+                moves,
+            } => {
+                use crate::browser::{TAB_BROWSE, check_address};
+                if self.views.get(&pane).is_some_and(|v| v.moves == moves)
+                    && let Ok(address) = check_address(&address)
+                    && let Some(tab) = ctx.pane_tab(pane)
+                {
+                    ctx.set_tab_opt(tab, TAB_BROWSE, Some(&address));
+                }
+            }
+            #[cfg(not(feature = "browser"))]
+            NativeEvent::Went { .. } => {}
             NativeEvent::File {
                 client,
                 name,
@@ -621,8 +655,10 @@ impl Server {
             n.pages.insert(tab, wire::Page { pane, address });
         }
         self.set_tab_opt(tab, TAB_BROWSE, Some(&address));
-        if let Some(view) = self.part::<NativeClients>().views.get(&pane) {
-            let _ = view.tx.send(ServerMsg::View(ToView::Go(address)));
+        if let Some(view) = self.part_mut::<NativeClients>().views.get_mut(&pane) {
+            view.moves += 1;
+            let go = ToView::Go(address, view.moves);
+            let _ = view.tx.send(ServerMsg::View(go));
         }
     }
 

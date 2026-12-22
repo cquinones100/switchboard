@@ -143,6 +143,18 @@ impl Frames {
         (self.waiting, self.last, self.owed) = (None, None, None);
     }
 
+    /// Tells the server where the page went, `moves` of a native client's
+    /// taken by then; false with no connection to say it on.
+    pub fn went(&mut self, address: &str, moves: u64) -> bool {
+        let went = ClientMsg::Went {
+            address: address.to_string(),
+            moves,
+        };
+        self.conn
+            .as_mut()
+            .is_some_and(|(stream, _)| stream.write_all(&proto::encode_client(&went)).is_ok())
+    }
+
     /// A frame Chrome sent, in place of one still waiting.
     pub fn take(&mut self, jpeg: Vec<u8>) {
         self.waiting = Some(jpeg);

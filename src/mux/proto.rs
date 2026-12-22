@@ -113,6 +113,10 @@ pub enum ClientMsg {
         #[serde(default)]
         resting: Option<bool>,
     },
+    /// On that connection, between frames and not answered: the page went
+    /// here, `moves` being the last of the native clients' moves the view
+    /// had taken (`ToView::Go`). One that a later move overtook is dropped.
+    Went { address: String, moves: u64 },
 }
 
 /// The bytes of one frame on the browser view's channel: the image id its
@@ -165,10 +169,12 @@ pub enum ToView {
     /// A terminal shows its tab: start Chrome again on the tab's page, when
     /// it was closed.
     Wake,
-    /// A native client moved the tab's page here.
-    Go(String),
+    /// A native client moved the tab's page here, its moves numbered since
+    /// the view connected.
+    Go(String, u64),
     /// Where the tab's page is, told as the view connects, since a move
-    /// made while it wasn't connected never reached it.
+    /// made while it wasn't connected never reached it. The moves are
+    /// numbered from here.
     At(String),
 }
 
@@ -452,6 +458,10 @@ mod tests {
                 pane: "%7".into(),
                 resting: Some(true),
             },
+            ClientMsg::Went {
+                address: "https://example.com/".into(),
+                moves: 2,
+            },
             ClientMsg::Command {
                 args: vec!["hook".into(), "Stop".into(), "with space".into()],
                 cwd: PathBuf::from("/home/someone/repo é"),
@@ -482,7 +492,7 @@ mod tests {
                 },
                 bytes: vec![0, 255, 1, 2, 3, 4, 5, 6],
             },
-            ServerMsg::View(ToView::Go("https://example.com/".into())),
+            ServerMsg::View(ToView::Go("https://example.com/".into(), 1)),
             ServerMsg::Exit { message: None },
             ServerMsg::Exit {
                 message: Some("[detached (from session main)]".into()),

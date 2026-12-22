@@ -54,7 +54,7 @@ use crossterm::terminal;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::cdp::{self, Ask, KeyPress, Size, Update, Vim};
-use super::frames::Heard;
+use super::frames::{Frames, Heard};
 use super::header::{Header, Press};
 use super::hints::{self, Hints};
 use crate::mux::graphics;
@@ -894,25 +894,16 @@ fn point(viewer: &mut Viewer) {
 }
 
 /// Keeps an address the page went to as the tab's page, `tabs`, when the
-/// view may open it (`cdp` counted its request as it was made) and the
-/// server took it.
-fn went_to(address: &str, tabs: &mut String) {
+/// view may open it (`cdp` counted its request as it was made): said on the
+/// frames' connection with the native clients' moves taken so far, so the
+/// server drops one a later move overtook, or, with none open, set as the
+/// option it is.
+fn went_to(address: &str, tabs: &mut String, moves: u64, frames: &mut Frames) {
     if let Ok(ok) = super::check_address(address)
-        && crate::mux::socket::ask(&["set", super::TAB_BROWSE, &ok]).is_ok()
+        && (frames.went(&ok, moves)
+            || crate::mux::socket::ask(&["set", super::TAB_BROWSE, &ok]).is_ok())
     {
         *tabs = ok;
-    }
-}
-
-/// Keeps the tab on `to`, where a native client led it, when what the view
-/// wrote last, `wrote`, reached the server after that move: Chrome still
-/// loading the page before says so as the move is on its way here.
-fn led_to(to: &str, wrote: &str) {
-    if to != wrote
-        && let Ok(now) = crate::mux::socket::ask_ok(&["show", super::TAB_BROWSE])
-        && now.trim() == wrote
-    {
-        let _ = crate::mux::socket::ask(&["set", super::TAB_BROWSE, to]);
     }
 }
 
@@ -1017,7 +1008,7 @@ pub fn run() -> ExitCode {
         crate::views::pictures::id_for(std::process::id(), "browser-next"),
     ];
     let pane = std::env::var("SWITCHBOARD_PANE").unwrap_or_default();
-    let mut frames = super::frames::Frames::new(pane, ids, heard);
+    let mut frames = Frames::new(pane, ids, heard);
     // Whether Chrome is to be closed is said as the connection opens, so
     // it isn't started for nothing; a server that says nothing in a moment
     // is one from before it did.
@@ -1030,6 +1021,8 @@ pub fn run() -> ExitCode {
     // native client there too, until you use the page here.
     let mut tabs = address.clone();
     let mut led = false;
+    // The last of the native clients' moves taken.
+    let mut moves = 0;
     // Whether Chrome is to be open: one that is and didn't start is tried
     // again as the page is next moved or reloaded.
     let mut awake = !resting;
@@ -1149,12 +1142,26 @@ pub fn run() -> ExitCode {
                 viewer.head.said = Some(why);
                 Act::Redraw
             }
-            In::Frames(Heard::View(ToView::At(to))) if to == tabs => Act::Same,
-            In::Frames(Heard::View(ToView::Go(to) | ToView::At(to))) => {
+            In::Frames(Heard::View(ToView::At(to))) if to == tabs => {
+                moves = 0;
+                Act::Same
+            }
+            In::Frames(Heard::View(said @ (ToView::Go(..) | ToView::At(_)))) => {
+                let to = match said {
+                    ToView::Go(to, nth) => {
+                        moves = nth;
+                        to
+                    }
+                    ToView::At(to) => {
+                        moves = 0;
+                        to
+                    }
+                    ToView::Rest | ToView::Wake => continue,
+                };
                 viewer.put_hints_away();
                 viewer.head.address = to.clone();
                 viewer.head.said = None;
-                led_to(&to, &tabs);
+
                 tabs = to.clone();
                 led = true;
                 if awake && !page.open {
@@ -1218,7 +1225,7 @@ pub fn run() -> ExitCode {
             }
             In::Page(_, Update::Address(a)) => {
                 if !led {
-                    went_to(&a, &mut tabs);
+                    went_to(&a, &mut tabs, moves, &mut frames);
                 }
                 viewer.put_hints_away();
                 viewer.head.address = a;
@@ -1268,7 +1275,7 @@ pub fn run() -> ExitCode {
             if let Ask::Navigate(to) = ask {
                 viewer.head.address = to.clone();
                 viewer.head.said = None;
-                went_to(to, &mut tabs);
+                went_to(to, &mut tabs, moves, &mut frames);
             }
             if awake {
                 viewer.head.said = None;

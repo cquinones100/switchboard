@@ -341,7 +341,20 @@ async fn answer_frames(
     tx: &mpsc::UnboundedSender<Event>,
 ) {
     let mut before: HashMap<u32, Frame> = HashMap::new();
-    while let Ok(Some(ClientMsg::Input(bytes))) = proto::read_client_async(r).await {
+    loop {
+        let bytes = match proto::read_client_async(r).await {
+            Ok(Some(ClientMsg::Input(bytes))) => bytes,
+            Ok(Some(ClientMsg::Went { address, moves })) => {
+                let went = NativeEvent::Went {
+                    pane,
+                    address,
+                    moves,
+                };
+                let _ = tx.send(Event::to::<NativeClients>(went));
+                continue;
+            }
+            _ => break,
+        };
         let Some((id, cols, rows, jpeg)) = proto::frame_parts(&bytes) else {
             break;
         };

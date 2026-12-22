@@ -870,11 +870,17 @@ pub fn picture_bytes(png: &Path, id: u32, cols: u16, rows: u16, lead: &str) -> V
 
 /// A browser view's frames connection (src/mux/frames.rs) for `pane`.
 pub fn open_frames(server: &TestServer, pane: &str) -> UnixStream {
+    open_frames_saying(server, pane, None)
+}
+
+/// As `open_frames`, for one that says whether it has Chrome closed, so it
+/// is told what the server tells a view.
+pub fn open_frames_saying(server: &TestServer, pane: &str, resting: Option<bool>) -> UnixStream {
     let mut stream = UnixStream::connect(server.socket()).expect("the server answers");
     stream
         .write_all(&proto::encode_client(&ClientMsg::Frames {
             pane: pane.into(),
-            resting: None,
+            resting,
         }))
         .unwrap();
     stream

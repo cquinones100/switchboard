@@ -398,6 +398,7 @@ mod page {
     use std::sync::{Arc, Mutex};
 
     use serde_json::{Value, json};
+    use switchboard::mux::proto::ToView;
     use tokio_tungstenite::tungstenite::{self, Message};
 
     /// Chrome's DevTools as far as a view needs them to open a page: each
@@ -593,6 +594,59 @@ mod page {
         let mut terminal = server.attach_as("xterm-ghostty", 220, 40);
         terminal.wait_text("$");
         wait_call(&calls, "Page.navigate", third, 0, &server);
+    }
+
+    /// Chrome may still be opening the page before as an app moves it, and
+    /// say so late.
+    #[test]
+    fn a_page_chrome_opened_before_an_apps_move_doesnt_undo_it() {
+        let server =
+            TestServer::start_with_settings(r#"{"browser_view": true, "lone_pane_width": "100"}"#);
+        let _calls = stand_in_chrome(&server);
+        let mut native = NativeClient::attach(&server, 220, 40);
+        native.wait_text("$");
+        browse(&server, "https://example.com/");
+        native.wait("the page", |c| shown(c).is_some());
+        native.wait_text("example.com");
+        let tab = native.screen.tab.unwrap();
+        // The view's part taken by the test.
+        let view = shown(&native).unwrap().pane.to_string();
+        let mut frames = common::open_frames_saying(&server, &view, Some(true));
+        frames
+            .set_read_timeout(Some(common::patience() * Duration::from_secs(10)))
+            .unwrap();
+        let told = |want: ToView| {
+            loop {
+                match proto::read_server(&mut frames.try_clone().unwrap()) {
+                    Ok(Some(ServerMsg::View(said))) if said == want => return,
+                    Ok(Some(ServerMsg::View(_))) => {}
+                    other => panic!("not told {want:?}: {other:?}"),
+                }
+            }
+        };
+        told(ToView::At("https://example.com/".into()));
+        let moved = "https://example.com/moved";
+        native.send(FromNative::Page {
+            tab,
+            address: moved.into(),
+        });
+        told(ToView::Go(moved.into(), 1));
+        let mut went = |address: &str, moves| {
+            let address = address.into();
+            let went = ClientMsg::Went { address, moves };
+            frames.write_all(&proto::encode_client(&went)).unwrap();
+        };
+        let named = tab.to_string();
+        let page = || server.ok(&["show", "-t", &named, "@tab_browse"]);
+        // The late word first, dropped, then one the server takes.
+        went("https://example.com/late", 0);
+        native.settle();
+        assert_eq!(page().trim(), moved);
+        went("https://example.com/next", 1);
+        native.wait("the next page", |c| {
+            shown(c).is_some_and(|p| p.address.ends_with("/next"))
+        });
+        assert_eq!(page().trim(), "https://example.com/next");
     }
 
     #[test]
