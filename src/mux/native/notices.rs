@@ -422,16 +422,15 @@ impl Server {
     /// Says that what was chosen or typed on a notification went nowhere,
     /// with the words typed, which are nowhere else.
     fn not_given(&self, pane: PaneId, what: &str, why: &str, typed: Option<&str>) {
-        let Some(tab) = self.panes.get(&pane).map(|s| s.tab) else {
-            return;
-        };
+        // Its tab may have closed since.
+        let tab = self.panes.get(&pane).map(|s| s.tab);
         let typed = typed.map(|t| format!("\nYou wrote: {t}"));
-        let title = self.notice_title(tab);
+        let title = tab.map_or("Claude Code".into(), |tab| self.notice_title(tab));
         let text = format!("{what}: {why}{}", typed.unwrap_or_default());
         let notice = Notice {
             title: title.clone(),
             text: text.clone(),
-            tab: Some(tab),
+            tab,
             ask: None,
         };
         // The app may have gone, or lost macOS's leave, since.

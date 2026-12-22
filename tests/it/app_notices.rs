@@ -398,3 +398,22 @@ fn an_mcp_servers_prompt_is_accepted_only_where_it_is_shown_whole() {
     let ask = notice(&mut app).ask.expect("a wait");
     assert!(ask.prompt.is_some() && ask.answers.is_empty(), "{ask:?}");
 }
+
+#[test]
+fn a_reply_to_a_tab_that_closed_comes_back_with_its_words() {
+    let server = start(&[]);
+    let mut app = app(&server);
+    server.ok(&["new-tab", "-d", "-n", "second"]);
+    let pane = claude(&server, 1);
+    notified(&server, &pane, "permission_prompt", "Claude needs you");
+    let ask = notice(&mut app).ask.expect("a wait");
+    server.ok(&["kill-tab", "-t", &pane]);
+    app.send(FromNative::Reply {
+        pane: ask.pane,
+        prompt: ask.prompt,
+        text: "Use the other one".into(),
+    });
+    let refused = notice(&mut app);
+    assert_eq!((refused.tab, refused.title.as_str()), (None, "Claude Code"));
+    assert!(refused.text.ends_with("You wrote: Use the other one"));
+}
