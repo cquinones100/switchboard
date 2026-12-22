@@ -1098,6 +1098,33 @@ mod page {
     }
 
     #[test]
+    fn a_page_stays_up_as_a_key_reaches_its_pane_with_no_chrome() {
+        for images in [true, false] {
+            // No view finds a Chrome in the demo.
+            let server = TestServer::start_with_env_and_settings(
+                &[("SWITCHBOARD_DEMO", "1")],
+                &format!(
+                    r#"{{"browser_view": true, "lone_pane_width": "100", "server_images": {images}}}"#
+                ),
+            );
+            let mut native = NativeClient::attach(&server, 220, 40);
+            native.wait_text("$");
+            browse(&server, "https://example.com/");
+            native.wait("the page", |c| shown(c).is_some());
+            native.wait_text("example.com");
+            native.settle();
+            let view = shown(&native).unwrap().pane;
+            server.ok(&["send-keys", "-t", &view.to_string(), "M-z"]);
+            std::thread::sleep(Duration::from_millis(700) * common::patience());
+            native.settle();
+            assert!(shown(&native).is_some_and(|p| p.pane == view), "closed");
+            // A terminal in its place is told what it lacks.
+            let mut terminal = server.attach_as("xterm-ghostty", 220, 40);
+            terminal.wait_text("needs Google Chrome");
+        }
+    }
+
+    #[test]
     fn a_page_closes_by_its_button_with_extended_keys_off() {
         let server = TestServer::start_with_settings(
             r#"{"browser_view": true, "lone_pane_width": "100", "extended_keys": false}"#,
