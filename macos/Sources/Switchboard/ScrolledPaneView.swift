@@ -14,6 +14,8 @@ final class ScrolledPaneView: NSView {
     }
     private let bar = ScrollBar()
     private let ask: (Int) -> Void
+    /// It is back at the live rows with nothing more to come from the server.
+    var cameToLive: () -> Void = {}
     private var lastAsked = Date.distantPast
     /// How long the server has to answer an ask before what it last said is
     /// taken as where the pane is.
@@ -81,6 +83,7 @@ final class ScrolledPaneView: NSView {
             guard let self, Date.now.timeIntervalSince(lastAsked) >= Self.patience else { return }
             scroll.settle()
             update()
+            if scroll.isLive { cameToLive() }
         }
     }
 

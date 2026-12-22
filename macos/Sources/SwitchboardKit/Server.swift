@@ -1,5 +1,5 @@
+import AppKit
 import Darwin
-import Foundation
 
 /// The workspace's server: whether one listens, and starting the installed
 /// binary's when none does, as the terminal client does
@@ -22,6 +22,22 @@ public struct Server {
         let ran = run(binary, ["upgrade"], environment: environment, seconds: 60)
         guard let ran else { return "switchboard upgrade didn't finish." }
         return ran.status == 0 ? nil : String(decoding: ran.errors, as: UTF8.self)
+    }
+
+    /// Opens a link as every link Switchboard opens is (src/links.rs), in the
+    /// browser profile its site has, the workspace saying where it goes, as
+    /// for one opened by the program in `pane`; one it can't, as macOS does.
+    public func open(_ url: URL, from pane: Int?) {
+        var environment = environment
+        if let pane {
+            environment["SWITCHBOARD"] = socket
+            environment["SWITCHBOARD_PANE"] = "%\(pane)"
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [environment] in
+            let ran = run(
+                binary, ["open-url", url.absoluteString], environment: environment, seconds: 30)
+            if ran?.status != 0 { NSWorkspace.shared.open(url) }
+        }
     }
 
     /// The binary's server under `environment`, whose

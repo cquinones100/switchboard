@@ -8,6 +8,8 @@ final class PageView: NSView {
     private let address = NSTextField(labelWithString: "")
     private let button = NSButton(title: "Open in Your Browser", target: nil, action: nil)
     private var url: URL?
+    private var pane: Int?
+    var open: (URL, Int?) -> Void = { _, _ in }
 
     init() {
         super.init(frame: .zero)
@@ -16,7 +18,7 @@ final class PageView: NSView {
         address.textColor = .secondaryLabelColor
         address.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         button.target = self
-        button.action = #selector(open)
+        button.action = #selector(pressed)
         button.bezelStyle = .rounded
         let stack = NSStackView(views: [address, button])
         stack.orientation = .vertical
@@ -36,6 +38,7 @@ final class PageView: NSView {
         layer?.backgroundColor = background.cgColor
         address.stringValue = page.address
         url = WebLink.url(page.address)
+        pane = page.pane
         button.isHidden = url == nil
     }
 
@@ -45,8 +48,8 @@ final class PageView: NSView {
         return hit === button ? hit : nil
     }
 
-    @objc private func open() {
-        if let url { NSWorkspace.shared.open(url) }
+    @objc private func pressed() {
+        if let url { open(url, pane) }
     }
 }
 

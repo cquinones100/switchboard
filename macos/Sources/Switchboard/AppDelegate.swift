@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.center()
         window.setFrameAutosaveName("workspace")
         workspace.send = { [weak self] in self?.connection?.send($0) }
+        workspace.openLink = { [weak self] in self?.server?.open($0, from: $1) }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
         attach()
@@ -84,10 +85,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// The workspace takes the window with its first screen, so nothing is
     /// drawn for a server that turns out to speak another version.
     private func receive(_ message: FromServer) {
-        workspace.take(message)
-        guard case .screen = message, window.contentView !== workspace else { return }
+        guard case .screen = message, window.contentView !== workspace else {
+            return workspace.take(message)
+        }
         wasUpgraded = false
+        // In the window first, whose title and appearance the screen sets.
         window.contentView = workspace
+        workspace.take(message)
         window.makeFirstResponder(workspace)
         workspace.focusChanged()
     }

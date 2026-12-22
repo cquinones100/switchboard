@@ -2205,7 +2205,7 @@ It draws the workspace itself rather than through a terminal: text in the font y
 
 - Every key does what it does in a terminal, with Option as `M-`. Easy mode's `Cmd` keys (`⌘S`, `⌘Z`, `⇧⌘Z`, `⌘X`) reach Notes, and `⌘V` pastes.
 - The View menu's Font… picks the font and its size, `⌘+` and `⌘-` change the size, and `⌘0` puts it back to 13 points. The app keeps your choice. It starts in JetBrains Mono, which it carries.
-- `⌘` and a click opens a link.
+- `⌘` and a click opens a link, in the Chrome profile `browser.json` gives its site.
 - A PDF `switchboard look` shows opens in the desktop's viewer, and a tab's browser view shows its page's address with a button that opens it in your browser.
 
 When the server is older than the app and can't send it the workspace, the app says so and offers to upgrade it, which runs `switchboard upgrade` and keeps every pane. When the two speak other versions of the protocol, it says that instead of drawing. When the server can't be started, it says why, with a button to try again.

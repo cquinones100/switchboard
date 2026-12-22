@@ -17,6 +17,12 @@ final class DrawingTests: XCTestCase {
 
     private func cells(_ text: String) -> [Cell] { text.map { Cell(text: String($0)) } }
 
+    func testAFacePickedBoldIsDrawnBold() throws {
+        let menlo = { (name: String) in CTFontCreateWithName(name as CFString, 13, nil) }
+        let plain = try drawn(cells("m"), font: menlo("Menlo-Regular")).pixels
+        XCTAssertNotEqual(plain, try drawn(cells("m"), font: menlo("Menlo-Bold")).pixels)
+    }
+
     /// Whether each pixel of a row has anything drawn in it, by column.
     private func drawn(_ row: [Cell], font: CTFont) throws -> (pixels: [[Bool]], cell: (Int, Int)) {
         let painter = CellPainter(font: font, scale: 2, theme: .dark)

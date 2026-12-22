@@ -7,6 +7,8 @@ import SwitchboardKit
 /// What is shown and what a key does is the server's to say.
 final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
     var send: (ToServer) -> Void = { _ in }
+    /// Opens a link from a pane.
+    var openLink: (URL, Int?) -> Void = { _, _ in }
 
     private var painter: CellPainter
     private var cells = Cells()
@@ -37,6 +39,7 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
         layerContentsRedrawPolicy = .onSetNeedsDisplay
         clipsToBounds = true
         pageView.isHidden = true
+        pageView.open = { [weak self] in self?.openLink($0, $1) }
         addSubview(pageView)
         addTrackingArea(
             NSTrackingArea(
@@ -441,7 +444,7 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
         if event.modifierFlags.contains(.command), button == .left,
             let url = cells[mouse.col, mouse.row]?.link.flatMap(WebLink.url)
         {
-            NSWorkspace.shared.open(url)
+            openLink(url, pane(at: convert(event.locationInWindow, from: nil))?.pane)
             return
         }
         if let area = pane(at: convert(event.locationInWindow, from: nil)) { endScroll(area.pane) }
@@ -506,10 +509,13 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
     }
 
     private func startScroll(_ pane: Int) -> ScrolledPaneView? {
-        guard let area = screen?.panes.first(where: { $0.pane == pane }) else { return nil }
+        guard let area = screen?.panes.first(where: { $0.pane == pane }), area.scrolls,
+            !area.covered
+        else { return nil }
         let view = ScrolledPaneView(area: area, painter: painter) { [weak self] rows in
             self?.send(.scroll(pane: pane, rows: rows))
         }
+        view.cameToLive = { [weak self] in self?.endScroll(pane) }
         view.tint = cells.tint(of: area)
         view.frame = rect(area.x, area.y, area.cols, area.rows)
         addSubview(view)

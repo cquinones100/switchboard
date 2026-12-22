@@ -39,9 +39,10 @@ public final class CellPainter {
         self.font = font
         self.theme = theme
         metrics = CellMetrics(font: font, scale: scale)
-        let traits: [CTFontSymbolicTraits] = [[], .traitBold, .traitItalic, [.traitBold, .traitItalic]]
-        faces = traits.map {
-            CTFontCreateCopyWithSymbolicTraits(font, 0, nil, $0, [.traitBold, .traitItalic]) ?? font
+        // Added to the font's own, so one picked bold is drawn bold.
+        let traits: [CTFontSymbolicTraits] = [.traitBold, .traitItalic, [.traitBold, .traitItalic]]
+        faces = [font] + traits.map {
+            CTFontCreateCopyWithSymbolicTraits(font, 0, nil, $0, $0) ?? font
         }
         var zero = UniChar(UInt8(ascii: "0"))
         var glyph = CGGlyph()

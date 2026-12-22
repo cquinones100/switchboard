@@ -121,10 +121,25 @@ impl Server {
 
     /// The colors a pane's program is told the terminal draws in: the
     /// terminal's own, with the text and background `terminal_colors`
-    /// sets while it sets them (crates/ui/src/theme.rs).
+    /// sets while it sets them (crates/ui/src/theme.rs). With only native
+    /// clients attached, the text and background are theirs
+    /// (macos/Sources/SwitchboardKit/Theme.swift), the dark ones the same.
     pub fn pane_colors(&self) -> Colors {
         let mut colors = self.terminal.colors;
-        if crate::status::theme::sets_terminal_colors() {
+        let only_native =
+            !self.clients.is_empty() && self.clients.values().all(|c| c.native.is_some());
+        if only_native && crate::status::theme::light() {
+            colors.fg = Some(Rgb {
+                r: 0x30,
+                g: 0x30,
+                b: 0x30,
+            });
+            colors.bg = Some(Rgb {
+                r: 0xff,
+                g: 0xff,
+                b: 0xff,
+            });
+        } else if only_native || crate::status::theme::sets_terminal_colors() {
             colors.fg = Some(Rgb {
                 r: 0xc9,
                 g: 0xcd,
