@@ -94,6 +94,8 @@ const CONTENTS_EVERY: Duration = Duration::from_secs(60);
 /// and drawn their prompts by then, so what is typed shows after the prompt
 /// rather than echoed above it by the terminal.
 const TYPE_AFTER: Duration = Duration::from_millis(500);
+/// How long the programs of tabs brought back are given to start.
+const STARTING: Duration = Duration::from_secs(10);
 /// How long a restored pane keeps its saved Claude session or program in the
 /// saves while it is still at its shell: `claude --resume` takes a moment to
 /// start, and a save meanwhile mustn't forget the session.
@@ -870,6 +872,13 @@ impl Persist {
         let job = Job { dir, json, done };
         let answer = self.saver.send(job, now);
         self.took(answer.into_iter().collect());
+    }
+
+    /// Whether tabs were brought back so lately that their programs may not
+    /// have started yet.
+    pub(crate) fn is_restoring(&self) -> bool {
+        let lately = |r: &Restored| r.at.elapsed() < STARTING;
+        self.restored.as_ref().is_some_and(lately)
     }
 
     /// Types what a restore left to type, once the shells have had a moment.

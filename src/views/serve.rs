@@ -2358,7 +2358,7 @@ impl Views {
                     let opened = if folder {
                         crate::platform::reveal(&file)
                     } else if quick_look.contains(&target) {
-                        crate::platform::preview(&file)
+                        crate::mux::native::preview::show(&file, &tx)
                     } else {
                         crate::platform::open(&target)
                     };

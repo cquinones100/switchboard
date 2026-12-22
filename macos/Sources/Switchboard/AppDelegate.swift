@@ -1,4 +1,6 @@
 import AppKit
+import CoreSpotlight
+import QuickLookUI
 import SwitchboardKit
 
 /// The app: one window attached to the workspace's server, which it starts
@@ -22,6 +24,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var unsent: [ToServer] = []
     private var connection: Connection?
     private var server: Server?
+    private let quickLook = QuickLook()
+    private let spotlight = Spotlight()
+    /// Chosen in Spotlight before the workspace showed.
+    private var chosen: Spotlight.Chosen?
     /// Whether the server was upgraded for the attach under way.
     private var wasUpgraded = false
 
@@ -45,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         workspace.openLink = { [weak self] in self?.server?.open($0, from: $1) }
         notifications.allowed = { [weak self] in self?.tell(mayNotify: $0) }
         notifications.choose = { [weak self] in self?.choose($1, on: $0) }
+        workspace.drop = { [weak self] in self?.type($0, into: $1) }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
         notifications.askLeave()
@@ -89,6 +96,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         waiting.show(now)
         notifications.keep(now)
     }
+
+    /// An item of the app's chosen in Spotlight.
+    func application(
+        _ application: NSApplication, continue activity: NSUserActivity,
+        restorationHandler: @escaping ([NSUserActivityRestoring]) -> Void
+    ) -> Bool {
+        guard activity.activityType == CSSearchableItemActionType,
+            let identifier = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
+            let chosen = Spotlight.Chosen(identifier: identifier)
+        else { return false }
+        self.chosen = chosen
+        window.makeKeyAndOrderFront(nil)
+        openChosen()
+        return true
+    }
+
+    /// Goes to what was chosen in Spotlight, once the workspace shows.
+    private func openChosen() {
+        guard window.contentView === workspace, let server, let chosen else { return }
+        self.chosen = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            if !server.open(chosen) { DispatchQueue.main.async { NSSound.beep() } }
+        }
+    }
+
+    private func type(_ dropped: Dropped, into pane: Int) {
+        guard let server else { return }
+        dropped.files(savingIn: server.drops) { files in
+            let isTyped = Drops.typed(files).map { server.paste($0, into: pane) } ?? false
+            if !isTyped { DispatchQueue.main.async { NSSound.beep() } }
+        }
+    }
+
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) { panel.dataSource = quickLook }
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) { panel.dataSource = nil }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
@@ -135,6 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func attach(to server: Server, home: URL) {
         self.server = server
+        DispatchQueue.global(qos: .utility).async { server.drops.removeOld() }
         workspace.clear()
         connection = Connection(
             to: server, size: workspace.grid(in: window), home: home,
@@ -147,14 +191,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// The workspace takes the window with its first screen, so nothing is
     /// drawn for a server that turns out to speak another version.
     private func receive(_ message: FromServer) {
-        if case .commands(let commands) = message { return menuBar.show(commands) }
         switch message {
+        case .preview(let files):
+            return quickLook.show(files.map { URL(filePath: $0) }, over: window)
+        case .spotlight(let on):
+            if let server { spotlight.set(on: on, server: server) }
+            return
+        case .tabsChanged: return spotlight.tabsChanged()
+        case .commands(let commands): return menuBar.show(commands)
         case .notice(let notice): return notifications.show(notice)
         case .waiting(let now): return take(now)
-        default: break
-        }
-        guard case .screen = message, window.contentView !== workspace else {
-            return workspace.take(message)
+        case .screen where window.contentView !== workspace: break
+        default: return workspace.take(message)
         }
         wasUpgraded = false
         // In the window first, whose title and appearance the screen sets.
@@ -163,6 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.makeFirstResponder(workspace)
         workspace.focusChanged()
         sendUnsent()
+        openChosen()
     }
 
     private func end(_ why: Connection.End) {

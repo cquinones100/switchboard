@@ -36,14 +36,26 @@ pub struct NativeClient {
     commands: Vec<Command>,
     clipboard: Vec<String>,
     exit: Option<Option<String>>,
+    /// The files it was asked to show in Quick Look.
+    previews: Vec<Vec<String>>,
+    /// Whether Spotlight's index is to be kept, each time it was said, and
+    /// how many times the tabs were said to change.
+    spotlight: Vec<bool>,
+    tabs_changed: usize,
 }
 
 impl NativeClient {
     pub fn attach(server: &TestServer, cols: u16, rows: u16) -> NativeClient {
-        NativeClient::attach_speaking(server, cols, rows, VERSION)
+        NativeClient::attach_speaking(server, cols, rows, VERSION, true)
     }
 
-    fn attach_speaking(server: &TestServer, cols: u16, rows: u16, version: u32) -> NativeClient {
+    fn attach_speaking(
+        server: &TestServer,
+        cols: u16,
+        rows: u16,
+        version: u32,
+        quick_look: bool,
+    ) -> NativeClient {
         let mut stream = UnixStream::connect(server.socket()).expect("the server answers");
         stream
             .write_all(&proto::encode_client(&ClientMsg::Attach {
@@ -55,6 +67,7 @@ impl NativeClient {
                 ypixel: rows * 20,
                 cwd: None,
                 native: Some(version),
+                quick_look,
             }))
             .unwrap();
         let mut reader = stream.try_clone().unwrap();
@@ -83,6 +96,9 @@ impl NativeClient {
             commands: Vec::new(),
             clipboard: Vec::new(),
             exit: None,
+            previews: Vec::new(),
+            spotlight: Vec::new(),
+            tabs_changed: 0,
         }
     }
 
@@ -124,6 +140,9 @@ impl NativeClient {
             ServerMsg::Native(ToNative::Clipboard(text)) => self.clipboard.push(text),
             ServerMsg::Native(ToNative::Notice(notice)) => self.notices.push(notice),
             ServerMsg::Native(ToNative::Waiting(waiting)) => self.waiting = Some(waiting),
+            ServerMsg::Native(ToNative::Preview { files }) => self.previews.push(files),
+            ServerMsg::Native(ToNative::Spotlight { on }) => self.spotlight.push(on),
+            ServerMsg::Native(ToNative::TabsChanged {}) => self.tabs_changed += 1,
             ServerMsg::Native(_) => {}
             ServerMsg::NativeData { what, bytes } => match what {
                 Data::Picture { key, width, height } => {
@@ -464,7 +483,7 @@ fn a_panes_program_is_told_the_colors_a_native_client_draws_in() {
 #[test]
 fn a_native_client_of_another_version_is_told_the_servers() {
     let server = TestServer::start();
-    let mut native = NativeClient::attach_speaking(&server, 90, 24, VERSION + 1);
+    let mut native = NativeClient::attach_speaking(&server, 90, 24, VERSION + 1, true);
     native.wait("the end", |c| c.exit.is_some());
     assert_eq!(native.hellos, [VERSION]);
     let why = native.exit.clone().flatten().unwrap();
@@ -610,6 +629,147 @@ fn look_on_a_pdf_sends_a_native_client_its_bytes() {
     assert_eq!(said, "", "nothing opened on the desktop");
     native.wait("the PDF", |c| !c.files.is_empty());
     assert_eq!(native.files, [("a page.pdf".to_string(), bytes)]);
+}
+
+/// What the desktop was asked to open.
+fn desktop_log(server: &TestServer) -> String {
+    std::fs::read_to_string(server.home.join("desktop-log")).unwrap_or_default()
+}
+
+fn wait_desktop(server: &TestServer, text: &str) {
+    let deadline = common::deadline(Duration::from_secs(10));
+    while !desktop_log(server).contains(text) {
+        assert!(Instant::now() < deadline, "{}", desktop_log(server));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn a_file_is_previewed_in_the_app_and_on_the_desktop_with_none_attached() {
+    let server = TestServer::start();
+    let file = |name: &str| {
+        let file = server.dir.path().join(name);
+        std::fs::write(&file, "not much of one").unwrap();
+        file.to_string_lossy().into_owned()
+    };
+    let (clip, notes, broken) = (file("clip.mp4"), file("notes.docx"), file("broken.png"));
+    let mut terminal = server.attach(100, 30);
+    terminal.wait_text("$");
+    server.ok(&["preview", &notes]);
+    wait_desktop(&server, "notes.docx");
+    if cfg!(target_os = "macos") {
+        assert!(desktop_log(&server).contains("qlmanage.app"));
+    }
+    // An app from before it could show them is attached as none is.
+    let mut old = NativeClient::attach_speaking(&server, 100, 30, VERSION, false);
+    old.wait_text("$");
+    server.ok(&["look", &clip]);
+    wait_desktop(&server, "clip.mp4");
+
+    let before = desktop_log(&server);
+    let mut native = NativeClient::attach(&server, 100, 30);
+    native.wait_text("$");
+    server.ok(&["preview", &notes]);
+    native.wait("the file", |c| c.previews == [[notes.as_str()]]);
+    // A video, and a picture that can't be drawn, each as a copy named
+    // after the tab; and what `picture` can't draw.
+    server.ok(&["look", &clip]);
+    native.wait("the video", |c| c.previews.len() == 2);
+    assert!(native.previews[1][0].ends_with("tab-1 clip.mp4"));
+    server.ok(&["picture", &broken]);
+    native.wait("the picture", |c| c.previews.len() == 3);
+    assert_eq!(native.previews[2], [broken.as_str()]);
+    server.ok(&["look", "--before-after", &clip, &file("after.mp4")]);
+    native.wait("both videos", |c| c.previews.len() == 4);
+    assert_eq!(native.previews[3].len(), 2, "together");
+    assert_eq!(desktop_log(&server), before, "nothing on the desktop");
+    let (code, _, err) = server.run(&["preview", "/nowhere/a.mov"]);
+    assert_eq!((code, err.contains("no file")), (1, true), "{err}");
+}
+
+#[test]
+fn a_note_opened_by_its_path_shows_its_picture_in_the_apps_quick_look() {
+    let notes = common::TempDir::new("sbn");
+    let dir = notes.path().join("Mine");
+    std::fs::create_dir_all(&dir).unwrap();
+    let note = dir.join("Trip.md");
+    std::fs::write(&note, "![map](map.png)\n").unwrap();
+    let map = dir.join("map.png");
+    std::fs::write(&map, "not much of one").unwrap();
+    let server = TestServer::start_with_env_and_settings(
+        &[("NOTES_DIR", &dir.to_string_lossy())],
+        r#"{"server_images":false}"#,
+    );
+    let mut native = NativeClient::attach(&server, 140, 36);
+    native.wait_text("$");
+    // With the server's images off, a picture asked for goes there too.
+    let shot = server.dir.path().join("shot.png");
+    image::RgbaImage::new(4, 4).save(&shot).unwrap();
+    let (_, said, _) = server.run(&["look", &shot.to_string_lossy()]);
+    assert!(said.contains("Opening in the app's Quick Look"), "{said}");
+    native.wait("the shot", |c| c.previews.len() == 1);
+    native.previews.clear();
+    let (code, _, err) = server.run(&["open-note", "/etc/passwd"]);
+    assert_eq!((code, err.contains("no note")), (1, true), "{err}");
+    // Over mission control, which closes for it.
+    server.ok(&["press", "mission-control"]);
+    native.wait_text("Notifications");
+    server.ok(&["open-note", &note.to_string_lossy()]);
+    native.wait_text("map");
+    native.wait("Notes in front", |c| c.screen.title.contains("Notes"));
+    native.settle();
+    native.type_text("\n");
+    native.wait("the picture", |c| !c.previews.is_empty());
+    let shown = std::path::Path::new(&native.previews[0][0]);
+    assert_eq!(shown.canonicalize().unwrap(), map.canonicalize().unwrap());
+    assert_eq!(desktop_log(&server), "");
+
+    let first = server.list()["sessions"][0]["tabs"][0]["id"].clone();
+    server.ok(&["press", "mission-control"]);
+    native.wait_text("Notifications");
+    server.ok(&["switch-client", "-a", "-t", first.as_str().unwrap()]);
+    native.wait_text("$");
+    native.wait("the tab alone", |c| {
+        !c.lines().iter().any(|l| l.contains("Notifications"))
+    });
+}
+
+#[test]
+fn spotlight_is_told_the_setting_and_the_tabs_changes_and_given_the_notes_while_on() {
+    let notes = common::TempDir::new("sbn");
+    let own = "<!-- note-id: n-0123456789ab -->";
+    std::fs::write(
+        notes.path().join("Plan.md"),
+        format!("# The plan\n\nturnips\n\n{own}\n"),
+    )
+    .unwrap();
+    let env = [("NOTES_DIR", &*notes.path().to_string_lossy())];
+    let server = TestServer::start_with_env(&env);
+    let mut native = NativeClient::attach(&server, 100, 30);
+    native.wait("the setting", |c| c.spotlight == [false]);
+    let (code, out, err) = server.run(&["notes-index"]);
+    assert_eq!((code, out.as_str()), (1, ""));
+    assert!(err.contains("mac_spotlight"), "{err}");
+    server.ok(&["new-tab", "-d", "-n", "quiet"]);
+
+    common::write_settings(&server.home, serde_json::json!({ "mac_spotlight": true }));
+    native.wait("it on", |c| c.spotlight == [false, true]);
+    native.settle();
+    assert_eq!(native.tabs_changed, 0);
+    server.ok(&["new-tab", "-d", "-n", "planning"]);
+    native.wait("the new tab", |c| c.tabs_changed > 0);
+    let index: serde_json::Value = serde_json::from_str(&server.ok(&["notes-index"])).unwrap();
+    assert_eq!(index["notes"][0]["title"], "The plan");
+    assert!(
+        index["notes"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("turnips")
+    );
+    assert!(!index.to_string().contains("n-0123456789ab"));
+
+    common::write_settings(&server.home, serde_json::json!({}));
+    native.wait("it off", |c| c.spotlight == [false, true, false]);
 }
 
 #[test]
@@ -978,4 +1138,43 @@ mod page {
         });
         wait_call(&calls, "Page.navigate", address, 0, &server);
     }
+}
+
+#[test]
+fn a_note_opened_as_notes_comes_back_with_the_server_opens_in_that_tab() {
+    let notes = common::TempDir::new("sbr");
+    let dir = notes.path().to_path_buf();
+    for name in ["First", "Second"] {
+        std::fs::write(dir.join(name).with_extension("md"), format!("# {name}\n")).unwrap();
+    }
+    let mut server = TestServer::start_with_env_and_settings(
+        &[("NOTES_DIR", &dir.to_string_lossy())],
+        r#"{"auto_restore":true}"#,
+    );
+    let mut native = NativeClient::attach(&server, 140, 36);
+    native.wait_text("$");
+    server.ok(&["open-note", &dir.join("First.md").to_string_lossy()]);
+    native.wait("the note", |c| c.screen.title.contains("Notes"));
+    native.wait_text("First");
+    let tabs = |server: &TestServer| server.list()["sessions"][0]["tabs"].clone();
+    let before = tabs(&server).as_array().unwrap().len();
+    server.ok(&["save"]);
+    drop(native);
+    server.restart();
+
+    let mut native = NativeClient::attach(&server, 140, 36);
+    native.wait("a screen", |c| !c.screen.title.is_empty());
+    let note = dir.join("Second.md").to_string_lossy().into_owned();
+    let mut waited = 0;
+    let until = common::deadline(Duration::from_secs(30));
+    while server.ok(&["open-note", &note]) == "starting\n" {
+        assert!(std::time::Instant::now() < until, "Notes never started");
+        waited += 1;
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(waited > 0, "asked before Notes had started");
+    native.wait("the note", |c| {
+        c.lines().iter().filter(|l| l.contains("Second")).count() > 1
+    });
+    assert_eq!(tabs(&server).as_array().unwrap().len(), before);
 }

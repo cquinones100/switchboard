@@ -86,6 +86,17 @@ pub enum ToNative {
     Pointer(String),
     /// Text for the clipboard.
     Clipboard(String),
+    /// Files to show together in the client's Quick Look, by their paths,
+    /// which the client reads itself (src/mux/native/preview.rs).
+    Preview { files: Vec<String> },
+    /// Whether your notes and the open tabs are to be in Spotlight's index
+    /// (Settings' `mac_spotlight`), as the client attaches and as it
+    /// changes: on, the client indexes them all; off, it removes all it
+    /// indexed (src/mux/native/spotlight.rs).
+    Spotlight { on: bool },
+    /// While that is on, a tab opened, closed, was renamed or
+    /// changed directory.
+    TabsChanged {},
     /// Pictures the client may let go of: the server sends one again before
     /// it places it again.
     Forget(Vec<u64>),

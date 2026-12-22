@@ -138,6 +138,8 @@ public enum ToServer: Encodable, Equatable {
         let ypixel: Int
         let cwd: String
         let native = Wire.version
+        /// The app shows the files the server asks it to (`preview`).
+        let quick_look = true
     }
 
     private struct Scroll: Encodable {
@@ -212,6 +214,12 @@ public enum FromServer: Equatable {
     case forget([UInt64])
     case keys(KeyTable)
     case commands([Command])
+    /// Files to show together in Quick Look, by their paths.
+    case preview(files: [String])
+    /// Whether your notes and tabs are to be in Spotlight's index.
+    case spotlight(on: Bool)
+    /// A tab opened, closed or was renamed, said while they are to be.
+    case tabsChanged
     case picture(key: UInt64, width: Int, height: Int, pixels: Data)
     case file(name: String, Data)
     case notice(Notice)

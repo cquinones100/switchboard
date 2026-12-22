@@ -769,6 +769,14 @@
     "default": false
   },
   {
+    "key": "mac_spotlight",
+    "category": "Notes",
+    "label": "Notes and tabs in Spotlight",
+    "description": "The macOS app puts your notes (their titles and text, without their IDs) and the open tabs' names in Spotlight's index on this Mac, current while the app is open; choosing one in Spotlight opens the note in Notes or goes to the tab. Off, the app removes everything it indexed, as it next opens when it isn't open. Off by default, since it hands your notes' text and your tabs' names to Spotlight",
+    "default": false,
+    "scope": "computer"
+  },
+  {
     "key": "note_tab_prompt",
     "category": "Notes",
     "label": "Tell a note's new tab its note",

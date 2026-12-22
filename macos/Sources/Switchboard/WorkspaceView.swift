@@ -9,6 +9,8 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
     var send: (ToServer) -> Void = { _ in }
     /// Opens a link from a pane.
     var openLink: (URL, Int?) -> Void = { _, _ in }
+    /// Types what was dropped on a pane into it.
+    var drop: (Dropped, Int) -> Void = { _, _ in }
 
     private(set) var painter: CellPainter
     private var cells = Cells()
@@ -54,6 +56,7 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
         pageView.isHidden = true
         pageView.open = { [weak self] in self?.openLink($0, $1) }
         addSubview(pageView)
+        registerForDraggedTypes(Dropped.types)
         addTrackingArea(
             NSTrackingArea(
                 rect: .zero, options: [.mouseMoved, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
@@ -90,7 +93,9 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
             NSPasteboard.general.setString(text, forType: .string)
         case .file(let name, let bytes): open(bytes, name)
         case .keys(let table): keys = table
-        case .commands, .output, .exit, .hello, .notice, .waiting, .other: break
+        case .commands, .output, .exit, .hello, .notice, .waiting, .preview, .spotlight,
+            .tabsChanged, .other:
+            break
         }
     }
 
@@ -469,6 +474,31 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
     /// since a key may select or search in it; one beside it stays.
     func settleFocused() {
         for (pane, view) in scrolled where view.tint == nil { endScroll(pane) }
+    }
+
+    // MARK: Drops
+
+    /// The pane a drop would be typed into: none under a box, which would
+    /// hide it.
+    private func target(of drag: NSDraggingInfo) -> Int? {
+        let area = pane(at: convert(drag.draggingLocation, from: nil))
+        return area.flatMap { $0.covered ? nil : $0.pane }
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        draggingUpdated(sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let isTaken = target(of: sender) != nil && Dropped.isIn(sender.draggingPasteboard)
+        return isTaken ? .copy : []
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let pane = target(of: sender), let dropped = Dropped(sender.draggingPasteboard)
+        else { return false }
+        drop(dropped, pane)
+        return true
     }
 
     // MARK: The mouse

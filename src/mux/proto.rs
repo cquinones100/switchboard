@@ -69,6 +69,10 @@ pub enum ClientMsg {
         /// a version behind.
         #[serde(default)]
         native: Option<u32>,
+        /// Whether that client shows files in its Quick Look
+        /// (`ToNative::Preview`), as an app from before it can't.
+        #[serde(default)]
+        quick_look: bool,
     },
     /// What a native client does: a key, the mouse, a scroll, a page moved.
     Native(FromNative),
@@ -427,6 +431,7 @@ mod tests {
                 ypixel: 2088,
                 cwd: Some("/home/jo/code".into()),
                 native: Some(1),
+                quick_look: true,
             },
             ClientMsg::Native(FromNative::Key(
                 crate::mux::input::Key::parse("C-M-a").unwrap(),
@@ -444,6 +449,7 @@ mod tests {
                 ypixel: 0,
                 cwd: None,
                 native: None,
+                quick_look: false,
             },
             ClientMsg::Input(b"\x1b[A\x00\xffhi".to_vec()),
             ClientMsg::Input(Vec::new()),

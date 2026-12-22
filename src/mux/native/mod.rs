@@ -21,7 +21,9 @@
 //! - the address of the page a tab's browser view shows, which the client
 //!   opens in a view of its own: it gets none of the browser view's frames;
 //! - how the workspace's keys are pressed on a Mac (`mac_keys`), and the
-//!   palette's commands for its menu bar (`commands`).
+//!   palette's commands for its menu bar (`commands`);
+//! - the paths of files to show in its Quick Look (`preview`);
+//! - when to index your notes and tabs in Spotlight (`spotlight`).
 //!
 //! What it sends is structured too (`FromNative`): keys, the mouse and
 //! pastes go where a terminal's go once parsed (`Server::take_input`), so
@@ -53,23 +55,25 @@ mod commands;
 mod mac_keys;
 pub mod notices;
 mod pictures;
+pub(crate) mod preview;
+pub(crate) mod spotlight;
 pub mod wire;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::Rect;
 use ratatui::style::Color;
 use serde::{Deserialize, Serialize};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use unicode_width::UnicodeWidthStr;
 
 use super::compose::{Frame, Links};
 use super::input::{self, Input, Parsed};
 use super::part::{Ctx, Part};
 use super::proto::{self, ServerMsg, ToView};
-use super::server::{Client, ClientId, Event, Server};
+use super::server::{Answer, Client, ClientId, Event, Server};
 use super::sixel::place::Drawn;
 use super::terminal::Colors;
 use super::upgrade::Handover;
@@ -154,6 +158,9 @@ pub struct Native {
     behind: bool,
     /// The tabs waiting on you it was last told.
     waiting: Option<wire::Waiting>,
+    spotlight: spotlight::Told,
+    /// Whether it shows files in its Quick Look, as it said attaching.
+    quick_look: bool,
 }
 
 /// A native client as an upgrade hands it on.
@@ -177,13 +184,17 @@ pub struct Handed {
     pub notices: bool,
     #[serde(default)]
     pub behind: bool,
+    /// Whether it shows files in its Quick Look.
+    #[serde(default)]
+    pub quick_look: bool,
 }
 
 impl Handed {
     /// One attaching, holding nothing.
-    pub(super) fn new(version: u32) -> Handed {
+    pub(super) fn new(version: u32, quick_look: bool) -> Handed {
         Handed {
             version,
+            quick_look,
             ..Handed::default()
         }
     }
@@ -244,6 +255,7 @@ impl Native {
             pages: handed.pages.into_iter().collect(),
             notices: handed.notices,
             behind: handed.behind,
+            quick_look: handed.quick_look,
             ..Native::default()
         }))
     }
@@ -267,6 +279,7 @@ impl Native {
             pages: self.pages.iter().map(|(t, p)| (*t, p.clone())).collect(),
             notices: self.notices,
             behind: self.behind,
+            quick_look: self.quick_look,
         }
     }
 
@@ -410,6 +423,47 @@ fn covered(under: &Buffer, over: &Buffer, area: Rect) -> bool {
         .any(|at| under[at].symbol() != over[at].symbol())
 }
 
+/// Takes a command answered off the server's task, `preview` or
+/// `notes-index`, or gives back the reply of any other.
+pub(super) fn asked(
+    args: &[String],
+    cwd: &Path,
+    tx: &mpsc::UnboundedSender<Event>,
+    reply: oneshot::Sender<Answer>,
+) -> Option<oneshot::Sender<Answer>> {
+    let Some((name, rest)) = args.split_first() else {
+        return Some(reply);
+    };
+    let wants_help = matches!(rest.first().map(String::as_str), Some("--help" | "-h"));
+    match name.as_str() {
+        "preview" if !wants_help => preview::command(rest, cwd, tx, reply),
+        "notes-index" if !wants_help => spotlight::notes_index(rest.to_vec(), reply),
+        _ => return Some(reply),
+    }
+    None
+}
+
+/// The native client used last, of those `fits` takes.
+fn latest_app(
+    clients: &BTreeMap<ClientId, Client>,
+    fits: impl Fn(&Native) -> bool,
+) -> Option<&Client> {
+    clients
+        .values()
+        .filter(|c| c.native.as_ref().is_some_and(&fits))
+        .max_by_key(|c| c.activity)
+}
+
+/// Whether an app that shows files in its Quick Look is attached.
+pub(crate) fn has_quick_look(clients: &BTreeMap<ClientId, Client>) -> bool {
+    latest_app(clients, |n| n.quick_look).is_some()
+}
+
+pub(crate) fn is_pdf(file: &Path) -> bool {
+    file.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+}
+
 /// Takes the PDFs out of what `switchboard look` shows on a native client
 /// and sends them to it, or, one a frame can't hold, opens it on the
 /// desktop as for a terminal.
@@ -419,7 +473,6 @@ pub fn show_pdfs<K>(
     client: ClientId,
     tx: &mpsc::UnboundedSender<Event>,
 ) {
-    let is_pdf = |f: &Path| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
     let pdfs: Vec<PathBuf> = files
         .extract_if(.., |(f, _)| is_pdf(f))
         .map(|f| f.0)
@@ -431,7 +484,7 @@ pub fn show_pdfs<K>(
     tokio::task::spawn_blocking(move || {
         for file in pdfs {
             if !untrusted(&file, &tx, Some(client)) && !send_file(&file, client, &tx) {
-                open_outside(vec![file], number, tx.clone(), Some(client), true);
+                open_outside(vec![file], number, tx.clone(), Some(client), true, true);
             }
         }
     });
@@ -502,6 +555,8 @@ pub enum NativeEvent {
     Pictures(PicturesEvent),
     /// Something of a notification's to do now (src/mux/native/notices.rs).
     Later(notices::Later),
+    /// A file to show in a client's Quick Look.
+    Preview(preview::Asked),
 }
 
 impl Part for NativeClients {
@@ -517,6 +572,10 @@ impl Part for NativeClients {
 
     fn take_up(&mut self, _: &mut dyn Ctx, handover: &Handover) {
         self.behind = handover.behind.iter().map(|id| ClientId(*id)).collect();
+    }
+
+    fn on_tick(&mut self, ctx: &mut dyn Ctx) {
+        spotlight::tick(ctx);
     }
 
     fn on_event(&mut self, ctx: &mut dyn Ctx, event: Box<dyn std::any::Any + Send>) {
@@ -565,6 +624,7 @@ impl Part for NativeClients {
             NativeEvent::Later(event) => {
                 ctx.when_back::<NativeClients>(move |ctx| ctx.native_later(event));
             }
+            NativeEvent::Preview(asked) => asked.send(ctx),
             NativeEvent::Pictures(event) => {
                 self.pictures.event(event);
                 for c in ctx.clients_mut().values_mut() {
@@ -1006,6 +1066,7 @@ mod tests {
         let handed = |version| Handed {
             version,
             pictures: vec![(7, 40)],
+            quick_look: true,
             ..Handed::default()
         };
         assert!(matches!(Native::greet(None, &tx), Ok(None)));

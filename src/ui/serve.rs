@@ -79,6 +79,15 @@ impl Kind {
 /// What reaches the server's task from one of its own.
 type ToServer = tokio::sync::mpsc::UnboundedSender<Event>;
 
+/// Whether the macOS app shows a file in its Quick Look while attached: one
+/// the server can't draw, or nothing on a client that draws no images
+/// (`draws`), but a PDF. Reads the file, so from a task of its own.
+fn is_for_quick_look(file: &std::path::Path, draws: bool) -> bool {
+    let is_drawn =
+        || draws && Kind::of(file) == Some(Kind::Picture) && picture::decode(file).is_ok();
+    !crate::mux::native::is_pdf(file) && !is_drawn()
+}
+
 /// Opens a file with what the desktop opens it with, from a task of its
 /// own; one it couldn't open is said on the client, since whoever asked
 /// was already told it would show.
@@ -109,20 +118,25 @@ pub(crate) fn untrusted(file: &std::path::Path, tx: &ToServer, client: Option<Cl
 /// Opens files with what the desktop opens them with, in order, off the
 /// server's task, each as a copy titled with the number of the tab it was
 /// shown in (`looks::open_titled`); `vetted` for files a task already found
-/// in no untrusted worktree.
+/// in no untrusted worktree, `draws` where the client draws images.
 pub(crate) fn open_outside(
     files: Vec<std::path::PathBuf>,
     number: usize,
     tx: ToServer,
     client: Option<ClientId>,
     vetted: bool,
+    draws: bool,
 ) {
     tokio::task::spawn_blocking(move || {
-        for file in files {
-            if vetted || !untrusted(&file, &tx, client) {
-                looks::open_titled(&file, number, &tx, client);
-            }
-        }
+        let files: Vec<_> = files
+            .into_iter()
+            .filter(|file| vetted || !untrusted(file, &tx, client))
+            .map(|file| {
+                let quick_look = is_for_quick_look(&file, draws);
+                (file, quick_look)
+            })
+            .collect();
+        looks::open_titled(&files, number, &tx, client);
     });
 }
 
@@ -697,7 +711,7 @@ impl Server {
                     }
                     let files = shown.into_iter().map(|s| s.file).collect();
                     let number = self.tab_number(tab);
-                    open_outside(files, number, self.tx.clone(), Some(client), true);
+                    open_outside(files, number, self.tx.clone(), Some(client), true, true);
                     return;
                 }
                 if !brought_back {
@@ -742,7 +756,8 @@ impl Server {
     /// are no such columns on a terminal that draws the server's images (a
     /// split, a wide pane), or with more than `pictures::MOST` of them, each opens with what the desktop opens it with, printing why,
     /// as a video or a PDF always does, and a picture this can't decode, from a
-    /// copy named `tab-<n> <file name>` (`looks::open_titled`). Anything else is
+    /// copy named `tab-<n> <file name>` (`looks::open_titled`), the video and that
+    /// picture in the macOS app's Quick Look while it is attached. Anything else is
     /// refused, by the ending of the file a name leads to with links
     /// followed, and so is a file in a PR's untrusted worktree, since Claude
     /// may run this without asking and the desktop runs some kinds of file
@@ -864,16 +879,22 @@ impl Server {
             Ok(beside) => beside,
             Err(why) => {
                 let files = files.into_iter().map(|(f, _)| f).collect();
-                open_outside(files, number, self.tx.clone(), client, false);
+                let on = client.and_then(|c| self.clients.get(&c));
+                let draws = on.is_none_or(|c| self.graphics_of(c).is_some());
+                open_outside(files, number, self.tx.clone(), client, false, draws);
+                let place = match draws || !crate::mux::native::has_quick_look(&self.clients) {
+                    true => "the desktop's viewer",
+                    false => "the app's Quick Look",
+                };
                 return Reply::ok(
-                    why.map(|why| format!("Opening in the desktop's viewer: {why}\n"))
+                    why.map(|why| format!("Opening in {place}: {why}\n"))
                         .unwrap_or_default(),
                 );
             }
         };
         let tx = self.tx.clone();
         tokio::task::spawn_blocking(move || {
-            let mut shown = Vec::new();
+            let (mut shown, mut outside) = (Vec::new(), Vec::new());
             for (file, kind) in files {
                 if untrusted(&file, &tx, Some(client)) {
                     continue;
@@ -890,11 +911,14 @@ impl Server {
                         file,
                         img,
                     }),
+                    // In Quick Look a picture this couldn't decode too.
                     None => {
-                        looks::open_titled(&file, number, &tx, Some(client));
+                        let quick_look = !crate::mux::native::is_pdf(&file);
+                        outside.push((file, quick_look));
                     }
                 }
             }
+            looks::open_titled(&outside, number, &tx, Some(client));
             let _ = tx.send(Event::to::<Ui>(UiEvent::Look {
                 client,
                 tab,
@@ -1083,7 +1107,7 @@ impl Server {
                     }
                     Some(1) => {
                         tokio::task::spawn_blocking(move || {
-                            looks::open_titled(&file, number, &tx, Some(client))
+                            looks::open_titled(&[(file, false)], number, &tx, Some(client))
                         });
                     }
                     Some(2) => {
@@ -1179,7 +1203,7 @@ impl Server {
             // A file this can't draw (a kind the decoder doesn't read)
             // opens in Quick Look or the desktop's viewer, as it did
             // before, since the asker was already told it would show.
-            if read.is_err() && crate::platform::preview(&file).is_ok() {
+            if read.is_err() && crate::mux::native::preview::show(&file, &tx).is_ok() {
                 return;
             }
             let _ = tx.send(Event::to::<Ui>(UiEvent::Picture {

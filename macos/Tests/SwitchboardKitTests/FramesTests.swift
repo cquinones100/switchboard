@@ -129,7 +129,7 @@ final class FramesTests: XCTestCase {
             [
                 "Attach": [
                     "cols": 80, "rows": 24, "xpixel": 1280, "ypixel": 840, "cwd": "/home",
-                    "term": "switchboard-app", "native": Wire.version,
+                    "term": "switchboard-app", "native": Wire.version, "quick_look": true,
                 ]
             ])
         XCTAssertEqual(
