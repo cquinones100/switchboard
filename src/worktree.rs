@@ -1087,6 +1087,32 @@ pub fn tab_command(script: &str, name: &str, args: &[String]) -> Vec<String> {
     command
 }
 
+/// `command` (a program and its arguments, as `new-tab`, `split` and
+/// `respawn-pane` are given one) started through an interactive shell, which
+/// reads your rc for the PATH: the server keeps the environment it started
+/// with, whose PATH may lack `~/.local/bin` or your Node, and Claude's hooks
+/// need both. The shell gives way to the program (`exec`), so the pane runs
+/// the program itself and closes when it ends. A command that is an
+/// interactive shell already (`tab_command`'s) is left as it is: it reads your rc
+/// itself, and `opens_work` reads its words.
+pub fn through_shell(command: Vec<String>) -> Vec<String> {
+    let reads_your_rc = matches!(
+        command.as_slice(),
+        [shell, i, c, ..]
+            if i == "-i"
+                && c == "-c"
+                && crate::mux::persist::is_shell(crate::mux::persist::program_name(shell))
+    );
+    if reads_your_rc {
+        return command;
+    }
+    let shell = work_shell();
+    let name = shell.clone();
+    let mut words = vec![shell, "-i".into(), "-c".into(), "exec \"$@\"".into(), name];
+    words.extend(command);
+    words
+}
+
 /// A new tab's command that defines a worktree command's shell function
 /// from its `init` (`wt` from `worktree-from-ticket`), so it is there
 /// whether or not your rc defines it, and runs it with `args`.
@@ -1376,6 +1402,19 @@ mod tests {
         );
         assert!(!opens_work(&tab_command("echo hi", "wt", &[])));
         assert!(!opens_work(&words(&["claude", "--resume", "s"])));
+    }
+
+    #[test]
+    fn a_named_program_starts_through_your_shell_its_words_kept() {
+        let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let named = words(&["claude", "an \"idea\" and $(dollars)"]);
+        let through = through_shell(named.clone());
+        assert_eq!(through[1..4], words(&["-i", "-c", "exec \"$@\""]));
+        assert_eq!(through[5..], named);
+        // A shell that reads your rc already isn't put in another.
+        let wt = tab_running("worktree-from-ticket", "wt", &words(&["x"]));
+        assert_eq!(through_shell(wt.clone()), wt);
+        assert!(opens_work(&through_shell(wt)));
     }
 
     #[test]

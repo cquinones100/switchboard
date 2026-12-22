@@ -317,6 +317,54 @@ fn a_program_ending_closes_its_tab() {
 }
 
 #[test]
+fn a_named_program_has_your_rcs_path_and_its_arguments_as_given() {
+    use std::os::unix::fs::PermissionsExt;
+    let server = TestServer::start();
+    let mut client = server.attach(100, 30);
+    client.wait_text("$");
+    // On the PATH your rc sets and not on the server's, as a Node or
+    // ~/.local/bin the server started without.
+    let bin = server.home.join("rc-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let tool = bin.join("rc-tool");
+    std::fs::write(
+        &tool,
+        "#!/bin/sh\nprintf '<%s>\\n' \"$@\" \"$SWITCHBOARD_PANE\"\nexec sleep 30\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for rc in [".zshrc", ".bashrc"] {
+        std::fs::write(
+            server.home.join(rc),
+            format!("PATH=\"{}:$PATH\"\n", bin.display()),
+        )
+        .unwrap();
+    }
+    let given = "an \"idea\" and $(dollars)";
+    let has_started = |pane: &str| {
+        let screen = server.ok(&["capture-pane", "-t", pane]);
+        screen.contains(&format!("<{given}>")) && screen.contains(&format!("<{pane}>"))
+    };
+
+    let opened = server.ok(&["new-tab", "-d", "--", "rc-tool", given]);
+    let tab_pane = opened.split_whitespace().nth(1).unwrap().to_string();
+    client.wait_for("the tab's program", |_| has_started(&tab_pane));
+    // The program itself is what the pane runs, not the shell it came through.
+    client.wait_for("the program in front", |_| {
+        server.list().to_string().contains("\"command\":\"sleep\"")
+    });
+
+    let split = server.ok(&["split", "-d", "--", "rc-tool", given]);
+    let split = split.trim();
+    client.wait_for("the split's program", |_| has_started(split));
+
+    server.ok(&["respawn-pane", "-k", "-t", split, "--", "sleep", "30"]);
+    client.wait_for("the split's program replaced", |_| !has_started(split));
+    server.ok(&["respawn-pane", "-k", "-t", split, "--", "rc-tool", given]);
+    client.wait_for("the respawned program", |_| has_started(split));
+}
+
+#[test]
 fn send_keys_and_capture_pane() {
     let server = TestServer::start();
     let mut client = server.attach(80, 24);

@@ -2785,6 +2785,8 @@ switchboard send-keys -t "$pane" 'make test' Enter
 switchboard capture-pane -t "$pane" -S 200
 ```
 
+A program named to `new-tab`, `split` or `respawn-pane` starts through your shell (`$SHELL` when it is zsh or bash, else whichever of them is there), which reads your rc and then becomes the program, so it has the PATH your own shell has; its arguments reach it as you gave them.
+
 A pane closes when its program ends, so a command given to `new-tab` or `split` takes its pane with it when it finishes; type it into the shell, as above, to keep what it printed. Each of these says how it is used with `--help` after its name.
 
 Six more commands are programs of their own:
