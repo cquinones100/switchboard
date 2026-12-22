@@ -9,6 +9,8 @@
 //! (`Stack::bring` swaps them). What belongs to the workspace's window
 //! whichever has the keys (the pictures beside a pane) asks for `main`.
 
+use crate::mux::part::CtxExt;
+use crate::mux::server::{ClientId, Server};
 use serde::{Deserialize, Serialize};
 
 use super::{Layer, Stack};
@@ -99,6 +101,16 @@ impl Stack {
         let mut taken: Vec<Layer> = self.layers.extract_if(.., |l| which(l)).collect();
         taken.extend(self.behind.extract_if(.., |l| which(l)));
         taken
+    }
+}
+
+impl Server {
+    /// `say`, in the window of the client that asked, whichever is in front.
+    pub(crate) fn say_in(&mut self, client: Option<ClientId>, window: Option<Window>, text: &str) {
+        match client {
+            Some(id) => self.in_window(id, window, |server| server.say(client, text)),
+            None => self.say(None, text),
+        }
     }
 }
 

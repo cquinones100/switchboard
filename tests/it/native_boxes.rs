@@ -52,6 +52,13 @@ fn act(c: &mut NativeClient, window: Window, act: describe::Act) {
     c.send(FromNative::Act { id, act });
 }
 
+/// Mission control open with the keys in its window, as the server has said:
+/// a client starts with the workspace in front, so waiting for that alone
+/// may be done before the server moved it.
+fn mission_in_front(c: &NativeClient) -> bool {
+    c.mission.is_some() && c.boxes.front == Window::Mission
+}
+
 fn key(c: &mut NativeClient, key: &str) {
     c.send(FromNative::Key(Key::parse(key).unwrap()));
 }
@@ -257,12 +264,13 @@ fn mission_control_has_a_window_of_its_own_beside_the_workspaces() {
     let mut native = NativeClient::attach(&server, 160, 40);
     native.wait_text("$");
     server.ok(&["press", "mission-control"]);
-    native.wait("mission control", |c| c.mission.is_some());
+    native.wait("mission control", mission_in_front);
     native.wait("its window in front", |c| c.boxes.front == Window::Mission);
     let shown = mission(&native);
     assert_eq!(shown.title, "Tabs");
     assert_eq!(entries(shown).len(), 1);
     // The workspace stays as it was, and takes the keys once it is in front.
+    native.wait("mission control in front", mission_in_front);
     native.send(FromNative::Front(Window::Main));
     native.type_text("echo still''-here\n");
     native.wait_text("still-here");
@@ -289,6 +297,7 @@ fn mission_control_has_a_window_of_its_own_beside_the_workspaces() {
     key(&mut native, "Escape");
     native.wait("no menu", |c| menu(c, Window::Mission).is_none());
     // M-Space in the workspace goes to it; there, it closes it.
+    native.wait("mission control in front", mission_in_front);
     native.send(FromNative::Front(Window::Main));
     native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
     key(&mut native, "M-Space");
@@ -311,7 +320,7 @@ fn going_from_tab_to_tab_in_the_workspace_leaves_mission_controls_window() {
     server.ok(&["new-tab"]);
     native.wait("another tab", |c| c.screen.tab != Some(first));
     server.ok(&["press", "mission-control"]);
-    native.wait("mission control", |c| c.mission.is_some());
+    native.wait("mission control", mission_in_front);
     native.send(FromNative::Front(Window::Main));
     key(&mut native, "M-Tab");
     native.wait("the last tab", |c| c.screen.tab == Some(first));
@@ -342,7 +351,7 @@ fn a_click_on_another_views_row_only_chooses_it() {
     let mut native = NativeClient::attach(&server, 200, 40);
     native.wait_text("$");
     server.ok(&["press", "mission-control"]);
-    native.wait("mission control", |c| c.mission.is_some());
+    native.wait("mission control", mission_in_front);
     key(&mut native, "m");
     pick(&mut native, "Several views at once");
     native.wait("the views to pick", |c| {
@@ -399,6 +408,7 @@ fn what_follows_a_send_opens_where_it_was_started_and_leaves_the_keys() {
     native.wait("it being sent", |c| {
         top(c, Window::Mission).is_some_and(|b| b.id != reply)
     });
+    native.wait("mission control in front", mission_in_front);
     native.send(FromNative::Front(Window::Main));
     native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
     assert!(!std::fs::read_to_string(&calls).unwrap().is_empty());
@@ -452,6 +462,7 @@ fn a_wait_in_each_window_ends_in_its_own() {
     });
     let sending = top(&native, Window::Mission).unwrap().id;
     // A link opened from the workspace's own Notifications window meanwhile.
+    native.wait("mission control in front", mission_in_front);
     native.send(FromNative::Front(Window::Main));
     native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
     key(&mut native, "M-O");
@@ -484,7 +495,7 @@ fn a_tab_is_asked_for_in_its_window(result: &str, is_error: bool) {
     let mut native = NativeClient::attach(&server, 160, 40);
     native.wait_text("$");
     key(&mut native, "M-Space");
-    native.wait("mission control", |c| c.mission.is_some());
+    native.wait("mission control", mission_in_front);
     let groups = mission(&native).groups.clone();
     let mut views = groups.into_iter().flat_map(|g| g.views);
     let slack = views.find(|v| v.title == "Slack").unwrap();
@@ -497,6 +508,7 @@ fn a_tab_is_asked_for_in_its_window(result: &str, is_error: bool) {
     native.wait("Claude being asked", |c| {
         top(c, Window::Mission).is_some() && menu(c, Window::Mission).is_none()
     });
+    native.wait("mission control in front", mission_in_front);
     native.send(FromNative::Front(Window::Main));
     native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
     std::fs::remove_file(given.with_extension("held")).unwrap();
@@ -533,7 +545,7 @@ fn how_a_sync_by_hand_went_is_said_in_the_window_that_asked() {
     let mut native = NativeClient::attach(&server, 160, 40);
     native.wait_text("$");
     key(&mut native, "M-Space");
-    native.wait("mission control", |c| c.mission.is_some());
+    native.wait("mission control", mission_in_front);
     native.send(FromNative::Front(Window::Main));
     native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
     server.ok(&["press", "sync-your-files"]);
@@ -551,7 +563,7 @@ fn a_picture_over_a_pane_opens_in_the_workspace_and_leaves_mission_controls_keys
     let mut native = NativeClient::attach(&server, 160, 40);
     native.wait_text("$");
     key(&mut native, "M-Space");
-    native.wait("mission control", |c| c.mission.is_some());
+    native.wait("mission control", mission_in_front);
     let file = server.dir.path().join("shot.png");
     crate::common::four_colours(&file, 64);
     let list = server.list();
@@ -565,6 +577,65 @@ fn a_picture_over_a_pane_opens_in_the_workspace_and_leaves_mission_controls_keys
     key(&mut native, "Escape");
     native.wait("mission control closed by its key", |c| c.mission.is_none());
     native.wait_text("shot.png  Esc back");
+}
+
+#[test]
+fn how_a_layouts_restore_went_is_said_in_the_window_that_asked() {
+    let server = TestServer::start_with_settings(r#"{"tips": false}"#);
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    key(&mut native, "M-Space");
+    native.wait("mission control", mission_in_front);
+    native.send(FromNative::Front(Window::Main));
+    native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
+    // Read only once the test writes it.
+    let save = server.state.join("layout.json.start");
+    let _ = std::fs::remove_file(&save);
+    let made = std::process::Command::new("mkfifo").arg(&save).status();
+    assert!(made.unwrap().success());
+    server.ok(&["press", "restore-layout"]);
+    native.send(FromNative::Front(Window::Mission));
+    native.wait("mission control in front", |c| {
+        c.boxes.front == Window::Mission
+    });
+    std::fs::write(&save, "no layout").unwrap();
+    native.wait("why not, over the workspace", |c| {
+        says(c, Window::Main, "The layout wasn't restored")
+    });
+    assert_eq!(native.boxes.front, Window::Mission);
+    assert!(top(&native, Window::Mission).is_none());
+}
+
+#[test]
+fn a_restart_refused_is_said_in_the_window_that_asked() {
+    use std::os::unix::fs::PermissionsExt;
+    let (server, bin) = TestServer::start_from_copy();
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    key(&mut native, "M-Space");
+    native.wait("mission control", mission_in_front);
+    native.send(FromNative::Front(Window::Main));
+    native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
+    // A build that answers only once the test says so, and can't take over.
+    let go = server.dir.path().join("go");
+    let script = format!(
+        "#!/bin/sh\nwhile [ ! -e {:?} ]; do sleep 0.05; done\nexit 1\n",
+        go
+    );
+    std::fs::remove_file(&bin).unwrap();
+    std::fs::write(&bin, script).unwrap();
+    std::fs::set_permissions(&bin, PermissionsExt::from_mode(0o755)).unwrap();
+    server.ok(&["press", "upgrade"]);
+    native.send(FromNative::Front(Window::Mission));
+    native.wait("mission control in front", |c| {
+        c.boxes.front == Window::Mission
+    });
+    std::fs::write(&go, "").unwrap();
+    native.wait("why not, over the workspace", |c| {
+        says(c, Window::Main, "goes on as it was")
+    });
+    assert_eq!(native.boxes.front, Window::Mission);
+    assert!(top(&native, Window::Mission).is_none());
 }
 
 #[cfg(feature = "net")]
@@ -609,6 +680,7 @@ fn a_notification_linear_keeps_unread_is_said_in_the_window_that_asked() {
     let holds = held.lock().unwrap();
     key(&mut native, "Escape");
     native.wait("the menu closed", |c| top(c, Window::Mission).is_none());
+    native.wait("mission control in front", mission_in_front);
     native.send(FromNative::Front(Window::Main));
     native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
     drop(holds);
@@ -693,6 +765,7 @@ fn what_github_answers_opens_in_the_window_it_was_asked_for_in() {
     assert_eq!(native.boxes.front, Window::Mission);
     assert!(top(&native, Window::Mission).is_none());
     // What a view's command says once GitHub answers, the same.
+    native.wait("mission control in front", mission_in_front);
     native.send(FromNative::Front(Window::Main));
     native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
     for _ in 0..3 {
@@ -714,6 +787,7 @@ fn what_github_answers_opens_in_the_window_it_was_asked_for_in() {
     assert!(top(&native, Window::Mission).is_none());
     // An answer that waits again: a PR looked up by its number, then its
     // worktree, which can't be made.
+    native.wait("mission control in front", mission_in_front);
     native.send(FromNative::Front(Window::Main));
     native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
     key(&mut native, "Escape");
@@ -760,6 +834,7 @@ fn a_scroll_in_a_window_behind_leaves_the_keys_where_they_are() {
         c.mission.is_some() && c.boxes.front == Window::Mission
     });
     // Mission control's pane, from the workspace.
+    native.wait("mission control in front", mission_in_front);
     native.send(FromNative::Front(Window::Main));
     native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
     native.send(FromNative::Mission(Act::Scroll(3)));
@@ -803,7 +878,7 @@ fn every_mission_control_view_is_described() {
     let mut native = NativeClient::attach(&server, 160, 40);
     native.wait_text("$");
     server.ok(&["press", "mission-control"]);
-    native.wait("mission control", |c| c.mission.is_some());
+    native.wait("mission control", mission_in_front);
     let groups = mission(&native).groups.clone();
     let views: Vec<_> = groups.into_iter().flat_map(|g| g.views).collect();
     assert!(views.len() > 8, "{views:?}");
@@ -867,7 +942,7 @@ fn a_click_outside_a_box_drawn_as_cells_is_the_boxs_own() {
     let mut native = NativeClient::attach(&server, 160, 40);
     native.wait_text("$");
     server.ok(&["press", "mission-control"]);
-    native.wait("mission control", |c| c.mission.is_some());
+    native.wait("mission control", mission_in_front);
     server.ok(&["press", "new-routine"]);
     let says = |c: &NativeClient, words: &str| {
         top(c, Window::Mission).is_some_and(|s| match &s.what {
@@ -895,7 +970,7 @@ fn how_much_the_app_lays_out_is_not_you_typing() {
     let mut native = NativeClient::attach(&server, 160, 40);
     native.wait_text("$");
     server.ok(&["press", "mission-control"]);
-    native.wait("mission control", |c| c.mission.is_some());
+    native.wait("mission control", mission_in_front);
     let mut other = NativeClient::attach(&server, 120, 30);
     other.wait_text("$");
     other.type_text("echo in''-use\n");
@@ -904,7 +979,7 @@ fn how_much_the_app_lays_out_is_not_you_typing() {
     native.settle();
     // What names no client goes to the one used last.
     server.ok(&["press", "mission-control"]);
-    other.wait("mission control", |c| c.mission.is_some());
+    other.wait("mission control", mission_in_front);
 }
 
 #[test]
@@ -932,7 +1007,7 @@ fn mission_control_and_a_box_left_open_close_with_an_upgrade() {
     let mut native = NativeClient::attach(&server, 160, 40);
     native.wait_text("$");
     server.ok(&["press", "mission-control"]);
-    native.wait("mission control", |c| c.mission.is_some());
+    native.wait("mission control", mission_in_front);
     native.send(FromNative::Front(Window::Main));
     native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
     key(&mut native, "M-p");

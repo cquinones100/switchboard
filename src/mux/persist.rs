@@ -971,11 +971,15 @@ impl Server {
     pub(crate) fn restore_layout_asked(&mut self, asker: Asker, file: Option<PathBuf>) {
         let own = file.is_none();
         let file = file.unwrap_or_else(|| paths::state_dir().join(START));
-        let tx = self.tx.clone();
+        let client = match &asker {
+            Asker::Client(client) => Some(*client),
+            Asker::Command(_) => None,
+        };
+        let tx = crate::mux::part::CtxExt::answers(self, client);
         let read = move || {
             let saved = read_layout(&file);
             let sessions = claude_sessions();
-            let _ = tx.send(super::server::Event::to::<Persist>(LayoutRead {
+            tx.send(super::server::Event::to::<Persist>(LayoutRead {
                 asker,
                 own,
                 saved,
@@ -1000,17 +1004,13 @@ impl Server {
         let result = saved.and_then(|saved| restore_layout(self, saved, &sessions, own));
         match asker {
             Asker::Command(reply) => {
-                let answer = match result {
-                    Ok(n) => super::server::Reply::ok(format!("{}\n", opened_words(n))),
-                    Err(e) => super::server::Reply::fail(e),
-                };
-                let _ = reply.send(super::server::Answer::Reply(answer));
+                use super::server::{Answer, Reply};
+                let said = |n| Reply::ok(format!("{}\n", opened_words(n)));
+                let _ = reply.send(Answer::Reply(result.map_or_else(Reply::fail, said)));
             }
             Asker::Client(client) => {
-                let words = match result {
-                    Ok(n) => opened_words(n),
-                    Err(e) => format!("The layout wasn't restored: {e}."),
-                };
+                let why_not = |e| format!("The layout wasn't restored: {e}.");
+                let words = result.map_or_else(why_not, opened_words);
                 self.say(Some(client), &words);
             }
         }
