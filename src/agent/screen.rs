@@ -36,6 +36,14 @@ static SUBMIT_ROW: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*(?:❯\s*)?(?:Submit|Next)$").expect("a regex"));
 static RULE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[\s\x{2500}-\x{257F}—-]+$").expect("a regex"));
+/// The line Claude Code draws over a prompt, or its box's top: box-drawing
+/// alone, so a command's own `---` is none.
+static TOP_RULE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\s*[\x{2500}-\x{257F}][\s\x{2500}-\x{257F}]*$").expect("a regex")
+});
+/// What starts a line of the transcript: Claude's words, a tool's output,
+/// what you typed.
+const TRANSCRIPT: [char; 4] = ['⏺', '⎿', '✻', '❯'];
 static QUESTION_TABS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[☐☒]").expect("a regex"));
 /// Claude Code 2.1.341's line of a question's name, `Ask · Colors`, or of
 /// several, `Ask  Colors ✔   Size   Submit`, each answered one with ✔
@@ -656,13 +664,20 @@ pub fn options_in(text: &str) -> Option<Prompt> {
             .map(|o| Cursor::Option(o.n)),
     };
     // The question is the few lines just above the options, back to the
-    // nearest rule or the names of the questions; under the names, or a
-    // rule as near, it is every line back to them, so a permission prompt
-    // keeps the command it asks about above a description and 2.1.355's
-    // notice of the rule that made it ask.
-    let near = &lines[first.saturating_sub(13)..first];
-    let named = near.iter().any(|l| names_line(l));
-    let ruled = near.iter().any(|l| RULE.is_match(l));
+    // nearest rule or the names of the questions; under the names it is
+    // every line back to them.
+    let named = lines[first.saturating_sub(13)..first]
+        .iter()
+        .any(|l| names_line(l));
+    // A permission prompt's is every line back to the rule drawn over it,
+    // however long the command, so an answer from elsewhere is given with
+    // the whole command in sight. The transcript in between means the rule
+    // is an earlier one's.
+    let top = (0..first)
+        .rev()
+        .take_while(|&i| !lines[i].trim_start().starts_with(TRANSCRIPT))
+        .find(|&i| TOP_RULE.is_match(lines[i]))
+        .filter(|_| !named);
     let mut steps = names_at.map(|i| steps_in(lines[i])).unwrap_or_default();
     // One question that takes one answer is answered as it is chosen, with
     // no Submit step, and 2.1.341's one question of several answers moves
@@ -691,15 +706,21 @@ pub fn options_in(text: &str) -> Option<Prompt> {
         2 => Some(0),
         _ => None,
     };
-    let most = if named || ruled { 12 } else { 3 };
-    let mut above: Vec<&str> = Vec::new();
-    for i in (0..first).rev() {
-        let l = lines[i];
-        if above.len() >= most || RULE.is_match(l) || names_line(l) || OPTION.is_match(l) {
-            break;
+    let most = if named { 12 } else { 3 };
+    let above: Vec<&str> = match top {
+        Some(top) => lines[top + 1..first].iter().map(|l| l.trim()).collect(),
+        None => {
+            let mut above: Vec<&str> = lines[..first]
+                .iter()
+                .rev()
+                .take(most)
+                .take_while(|l| !(RULE.is_match(l) || names_line(l) || OPTION.is_match(l)))
+                .map(|l| l.trim())
+                .collect();
+            above.reverse();
+            above
         }
-        above.insert(0, l.trim());
-    }
+    };
     Some(Prompt {
         question: above.join(if named { "\n" } else { " " }),
         options: options

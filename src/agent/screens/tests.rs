@@ -313,6 +313,38 @@ fn a_permission_prompt_a_rule_made_ask_on_2_1_355() {
 }
 
 #[test]
+fn a_long_command_is_whole_in_a_permission_prompts_question() {
+    let shown = screen("2.1.355", "permission-rule-override");
+    let command = "node scripts/publish.js --dry-run";
+    let script: Vec<String> = (1..=20).map(|n| format!("   step {n}")).collect();
+    let long = format!(
+        "{command} <<'EOF'\n   ---\n   1. First\n{}\n   EOF",
+        script.join("\n")
+    );
+    let ask = |command: &str| {
+        let screen = shown.replace("node scripts/publish.js --dry-run", command);
+        options_in(&screen).expect("a prompt").question
+    };
+    let question = ask(&long);
+    assert!(
+        question.starts_with(&format!(
+            "Bash command {command} <<'EOF' --- 1. First step 1 step 2 "
+        )),
+        "{question}"
+    );
+    assert!(question.ends_with("Do you want to proceed?"), "{question}");
+    // An earlier prompt's rule, the transcript under it, isn't this one's.
+    let unruled: String = shown.lines().skip(1).map(|l| format!("{l}\n")).collect();
+    let after = format!("────────\n⏺ Checking the script.\n{unruled}");
+    assert_eq!(
+        options_in(&after).expect("a prompt").question,
+        "Check what publishing would send \
+         Rule Bash(node scripts/publish.js *) from project settings overrides auto mode. \
+         Do you want to proceed?"
+    );
+}
+
+#[test]
 fn every_versions_footers_are_read() {
     for footer in [
         "Enter to select · ↑/↓ to navigate · Esc to cancel",
