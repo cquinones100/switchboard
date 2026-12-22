@@ -3,8 +3,9 @@
 //! `ClientMsg::Native`, `ServerMsg::Native` and `ServerMsg::NativeData`.
 //! Every place on the screen is in cells, from 0 at the top left.
 //!
-//! A change an older client would misread bumps `VERSION`; a field added
-//! reads with a default and doesn't.
+//! A change an older client would misread, or a message an older server
+//! would not know, bumps `VERSION`; a field added reads with a default and
+//! doesn't.
 
 use serde::{Deserialize, Serialize};
 
@@ -12,7 +13,7 @@ use crate::mux::input::{Key, Mouse};
 use crate::mux::{PaneId, TabId};
 
 /// This protocol's version, which each side names as a client attaches.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// What a native client sends.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

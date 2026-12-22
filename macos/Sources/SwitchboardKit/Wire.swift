@@ -5,7 +5,7 @@ import Foundation
 /// from 0 at the top left.
 public enum Wire {
     /// The version of the protocol the app speaks (`native::VERSION`).
-    public static let version = 1
+    public static let version = 2
 }
 
 public struct Mods: Codable, Hashable {
