@@ -535,6 +535,8 @@ mod page {
         // Both show it: Chrome runs, for the terminal.
         wait_call(&calls, "Page.navigate", first, 0, &server);
         assert_eq!(count(&calls, "Browser.close", ""), 0);
+        // Its page is open there, not still loading.
+        terminal.wait_text("example.com");
 
         // Moved in the native client, it moves in Chrome.
         let tab = native.screen.tab.unwrap();

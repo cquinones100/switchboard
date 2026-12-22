@@ -904,6 +904,18 @@ fn went_to(address: &str, tabs: &mut String) {
     }
 }
 
+/// Keeps the tab on `to`, where a native client led it, when what the view
+/// wrote last, `wrote`, reached the server after that move: Chrome still
+/// loading the page before says so as the move is on its way here.
+fn led_to(to: &str, wrote: &str) {
+    if to != wrote
+        && let Ok(now) = crate::mux::socket::ask_ok(&["show", super::TAB_BROWSE])
+        && now.trim() == wrote
+    {
+        let _ = crate::mux::socket::ask(&["set", super::TAB_BROWSE, to]);
+    }
+}
+
 /// Shows what went wrong in the pane until a key or a click, for a view
 /// that couldn't start.
 fn say_and_wait(words: &str) -> ExitCode {
@@ -1142,6 +1154,7 @@ pub fn run() -> ExitCode {
                 viewer.put_hints_away();
                 viewer.head.address = to.clone();
                 viewer.head.said = None;
+                led_to(&to, &tabs);
                 tabs = to.clone();
                 led = true;
                 if awake && !page.open {
