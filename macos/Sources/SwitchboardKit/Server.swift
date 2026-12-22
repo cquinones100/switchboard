@@ -26,8 +26,14 @@ public struct Server {
 
     /// Opens a link as every link Switchboard opens is (src/links.rs), in the
     /// browser profile its site has, the workspace saying where it goes, as
-    /// for one opened by the program in `pane`; one it can't, as macOS does.
+    /// for one opened by the program in `pane`; one it can't, and a mail's, as
+    /// macOS does.
     public func open(_ url: URL, from pane: Int?) {
+        let isWebPage = ["http", "https"].contains(url.scheme?.lowercased())
+        guard isWebPage else {
+            NSWorkspace.shared.open(url)
+            return
+        }
         var environment = environment
         if let pane {
             environment["SWITCHBOARD"] = socket

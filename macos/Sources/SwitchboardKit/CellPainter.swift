@@ -11,7 +11,6 @@ public final class CellPainter {
     public var theme: Theme
 
     private let faces: [CTFont]
-    private let advance: CGFloat
     /// Text laid out, by its face, and which characters each face has, since
     /// most of what is drawn was drawn before.
     private var laidOut: [Words: [Glyphs]] = [:]
@@ -44,10 +43,6 @@ public final class CellPainter {
         faces = [font] + traits.map {
             CTFontCreateCopyWithSymbolicTraits(font, 0, nil, $0, $0) ?? font
         }
-        var zero = UniChar(UInt8(ascii: "0"))
-        var glyph = CGGlyph()
-        CTFontGetGlyphsForCharacters(font, &zero, &glyph, 1)
-        advance = CTFontGetAdvancesForGlyphs(font, .horizontal, &glyph, nil, 1)
     }
 
     /// Draws a row with its top left at `origin`, in a context whose y grows
@@ -151,7 +146,6 @@ public final class CellPainter {
             string: words.text,
             attributes: [NSAttributedString.Key(kCTFontAttributeName as String): faces[words.face]])
         let line = CTLineCreateWithAttributedString(text)
-        let spread = words.isAlone ? 0 : metrics.width - advance
         let glyphs = (CTLineGetGlyphRuns(line) as! [CTRun]).map { run in
             let all = CFRange(location: 0, length: 0), count = CTRunGetGlyphCount(run)
             var glyphs = [CGGlyph](repeating: 0, count: count)
@@ -160,9 +154,18 @@ public final class CellPainter {
             CTRunGetGlyphs(run, all, &glyphs)
             CTRunGetPositions(run, all, &places)
             CTRunGetStringIndices(run, all, &indices)
-            // A cell is the advance rounded to whole pixels, so each glyph
-            // moves by what its cell has.
-            for n in 0..<count { places[n].x += CGFloat(indices[n]) * spread }
+            // Each glyph starts at its character's cell, whatever the font's
+            // widths; one on the character before it (an accent) keeps its
+            // place from it.
+            if !words.isAlone {
+                var first = 0
+                let natural = places.map(\.x)
+                for n in 0..<count {
+                    if indices[n] != indices[first] { first = n }
+                    places[n].x =
+                        CGFloat(indices[n]) * metrics.width + natural[n] - natural[first]
+                }
+            }
             let attributes = CTRunGetAttributes(run) as NSDictionary
             let font = attributes[kCTFontAttributeName] as! CTFont
             let width = CTRunGetTypographicBounds(run, all, nil, nil, nil)

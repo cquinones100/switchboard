@@ -441,13 +441,14 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
 
     private func press(_ button: Mouse.Button, _ event: NSEvent) {
         let mouse = mouse(.press, button, event)
+        let area = pane(at: convert(event.locationInWindow, from: nil))
         if event.modifierFlags.contains(.command), button == .left,
-            let url = cells[mouse.col, mouse.row]?.link.flatMap(WebLink.url)
+            let url = cells.link(atCol: mouse.col, row: mouse.row, in: area).flatMap(WebLink.url)
         {
-            openLink(url, pane(at: convert(event.locationInWindow, from: nil))?.pane)
+            openLink(url, area?.pane)
             return
         }
-        if let area = pane(at: convert(event.locationInWindow, from: nil)) { endScroll(area.pane) }
+        if let area { endScroll(area.pane) }
         lastMove = mouse
         send(.mouse(mouse))
     }

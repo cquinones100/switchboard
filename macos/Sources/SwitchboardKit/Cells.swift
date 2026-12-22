@@ -56,6 +56,33 @@ public struct Cells: Equatable {
         return rows[row][col]
     }
 
+    /// The link at a place: the one the cell was given, else a web address
+    /// written there in a pane, followed over the rows it wraps onto.
+    public func link(atCol col: Int, row: Int, in area: PaneArea?) -> String? {
+        if let link = self[col, row]?.link { return link }
+        guard let area else { return nil }
+        let left = area.x, right = area.x + area.cols - 1
+        let isWritten = { (col: Int, row: Int) in (self[col, row] ?? .blank).text != " " }
+        let wraps = { (row: Int) in isWritten(right, row) && isWritten(left, row + 1) }
+        var top = row, bottom = row
+        while top > area.y, wraps(top - 1) { top -= 1 }
+        while bottom < area.y + area.rows - 1, wraps(bottom) { bottom += 1 }
+        var text = "", place = 0
+        for y in top...bottom {
+            for x in left...right {
+                if (x, y) == (col, row) { place = text.utf16.count }
+                text += self[x, y]?.text ?? " "
+            }
+        }
+        let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+        let all = NSRange(location: 0, length: text.utf16.count)
+        let found = detector?.matches(in: text, range: all).first { $0.range.contains(place) }
+        guard let found, let range = Range(found.range, in: text) else { return nil }
+        let address = text[range]
+        // Not a file's name that reads as a site's, such as main.rs.
+        return address.contains("://") ? String(address) : nil
+    }
+
     /// The background the server gives a pane without the keys where its
     /// program set none; `nil` for the pane with them, which keeps the app's
     /// own. A pane's history comes without it.

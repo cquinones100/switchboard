@@ -58,6 +58,15 @@ final class DrawingTests: XCTestCase {
         XCTAssertEqual(Array(pixels.prefix(width)), Array(pixels.suffix(width)))
     }
 
+    func testAFontOfManyWidthsStaysInItsCells() throws {
+        let font = CTFontCreateWithName("Helvetica" as CFString, 13, nil)
+        let (pixels, (width, _)) = try drawn(cells("iiiiiiiil"), font: font)
+        let letter = { (n: Int) in Array(pixels[n * width..<(n + 1) * width]) }
+        XCTAssertTrue(letter(0).joined().contains(true))
+        XCTAssertEqual(letter(0), letter(7))
+        XCTAssertTrue(letter(8).joined().contains(true))
+    }
+
     func testLinesAndBlocksReachTheCellsEdges() throws {
         let font = try carriedFont()
         let (line, (width, height)) = try drawn(cells("──"), font: font)

@@ -34,8 +34,8 @@ public struct Theme: Equatable {
             let level = { (n: Int) in UInt8(n == 0 ? 0 : 55 + n * 40) }
             return RGB(red: level(cube / 36), green: level(cube / 6 % 6), blue: level(cube % 6))
         case .index(let number):
-            let grey = UInt8(8 + (Int(number) - 232) * 10)
-            return RGB(red: grey, green: grey, blue: grey)
+            let gray = UInt8(8 + (Int(number) - 232) * 10)
+            return RGB(red: gray, green: gray, blue: gray)
         }
     }
 

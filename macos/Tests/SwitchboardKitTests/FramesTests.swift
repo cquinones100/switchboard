@@ -44,6 +44,29 @@ final class FramesTests: XCTestCase {
         XCTAssertEqual(screen.light, true)
     }
 
+    func testAWrittenAddressIsALinkOverTheRowsItWraps() throws {
+        let rows = ["|see https://example", "|.com/a?b=c, or     ", "|main.rs            "]
+        let changed = try rows.enumerated().map { y, text in
+            let cells = try JSONEncoder().encode(text.map(String.init))
+            return "{\"y\":\(y),\"runs\":[{\"x\":0,\"cells\":\(String(decoding: cells, as: UTF8.self))}]}"
+        }
+        let message = try decode(
+            """
+            {"Native":{"Frame":{"cols":20,"rows":3,"whole":true,"changed":[\(changed.joined(separator: ","))],
+            "cursor":null,"pictures":[],"tab":null,"panes":[{"pane":1,"x":1,"y":0,"cols":19,"rows":3,
+            "scrolls":true,"covered":false}]}}}
+            """)
+        guard case .screen(let screen) = message else { return XCTFail("\(message)") }
+        var cells = Cells()
+        _ = cells.take(screen)
+        let pane = try XCTUnwrap(screen.panes.first)
+        XCTAssertEqual(cells.link(atCol: 8, row: 0, in: pane), "https://example.com/a?b=c")
+        XCTAssertEqual(cells.link(atCol: 2, row: 1, in: pane), "https://example.com/a?b=c")
+        XCTAssertNil(cells.link(atCol: 2, row: 0, in: pane))
+        XCTAssertNil(cells.link(atCol: 3, row: 2, in: pane))
+        XCTAssertNil(cells.link(atCol: 8, row: 0, in: nil))
+    }
+
     func testAChangeKeepsTheRestOfTheScreen() throws {
         let screen = { (whole: Bool, row: Int, text: String) in
             try self.decode(
