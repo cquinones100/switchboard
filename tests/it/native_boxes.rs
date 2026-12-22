@@ -8,7 +8,6 @@ use crate::common::TestServer;
 use crate::mission::all_settings;
 use crate::mission::{ask_where_to_send_held, slack_connector, slack_with, slack_with_a_message};
 use crate::native::NativeClient;
-#[cfg(feature = "net")]
 use crate::tabs::git;
 use switchboard::mission::described::{Act, Entry, Mission};
 use switchboard::mux::input::{Key, Mouse, MouseButton, MouseKind};
@@ -255,6 +254,50 @@ fn look_shows_a_pdf_beside_the_pane_with_the_servers_images_off() {
     native.wait("the picture", |c| c.previews.len() == 1);
     native.wait("the PDF alone", |c| {
         looks(c).is_some_and(|l| l.items.len() == 1 && l.items[0].pdf)
+    });
+    // One past what a frame holds goes to the desktop's viewer.
+    let big = server.dir.path().join("big.pdf");
+    let file = std::fs::File::create(&big).unwrap();
+    file.set_len(64 << 20).unwrap();
+    let (_, said, _) = server.run(&["look", big.to_str().unwrap()]);
+    let words = "Opening in the desktop's viewer: the PDF is too large";
+    assert!(said.starts_with(words), "{said}");
+}
+
+#[test]
+fn m_g_says_why_a_kept_picture_isnt_brought_back_with_its_pdf() {
+    let server = TestServer::start_with_settings(r#"{"lone_pane_width": "100"}"#);
+    let mut native = NativeClient::attach(&server, 220, 40);
+    native.wait_text("$");
+    let png = server.dir.path().join("a shot.png");
+    crate::common::four_colours(&png, 64);
+    let pdf = server.dir.path().join("a page.pdf");
+    std::fs::write(&pdf, b"%PDF-1.4 not much of one").unwrap();
+    server.ok(&["look", png.to_str().unwrap(), pdf.to_str().unwrap()]);
+    native.wait("both", |c| looks(c).is_some_and(|l| l.items.len() == 2));
+    act(&mut native, Window::Main, describe::Act::Close);
+    native.wait("neither", |c| looks(c).is_none());
+    // Its images off, only the app draws the PDF.
+    let off = server.run_binary(&["setting", "server_images", "off"]);
+    assert_eq!(off.0, 0, "{off:?}");
+    // Taken in once a picture goes elsewhere, those up closed for it.
+    let shot = png.to_str().unwrap();
+    let deadline = crate::common::deadline(std::time::Duration::from_secs(20));
+    while !server.run(&["look", shot]).1.contains("Quick Look") {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the setting not taken"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    native.wait("the picture elsewhere", |c| !c.previews.is_empty());
+    native.wait("none up", |c| looks(c).is_none());
+    key(&mut native, "M-g");
+    native.wait("the PDF alone", |c| {
+        looks(c).is_some_and(|l| l.items.len() == 1 && l.items[0].pdf)
+    });
+    native.wait("why not the picture", |c| {
+        says(c, Window::Main, "doesn't draw the workspace's images")
     });
 }
 
@@ -604,6 +647,38 @@ fn how_a_layouts_restore_went_is_said_in_the_window_that_asked() {
     });
     assert_eq!(native.boxes.front, Window::Mission);
     assert!(top(&native, Window::Mission).is_none());
+}
+
+#[test]
+fn a_message_in_one_window_leaves_the_others_wait_up() {
+    let server = TestServer::start_with_settings(r#"{"tips": false}"#);
+    let repo = server.home.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["remote", "add", "origin", "ssh://nowhere/x.git"]);
+    // A fetch that ends, refused, once the test says so.
+    let go = server.dir.path().join("go");
+    let ssh = format!("sh -c 'while [ ! -e {go:?} ]; do sleep 0.05; done; exit 1'");
+    git(&repo, &["config", "core.sshCommand", &ssh]);
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    server.ok(&["new-tab", "-c", repo.to_str().unwrap()]);
+    key(&mut native, "M-Space");
+    native.wait("mission control", mission_in_front);
+    native.send(FromNative::Front(Window::Main));
+    native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
+    server.ok(&["press", "update-main"]);
+    native.wait("the wait", |c| says(c, Window::Main, "Updating main"));
+    native.send(FromNative::Front(Window::Mission));
+    native.wait("mission control in front", mission_in_front);
+    server.ok(&["press", "sync-your-files"]);
+    native.wait("a message there", |c| {
+        says(c, Window::Mission, "(files.json)")
+    });
+    assert!(says(&native, Window::Main, "Updating main"), "it waits on");
+    std::fs::write(&go, "").unwrap();
+    native.wait_text("Update main");
+    assert_eq!(native.boxes.front, Window::Mission);
 }
 
 #[test]

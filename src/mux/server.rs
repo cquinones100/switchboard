@@ -2958,7 +2958,7 @@ impl Server {
         let a_view_shows = self.clients.values().any(|c| {
             c.session == session
                 && c.overlays
-                    .find::<crate::mission::Mission>()
+                    .mission()
                     .and_then(crate::mission::Mission::trail_view)
                     .is_some()
         });

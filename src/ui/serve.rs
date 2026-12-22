@@ -52,6 +52,9 @@ const NO_TAB: &str = "no workspace on screen shows the tab";
 /// Why pictures aren't shown on a client the server draws no images for.
 const NO_IMAGES: &str = "this terminal doesn't draw the workspace's images";
 
+/// Why a PDF past what a frame to the app holds isn't shown in it.
+const TOO_BIG: &str = "the PDF is too large to show in the app";
+
 /// Why pictures can't go beside a tab whose pane leaves no room.
 const NO_SIDE_PANEL: &str =
     "the tab has no side panel (a split side by side, or a pane too wide to leave room beside it)";
@@ -886,9 +889,13 @@ impl Server {
         let draws = on.is_none_or(|c| self.graphics_of(c).is_some());
         let has = |kind: Kind| files.iter().any(|(_, k)| *k == kind);
         let left_out = native && !draws && has(Kind::Picture);
-        let beside = |k: &Kind| match k {
+        let too_big = native
+            && files
+                .iter()
+                .any(|(f, k)| *k == Kind::Pdf && !looks::holds(f));
+        let beside = |(file, kind): &&(std::path::PathBuf, Kind)| match kind {
             Kind::Picture => !left_out,
-            Kind::Pdf => native,
+            Kind::Pdf => native && looks::holds(file),
             Kind::Viewer => false,
         };
         let quick_look = !draws && crate::mux::native::has_quick_look(&self.clients);
@@ -897,13 +904,17 @@ impl Server {
             true if has(Kind::Pdf) => "the app's Quick Look, a PDF in the desktop's viewer",
             true => "the app's Quick Look",
         };
-        let pictures = files.iter().filter(|(_, k)| beside(k)).count();
+        let pictures = files.iter().filter(beside).count();
         #[cfg(feature = "browser")] // A page beside the pane closes for them.
         crate::browser::serve::room_for_pictures(self, tab, pictures, over.is_none());
         // Why the pictures can't go beside the pane, said back so whoever
         // asked (Claude, mostly) can tell you where they went.
         let outside = match (client, tab) {
-            _ if pictures == 0 => Err(left_out.then(|| NO_IMAGES.to_string())),
+            _ if pictures == 0 => Err(match (left_out, too_big) {
+                (true, _) => Some(NO_IMAGES.to_string()),
+                (_, true) => Some(TOO_BIG.to_string()),
+                _ => None,
+            }),
             _ if pictures > pictures::MOST => {
                 Err(Some(format!("more than {} pictures", pictures::MOST)))
             }
@@ -950,14 +961,18 @@ impl Server {
                 over,
             }));
         });
-        if !left_out {
-            return Reply::ok("");
-        }
         let place = match quick_look {
             true => "the app's Quick Look",
             false => "the desktop's viewer",
         };
-        Reply::ok(format!("Opening the pictures in {place}: {NO_IMAGES}\n"))
+        let mut said = String::new();
+        if left_out {
+            said += &format!("Opening the pictures in {place}: {NO_IMAGES}\n");
+        }
+        if too_big {
+            said += &format!("Opening the PDF in the desktop's viewer: {TOO_BIG}\n");
+        }
+        Reply::ok(said)
     }
 
     /// Where pictures shown beside a tab's pane go on a client: the empty
@@ -1311,8 +1326,9 @@ impl Server {
         else {
             return;
         };
-        // One message at a time: a new one takes the place of one still up.
-        self.close_overlays(id, kind);
+        // One message at a time in a window: a new one takes the place of
+        // one still up there.
+        self.close_own(id, kind);
         self.open(id, Box::new(Message::new(text, seconds).named(kind)), None);
     }
 
@@ -1328,19 +1344,8 @@ impl Server {
         else {
             return;
         };
-        self.close_overlays(id, "message");
+        self.close_own(id, "message");
         self.open(id, Box::new(Message::with_list(text, list)), None);
-    }
-
-    /// What a client's message says while it is up, in its box.
-    pub fn message_shown(&self, client: ClientId) -> Option<String> {
-        let c = self.clients.get(&client)?;
-        c.overlays.find::<Message>().map(|m| m.text().to_string())
-    }
-
-    /// Closes a client's message.
-    pub fn unsay(&mut self, client: ClientId) {
-        self.close_overlays(client, "message");
     }
 
     // ── Tips ─────────────────────────────────────────────────────────────────

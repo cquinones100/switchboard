@@ -31,14 +31,18 @@ pub(super) fn not_here(why: &str) -> String {
     format!("Can't show this tab's pictures: {why}.")
 }
 
+/// Whether a frame to a native client holds a file.
+pub(super) fn holds(file: &Path) -> bool {
+    std::fs::metadata(file).is_ok_and(|m| m.len() <= crate::mux::native::MOST_FILE)
+}
+
 /// Reads a file to show beside a pane: a picture, or for a native client a
 /// PDF a frame to it holds. None for what is opened outside: a picture too
 /// where the server's images aren't drawn (`draws`).
 pub(super) fn read(file: &Path, kind: Kind, native: bool, draws: bool) -> Option<pictures::Shown> {
-    let holds = |m: std::fs::Metadata| m.len() <= crate::mux::native::MOST_FILE;
     let (img, pdf) = match kind {
         Kind::Picture if draws => (picture::decode(file).ok()?, None),
-        Kind::Pdf if native && std::fs::metadata(file).is_ok_and(holds) => {
+        Kind::Pdf if native && holds(file) => {
             let bytes = std::fs::read(file).ok()?;
             (image::RgbaImage::new(1, 1), Some(bytes.into()))
         }
@@ -228,7 +232,7 @@ impl Server {
         let tx = self.answers(client);
         tokio::task::spawn_blocking(move || {
             let mut shown = Vec::new();
-            let mut pdfs = 0;
+            let (mut pdfs, mut undrawn) = (0, 0);
             for kept in kept {
                 // Held to what `look` checks, links followed again, since
                 // a file may have changed since it was shown.
@@ -246,17 +250,26 @@ impl Server {
                     pdfs += 1;
                     continue;
                 }
+                if kind == Kind::Picture && !draws {
+                    undrawn += 1;
+                    continue;
+                }
                 if let Some(mut read) = read(&file, kind, native, draws) {
                     read.img = pictures::scaled_to_side(read.img);
                     shown.push(read);
                 }
             }
             let only_there = "A PDF shown in this tab shows beside the pane in the macOS app alone";
+            let left_out = match (pdfs, undrawn) {
+                (0, 0) => None,
+                (0, _) => Some(not_here(NO_IMAGES)),
+                _ => Some(only_there.to_string()),
+            };
             let event = if shown.is_empty() {
                 let gone = "The pictures shown in this tab are gone.";
                 UiEvent::Said {
                     client: Some(client),
-                    text: if pdfs > 0 { only_there } else { gone }.to_string(),
+                    text: left_out.clone().unwrap_or_else(|| gone.to_string()),
                 }
             } else {
                 UiEvent::Look {
@@ -268,12 +281,12 @@ impl Server {
                     over: None,
                 }
             };
-            let left_out = pdfs > 0 && matches!(event, UiEvent::Look { .. });
+            let left_out = left_out.filter(|_| matches!(event, UiEvent::Look { .. }));
             tx.send(Event::to::<Ui>(event));
-            if left_out {
+            if let Some(text) = left_out {
                 tx.send(Event::to::<Ui>(UiEvent::Said {
                     client: Some(client),
-                    text: only_there.to_string(),
+                    text,
                 }));
             }
         });

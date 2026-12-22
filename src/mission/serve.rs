@@ -1552,7 +1552,7 @@ impl Server {
         let kinds = c.overlays.kinds();
         let key = matches!(parsed.input, Input::Key(_));
         if key && kinds.ends_with(&["mission", "tip"]) {
-            self.close_overlays(client, "tip");
+            self.close_own(client, "tip");
         }
         let top = self
             .clients

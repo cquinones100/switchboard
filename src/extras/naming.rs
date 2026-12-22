@@ -136,7 +136,7 @@ impl Extras {
             move || util::block_on(linear::ticket(&asked, "name the tab")),
             move |server, client, found| match found {
                 Ok(Some(t)) if !t.title.is_empty() => {
-                    server.close_overlays(client, "message");
+                    server.unsay(client);
                     let name = if branch {
                         String::new()
                     } else {

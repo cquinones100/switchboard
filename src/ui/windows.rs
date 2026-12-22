@@ -13,7 +13,7 @@ use crate::mux::part::CtxExt;
 use crate::mux::server::{ClientId, Server};
 use serde::{Deserialize, Serialize};
 
-use super::{Layer, Stack};
+use super::{Layer, Message, Stack};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Window {
@@ -105,6 +105,34 @@ impl Stack {
 }
 
 impl Server {
+    /// `close_overlays`, in the window that has the keys alone: a message
+    /// there never takes the place of one in the other, which may be a wait.
+    pub(crate) fn close_own(&mut self, client: ClientId, kind: &str) {
+        let Some(c) = self.clients.get(&client) else {
+            return;
+        };
+        let own = c.overlays.layers.iter();
+        let own: Vec<u64> = own
+            .filter(|l| l.overlay.kind() == kind)
+            .map(|l| l.id)
+            .collect();
+        self.close_layers(client, |l| own.contains(&l.id));
+    }
+
+    /// What a client's message says while it is up, in the window that has
+    /// the keys.
+    pub fn message_shown(&self, client: ClientId) -> Option<String> {
+        let c = self.clients.get(&client)?;
+        let mut own = c.overlays.layers.iter().rev();
+        own.find_map(|l| l.overlay.as_ref().as_any().downcast_ref::<Message>())
+            .map(|m| m.text().to_string())
+    }
+
+    /// Closes a client's message, in the window that has the keys.
+    pub fn unsay(&mut self, client: ClientId) {
+        self.close_own(client, "message");
+    }
+
     /// `say`, in the window of the client that asked, whichever is in front.
     pub(crate) fn say_in(&mut self, client: Option<ClientId>, window: Option<Window>, text: &str) {
         match client {
@@ -117,7 +145,7 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::{Message, Overlay};
+    use crate::ui::Overlay;
 
     fn layer(overlay: impl Overlay) -> Layer {
         Layer::new(Box::new(overlay))

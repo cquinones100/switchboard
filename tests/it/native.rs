@@ -172,8 +172,9 @@ impl NativeClient {
             }
             assert!(
                 Instant::now() < deadline,
-                "no {what}:\n{}\n{:?}",
+                "no {what}:\n{}\n{:?}\n{:?}",
                 self.lines().join("\n"),
+                self.boxes,
                 self.exit
             );
         }

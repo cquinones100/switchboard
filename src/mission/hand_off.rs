@@ -377,7 +377,9 @@ impl Server {
             *ask += 1;
             *ask
         };
-        // Up for as long as the run may take.
+        // Up for as long as the run may take, and one of an earlier ask,
+        // whose answer is dropped, closed in either window.
+        self.close_overlays(client, ASKING);
         self.say_as(
             Some(client),
             "Asking Claude which tab this belongs in…",
