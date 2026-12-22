@@ -1111,9 +1111,10 @@ pub fn through_shell(command: Vec<String>) -> Vec<String> {
         return command;
     }
     let shell = work_shell();
-    // An alias of the program's name would pass `command -v` and not `exec`.
+    // An alias or a function of the program's name (`init`'s `claude`) goes,
+    // so the pane runs the program rather than a shell running it.
     let line = format!(
-        "PATH={}:\"$PATH\"; unalias -- \"$1\" 2>/dev/null; \
+        "PATH={}:\"$PATH\"; unalias -- \"$1\" 2>/dev/null; unset -f -- \"$1\" 2>/dev/null; \
          command -v -- \"$1\" >/dev/null && exec \"$@\"; \"$@\"; exec {} -i",
         shell_quote(&crate::cmd::slot::bin_dir().to_string_lossy()),
         shell_quote(&shell)

@@ -336,7 +336,10 @@ fn a_named_program_has_your_rcs_path_and_its_arguments_as_given() {
     for rc in [".zshrc", ".bashrc"] {
         std::fs::write(
             server.home.join(rc),
-            format!("PATH=\"{}:$PATH\"\n", bin.display()),
+            format!(
+                "PATH=\"{}:$PATH\"\nrc-tool() {{ echo a function; }}\n",
+                bin.display()
+            ),
         )
         .unwrap();
     }

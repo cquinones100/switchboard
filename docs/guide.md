@@ -2785,7 +2785,7 @@ switchboard send-keys -t "$pane" 'make test' Enter
 switchboard capture-pane -t "$pane" -S 200
 ```
 
-A program named to `new-tab`, `split` or `respawn-pane` starts through your shell (`$SHELL` when it is zsh or bash, else whichever of them is there), which reads your rc (`~/.zshrc` or `~/.bashrc`, not the files only a login shell reads, such as `~/.zprofile`) and then becomes the program, so it has the PATH your rc sets, with Switchboard's `cargo`, `npm` and `pnpm` still first; its arguments reach it as you gave them. A program that PATH lacks leaves the shell in the pane, under what it said.
+A program named to `new-tab`, `split` or `respawn-pane` starts through your shell (`$SHELL` when it is zsh or bash, else whichever of them is there), which reads your rc (`~/.zshrc` or `~/.bashrc`, not the files only a login shell reads, such as `~/.zprofile`) and then becomes the program, so it has the PATH your rc sets, with Switchboard's `cargo`, `npm` and `pnpm` still first; its arguments reach it as you gave them. A program that PATH lacks leaves the shell in the pane, under what it said, `respawn-pane -k` having ended the old program by then.
 
 A pane closes when its program ends, so a command given to `new-tab` or `split` takes its pane with it when it finishes; type it into the shell, as above, to keep what it printed. Each of these says how it is used with `--help` after its name.
 
