@@ -515,35 +515,30 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
 
     // MARK: What is being composed
 
-    private var composedText: NSAttributedString {
-        NSAttributedString(
-            string: composed,
-            attributes: [
-                .font: painter.font, .underlineStyle: NSUnderlineStyle.single.rawValue,
-                .foregroundColor: painter.theme.text.nsColor,
-                .backgroundColor: painter.theme.background.nsColor,
-            ])
-    }
-
     /// At the cursor, or where it last was while the program hides it,
     /// moved left to fit the window.
     override var composedRect: NSRect {
-        let at = rect(lastCursor.x, lastCursor.y, 1, 1)
-        let width = composedText.size().width.rounded(.up)
+        if let inBox = boxes?.composedRect { return inBox }
+        // A box drawn in cells over the panes has a cursor of its own.
+        let isUnderBox = screen?.cursor == nil && screen?.panes.contains { $0.covered } == true
+        let cursor = (isUnderBox ? cells.fieldCursor : nil) ?? lastCursor
+        let at = rect(cursor.x, cursor.y, 1, 1)
+        let width = painter.composed(composed).size().width.rounded(.up)
         let x = max(0, min(at.minX, bounds.width - width))
         return NSRect(x: x, y: at.minY, width: max(width, at.width), height: at.height)
     }
 
     override func redrawComposed() {
+        boxes?.compose(composed)
         if !composed.isEmpty { setNeedsDisplay(composedRect) }
     }
 
     private func drawComposed() {
-        if composed.isEmpty { return }
+        if composed.isEmpty || boxes?.composedRect != nil { return }
         let rect = composedRect
         painter.theme.background.nsColor.setFill()
         rect.fill()
-        composedText.draw(in: rect)
+        painter.composed(composed).draw(in: rect)
     }
 
     // MARK: The keyboard
@@ -763,8 +758,4 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
             send(.mouse(mouse(.press, across > 0 ? .wheelLeft : .wheelRight, event)))
         }
     }
-}
-
-private extension RGB {
-    var nsColor: NSColor { NSColor(cgColor: cgColor) ?? .textColor }
 }

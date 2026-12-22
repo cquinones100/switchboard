@@ -62,6 +62,20 @@ final class BoxPresenter {
     /// Whether a box has the window's keys and its mouse.
     var isBlocking: Bool { !shown.isEmpty }
 
+    /// The box on top, when it leaves the keys to the window it is in.
+    private var typedInto: ComposingBox? {
+        switch shown.last.flatMap({ holders[$0.id] }) {
+        case .card(_, let view): view
+        case .cells(let view): view
+        case .popover, .sheet, nil: nil
+        }
+    }
+
+    /// Shows what is composed in the window at the cursor of its box, and
+    /// gives where that is.
+    func compose(_ text: String) { typedInto?.lent = text }
+    var composedRect: NSRect? { typedInto.map { container.convert($0.lentRect, from: $0) } }
+
     /// Whether a window is one of the boxes'.
     func owns(_ window: NSWindow?) -> Bool {
         guard let window else { return false }

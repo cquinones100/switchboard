@@ -3,7 +3,7 @@ import SwitchboardKit
 
 /// A box of a kind of its own (autopilot's settings, a key to find) over
 /// mission control, in the cells the server drew it in.
-final class CellsView: NSView {
+final class CellsView: NSView, ComposingBox {
     private let painter: CellPainter
     private let pictures: Pictures
     private let act: (Mouse) -> Void
@@ -56,6 +56,21 @@ final class CellsView: NSView {
             place.size.width = max(1, painter.metrics.snapped(place.width / 8))
             context.fill(place)
         }
+        if !lent.isEmpty {
+            painter.theme.background.nsColor.setFill()
+            lentRect.fill()
+            painter.composed(lent).draw(in: lentRect)
+        }
+    }
+
+    var lent = "" { didSet { if lent != oldValue { needsDisplay = true } } }
+
+    /// At the cursor, its field's own when it has none, moved left to fit the box.
+    var lentRect: NSRect {
+        let cursor = box.cursor.map { ($0.x, $0.y) } ?? cells.fieldCursor ?? (0, 0)
+        let at = rect(cursor.0, cursor.1, 1, 1)
+        let width = max(at.width, painter.composed(lent).size().width.rounded(.up))
+        return NSRect(x: max(0, min(at.minX, bounds.width - width)), y: at.minY, width: width, height: at.height)
     }
 
     private func send(_ kind: Mouse.Kind, _ button: Mouse.Button, _ event: NSEvent) {

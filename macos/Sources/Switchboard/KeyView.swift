@@ -17,7 +17,7 @@ struct Typing {
 
 /// SwiftUI drawn in a window whose keys are the server's: a box, or mission
 /// control.
-final class KeyView: TypingView {
+final class KeyView: TypingView, ComposingBox {
     private let hosting = NSHostingView(rootView: AnyView(EmptyView()))
     private var shown = (view: AnyView(EmptyView()), look: Look(theme: .dark))
     private let caret = Caret()
@@ -42,13 +42,29 @@ final class KeyView: TypingView {
 
     private func draw() {
         hosting.rootView = AnyView(
-            shown.view.environment(\.look, shown.look).environment(\.composed, composed)
+            shown.view.environment(\.look, shown.look).environment(\.composed, isUnderBox ? "" : composed + lent)
                 .environment(\.caret, caret))
     }
 
     /// Drawn by the text typed into (`TypedText`), at its cursor.
-    override func redrawComposed() { draw() }
-    override var composedRect: NSRect { caret.rect }
+    override func redrawComposed() {
+        boxes?.compose(composed)
+        draw()
+    }
+    override var composedRect: NSRect { boxes?.composedRect ?? lentRect }
+
+    /// The boxes over it, the one on top of which shows what is composed.
+    weak var boxes: BoxPresenter?
+    private var isUnderBox: Bool { boxes?.isBlocking == true }
+
+    var lent = "" { didSet { if lent != oldValue { draw() } } }
+    /// SwiftUI says where it drew it from its window's top left.
+    var lentRect: NSRect {
+        guard let window else { return .zero }
+        var at = caret.rect
+        at.origin.y = window.frame.height - at.maxY
+        return convert(at, from: nil)
+    }
 
     /// Fills its window rather than being as large as what it shows.
     func fills() { hosting.sizingOptions = [] }

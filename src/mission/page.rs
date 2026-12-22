@@ -126,7 +126,15 @@ impl Mission {
     /// is shown.
     pub fn side_last(&self) -> Option<usize> {
         let drawn = self.side_drawn_last()?;
-        Some(self.side_fits().map_or(drawn, |f| f.last))
+        let Some(fits) = self.side_fits() else {
+            return Some(drawn);
+        };
+        // Of what is drawn here the client has only the lines drawn, which
+        // may be fewer than it has room for.
+        Some(match super::render::description_beside(self) {
+            Some(_) => fits.last,
+            None => fits.last.max(drawn),
+        })
     }
 
     /// The same as its cells were drawn, whatever a native client shows.

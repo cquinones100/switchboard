@@ -33,6 +33,19 @@ public struct Cells: Equatable {
         self.init(cols: cols, rows: history.given, first: history.first, changed: history.rows)
     }
 
+    /// The cursor a box's own field draws at the end of what is typed
+    /// (crates/ui/src/field.rs), or over the character it is on.
+    public var fieldCursor: (x: Int, y: Int)? {
+        for (y, row) in rows.enumerated() {
+            if let x = row.firstIndex(where: { $0.text == "▏" }) { return (x, y) }
+        }
+        for (y, row) in rows.enumerated() {
+            let reversed = row.indices.filter { row[$0].attributes.contains(.reversed) }
+            if reversed.count == 1 { return (reversed[0], y) }
+        }
+        return nil
+    }
+
     /// A box shown as cells.
     public init(_ box: CellsBox) {
         self.init(cols: box.cols, rows: box.rows, first: 0, changed: box.lines)

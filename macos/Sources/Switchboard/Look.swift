@@ -38,6 +38,10 @@ extension Color {
     init(_ rgb: RGB) { self.init(cgColor: rgb.cgColor) }
 }
 
+extension RGB {
+    var nsColor: NSColor { NSColor(cgColor: cgColor) ?? .textColor }
+}
+
 private struct LookKey: EnvironmentKey {
     static let defaultValue = Look(theme: .dark)
 }
@@ -49,7 +53,7 @@ extension EnvironmentValues {
     }
 }
 
-/// Where the cursor of the text typed into was last drawn.
+/// Where the cursor of the text typed into was last drawn, in its window.
 final class Caret {
     var rect = CGRect.zero
 }

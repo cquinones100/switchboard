@@ -38,6 +38,7 @@ final class MissionWindow: NSObject, NSWindowDelegate {
         boxes = BoxPresenter(
             .mission, over: content, pictures: pictures, typing: typing, painter: painter,
             place: { _ in .zero }, anchor: { [model] in model.chosen })
+        content.boxes = boxes
     }
 
     func show(_ mission: Mission?, theme: Theme) {

@@ -1,6 +1,24 @@
 import AppKit
 import SwitchboardKit
 
+/// A box drawn over a view that keeps the keys, where what is composed in
+/// that view is to show, at the box's own cursor.
+protocol ComposingBox: NSView {
+    var lent: String { get set }
+    var lentRect: NSRect { get }
+}
+
+extension CellPainter {
+    func composed(_ text: String) -> NSAttributedString {
+        NSAttributedString(
+            string: text,
+            attributes: [
+                .font: font, .underlineStyle: NSUnderlineStyle.single.rawValue,
+                .foregroundColor: theme.text.nsColor, .backgroundColor: theme.background.nsColor,
+            ])
+    }
+}
+
 /// A view whose keys are the server's: the workspace, a box or mission
 /// control. What types goes through the system's text input: Option's dead
 /// keys, an input method and dictation compose here (`composed`, drawn where

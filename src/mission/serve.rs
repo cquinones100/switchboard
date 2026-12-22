@@ -7167,6 +7167,11 @@ mod tests {
         assert_eq!(m.side_top(), 6, "half the 12 rows it shows");
         half_page(&mut m, 1, still);
         assert_eq!(m.side_top(), 9);
+        // Taller than the lines drawn, it still reaches the last of them.
+        m.hits.clear();
+        side_rows(&mut m, 2..10, 10);
+        m.lay_side(0, 30);
+        assert_eq!(m.side_last(), Some(10));
         // Another item is laid out anew.
         m.view += 1;
         assert_ne!(m.side_last(), Some(9));

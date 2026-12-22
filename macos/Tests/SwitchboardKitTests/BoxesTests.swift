@@ -92,6 +92,19 @@ final class BoxesTests: XCTestCase {
         XCTAssertFalse(PageAddress.isPart(page, of: part))
     }
 
+    func testABoxOfCellsHasItsFieldsCursor() throws {
+        let cursor = { (runs: String) in
+            let box = #"{"cols": 6, "rows": 2, "lines": [{"y": 1, "runs": [\#(runs)]}], "cursor": null, "pictures": []}"#
+            return Cells(try JSONDecoder().decode(CellsBox.self, from: Data(box.utf8))).fieldCursor
+        }
+        let end = try XCTUnwrap(cursor(#"{"x": 0, "cells": ["a", "b", "▏"]}"#))
+        XCTAssertEqual([end.x, end.y], [2, 1])
+        let within = #"{"x": 0, "cells": ["a"]}, {"x": 1, "cells": ["b"], "attrs": 64}"#
+        let on = try XCTUnwrap(cursor(within))
+        XCTAssertEqual([on.x, on.y], [1, 1])
+        XCTAssertNil(try cursor(#"{"x": 0, "cells": ["a", "b"]}"#))
+    }
+
     func testMarkdownIsReadAsBlocks() {
         let text = """
             <!-- a comment -->
