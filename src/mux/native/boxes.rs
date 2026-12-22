@@ -348,10 +348,15 @@ impl Server {
         let input = Input::Mouse(mouse);
         let raw = super::raw_of(&input);
         self.take_input(id, vec![Parsed { input, raw }]);
-        let gives_keys = mouse.kind == MouseKind::Press && !mouse.button.is_wheel();
-        if before == Window::Mission
-            && !gives_keys
-            && let Some(c) = self.clients.get_mut(&id)
+        if !gives_keys(mouse) {
+            self.keys_back(id, before);
+        }
+    }
+
+    /// Leaves the keys with the window that had them, after what the mouse
+    /// did in the other without a click.
+    fn keys_back(&mut self, id: ClientId, before: Window) {
+        if let Some(c) = self.clients.get_mut(&id)
             && c.overlays.mission_apart()
         {
             c.overlays.bring(before);
@@ -359,23 +364,25 @@ impl Server {
     }
 
     /// The window of a box still up, brought to the front with the box on
-    /// top there; none for one since closed or with another box over it.
-    fn box_on_top(&mut self, id: ClientId, on: u64) -> Option<()> {
+    /// top there; none for one since closed or with another box over it. The
+    /// window that had the keys until then.
+    fn box_on_top(&mut self, id: ClientId, on: u64) -> Option<Window> {
         // In use, as by a key.
         self.take_input(id, Vec::new());
         let c = self.clients.get_mut(&id)?;
         let window = [Window::Main, Window::Mission]
             .into_iter()
             .find(|w| c.overlays.of(*w).last().is_some_and(|l| l.id == on))?;
+        let before = c.overlays.front();
         c.overlays.bring(window);
-        Some(())
+        Some(before)
     }
 
     /// What the mouse did to a box the client draws.
     pub(super) fn native_act(&mut self, id: ClientId, on: u64, act: Act) {
-        if self.box_on_top(id, on).is_none() {
+        let Some(before) = self.box_on_top(id, on) else {
             return;
-        }
+        };
         // Pictures beside the pane, which leave the keys where they were
         // until one is chosen.
         let Some(c) = self.clients.get_mut(&id) else {
@@ -383,6 +390,8 @@ impl Server {
         };
         c.dirty = true;
         let let_through = c.overlays.lets_through();
+        // A row pointed at, or words scrolled; a picture is clicked.
+        let is_click = let_through || !matches!(act, Act::Go(_));
         let top = c.overlays.layers.last_mut();
         let step = top.map(|l| l.overlay.act(act));
         self.forget_coming(id);
@@ -391,6 +400,9 @@ impl Server {
             Some(Step::Pass) => self.finish_top(id, Outcome::Dismissed),
             Some(Step::Redraw) => self.pictures_acted(id, let_through),
             _ => {}
+        }
+        if !is_click {
+            self.keys_back(id, before);
         }
         self.mission_changed();
     }
@@ -404,9 +416,9 @@ impl Server {
         let Some((x, y)) = cut else {
             return;
         };
-        if self.box_on_top(id, on).is_none() {
+        let Some(before) = self.box_on_top(id, on) else {
             return;
-        }
+        };
         let input = Input::Mouse(Mouse {
             col: mouse.col.saturating_add(x),
             row: mouse.row.saturating_add(y),
@@ -414,6 +426,15 @@ impl Server {
         });
         let raw = super::raw_of(&input);
         self.overlay_input(id, Parsed { input, raw });
+        if !gives_keys(mouse) {
+            self.keys_back(id, before);
+        }
         self.mission_changed();
     }
+}
+
+/// Whether what the mouse did in a window gives it the keys, as a click does
+/// and a wheel or a move doesn't.
+fn gives_keys(mouse: Mouse) -> bool {
+    mouse.kind == MouseKind::Press && !mouse.button.is_wheel()
 }

@@ -2324,6 +2324,19 @@ impl Server {
         let Some(c) = self.clients.get_mut(&client) else {
             return;
         };
+        // Its own window's, whichever has the keys, unless a box covers it.
+        if let Act::Scroll(lines) = act {
+            let on_top = c.overlays.of(Window::Mission).last();
+            if on_top.is_some_and(|l| l.overlay.kind() == "mission")
+                && let Some(m) = self.mission_mut(client)
+            {
+                let last = m.side_last().unwrap_or(0);
+                m.scroll_side(lines as isize, last);
+                save_side(m);
+            }
+            self.mission_dirty(client);
+            return self.mission_changed();
+        }
         c.overlays.bring(Window::Mission);
         c.overlays.settle();
         c.dirty = true;
@@ -2339,10 +2352,7 @@ impl Server {
         let Some(m) = self.mission_mut(client) else {
             return;
         };
-        let last = m.side_last().unwrap_or(0);
-        if !matches!(act, Act::Scroll(_)) {
-            super::nav::end_typing(m);
-        }
+        super::nav::end_typing(m);
         let views = m.snap.views.len();
         let nowhere = Mouse {
             kind: MouseKind::Press,
@@ -2352,7 +2362,7 @@ impl Server {
             mods: Mods::NONE,
         };
         let then = match act {
-            Act::Fits { .. } => Then::Nothing,
+            Act::Fits { .. } | Act::Scroll(_) => Then::Nothing,
             Act::Close => Then::Close,
             Act::View(at) | Act::ViewMenu(at) if at > views => Then::Nothing,
             Act::View(at) => {
@@ -2384,10 +2394,6 @@ impl Server {
             Act::Row(at) => left_press(m, nowhere, Spot::Index(at as isize)),
             Act::RowMenu(at) => right_press(m, nowhere, Some(Spot::Index(at as isize))),
             Act::Cell(cell) => left_press(m, nowhere, Spot::Cell(cell)),
-            Act::Scroll(lines) => match m.scroll_side(lines as isize, last) {
-                true => Then::Redraw,
-                false => Then::Nothing,
-            },
             Act::Resize(cols) => {
                 m.set_side_width(cols);
                 Then::Redraw

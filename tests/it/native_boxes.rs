@@ -289,6 +289,43 @@ fn going_from_tab_to_tab_in_the_workspace_leaves_mission_controls_window() {
 }
 
 #[test]
+fn a_scroll_in_a_window_behind_leaves_the_keys_where_they_are() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    let long: Vec<String> = (0..60).map(|n| format!("line {n}")).collect();
+    server.ok(&["say", &long.join("\n")]);
+    let row = |c: &NativeClient| match &top(c, Window::Main)?.what {
+        What::Described(Described::Message(m)) => Some(m.top),
+        _ => None,
+    };
+    native.wait("the message", |c| row(c) == Some(0));
+    key(&mut native, "x");
+    native.wait("no message", |c| row(c).is_none());
+    server.ok(&["press", "mission-control"]);
+    native.wait("mission control in front", |c| {
+        c.mission.is_some() && c.boxes.front == Window::Mission
+    });
+    // Mission control's pane, from the workspace.
+    native.send(FromNative::Front(Window::Main));
+    native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
+    native.send(FromNative::Mission(Act::Scroll(3)));
+    native.type_text("echo still''-typed\n");
+    native.wait_text("still-typed");
+    assert_eq!(native.boxes.front, Window::Main);
+    // A message in the workspace, from mission control.
+    server.ok(&["say", &long.join("\n")]);
+    native.wait("the message", |c| row(c) == Some(0));
+    native.send(FromNative::Front(Window::Mission));
+    native.wait("mission control in front", |c| {
+        c.boxes.front == Window::Mission
+    });
+    act(&mut native, Window::Main, describe::Act::Go(3));
+    native.wait("its fourth row", |c| row(c) == Some(3));
+    assert_eq!(native.boxes.front, Window::Mission);
+}
+
+#[test]
 fn every_mission_control_view_is_described() {
     let server = TestServer::start();
     let mut native = NativeClient::attach(&server, 160, 40);
