@@ -960,6 +960,10 @@
     "NativeTornOut.dc.html": {
       "title": "240. A tab torn out into a window of its own: its header and its pane, with no sidebar; in the main window's sidebar its row keeps its state's mark and carries ⧉ at its right edge, and choosing it brings that window forward",
       "page": "design"
+    },
+    "NativeIcon.dc.html": {
+      "title": "241. The native macOS app's icon: a window with the sidebar's tabs, a pane and a prompt, in the phone app's colors",
+      "page": "design"
     }
   }
 }
