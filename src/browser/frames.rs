@@ -21,7 +21,11 @@
 //! second on, the last frame sent again once a connection opens, since a
 //! page that isn't changing sends none; one too old to take the frames
 //! (it closes the channel before answering) is tried again only when a
-//! new frame comes. Meanwhile each frame goes through the pane as before, as a PNG kitty
+//! new frame comes. The server says on it, too, when only native clients
+//! show the tab, so that the view closes Chrome and starts it again after,
+//! and where one took the page (src/mux/native), so the connection is
+//! opened before any frame and kept, and tried again, while Chrome is
+//! closed (`rest`). Meanwhile each frame goes through the pane as before, as a PNG kitty
 //! picture (`graphics::png_placed`), always to the image the cells don't
 //! show and at most one a `FALLBACK_GAP`, so the workspace has drawn the
 //! cells' switch before the next replaces the image they left.
@@ -33,7 +37,7 @@ use std::time::{Duration, Instant};
 
 use super::cdp;
 use crate::mux::graphics;
-use crate::mux::proto::{self, ClientMsg, ServerMsg};
+use crate::mux::proto::{self, ClientMsg, ServerMsg, ToView};
 
 /// How long the server has to answer a frame before its connection is
 /// taken as gone.
@@ -55,6 +59,8 @@ pub enum Heard {
     Taken(u64, Option<bool>),
     /// The connection closed.
     Closed(u64),
+    /// What the server tells the view.
+    View(ToView),
 }
 
 /// A frame's size in pixels and the cells it fills.
@@ -97,6 +103,12 @@ pub struct Frames {
     /// last said: each frame then goes to the image the cells don't show,
     /// and they switch to it, so the picture never blanks while it loads.
     swap: bool,
+    /// Whether Chrome is closed (`rest`).
+    resting: bool,
+    /// Whether this connection's server has said where the tab's page is,
+    /// so it takes where the page went on it; one from before it did would
+    /// close the connection at it.
+    pub counts: bool,
     heard: Arc<dyn Fn(Heard) + Send + Sync>,
 }
 
@@ -123,8 +135,32 @@ impl Frames {
             answered: false,
             refused: false,
             swap: false,
+            resting: false,
+            counts: false,
             heard,
         }
+    }
+
+    /// Chrome closed, or started again: while it is closed no frame is sent
+    /// and the connection is kept open for the server's word alone.
+    pub fn rest(&mut self, resting: bool) {
+        self.resting = resting;
+        (self.waiting, self.last, self.owed) = (None, None, None);
+    }
+
+    /// Tells the server where the page went, `moves` of a native client's
+    /// taken by then; false with no connection that takes it.
+    pub fn went(&mut self, address: &str, moves: u64) -> bool {
+        if !self.counts {
+            return false;
+        }
+        let went = ClientMsg::Went {
+            address: address.to_string(),
+            moves,
+        };
+        self.conn
+            .as_mut()
+            .is_some_and(|(stream, _)| stream.write_all(&proto::encode_client(&went)).is_ok())
     }
 
     /// A frame Chrome sent, in place of one still waiting.
@@ -139,7 +175,8 @@ impl Frames {
             Some((sent, _)) => Some(sent + LOST_AFTER),
             None => {
                 let next = self.waiting.as_ref().map(|_| self.written + self.gap());
-                let retry = self.owed.as_ref().map(|_| self.retry_at);
+                let listens = self.resting && self.conn.is_none();
+                let retry = (listens || self.owed.is_some()).then_some(self.retry_at);
                 next.into_iter().chain(retry).min()
             }
         }
@@ -166,7 +203,7 @@ impl Frames {
         }
         // A server that refused the channel is tried again only for a new
         // frame, never for one already drawn through the pane.
-        let worth = !self.refused || self.waiting.is_some();
+        let worth = !self.refused || self.waiting.is_some() || self.resting;
         if self.in_flight.is_none() && self.conn.is_none() && now >= self.retry_at && worth {
             self.open();
             // The frame owed the channel goes first, unless a newer waits.
@@ -274,13 +311,14 @@ impl Frames {
     }
 
     /// A connection opened, with a thread telling `heard` what it says.
-    fn open(&mut self) {
+    pub fn open(&mut self) {
         let Ok(mut stream) = UnixStream::connect(crate::mux::socket::socket_path()) else {
             self.retry_at = Instant::now() + RETRY;
             return;
         };
         let first = ClientMsg::Frames {
             pane: self.pane.clone(),
+            resting: Some(self.resting),
         };
         let Ok(reader) = stream.try_clone() else {
             self.retry_at = Instant::now() + RETRY;
@@ -297,6 +335,7 @@ impl Frames {
         // A new connection's server holds no image: both sent anew.
         self.looks = [None, None];
         self.answered = false;
+        self.counts = false;
         self.conn = Some((stream, n));
     }
 }
@@ -310,6 +349,7 @@ fn listen(mut reader: impl Read, n: u64, heard: &(dyn Fn(Heard) + Send + Sync)) 
                     .then_some(code == crate::mux::frames::SWAP);
                 heard(Heard::Taken(n, said))
             }
+            Ok(Some(ServerMsg::View(said))) => heard(Heard::View(said)),
             Ok(Some(_)) => {}
             Ok(None) | Err(_) => break,
         }

@@ -28,6 +28,9 @@
 //! - `sixel`: pictures drawn by the server as sixel, the panes' and its
 //!   own, where their placeholders show, for a terminal without kitty's
 //!   (Windows Terminal).
+//! - `native`: an app that draws the workspace itself, sent the screen,
+//!   pictures and pages as data rather than escape sequences.
+//! - `scroll`: a pane's view moved by the wheel or a native client.
 //! - `terminal`: what the attached terminal says of itself (its cell's
 //!   size, its colours), which the panes' programs are told when they ask.
 //! - `persist`: the layout saved as it changes and restored on start;
@@ -58,6 +61,7 @@ pub mod keys;
 pub mod latest;
 pub mod layout;
 pub mod main_clone;
+pub mod native;
 pub mod nvim;
 pub mod opts;
 pub mod pane;
@@ -71,6 +75,7 @@ pub mod pty;
 pub mod replay;
 pub mod respawn;
 pub mod saver;
+mod scroll;
 pub mod server;
 pub mod sixel;
 pub mod socket;

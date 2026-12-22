@@ -228,10 +228,9 @@ impl Images {
         self.images.is_empty() && self.pending.is_none()
     }
 
-    /// Takes a command in, `serial` numbering a transmission, a PNG's data
-    /// given inline kept only when `inline` (sixel chosen); gives whether
+    /// Takes a command in, `serial` numbering a transmission; gives whether
     /// anything shown may have changed.
-    pub fn apply(&mut self, c: &Command, serial: u64, inline: bool) -> bool {
+    pub fn apply(&mut self, c: &Command, serial: u64) -> bool {
         if c.chunk {
             let Some(p) = &mut self.pending else {
                 return false;
@@ -254,7 +253,7 @@ impl Images {
         self.pending = None;
         match c.action {
             b't' | b'T' if c.more => {
-                if inline && c.medium == b'd' && c.format == 100 && c.id.is_some_and(|id| id != 0) {
+                if c.medium == b'd' && c.format == 100 && c.id.is_some_and(|id| id != 0) {
                     self.pending = Some(Pending {
                         first: Command {
                             payload: Vec::new(),
@@ -265,7 +264,7 @@ impl Images {
                 }
                 false
             }
-            b't' | b'T' if c.medium == b'd' && !inline => false,
+
             b't' | b'T' => self.transmit(c, &c.payload, serial),
             b'p' if c.virtual_placement => match c.id.and_then(|id| self.images.get_mut(&id)) {
                 Some(image) => {
@@ -453,13 +452,6 @@ mod tests {
     use super::*;
     use crate::util;
 
-    impl Images {
-        /// `apply` with sixel chosen.
-        fn apply_in(&mut self, c: &Command, serial: u64) -> bool {
-            self.apply(c, serial, true)
-        }
-    }
-
     fn transmit(keys: &str, path: &str) -> Vec<u8> {
         format!("\x1b_G{keys};{}\x1b\\", util::base64(path.as_bytes())).into_bytes()
     }
@@ -490,7 +482,7 @@ mod tests {
     fn a_transmission_by_path_is_kept_and_a_deletion_forgets_it() {
         let mut images = Images::default();
         let cmd = |bytes: Vec<u8>| parse(&bytes).unwrap();
-        assert!(images.apply_in(
+        assert!(images.apply(
             &cmd(transmit("a=T,U=1,f=100,t=f,q=2,i=7,c=4,r=2", "/tmp/a.png")),
             1
         ));
@@ -506,9 +498,9 @@ mod tests {
             )
         );
         // Sent first, placed after.
-        assert!(images.apply_in(&cmd(transmit("a=t,f=100,t=f,i=8", "/tmp/b.png")), 2));
+        assert!(images.apply(&cmd(transmit("a=t,f=100,t=f,i=8", "/tmp/b.png")), 2));
         assert!(!images.get(8).unwrap().placed);
-        assert!(images.apply_in(&parse(b"\x1b_Ga=p,U=1,i=8,c=3,r=1\x1b\\").unwrap(), 3));
+        assert!(images.apply(&parse(b"\x1b_Ga=p,U=1,i=8,c=3,r=1\x1b\\").unwrap(), 3));
         assert_eq!(images.get(8).unwrap().cols, Some(3));
         // What isn't a PNG by an absolute path or its data is passed over.
         for skipped in [
@@ -519,15 +511,15 @@ mod tests {
             transmit("a=T,U=1,f=100,t=f,i=0", "/tmp/c.png"),
             transmit("a=T,U=1,f=100,t=f,m=1,i=9", "/tmp/c.png"),
         ] {
-            assert!(!images.apply_in(&cmd(skipped.clone()), 4), "{skipped:?}");
+            assert!(!images.apply(&cmd(skipped.clone()), 4), "{skipped:?}");
         }
         assert_eq!(images.len(), 2);
         // A deletion of all placements leaves virtual ones, as kitty does;
         // by id or by range forgets.
-        assert!(!images.apply_in(&parse(b"\x1b_Ga=d,d=A\x1b\\").unwrap(), 5));
-        assert!(images.apply_in(&parse(b"\x1b_Ga=d,d=I,i=7,q=2\x1b\\").unwrap(), 5));
+        assert!(!images.apply(&parse(b"\x1b_Ga=d,d=A\x1b\\").unwrap(), 5));
+        assert!(images.apply(&parse(b"\x1b_Ga=d,d=I,i=7,q=2\x1b\\").unwrap(), 5));
         assert!(images.get(7).is_none());
-        assert!(images.apply_in(&parse(b"\x1b_Ga=d,d=r,x=1,y=10\x1b\\").unwrap(), 6));
+        assert!(images.apply(&parse(b"\x1b_Ga=d,d=r,x=1,y=10\x1b\\").unwrap(), 6));
         assert!(images.is_empty());
     }
 
@@ -535,7 +527,7 @@ mod tests {
     fn images_go_across_a_handover_in_the_order_given() {
         let mut images = Images::default();
         for (id, serial) in [(3u32, 5u64), (1, 9)] {
-            images.apply_in(
+            images.apply(
                 &parse(&transmit(
                     &format!("a=T,U=1,f=100,t=f,i={id},c=2,r=1"),
                     &format!("/tmp/{id}.png"),
@@ -599,7 +591,7 @@ mod tests {
         for (n, part) in parts.iter().enumerate() {
             let c = parse(part).unwrap();
             assert_eq!(c.chunk, n > 0, "part {n}");
-            let changed = images.apply_in(&c, 7);
+            let changed = images.apply(&c, 7);
             assert_eq!(changed, n + 1 == parts.len(), "part {n}");
         }
         let one = images.get(12).unwrap();
@@ -608,32 +600,23 @@ mod tests {
             Given::Data(data) => assert_eq!(util::unbase64(data).unwrap(), png),
             other => panic!("{other:?}"),
         }
-        // With kitty's protocol nothing is kept of it, nor of its parts.
-        let mut kitty = Images::default();
-        for part in &parts {
-            assert!(!kitty.apply(&parse(part).unwrap(), 7, false));
-        }
-        assert!(kitty.is_empty());
-        // Sixel turned off after: what was given before is kept, for when
-        // it is chosen again, since a view gives each picture once.
-        assert!(!images.apply(&parse(&parts[0]).unwrap(), 8, false));
-        assert!(images.get(12).is_some());
+
         // A part with no transmission under way is passed over, and any
         // other command ends one still coming.
         let mut lone = Images::default();
-        assert!(!lone.apply_in(&parse(&parts[1]).unwrap(), 1));
+        assert!(!lone.apply(&parse(&parts[1]).unwrap(), 1));
         let mut cut = Images::default();
-        cut.apply_in(&parse(&parts[0]).unwrap(), 1);
+        cut.apply(&parse(&parts[0]).unwrap(), 1);
         assert!(!cut.is_empty(), "one coming");
-        cut.apply_in(&parse(b"\x1b_Ga=d,d=I,i=99\x1b\\").unwrap(), 2);
+        cut.apply(&parse(b"\x1b_Ga=d,d=I,i=99\x1b\\").unwrap(), 2);
         for part in &parts[1..] {
-            cut.apply_in(&parse(part).unwrap(), 3);
+            cut.apply(&parse(part).unwrap(), 3);
         }
         assert!(cut.get(12).is_none() && cut.is_empty());
         // Given whole in one command, as a small picture is.
         let mut whole = Images::default();
         for part in inline("a=T,U=1,f=100,t=d,q=2,i=13,c=1,r=1", b"tiny", 4096) {
-            assert!(whole.apply_in(&parse(&part).unwrap(), 1));
+            assert!(whole.apply(&parse(&part).unwrap(), 1));
         }
         assert!(whole.get(13).is_some());
     }
@@ -647,13 +630,13 @@ mod tests {
         for id in 1..=4u32 {
             let keys = format!("a=T,U=1,f=100,t=d,q=2,i={id},c=2,r=1");
             for part in inline(&keys, &big, 1 << 20) {
-                images.apply_in(&parse(&part).unwrap(), id as u64);
+                images.apply(&parse(&part).unwrap(), id as u64);
             }
         }
         assert!(images.get(1).is_none(), "the one given longest ago");
         assert!((2..=4).all(|id| images.get(id).is_some()));
         // A picture by its path is kept beside them, taking nothing.
-        images.apply_in(
+        images.apply(
             &parse(&transmit("a=T,U=1,f=100,t=f,i=5,c=1,r=1", "/tmp/5.png")).unwrap(),
             5,
         );

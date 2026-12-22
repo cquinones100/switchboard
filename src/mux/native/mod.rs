@@ -1,0 +1,868 @@
+//! A native client: an app that draws the workspace itself (a macOS window),
+//! sent what the server composed as data rather than as escape sequences. It
+//! attaches as a terminal does, naming the version of this protocol it
+//! speaks (`ClientMsg::Attach`'s `native`), and the server answers with its
+//! own (`ToNative::Hello`), ending a client of another version. The server
+//! goes on deciding what is shown and what a key does; the client decides
+//! only how it looks. A terminal attached beside it is served as ever.
+//!
+//! What it is sent (`wire` has every message):
+//!
+//! - its screen, the frame every client's is composed into, as the cells
+//!   that changed, the cursor, and where the panes are (`Native::show`);
+//! - the pictures in it, by where they show and a key, and each picture's
+//!   pixels once for its key (`pictures`), the panes' among them, whose
+//!   commands and the files they name are read here, as for a terminal that
+//!   gets sixel (src/mux/sixel), so no kitty command and no path reaches it;
+//! - a pane's rows around its view while it is scrolled back, so the client
+//!   can move them by less than a row (`History`). The place itself is the
+//!   pane's, one for every client, as with the wheel in a terminal;
+//! - a PDF `switchboard look` shows, whole (`send_file`);
+//! - the address of the page a tab's browser view shows, which the client
+//!   opens in a view of its own: it gets none of the browser view's frames.
+//!
+//! What it sends is structured too (`FromNative`): keys, the mouse and
+//! pastes go where a terminal's go once parsed (`Server::take_input`), so
+//! nothing after that knows one from the other.
+//!
+//! Nothing written for a terminal reaches it: its connection drops any
+//! `ServerMsg::Output` (`encode`), whatever sent it, and what matters of
+//! those is said as data instead (the pointer's shape, the clipboard).
+//! Everything decided by what a terminal says it is (src/mux/graphics.rs)
+//! goes by a word of the server's own, `graphics::NATIVE`, in its `term`.
+//!
+//! A page has two that may show it, the client's own view and the browser
+//! view's headless Chrome, and the one moved last leads. A move in Chrome
+//! sets the tab's `@tab_browse`, which the client is told of; a move in the
+//! client comes as `FromNative::Page`, held to the addresses the browser
+//! view may open, sets it too and is passed to the browser view on its
+//! frames' connection. While a native client has the tab in front and no
+//! terminal does, nothing shows Chrome's frames, so the browser view is told
+//! to close it, and to start it again once a terminal has the tab in front
+//! (`Server::rest_browser_views`). In between (neither has it in front) it
+//! stays as it is, so moving between tabs doesn't start and stop it.
+//!
+//! An upgrade hands on that a client is native and the pictures it holds
+//! (`Handed`); the new build says its version and sends the screen whole.
+
+mod pictures;
+pub mod wire;
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use ratatui::buffer::{Buffer, Cell};
+use ratatui::layout::Rect;
+use ratatui::style::Color;
+use serde::{Deserialize, Serialize};
+use tokio::sync::mpsc;
+use unicode_width::UnicodeWidthStr;
+
+use super::compose::{Frame, Links};
+use super::input::{self, Input, Parsed};
+use super::part::{Ctx, Part};
+use super::proto::{self, ServerMsg, ToView};
+use super::server::{Client, ClientId, Event, Server};
+use super::sixel::place::Drawn;
+use super::{MouseReporting, PaneId, PaneModes, TabId};
+use crate::ui::pointer::Pointer;
+use crate::ui::serve::{open_outside, untrusted};
+use pictures::{Pictures, PicturesEvent, Sent};
+use wire::{Data, FromNative, History, PaneArea, Row, Run, Screen, ToNative};
+
+pub use wire::VERSION;
+
+/// The largest file sent whole, leaving room in a frame for what it is.
+const MOST_FILE: u64 = (proto::MAX_FRAME - (64 << 10)) as u64;
+
+type Tx = mpsc::UnboundedSender<ServerMsg>;
+
+/// A server message as a client's connection writes it: for a native client,
+/// nothing for bytes meant for a terminal.
+pub(super) fn encode(msg: &ServerMsg, native: bool) -> Vec<u8> {
+    match msg {
+        ServerMsg::Output(_) if native => Vec::new(),
+        msg => proto::encode_server(msg),
+    }
+}
+
+/// What an attached native client holds, to send it only what changes.
+#[derive(Default)]
+pub struct Native {
+    /// The cells it was last sent, a wide character's second cell empty.
+    cells: Option<(Buffer, Links)>,
+    /// The rest of the screen it was last sent.
+    screen: Screen,
+    /// The page it knows of in each tab.
+    pages: HashMap<TabId, wire::Page>,
+    /// The rows it was last sent of each pane scrolled back, and the panes
+    /// it asked for the rows of.
+    histories: HashMap<PaneId, History>,
+    asked: HashSet<PaneId>,
+    pictures: Sent,
+}
+
+/// A native client as an upgrade hands it on.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Handed {
+    /// The version it speaks.
+    pub version: u32,
+    /// The keys of the pictures it holds, each with its size in bytes.
+    #[serde(default)]
+    pub pictures: Vec<(u64, usize)>,
+    /// The panes it was last told are scrolled back, which the new build
+    /// has at their live rows.
+    #[serde(default)]
+    pub scrolled: Vec<PaneId>,
+    /// The page it knows of in each tab, which isn't told it again.
+    #[serde(default)]
+    pub pages: Vec<(TabId, wire::Page)>,
+}
+
+impl Handed {
+    /// One attaching, holding nothing.
+    pub(super) fn new(version: u32) -> Handed {
+        Handed {
+            version,
+            ..Handed::default()
+        }
+    }
+}
+
+/// A native client of another version, told so and ended.
+#[derive(Debug)]
+pub(super) struct Refused;
+
+impl Client {
+    /// Sets the mouse pointer's shape, as its terminal or a native client
+    /// takes it.
+    pub(super) fn send_pointer(&self, shape: Pointer) {
+        let _ = self.tx.send(match self.native {
+            Some(_) => ServerMsg::Native(ToNative::Pointer(shape.name().to_string())),
+            None => ServerMsg::Output(shape.osc()),
+        });
+    }
+
+    /// Puts text on the clipboard of the computer it is on, a terminal's
+    /// through OSC 52.
+    pub(super) fn send_clipboard(&self, text: &str) {
+        let osc = || format!("\x1b]52;c;{}\x07", crate::util::base64(text.as_bytes()));
+        let _ = self.tx.send(match self.native {
+            Some(_) => ServerMsg::Native(ToNative::Clipboard(text.to_string())),
+            None => ServerMsg::Output(osc().into_bytes()),
+        });
+    }
+}
+
+impl Native {
+    /// A client attaching, a native one (`handed`) told the server's
+    /// version first, and ended when it speaks another; `None` for a
+    /// terminal.
+    pub(super) fn greet(handed: Option<Handed>, tx: &Tx) -> Result<Option<Native>, Refused> {
+        let Some(handed) = handed else {
+            return Ok(None);
+        };
+        let _ = tx.send(ServerMsg::Native(ToNative::Hello { version: VERSION }));
+        if handed.version != VERSION {
+            let message = format!(
+                "this app speaks version {} of Switchboard's native protocol and the server version {VERSION}: update the older of the two",
+                handed.version
+            );
+            let _ = tx.send(ServerMsg::Exit {
+                message: Some(message),
+            });
+            return Err(Refused);
+        }
+        Ok(Some(Native {
+            pictures: Sent::of(handed.pictures),
+            asked: handed.scrolled.into_iter().collect(),
+            pages: handed.pages.into_iter().collect(),
+            ..Native::default()
+        }))
+    }
+
+    /// Its connection taken up again after a handover that didn't happen:
+    /// the screen to send whole, the rest it holds as it was.
+    pub(super) fn drawn_again(self) -> Native {
+        Native {
+            cells: None,
+            screen: Screen::default(),
+            ..self
+        }
+    }
+
+    pub(super) fn hand_over(&self) -> Handed {
+        Handed {
+            version: VERSION,
+            pictures: self.pictures.held(),
+            scrolled: self.histories.keys().copied().collect(),
+            pages: self.pages.iter().map(|(t, p)| (*t, p.clone())).collect(),
+        }
+    }
+
+    /// The screen that turns what it was last sent into this one, or `None`
+    /// when nothing of it changed. `now` is the screen but for its cells.
+    fn show(&mut self, buf: &Buffer, links: &Links, mut now: Screen) -> Option<Screen> {
+        let buf = drawn_cells(buf);
+        let before = self.cells.take().filter(|(b, _)| b.area == buf.area);
+        now.whole = before.is_none();
+        let changed = rows_of(&buf, links, before.as_ref(), 0);
+        self.cells = Some((buf, links.clone()));
+        let was = std::mem::replace(&mut self.screen, now.clone());
+        if changed.is_empty() && !now.whole {
+            // `whole` alone, after the first, is no change.
+            let was = Screen {
+                whole: false,
+                ..was
+            };
+            if was == now {
+                return None;
+            }
+        }
+        now.changed = changed;
+        Some(now)
+    }
+}
+
+/// A buffer with each cell a wide character covers left empty.
+fn drawn_cells(buf: &Buffer) -> Buffer {
+    let mut buf = buf.clone();
+    let area = buf.area;
+    for y in area.top()..area.bottom() {
+        let mut covered = 0;
+        for x in area.left()..area.right() {
+            let cell = &mut buf[(x, y)];
+            if covered > 0 {
+                covered -= 1;
+                cell.set_symbol("");
+            } else {
+                covered = cell.symbol().width().saturating_sub(1);
+            }
+        }
+    }
+    buf
+}
+
+/// The rows of `buf` that differ from `before` (from blank with none), each
+/// as the cells that do, numbered from `first`.
+fn rows_of(buf: &Buffer, links: &Links, before: Option<&(Buffer, Links)>, first: u32) -> Vec<Row> {
+    let blank = Cell::default();
+    let mut rows = Vec::new();
+    for y in 0..buf.area.height {
+        let mut runs: Vec<Run> = Vec::new();
+        for x in 0..buf.area.width {
+            let (cell, link) = (&buf[(x, y)], links.get(x, y));
+            let was = match before {
+                Some((cells, links)) => (&cells[(x, y)], links.get(x, y)),
+                None => (&blank, None),
+            };
+            if (cell, link) == was {
+                continue;
+            }
+            let run = Run {
+                x,
+                cells: vec![cell.symbol().to_string()],
+                fg: color(cell.fg),
+                bg: color(cell.bg),
+                attrs: cell.modifier.bits(),
+                link: link.map(|l| l.to_string()),
+            };
+            match runs.last_mut() {
+                Some(r)
+                    if usize::from(r.x) + r.cells.len() == usize::from(x)
+                        && (r.fg, r.bg, r.attrs) == (run.fg, run.bg, run.attrs)
+                        && r.link == run.link =>
+                {
+                    r.cells.extend(run.cells);
+                }
+                _ => runs.push(run),
+            }
+        }
+        if !runs.is_empty() {
+            let y = first + u32::from(y);
+            rows.push(Row { y, runs });
+        }
+    }
+    rows
+}
+
+fn color(color: Color) -> wire::Color {
+    let index = match color {
+        Color::Reset => return wire::Color::Default,
+        Color::Rgb(r, g, b) => return wire::Color::Rgb([r, g, b]),
+        Color::Indexed(n) => n,
+        Color::Black => 0,
+        Color::Red => 1,
+        Color::Green => 2,
+        Color::Yellow => 3,
+        Color::Blue => 4,
+        Color::Magenta => 5,
+        Color::Cyan => 6,
+        Color::Gray => 7,
+        Color::DarkGray => 8,
+        Color::LightRed => 9,
+        Color::LightGreen => 10,
+        Color::LightYellow => 11,
+        Color::LightBlue => 12,
+        Color::LightMagenta => 13,
+        Color::LightCyan => 14,
+        Color::White => 15,
+    };
+    wire::Color::Index(index)
+}
+
+fn cursor_of(frame: &Frame) -> Option<wire::Cursor> {
+    use crossterm::cursor::SetCursorStyle as Style;
+    use wire::CursorShape as Shape;
+    let (x, y) = frame.cursor?;
+    let (shape, blinks) = match frame.cursor_style.unwrap_or(Style::DefaultUserShape) {
+        Style::DefaultUserShape => (Shape::Default, false),
+        Style::BlinkingBlock => (Shape::Block, true),
+        Style::SteadyBlock => (Shape::Block, false),
+        Style::BlinkingUnderScore => (Shape::Underline, true),
+        Style::SteadyUnderScore => (Shape::Underline, false),
+        Style::BlinkingBar => (Shape::Bar, true),
+        Style::SteadyBar => (Shape::Bar, false),
+    };
+    Some(wire::Cursor {
+        x,
+        y,
+        shape,
+        blinks,
+    })
+}
+
+/// Whether something was drawn over some of `area` between two drawings: by
+/// the characters alone, since a box dims the colors of all behind it.
+fn covered(under: &Buffer, over: &Buffer, area: Rect) -> bool {
+    let area = area.intersection(under.area).intersection(over.area);
+    area.positions()
+        .any(|at| under[at].symbol() != over[at].symbol())
+}
+
+/// Takes the PDFs out of what `switchboard look` shows on a native client
+/// and sends them to it, or, one a frame can't hold, opens it on the
+/// desktop as for a terminal.
+pub fn show_pdfs<K>(
+    files: &mut Vec<(PathBuf, K)>,
+    number: usize,
+    client: ClientId,
+    tx: &mpsc::UnboundedSender<Event>,
+) {
+    let is_pdf = |f: &Path| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+    let pdfs: Vec<PathBuf> = files
+        .extract_if(.., |(f, _)| is_pdf(f))
+        .map(|f| f.0)
+        .collect();
+    if pdfs.is_empty() {
+        return;
+    }
+    let tx = tx.clone();
+    tokio::task::spawn_blocking(move || {
+        for file in pdfs {
+            if !untrusted(&file, &tx, Some(client)) && !send_file(&file, client, &tx) {
+                open_outside(vec![file], number, tx.clone(), Some(client), true);
+            }
+        }
+    });
+}
+
+/// Reads a file and has it sent to a native client: whether it could be,
+/// being one a frame holds.
+fn send_file(file: &Path, client: ClientId, tx: &mpsc::UnboundedSender<Event>) -> bool {
+    let fits = std::fs::metadata(file).is_ok_and(|m| m.len() <= MOST_FILE);
+    let Some(bytes) = fits.then(|| std::fs::read(file).ok()).flatten() else {
+        return false;
+    };
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let event = NativeEvent::File {
+        client,
+        name: name.into_owned(),
+        bytes,
+    };
+    tx.send(Event::to::<NativeClients>(event)).is_ok()
+}
+
+/// What the server keeps for its native clients together.
+#[derive(Default)]
+pub struct NativeClients {
+    pictures: Pictures,
+    /// Each browser view's connection, by its pane.
+    views: HashMap<PaneId, View>,
+}
+
+struct View {
+    tx: Tx,
+    /// Whether it has Chrome closed, as it said when it connected or was
+    /// last told.
+    resting: bool,
+    /// Whether it was told anything: a new connection always is, since a
+    /// view starting waits to hear whether to start Chrome.
+    told: bool,
+    /// How many moves of native clients it was told since it connected.
+    #[cfg_attr(not(feature = "browser"), allow(dead_code))]
+    moves: u64,
+}
+
+pub enum NativeEvent {
+    /// A browser view's page went here, in Chrome, once it had taken so
+    /// many moves of native clients.
+    Went {
+        pane: PaneId,
+        address: String,
+        moves: u64,
+    },
+    /// A browser view's connection opened.
+    View {
+        pane: PaneId,
+        /// Whether the view has Chrome closed.
+        resting: bool,
+        tx: Tx,
+    },
+    /// A file read, to send.
+    File {
+        client: ClientId,
+        name: String,
+        bytes: Vec<u8>,
+    },
+    Pictures(PicturesEvent),
+}
+
+impl Part for NativeClients {
+    fn name(&self) -> &'static str {
+        "native clients"
+    }
+
+    fn on_event(&mut self, ctx: &mut dyn Ctx, event: Box<dyn std::any::Any + Send>) {
+        let Ok(event) = event.downcast::<NativeEvent>() else {
+            return;
+        };
+        match *event {
+            NativeEvent::View { pane, resting, tx } => {
+                let view = View {
+                    tx,
+                    resting,
+                    told: false,
+                    moves: 0,
+                };
+                self.views.insert(pane, view);
+            }
+            // Dropped once a native client has moved the page since, which
+            // the view is about to hear of: Chrome may still be opening the
+            // page before, and the page moved last leads.
+            #[cfg(feature = "browser")]
+            NativeEvent::Went {
+                pane,
+                address,
+                moves,
+            } => {
+                use crate::browser::{TAB_BROWSE, check_address};
+                if self.views.get(&pane).is_some_and(|v| v.moves == moves)
+                    && let Ok(address) = check_address(&address)
+                    && let Some(tab) = ctx.pane_tab(pane)
+                {
+                    ctx.set_tab_opt(tab, TAB_BROWSE, Some(&address));
+                }
+            }
+            #[cfg(not(feature = "browser"))]
+            NativeEvent::Went { .. } => {}
+            NativeEvent::File {
+                client,
+                name,
+                bytes,
+            } => {
+                if let Some(c) = ctx.clients().get(&client) {
+                    let what = Data::File { name };
+                    let _ = c.tx.send(ServerMsg::NativeData { what, bytes });
+                }
+            }
+            NativeEvent::Pictures(event) => {
+                self.pictures.event(event);
+                for c in ctx.clients_mut().values_mut() {
+                    c.dirty |= c.native.is_some();
+                }
+            }
+        }
+    }
+}
+
+impl Server {
+    /// What a native client sent; from any other, nothing.
+    pub(super) fn native_input(&mut self, id: ClientId, sent: FromNative) {
+        if self.clients.get(&id).is_none_or(|c| c.native.is_none()) {
+            return;
+        }
+        let input = match sent {
+            FromNative::Key(key) => Input::Key(key.normalized()),
+            FromNative::Mouse(m) => Input::Mouse(m),
+            FromNative::Paste(text) => Input::Paste(text),
+            FromNative::Focus(true) => Input::FocusIn,
+            FromNative::Focus(false) => Input::FocusOut,
+            FromNative::Scroll { pane, rows } => return self.native_scroll(id, pane, rows),
+            #[cfg(feature = "browser")]
+            FromNative::Page { tab, address } => return self.native_page(id, tab, &address),
+            #[cfg(not(feature = "browser"))]
+            FromNative::Page { .. } => return,
+        };
+        let raw = raw_of(&input);
+        self.take_input(id, vec![Parsed { input, raw }]);
+    }
+
+    fn native_scroll(&mut self, id: ClientId, pane: PaneId, rows: i32) {
+        // In use, as by the wheel, though it is no key and no mouse.
+        self.take_input(id, Vec::new());
+        let shown = self.clients.get(&id).map(|c| c.session.as_str());
+        let in_front = self
+            .pane_tab(pane)
+            .and_then(|tab| self.session_of_tab(tab).filter(|s| s.current == tab))
+            .is_some_and(|s| Some(s.name.as_str()) == shown);
+        if !in_front || !self.scrolls(pane) {
+            return;
+        }
+        if let Some(n) = self.clients.get_mut(&id).and_then(|c| c.native.as_mut()) {
+            n.asked.insert(pane);
+        }
+        self.scroll_pane(pane, rows);
+    }
+
+    /// Whether the wheel over a pane scrolls its history, rather than going
+    /// to its program.
+    fn scrolls(&self, pane: PaneId) -> bool {
+        self.panes.get(&pane).is_some_and(|s| {
+            let modes = s.pane.modes();
+            s.copy.is_some() || modes.mouse == MouseReporting::Off && !modes.alt_screen
+        })
+    }
+
+    /// Sends a native client its screen, once everything is drawn into
+    /// `frame`: `panes`, each drawn and where, `under` the frame before
+    /// anything was drawn over them, and `drawn` the cells of the panes'
+    /// pictures as they were then.
+    pub(super) fn draw_native(
+        &mut self,
+        id: ClientId,
+        mut frame: Frame,
+        under: &Buffer,
+        panes: &[(PaneId, Rect)],
+        drawn: Option<Drawn>,
+    ) {
+        let areas: Vec<PaneArea> = panes
+            .iter()
+            .map(|(pane, r)| PaneArea {
+                pane: *pane,
+                x: r.x,
+                y: r.y,
+                cols: r.width,
+                rows: r.height,
+                scrolls: self.scrolls(*pane),
+                covered: covered(under, &frame.buf, *r),
+            })
+            .collect();
+        let pictures = self.native_pictures(id, &mut frame, &drawn.unwrap_or_default());
+        let tab = self
+            .clients
+            .get(&id)
+            .and_then(|c| self.session(&c.session))
+            .map(|s| s.current);
+        let page = tab.and_then(|t| self.page_shown(t));
+        let screen = Screen {
+            cols: frame.buf.area.width,
+            rows: frame.buf.area.height,
+            whole: false,
+            changed: Vec::new(),
+            cursor: cursor_of(&frame),
+            pictures,
+            tab,
+            panes: areas,
+        };
+        let Some(c) = self.clients.get_mut(&id) else {
+            return;
+        };
+        let Some(n) = c.native.as_mut() else {
+            return;
+        };
+        if let Some(screen) = n.show(&frame.buf, &frame.links, screen) {
+            let _ = c.tx.send(ServerMsg::Native(ToNative::Frame(screen)));
+        }
+        if let Some(tab) = tab
+            && n.pages.get(&tab) != page.as_ref()
+        {
+            // Counted as the app opens it.
+            #[cfg(feature = "browser")]
+            if let Some(page) = &page {
+                let address = page.address.clone();
+                tokio::task::spawn_blocking(move || crate::browser::cdp::count(&address));
+            }
+            match &page {
+                Some(page) => n.pages.insert(tab, page.clone()),
+                None => n.pages.remove(&tab),
+            };
+            let said = ToNative::Page { tab, shown: page };
+            let _ = c.tx.send(ServerMsg::Native(said));
+        }
+        // The rows around the panes scrolled back, or asked for, and once
+        // more as one said scrolled back is at its live rows again.
+        n.histories.retain(|p, _| self.panes.contains_key(p));
+        for (pane, _) in panes {
+            let Some(slot) = self.panes.get(pane) else {
+                continue;
+            };
+            let (asked, before) = (n.asked.remove(pane), n.histories.remove(pane));
+            let live = slot.pane.scrolled() == 0;
+            if live && !asked && before.is_none() {
+                continue;
+            }
+            let history = history_of(&slot.pane);
+            if asked || before.as_ref() != Some(&history) {
+                let said = ToNative::History(history.clone());
+                let _ = c.tx.send(ServerMsg::Native(said));
+            }
+            if !live {
+                n.histories.insert(*pane, history);
+            }
+        }
+    }
+
+    #[cfg(feature = "browser")]
+    fn page_shown(&self, tab: TabId) -> Option<wire::Page> {
+        Some(wire::Page {
+            pane: crate::browser::serve::open_in(self, tab)?,
+            address: self.page_of(tab)?,
+        })
+    }
+
+    #[cfg(not(feature = "browser"))]
+    fn page_shown(&self, _tab: TabId) -> Option<wire::Page> {
+        None
+    }
+
+    /// A native client's page moved: the tab's from now on, where its
+    /// browser view may open it, which goes there too.
+    #[cfg(feature = "browser")]
+    fn native_page(&mut self, id: ClientId, tab: TabId, address: &str) {
+        use crate::browser::{TAB_BROWSE, cdp, check_address, serve};
+        let (Ok(address), Some(pane)) = (check_address(address), serve::open_in(self, tab)) else {
+            return;
+        };
+        if self.tab_opt(tab, TAB_BROWSE).as_ref() == Some(&address) {
+            return;
+        }
+        let counted = address.clone();
+        tokio::task::spawn_blocking(move || cdp::count(&counted));
+        if let Some(n) = self.clients.get_mut(&id).and_then(|c| c.native.as_mut()) {
+            // It is there already, so it isn't told.
+            let address = address.clone();
+            n.pages.insert(tab, wire::Page { pane, address });
+        }
+        self.set_tab_opt(tab, TAB_BROWSE, Some(&address));
+        if let Some(view) = self.part_mut::<NativeClients>().views.get_mut(&pane) {
+            view.moves += 1;
+            let go = ToView::Go(address, view.moves);
+            let _ = view.tx.send(ServerMsg::View(go));
+        }
+    }
+
+    /// Has each browser view close Chrome while a native client has its tab
+    /// in front and no terminal does, and start it again once one does.
+    pub(super) fn rest_browser_views(&mut self) {
+        if self.part::<NativeClients>().views.is_empty() {
+            return;
+        }
+        // Each tab in front of a client, and whether of a terminal.
+        let mut fronts: HashMap<TabId, bool> = HashMap::new();
+        for c in self.clients.values() {
+            if let Some(tab) = self.session(&c.session).map(|s| s.current) {
+                *fronts.entry(tab).or_default() |= c.native.is_none();
+            }
+        }
+        let tabs: HashMap<PaneId, TabId> = self.panes.iter().map(|(p, s)| (*p, s.tab)).collect();
+        let at: HashMap<PaneId, String> = self
+            .part::<NativeClients>()
+            .views
+            .iter()
+            .filter(|(_, view)| !view.told)
+            .filter_map(|(pane, _)| Some((*pane, self.page_of(*tabs.get(pane)?)?)))
+            .collect();
+        self.part_mut::<NativeClients>().views.retain(|pane, view| {
+            let Some(tab) = tabs.get(pane) else {
+                return false;
+            };
+            // One whose tab nobody has in front stays as it is.
+            let rests = fronts.get(tab).map_or(view.resting, |terminal| !terminal);
+            if view.told && view.resting == rests {
+                return !view.tx.is_closed();
+            }
+            (view.told, view.resting) = (true, rests);
+            let say = if rests { ToView::Rest } else { ToView::Wake };
+            // Whether to have Chrome is said first, as a starting view waits
+            // for it.
+            let at = at.get(pane).map(|at| ToView::At(at.clone()));
+            [Some(say), at]
+                .into_iter()
+                .flatten()
+                .all(|say| view.tx.send(ServerMsg::View(say)).is_ok())
+        });
+    }
+
+    /// A tab's page, held to the addresses the browser view may open, since
+    /// a command in one of its panes can set the option to anything.
+    #[cfg(feature = "browser")]
+    fn page_of(&self, tab: TabId) -> Option<String> {
+        use crate::browser::{BLANK, TAB_BROWSE, check_address};
+        let address = self.tab_opt(tab, TAB_BROWSE)?;
+        match address.as_str() {
+            BLANK => Some(address),
+            _ => check_address(&address).ok(),
+        }
+    }
+
+    #[cfg(not(feature = "browser"))]
+    fn page_of(&self, _tab: TabId) -> Option<String> {
+        None
+    }
+}
+
+/// The bytes a terminal would have sent for an input, which the few places
+/// that hand a key on as it came use: a Cmd key as Ghostty sends it.
+fn raw_of(input: &Input) -> Vec<u8> {
+    let Input::Key(key) = input else {
+        return Vec::new();
+    };
+    let modes = PaneModes {
+        modify_other_keys: if super::passthrough::is_cmd_key(key) {
+            2
+        } else {
+            0
+        },
+        ..PaneModes::default()
+    };
+    input::encode_key(key, &modes)
+}
+
+/// A pane's rows from a view above its view to a view below.
+fn history_of(pane: &super::pane::Pane) -> History {
+    let (total, top, visible) = pane.scroll_extent();
+    let first = top.saturating_sub(visible);
+    let given = (top + 2 * visible).min(total) - first;
+    let (cells, links) = pane.lines(first, given);
+    History {
+        pane: pane.id(),
+        total: total as u32,
+        top: top as u32,
+        visible: visible as u32,
+        first: first as u32,
+        given: given as u32,
+        rows: rows_of(&drawn_cells(&cells), &links, None, first as u32),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::style::{Modifier, Style};
+
+    fn screen(buf: &Buffer) -> Screen {
+        Screen {
+            cols: buf.area.width,
+            rows: buf.area.height,
+            ..Screen::default()
+        }
+    }
+
+    #[test]
+    fn a_screen_is_the_cells_that_changed_in_runs_that_look_alike() {
+        let mut native = Native::default();
+        let mut buf = Buffer::empty(Rect::new(0, 0, 10, 2));
+        buf.set_string(0, 0, "ab", Style::new().fg(Color::Indexed(4)));
+        buf.set_string(2, 0, "日c", Style::new().add_modifier(Modifier::BOLD));
+        let mut links = Links::default();
+        links.set(4, 0, "https://example.com/".into());
+        let sent = native.show(&buf, &links, screen(&buf)).unwrap();
+        assert!(sent.whole);
+        assert_eq!(sent.changed.len(), 1, "the second row is blank");
+        let runs = &sent.changed[0].runs;
+        assert_eq!(runs[0].cells, ["a", "b"]);
+        assert_eq!(runs[0].fg, wire::Color::Index(4));
+        assert_eq!((runs[1].x, runs[1].attrs), (2, 1));
+        assert_eq!(runs[1].cells[0], "日");
+        assert_eq!(runs.last().unwrap().cells, ["c"]);
+        assert_eq!(
+            runs.last().unwrap().link.as_deref(),
+            Some("https://example.com/")
+        );
+        // The same again is nothing; one cell is that cell.
+        assert_eq!(native.show(&buf, &links, screen(&buf)), None);
+        buf.set_string(9, 1, "z", Style::new());
+        let sent = native.show(&buf, &links, screen(&buf)).unwrap();
+        assert!(!sent.whole);
+        assert_eq!(sent.changed.len(), 1);
+        assert_eq!((sent.changed[0].y, sent.changed[0].runs[0].x), (1, 9));
+        // The cursor alone moved is a screen with no cells.
+        let moved = Screen {
+            cursor: Some(wire::Cursor {
+                x: 1,
+                y: 1,
+                shape: wire::CursorShape::Bar,
+                blinks: true,
+            }),
+            ..screen(&buf)
+        };
+        let sent = native.show(&buf, &links, moved.clone()).unwrap();
+        assert_eq!(sent, moved);
+        // Another size is whole again.
+        let small = Buffer::empty(Rect::new(0, 0, 4, 1));
+        assert!(
+            native
+                .show(&small, &Links::default(), screen(&small))
+                .unwrap()
+                .whole
+        );
+    }
+
+    #[test]
+    fn a_color_goes_as_a_number_three_or_null() {
+        let json = |c| serde_json::to_string(&color(c)).unwrap();
+        assert_eq!(json(Color::Reset), "null");
+        assert_eq!(json(Color::LightBlue), "12");
+        assert_eq!(json(Color::Rgb(1, 2, 3)), "[1,2,3]");
+        for c in [Color::Reset, Color::Indexed(200), Color::Rgb(9, 8, 7)] {
+            let back: wire::Color = serde_json::from_str(&json(c)).unwrap();
+            assert_eq!(back, color(c));
+        }
+    }
+
+    #[test]
+    fn a_client_of_another_version_is_told_the_servers_and_ended() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let handed = |version| Handed {
+            version,
+            pictures: vec![(7, 40)],
+            ..Handed::default()
+        };
+        assert!(matches!(Native::greet(None, &tx), Ok(None)));
+        assert!(Native::greet(Some(handed(VERSION + 1)), &tx).is_err());
+        let hello = ServerMsg::Native(ToNative::Hello { version: VERSION });
+        assert_eq!(rx.try_recv().unwrap(), hello);
+        assert!(matches!(rx.try_recv(), Ok(ServerMsg::Exit { .. })));
+        let native = Native::greet(Some(handed(VERSION)), &tx).unwrap().unwrap();
+        assert_eq!(rx.try_recv().unwrap(), hello);
+        assert!(rx.try_recv().is_err());
+        assert_eq!(native.hand_over(), handed(VERSION));
+    }
+
+    #[test]
+    fn nothing_for_a_terminal_is_written_to_a_native_client() {
+        let bytes = ServerMsg::Output(b"\x1b[2J".to_vec());
+        assert!(encode(&bytes, true).is_empty());
+        assert!(!encode(&bytes, false).is_empty());
+        assert!(!encode(&ServerMsg::Exit { message: None }, true).is_empty());
+    }
+
+    #[test]
+    fn a_cmd_key_is_handed_on_as_ghostty_sends_it() {
+        let raw = |k: &str| raw_of(&Input::Key(input::Key::parse(k).unwrap()));
+        assert_eq!(raw("C-M-S-s"), b"\x1b[115;8u");
+        assert_eq!(raw("C-a"), b"\x01");
+        assert_eq!(raw("x"), b"x");
+    }
+}

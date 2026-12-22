@@ -22,6 +22,8 @@ use std::path::PathBuf;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use super::native::wire::{Data, FromNative, ToNative};
+
 /// The longest frame read, so a broken peer can't make the server allocate
 /// without end.
 pub const MAX_FRAME: usize = 64 * 1024 * 1024;
@@ -31,6 +33,10 @@ pub const MAX_FRAME: usize = 64 * 1024 * 1024;
 const TAG_RAW: u8 = 1;
 /// The tag of a frame holding a message as JSON.
 const TAG_JSON: u8 = 2;
+/// The tag of a frame holding `ServerMsg::NativeData`: a big-endian u32
+/// length, that many bytes of JSON saying what the data is, then the data.
+/// Only a native client is sent one.
+const TAG_DATA: u8 = 3;
 /// The tag byte and the length before every payload.
 const HEADER: usize = 5;
 
@@ -57,7 +63,15 @@ pub enum ClientMsg {
         ypixel: u16,
         #[serde(default)]
         cwd: Option<String>,
+        /// A native client's version of its protocol (`native::VERSION`),
+        /// which is sent data rather than escape sequences
+        /// (src/mux/native/mod.rs); `None` for a terminal, and from a client
+        /// a version behind.
+        #[serde(default)]
+        native: Option<u32>,
     },
+    /// What a native client does: a key, the mouse, a scroll, a page moved.
+    Native(FromNative),
     /// Bytes typed.
     Input(Vec<u8>),
     Resize {
@@ -91,7 +105,18 @@ pub enum ClientMsg {
     /// the pane it draws in. Each later message is one frame, raw (read as
     /// `Input`, its bytes `frame_bytes`'), answered with an empty `Reply`
     /// once the server has sent it on.
-    Frames { pane: String },
+    Frames {
+        pane: String,
+        /// Whether the view has Chrome closed (`ToView::Rest`), from one
+        /// that takes `ServerMsg::View`; `None` from one a version behind,
+        /// still running after an upgrade, which is never sent one.
+        #[serde(default)]
+        resting: Option<bool>,
+    },
+    /// On that connection, between frames and not answered: the page went
+    /// here, `moves` being the last of the native clients' moves the view
+    /// had taken (`ToView::Go`). One that a later move overtook is dropped.
+    Went { address: String, moves: u64 },
 }
 
 /// The bytes of one frame on the browser view's channel: the image id its
@@ -126,6 +151,31 @@ pub enum ServerMsg {
         stdout: Vec<u8>,
         stderr: Vec<u8>,
     },
+    /// Data for a native client, the only one sent it.
+    Native(ToNative),
+    /// Bytes for a native client with what they are: a picture's pixels, a
+    /// file. In a frame of its own kind, as JSON would make them several
+    /// times their size.
+    NativeData { what: Data, bytes: Vec<u8> },
+    /// For the browser view, on its frames' connection (`Frames`).
+    View(ToView),
+}
+
+/// What the server tells a browser view (src/browser/view.rs).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ToView {
+    /// Only native clients show its tab: close Chrome.
+    Rest,
+    /// A terminal shows its tab: start Chrome again on the tab's page, when
+    /// it was closed.
+    Wake,
+    /// A native client moved the tab's page here, its moves numbered since
+    /// the view connected.
+    Go(String, u64),
+    /// Where the tab's page is, told as the view connects, since a move
+    /// made while it wasn't connected never reached it. The moves are
+    /// numbered from here.
+    At(String),
 }
 
 /// A frame's bytes for a client message.
@@ -160,6 +210,14 @@ pub fn encode_client(msg: &ClientMsg) -> Vec<u8> {
 pub fn encode_server(msg: &ServerMsg) -> Vec<u8> {
     match msg {
         ServerMsg::Output(bytes) => frame(TAG_RAW, bytes),
+        ServerMsg::NativeData { what, bytes } => {
+            let head = json(what);
+            let mut payload = Vec::with_capacity(4 + head.len() + bytes.len());
+            payload.extend_from_slice(&(head.len() as u32).to_be_bytes());
+            payload.extend_from_slice(&head);
+            payload.extend_from_slice(bytes);
+            frame(TAG_DATA, &payload)
+        }
         other => frame(TAG_JSON, &json(other)),
     }
 }
@@ -175,7 +233,7 @@ pub fn read_client(r: &mut impl io::Read) -> io::Result<Option<ClientMsg>> {
 /// Reads one server message; `Ok(None)` at a clean end of the stream.
 pub fn read_server(r: &mut impl io::Read) -> io::Result<Option<ServerMsg>> {
     match read_frame(r)? {
-        Some((tag, payload)) => decode(tag, payload, ServerMsg::Output).map(Some),
+        Some((tag, payload)) => decode_server(tag, payload).map(Some),
         None => Ok(None),
     }
 }
@@ -213,7 +271,7 @@ pub async fn read_server_async(
     r: &mut (impl tokio::io::AsyncRead + Unpin),
 ) -> io::Result<Option<ServerMsg>> {
     match read_frame_async(r).await? {
-        Some((tag, payload)) => decode(tag, payload, ServerMsg::Output).map(Some),
+        Some((tag, payload)) => decode_server(tag, payload).map(Some),
         None => Ok(None),
     }
 }
@@ -237,9 +295,25 @@ fn json(msg: &impl Serialize) -> Vec<u8> {
     serde_json::to_vec(msg).unwrap_or_else(|_| b"null".to_vec())
 }
 
+fn decode_server(tag: u8, payload: Vec<u8>) -> io::Result<ServerMsg> {
+    if tag != TAG_DATA {
+        return decode(tag, payload, ServerMsg::Output);
+    }
+    let parts = payload.split_at_checked(4).and_then(|(len, rest)| {
+        let len = u32::from_be_bytes(len.try_into().ok()?) as usize;
+        rest.split_at_checked(len)
+    });
+    let (head, bytes) = parts.ok_or_else(|| invalid("data cut short"))?;
+    Ok(ServerMsg::NativeData {
+        what: serde_json::from_slice(head).map_err(|e| invalid(format!("bad data: {e}")))?,
+        bytes: bytes.to_vec(),
+    })
+}
+
 fn decode<T: DeserializeOwned>(tag: u8, payload: Vec<u8>, raw: fn(Vec<u8>) -> T) -> io::Result<T> {
     match tag {
         TAG_RAW => Ok(raw(payload)),
+        TAG_DATA => Err(invalid("data only the server sends")),
         _ => serde_json::from_slice(&payload).map_err(|e| invalid(format!("a bad message: {e}"))),
     }
 }
@@ -253,7 +327,7 @@ fn invalid(what: impl Into<String>) -> io::Error {
 /// protocol fails at its first five bytes.
 fn parse_header(header: [u8; HEADER]) -> io::Result<(u8, usize)> {
     let tag = header[0];
-    if tag != TAG_RAW && tag != TAG_JSON {
+    if ![TAG_RAW, TAG_JSON, TAG_DATA].contains(&tag) {
         return Err(invalid(format!("a frame with an unknown tag {tag}")));
     }
     let len = u32::from_be_bytes([header[1], header[2], header[3], header[4]]) as usize;
@@ -352,7 +426,15 @@ mod tests {
                 xpixel: 3376,
                 ypixel: 2088,
                 cwd: Some("/home/jo/code".into()),
+                native: Some(1),
             },
+            ClientMsg::Native(FromNative::Key(
+                crate::mux::input::Key::parse("C-M-a").unwrap(),
+            )),
+            ClientMsg::Native(FromNative::Scroll {
+                pane: crate::mux::PaneId(3),
+                rows: -4,
+            }),
             ClientMsg::Attach {
                 session: None,
                 cols: 0,
@@ -361,6 +443,7 @@ mod tests {
                 xpixel: 0,
                 ypixel: 0,
                 cwd: None,
+                native: None,
             },
             ClientMsg::Input(b"\x1b[A\x00\xffhi".to_vec()),
             ClientMsg::Input(Vec::new()),
@@ -371,7 +454,14 @@ mod tests {
                 ypixel: 384,
             },
             ClientMsg::Detach,
-            ClientMsg::Frames { pane: "%7".into() },
+            ClientMsg::Frames {
+                pane: "%7".into(),
+                resting: Some(true),
+            },
+            ClientMsg::Went {
+                address: "https://example.com/".into(),
+                moves: 2,
+            },
             ClientMsg::Command {
                 args: vec!["hook".into(), "Stop".into(), "with space".into()],
                 cwd: PathBuf::from("/home/someone/repo é"),
@@ -393,6 +483,16 @@ mod tests {
         vec![
             ServerMsg::Output(b"\x1b[2J\x1b[Hhello \xe2\x94\x80".to_vec()),
             ServerMsg::Output(Vec::new()),
+            ServerMsg::Native(ToNative::Hello { version: 1 }),
+            ServerMsg::NativeData {
+                what: Data::Picture {
+                    key: u64::MAX,
+                    width: 1,
+                    height: 2,
+                },
+                bytes: vec![0, 255, 1, 2, 3, 4, 5, 6],
+            },
+            ServerMsg::View(ToView::Go("https://example.com/".into(), 1)),
             ServerMsg::Exit { message: None },
             ServerMsg::Exit {
                 message: Some("[detached (from session main)]".into()),
@@ -631,7 +731,7 @@ mod tests {
 
     #[test]
     fn an_unknown_tag_is_refused() {
-        for tag in [0u8, 3, 255] {
+        for tag in [0u8, 4, 255] {
             let mut bytes = header(tag, 2);
             bytes.extend_from_slice(b"{}");
             let err = read_client(&mut Cursor::new(bytes)).unwrap_err();

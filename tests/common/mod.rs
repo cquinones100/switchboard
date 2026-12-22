@@ -646,6 +646,7 @@ impl TestClient {
                 xpixel: 0,
                 ypixel: 0,
                 cwd: cwd.map(|d| d.to_string_lossy().into_owned()),
+                native: None,
             }))
             .unwrap();
         let mut reader = stream.try_clone().unwrap();
@@ -720,6 +721,7 @@ impl TestClient {
                 }
                 ServerMsg::Exit { message } => self.exit = Some(message),
                 ServerMsg::Reply { .. } => {}
+                other => panic!("a terminal was sent {other:?}"),
             }
             next = self.rx.try_recv().ok();
         }
@@ -868,10 +870,17 @@ pub fn picture_bytes(png: &Path, id: u32, cols: u16, rows: u16, lead: &str) -> V
 
 /// A browser view's frames connection (src/mux/frames.rs) for `pane`.
 pub fn open_frames(server: &TestServer, pane: &str) -> UnixStream {
+    open_frames_saying(server, pane, None)
+}
+
+/// As `open_frames`, for one that says whether it has Chrome closed, so it
+/// is told what the server tells a view.
+pub fn open_frames_saying(server: &TestServer, pane: &str, resting: Option<bool>) -> UnixStream {
     let mut stream = UnixStream::connect(server.socket()).expect("the server answers");
     stream
         .write_all(&proto::encode_client(&ClientMsg::Frames {
             pane: pane.into(),
+            resting,
         }))
         .unwrap();
     stream

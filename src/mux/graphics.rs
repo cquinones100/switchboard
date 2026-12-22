@@ -43,6 +43,10 @@
 //!   terminal drops a string it doesn't know, and the apps in panes draw
 //!   their pictures as text (`apps_draw`).
 //!
+//! A native client (src/mux/native) is no terminal: the setting says
+//! nothing of it, and either kind of picture reaches it as pixels by a key
+//! (`Protocol::Native`), the panes' commands kept as for sixel.
+//!
 //! So with `auto` a Ghostty and a Windows Terminal attached at once each
 //! get the pictures their own way. `switchboard headless`, which reads
 //! kitty's alone, says it is Ghostty, so it shows them with `auto` or
@@ -109,6 +113,9 @@ pub enum Protocol {
     Kitty,
     /// Sixel, drawn by the server over the placeholders' cells.
     Sixel,
+    /// Pixels by a key, which a native client draws itself
+    /// (src/mux/native).
+    Native,
 }
 
 /// How a frame's images reach its client: by which protocol, and the
@@ -130,6 +137,13 @@ impl Graphics {
     pub fn sixel(cell: (u16, u16)) -> Graphics {
         Graphics {
             protocol: Protocol::Sixel,
+            cell,
+        }
+    }
+
+    pub fn native(cell: (u16, u16)) -> Graphics {
+        Graphics {
+            protocol: Protocol::Native,
             cell,
         }
     }
@@ -183,8 +197,22 @@ pub const ANSWERS_SIXEL: &str = "answers-sixel";
 /// The word added once that answer says it doesn't.
 pub const ANSWERS_NO_SIXEL: &str = "answers-no-sixel";
 
+/// The word the server gives what a native client (src/mux/native) attached
+/// as, and takes out of any other's: it draws everything itself, whatever
+/// "Image protocol" chooses for terminals.
+pub const NATIVE: &str = "switchboard-native";
+
+/// What a client attached as, with `NATIVE` in it only for a native one.
+pub fn attached_as(term: &str, native: bool) -> String {
+    let words = term.split_whitespace().filter(|w| *w != NATIVE);
+    words
+        .chain(native.then_some(NATIVE))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Whether what a client attached as carries `word` (`ANSWERS_SIXEL`,
-/// `ANSWERS_NO_SIXEL`).
+/// `ANSWERS_NO_SIXEL`, `NATIVE`).
 fn says(term: &str, word: &str) -> bool {
     term.split_whitespace().any(|w| w == word)
 }
@@ -192,8 +220,12 @@ fn says(term: &str, word: &str) -> bool {
 /// How pictures reach a terminal that says it is `term`, with `chosen`:
 /// `kitty` or `sixel` that way for every terminal, as chosen; only `auto`
 /// goes by the terminal, kitty's where it speaks it, sixel where its DA1
-/// answer said it draws sixel, neither elsewhere.
+/// answer said it draws sixel, neither elsewhere. A native client is no
+/// terminal and has one way.
 fn way(term: &str, chosen: Chosen) -> Option<Protocol> {
+    if says(term, NATIVE) {
+        return Some(Protocol::Native);
+    }
     match chosen {
         Chosen::Kitty => Some(Protocol::Kitty),
         Chosen::Sixel => Some(Protocol::Sixel),
@@ -265,6 +297,7 @@ pub fn for_terminal(term: &str) -> Option<Protocol> {
 pub fn for_panes(term: &str) -> Protocol {
     match for_terminal(term) {
         Some(Protocol::Sixel) => Protocol::Sixel,
+        Some(Protocol::Native) => Protocol::Native,
         _ => Protocol::Kitty,
     }
 }
@@ -305,7 +338,7 @@ pub fn apps_draw() -> bool {
             .split_whitespace()
             .any(|w| w == "kitty" || w == "sixel"),
         None => match guessed_way(&this_terminal(), chosen_now()) {
-            Some(Protocol::Kitty) => true,
+            Some(Protocol::Kitty | Protocol::Native) => true,
             Some(Protocol::Sixel) => super::socket::in_pane(),
             None => false,
         },
@@ -323,16 +356,17 @@ pub const WINDOWS_TERMINAL: &str = "WindowsTerminal";
 pub fn truecolor(term: &str) -> bool {
     let term = term.to_lowercase();
     let windows_terminal = WINDOWS_TERMINAL.to_lowercase();
-    ["truecolor", "24bit", "ghostty", "kitty", &windows_terminal]
-        .iter()
-        .any(|w| term.contains(w))
+    says(&term, NATIVE)
+        || ["truecolor", "24bit", "ghostty", "kitty", &windows_terminal]
+            .iter()
+            .any(|w| term.contains(w))
 }
 
 /// Whether a terminal takes the mouse pointer's shapes (`OSC 22 ; <name>
 /// ST`, crates/ui/src/pointer.rs): Ghostty and kitty do; any other is never sent
 /// one, its pointer left as it is.
 pub fn pointer_shapes(term: &str) -> bool {
-    crate::ui::pointer::takes_shapes(term)
+    says(term, NATIVE) || crate::ui::pointer::takes_shapes(term)
 }
 
 /// How the rounded ends of kit's objects (crates/ui/src/kit.rs: a chip, a keycap,
@@ -356,9 +390,10 @@ pub fn ends(term: &str) -> Ends {
     ends_way(draws_half_circles(term), for_panes(term) == Protocol::Sixel)
 }
 
-/// Whether a terminal draws the half circles itself: Ghostty does.
+/// Whether a terminal draws the half circles itself: Ghostty does, as does
+/// a native client.
 fn draws_half_circles(term: &str) -> bool {
-    term.to_lowercase().contains("ghostty")
+    says(term, NATIVE) || term.to_lowercase().contains("ghostty")
 }
 
 /// The way for a terminal that gets sixel or not, and that draws the half
@@ -429,7 +464,8 @@ impl Server {
             any = true;
             let may = may_get_sixel(&c.term);
             match for_terminal(&c.term) {
-                Some(Protocol::Kitty) => kitty = true,
+                // The apps give a native client's as kitty's commands too.
+                Some(Protocol::Kitty | Protocol::Native) => kitty = true,
                 Some(Protocol::Sixel) => sixel = true,
                 None => sixel |= may,
             }
@@ -454,7 +490,7 @@ impl Server {
     /// (`ANSWERS_SIXEL`), and, where that changes how pictures reach it,
     /// its screen drawn again whole and, for sixel, its cell asked for.
     pub(super) fn terminal_answered(&mut self, id: super::server::ClientId, sixel: bool) {
-        let Some(c) = self.clients.get_mut(&id) else {
+        let Some(c) = self.clients.get_mut(&id).filter(|c| c.native.is_none()) else {
             return;
         };
         let before = for_panes(&c.term);
@@ -488,6 +524,7 @@ impl Server {
         Some(match for_server(&c.term)? {
             Protocol::Kitty => Graphics::kitty(self.terminal.cell.unwrap_or(super::pane::CELL)),
             Protocol::Sixel => Graphics::sixel(self.picture_cell()),
+            Protocol::Native => Graphics::native(self.terminal.cell.unwrap_or(super::pane::CELL)),
         })
     }
 }

@@ -1,0 +1,211 @@
+//! What a native client and the server say to each other, as plain data
+//! (src/mux/native/mod.rs says when each is sent). Carried by `proto`'s
+//! `ClientMsg::Native`, `ServerMsg::Native` and `ServerMsg::NativeData`.
+//! Every place on the screen is in cells, from 0 at the top left.
+//!
+//! A change an older client would misread bumps `VERSION`; a field added
+//! reads with a default and doesn't.
+
+use serde::{Deserialize, Serialize};
+
+use crate::mux::input::{Key, Mouse};
+use crate::mux::{PaneId, TabId};
+
+/// This protocol's version, which each side names as a client attaches.
+pub const VERSION: u32 = 1;
+
+/// What a native client sends.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FromNative {
+    /// A key pressed, as the server's input names one. Easy mode's Cmd keys
+    /// come as the Ctrl-Alt-Shift ones Ghostty sends for them
+    /// (src/mux/passthrough.rs).
+    Key(Key),
+    /// The mouse, its movement with no button held too, the wheel a press a
+    /// notch.
+    Mouse(Mouse),
+    /// Text pasted.
+    Paste(String),
+    /// The window took or lost the keys.
+    Focus(bool),
+    /// A pane that scrolls (`PaneArea::scrolls`) scrolled this many rows
+    /// back into its history, forward when negative, in every client
+    /// showing it. Answered with its rows around the view (`History`), so 0
+    /// asks for them as a scroll begins.
+    Scroll { pane: PaneId, rows: i32 },
+    /// The page of the tab's browser view moved to this address.
+    Page { tab: TabId, address: String },
+}
+
+/// What the server sends a native client.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ToNative {
+    /// The first message, and again from the build an upgrade put in place:
+    /// the version the server speaks. A client of another is then ended.
+    Hello { version: u32 },
+    /// The screen, as what changed since the last one.
+    Frame(Screen),
+    /// A pane's rows around its view, as its view or its rows change while
+    /// it is scrolled back, and as it is back at its live rows, however it
+    /// got there.
+    History(History),
+    /// The page of a tab's browser view, as the view opens, as the page
+    /// moves and as the view closes (`None`), said while the tab is the one
+    /// in front.
+    Page { tab: TabId, shown: Option<Page> },
+    /// The mouse pointer's shape, by its CSS cursor name.
+    Pointer(String),
+    /// Text for the clipboard.
+    Clipboard(String),
+    /// Pictures the client may let go of: the server sends one again before
+    /// it places it again.
+    Forget(Vec<u64>),
+}
+
+/// What the bytes of a `ServerMsg::NativeData` are.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Data {
+    /// A picture's pixels, 8-bit RGBA (not premultiplied), row by row, sent
+    /// once for its key. It may come after the screen that places it.
+    Picture { key: u64, width: u32, height: u32 },
+    /// A file `switchboard look` shows, a PDF, whole.
+    File { name: String },
+}
+
+/// A screen.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Screen {
+    pub cols: u16,
+    pub rows: u16,
+    /// Every cell not in `changed` is blank, rather than as it was.
+    pub whole: bool,
+    /// The rows with a changed cell, by their place on the screen.
+    pub changed: Vec<Row>,
+    pub cursor: Option<Cursor>,
+    /// Every picture showing, each time.
+    pub pictures: Vec<Placed>,
+    /// The tab in front, and where its panes are.
+    pub tab: Option<TabId>,
+    pub panes: Vec<PaneArea>,
+}
+
+/// Cells of one row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Row {
+    pub y: u32,
+    pub runs: Vec<Run>,
+}
+
+/// Cells side by side that look alike.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Run {
+    pub x: u16,
+    /// Each cell's text, empty for one the wide character before it covers.
+    /// U+E0B6 and U+E0B4 are the half circles at the ends of a chip, for the
+    /// client to draw to the cell's edges.
+    pub cells: Vec<String>,
+    #[serde(default, skip_serializing_if = "Color::is_default")]
+    pub fg: Color,
+    #[serde(default, skip_serializing_if = "Color::is_default")]
+    pub bg: Color,
+    /// Bits: 1 bold, 2 dim, 4 italic, 8 underlined, 16 and 32 blinking, 64
+    /// reversed, 128 hidden, 256 crossed out.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub attrs: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+}
+
+fn is_zero(n: &u16) -> bool {
+    *n == 0
+}
+
+/// A color: null for the client's own text or background, a number for one
+/// of the 256, or red, green and blue.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Color {
+    #[default]
+    Default,
+    Index(u8),
+    Rgb([u8; 3]),
+}
+
+impl Color {
+    fn is_default(&self) -> bool {
+        *self == Color::Default
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cursor {
+    pub x: u16,
+    pub y: u16,
+    pub shape: CursorShape,
+    pub blinks: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CursorShape {
+    /// The client's own.
+    Default,
+    Block,
+    Underline,
+    Bar,
+}
+
+/// A part of a picture on the screen. The picture fills a box of `of` cells
+/// (columns, rows), of which the part from `from` (column, row) shows at
+/// `x`, `y`, `cols` by `rows` cells.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Placed {
+    pub key: u64,
+    pub x: u16,
+    pub y: u16,
+    pub cols: u16,
+    pub rows: u16,
+    pub from: (u16, u16),
+    pub of: (u32, u32),
+    /// Whether the picture is stretched to its box, else as large as fits,
+    /// its shape kept, in the box's middle.
+    pub stretched: bool,
+}
+
+/// Where a pane is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaneArea {
+    pub pane: PaneId,
+    pub x: u16,
+    pub y: u16,
+    pub cols: u16,
+    pub rows: u16,
+    /// Whether the server scrolls it (`FromNative::Scroll`), rather than its
+    /// program, which takes the wheel as the mouse.
+    pub scrolls: bool,
+    /// Whether something is drawn over some of it, so a page laid over it
+    /// would hide that.
+    pub covered: bool,
+}
+
+/// The page a browser view shows, and the view's pane.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Page {
+    pub pane: PaneId,
+    pub address: String,
+}
+
+/// A pane's rows from as many above its view as the view has to as many
+/// below, as far as it has them, numbered from its oldest.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct History {
+    pub pane: PaneId,
+    /// Every row it has.
+    pub total: u32,
+    /// The view's first row, and how many it has.
+    pub top: u32,
+    pub visible: u32,
+    /// The first row given, and how many: one not in `rows` is blank.
+    pub first: u32,
+    pub given: u32,
+    pub rows: Vec<Row>,
+}

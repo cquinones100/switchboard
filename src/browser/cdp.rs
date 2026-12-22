@@ -52,7 +52,11 @@ const SWITCHES: [&str; 6] = [
 ];
 
 /// How long Chrome may take to say where its DevTools listen.
-const START_TIMEOUT: Duration = Duration::from_secs(20);
+pub(super) const START_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// How long a Chrome on this computer may take to open a DevTools
+/// connection.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// What the view says when Chrome ended as it started.
 pub const PROFILE_BUSY: &str = "Chrome ended as it started: the browser view's profile is open in another Chrome (the sign-in one?). Quit that Chrome (⌘Q, not only its window) and open the page again";
@@ -133,6 +137,22 @@ fn running(active: &Path) -> Option<String> {
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(300)).ok()?;
     Some(ws)
+}
+
+/// Waits, for a moment at most, for the views' Chrome to end, once a view
+/// that closed its page starts one again: it may have closed Chrome with
+/// it, whose DevTools answer a little longer and which holds the profile
+/// until it has ended. One whose DevTools go on answering is another
+/// view's.
+pub fn wait_closed(profile: &Path) {
+    let until = Instant::now() + Duration::from_millis(500);
+    while running(&profile.join("DevToolsActivePort")).is_some() {
+        if Instant::now() >= until {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    profile_free(profile, Duration::from_secs(2));
 }
 
 /// The views' one Chrome, headless on the profile: the one another view
@@ -835,8 +855,15 @@ pub async fn drive(
     mut asks: UnboundedReceiver<Ask>,
     tell: impl Fn(Update),
 ) {
-    let (stream, _) = match tokio_tungstenite::connect_async(ws.as_str()).await {
-        Ok(s) => s,
+    // A Chrome that hangs still takes the connection, and never answers it.
+    let connect = tokio_tungstenite::connect_async(ws.as_str());
+    let connected = match tokio::time::timeout(CONNECT_TIMEOUT, connect).await {
+        Ok(Ok((stream, _))) => Ok(stream),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(_) => Err("it doesn't answer".to_string()),
+    };
+    let stream = match connected {
+        Ok(stream) => stream,
         Err(e) => {
             tell(Update::Failed(format!(
                 "Couldn't reach Chrome's DevTools: {e}"
@@ -857,6 +884,13 @@ pub async fn drive(
     let mut size = size;
     let mut target: Option<String> = None;
     let mut startup: Vec<String> = Vec::new();
+    // Whether Chrome has answered for the view's page, before which a close
+    // waits: its own page couldn't be told from another view's.
+    let mut created = false;
+    // The close asked for, after which nothing else is.
+    let mut closing: Option<bool> = None;
+    // When a close Chrome doesn't answer is given up on.
+    let mut give_up: Option<tokio::time::Instant> = None;
     let mut main_frame: Option<String> = None;
     conn.call(
         "Target.setDiscoverTargets",
@@ -919,7 +953,7 @@ pub async fn drive(
                             conn.call("Target.createTarget", new_page(), false, Some(Waiting::Created)).await;
                         }
                         Waiting::Created => {
-                            for id in std::mem::take(&mut startup) {
+                            for id in &startup {
                                 conn.call("Target.closeTarget", json!({ "targetId": id }), false, None).await;
                             }
                             if let Some(id) = result["targetId"].as_str() {
@@ -927,6 +961,10 @@ pub async fn drive(
                                 target = Some(id.to_string());
                             } else {
                                 tell(Update::Failed("Chrome wouldn't open a page for the view".into()));
+                            }
+                            created = true;
+                            if let Some(grace) = closing {
+                                conn.call("Target.getTargets", json!({}), false, Some(Waiting::Closing(!grace))).await;
                             }
                         }
                         Waiting::Attached => {
@@ -1012,6 +1050,7 @@ pub async fn drive(
                                 .into_iter()
                                 .flatten()
                                 .filter(|t| t["type"] == "page" && t["targetId"].as_str() != target.as_deref())
+                                .filter(|t| !startup.iter().any(|id| t["targetId"] == id.as_str()))
                                 .filter(|t| !t["url"].as_str().is_some_and(|u| u.starts_with("chrome")))
                                 .filter(|t| !t["targetId"].as_str().is_some_and(|id| held.values().any(|h| h == id)))
                                 .count();
@@ -1278,7 +1317,8 @@ pub async fn drive(
                     }
                 }
             }
-            ask = asks.recv() => {
+            () = tokio::time::sleep_until(give_up.unwrap_or_else(tokio::time::Instant::now)), if give_up.is_some() => return,
+            ask = asks.recv(), if closing.is_none() => {
                 let Some(ask) = ask else { return };
                 match ask {
                     // Only while every address the page goes to is checked.
@@ -1335,7 +1375,13 @@ pub async fn drive(
                     }
                     // Asked of the browser first, since closing the page
                     // ends the view's session.
-                    Ask::Close { grace } => conn.call("Target.getTargets", json!({}), false, Some(Waiting::Closing(!grace))).await,
+                    Ask::Close { grace } => {
+                        closing = Some(grace);
+                        give_up = Some(tokio::time::Instant::now() + CLOSE_GRACE + Duration::from_secs(4));
+                        if created {
+                            conn.call("Target.getTargets", json!({}), false, Some(Waiting::Closing(!grace))).await;
+                        }
+                    }
                     Ask::Find(query) => {
                         conn.call("Runtime.evaluate", json!({ "expression": find(&query, false, true), "returnByValue": true }), true, Some(Waiting::Found(query))).await;
                     }
@@ -1521,6 +1567,94 @@ mod tests {
             }
         }
         sent
+    }
+
+    /// A Chrome that hangs takes the connection and never answers it.
+    #[test]
+    fn a_chrome_that_never_answers_is_given_up_on() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let ws = format!("ws://{}", listener.local_addr().unwrap());
+        let (_asks, rx) = tokio::sync::mpsc::unbounded_channel();
+        let size = Size {
+            css: (800, 600),
+            scale: 1.0,
+            device: (800, 600),
+        };
+        let told = std::sync::Mutex::new(Vec::new());
+        let view = drive(ws, false, "https://example.com/".into(), size, rx, |u| {
+            told.lock().unwrap().push(match u {
+                Update::Failed(why) => why,
+                Update::Gone => "gone".into(),
+                _ => "else".into(),
+            });
+        });
+        rt.block_on(async { tokio::time::timeout(Duration::from_secs(60), view).await })
+            .unwrap();
+        assert_eq!(
+            *told.lock().unwrap(),
+            [
+                "Couldn't reach Chrome's DevTools: it doesn't answer",
+                "gone"
+            ]
+        );
+    }
+
+    /// A Chrome just started, asked to close before the view's page is
+    /// open: it closes, the page it started with no other view's.
+    #[test]
+    fn a_close_asked_as_chrome_starts_closes_it() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let sent = rt.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let ws = format!("ws://{}", listener.local_addr().unwrap());
+            let chrome = tokio::spawn(async move {
+                let (tcp, _) = listener.accept().await.unwrap();
+                let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+                let mut targets =
+                    vec![json!({ "targetId": "first", "type": "page", "url": "about:blank" })];
+                let mut sent = Vec::new();
+                while let Some(Ok(Message::Text(text))) = ws.next().await {
+                    let v: Value = serde_json::from_str(&text).unwrap();
+                    let method = v["method"].as_str().unwrap().to_string();
+                    let result = match method.as_str() {
+                        "Target.getTargets" => json!({ "targetInfos": targets }),
+                        "Target.createTarget" => {
+                            targets.push(
+                                json!({ "targetId": "view", "type": "page", "url": "about:blank" }),
+                            );
+                            json!({ "targetId": "view" })
+                        }
+                        _ => json!({}),
+                    };
+                    sent.push(method);
+                    let answer = json!({ "id": v["id"], "result": result }).to_string();
+                    let _ = ws.send(Message::Text(answer.into())).await;
+                }
+                sent
+            });
+            let (asks, rx) = tokio::sync::mpsc::unbounded_channel();
+            // The view lets go of the page as it asks.
+            asks.send(Ask::Close { grace: false }).unwrap();
+            drop(asks);
+            let size = Size {
+                css: (800, 600),
+                scale: 1.0,
+                device: (800, 600),
+            };
+            let view = drive(ws, true, "https://example.com/".into(), size, rx, |_| {});
+            tokio::time::timeout(Duration::from_secs(60), view)
+                .await
+                .unwrap();
+            chrome.await.unwrap()
+        });
+        assert!(sent.iter().any(|m| m == "Browser.close"), "{sent:?}");
     }
 
     #[test]

@@ -265,6 +265,10 @@ pub struct HandedClient {
     /// from a build before it was kept.
     #[serde(default)]
     pub mouse_at: Option<(u16, u16)>,
+    /// A native client, and the pictures it holds (src/mux/native); none
+    /// for a terminal.
+    #[serde(default)]
+    pub native: Option<super::native::Handed>,
 }
 
 /// Writes the handover, readable only by you, in place of any left before.
@@ -1107,6 +1111,7 @@ pub(super) async fn hand_over(server: &mut Server, lp: &mut Loop<'_>) {
                     input: [server.held_keys(*id), held.input.clone()].concat(),
                     output: held.output.clone(),
                     mouse_at: c.mouse_at,
+                    native: c.native.as_ref().map(super::native::Native::hand_over),
                 })
             })
             .collect(),
@@ -1327,6 +1332,7 @@ pub fn adopt(server: &mut Server, mut handover: Handover) {
             Duration::from_millis(c.idle_ms),
             c.input,
             c.output,
+            c.native,
         ) {
             lost.push(format!("terminal {} ({e:#})", c.id));
         } else if let Some(client) = server.clients.get_mut(&ClientId(c.id)) {
@@ -1559,6 +1565,12 @@ mod tests {
                 input: vec![1, 0, 0],
                 output: b"\x1b[H".to_vec(),
                 mouse_at: Some((40, 12)),
+                native: Some(crate::mux::native::Handed {
+                    version: 1,
+                    pictures: vec![(u64::MAX, 64)],
+                    scrolled: vec![PaneId(4)],
+                    pages: Vec::new(),
+                }),
             }],
             next_pane: 9,
             next_tab: 4,

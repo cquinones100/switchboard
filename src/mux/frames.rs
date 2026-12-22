@@ -56,6 +56,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::PaneId;
 use super::graphics::{self, FramesWay, Pixels};
+use super::native::{NativeClients, NativeEvent};
 use super::proto::{self, ClientMsg, ServerMsg};
 use super::server::{ClientId, Event, Server};
 
@@ -297,25 +298,63 @@ pub type Taken = Option<bool>;
 /// A browser view's frames connection, `pane` the one its first message
 /// named: each frame read, compared off the server's task, sent to the
 /// server to send on, and answered once it has (or at once, when it goes
-/// no further).
+/// no further). A view that says whether it is `resting` is known to the server by it
+/// (src/mux/native), which tells it here when to close Chrome and where a
+/// native client took the page.
 pub(super) async fn serve(
     mut r: OwnedReadHalf,
     mut w: OwnedWriteHalf,
     pane: String,
+    resting: Option<bool>,
     tx: mpsc::UnboundedSender<Event>,
 ) {
     let Ok(pane) = pane.parse::<PaneId>() else {
         return;
     };
-    let mut before: HashMap<u32, Frame> = HashMap::new();
-    let answer = |code| {
-        proto::encode_server(&ServerMsg::Reply {
-            code,
-            stdout: Vec::new(),
-            stderr: Vec::new(),
-        })
+    let (out, mut outs) = mpsc::unbounded_channel::<ServerMsg>();
+    if let Some(resting) = resting {
+        let view = NativeEvent::View {
+            pane,
+            resting,
+            tx: out.clone(),
+        };
+        let _ = tx.send(Event::to::<NativeClients>(view));
+    }
+    let write = async {
+        while let Some(msg) = outs.recv().await {
+            if w.write_all(&proto::encode_server(&msg)).await.is_err() {
+                break;
+            }
+        }
     };
-    while let Ok(Some(ClientMsg::Input(bytes))) = proto::read_client_async(&mut r).await {
+    tokio::select! {
+        () = write => {}
+        () = answer_frames(&mut r, pane, &out, &tx) => {}
+    }
+}
+
+/// Reads a view's frames until it goes, each answered on `out`.
+async fn answer_frames(
+    r: &mut OwnedReadHalf,
+    pane: PaneId,
+    out: &mpsc::UnboundedSender<ServerMsg>,
+    tx: &mpsc::UnboundedSender<Event>,
+) {
+    let mut before: HashMap<u32, Frame> = HashMap::new();
+    loop {
+        let bytes = match proto::read_client_async(r).await {
+            Ok(Some(ClientMsg::Input(bytes))) => bytes,
+            Ok(Some(ClientMsg::Went { address, moves })) => {
+                let went = NativeEvent::Went {
+                    pane,
+                    address,
+                    moves,
+                };
+                let _ = tx.send(Event::to::<NativeClients>(went));
+                continue;
+            }
+            _ => break,
+        };
         let Some((id, cols, rows, jpeg)) = proto::frame_parts(&bytes) else {
             break;
         };
@@ -341,7 +380,12 @@ pub(super) async fn serve(
                 code = if swap { SWAP } else { 0 };
             }
         }
-        if w.write_all(&answer(code)).await.is_err() {
+        let answer = ServerMsg::Reply {
+            code,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        };
+        if out.send(answer).is_err() {
             break;
         }
     }
