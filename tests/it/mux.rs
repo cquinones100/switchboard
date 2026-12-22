@@ -366,6 +366,15 @@ fn a_named_program_has_your_rcs_path_and_its_arguments_as_given() {
     server.ok(&["respawn-pane", "-k", "-t", split, "--", "rc-tool", given]);
     client.wait_for("the respawned program", |_| has_started(split));
 
+    // A program zsh has a builtin of the same name for (`log`) is run too.
+    std::fs::copy(&tool, bin.join("log")).unwrap();
+    server.ok(&["respawn-pane", "-k", "-t", split, "--", "log", "from-log"]);
+    client.wait_for("the program, not the builtin", |_| {
+        server
+            .ok(&["capture-pane", "-t", split])
+            .contains("<from-log>")
+    });
+
     // A cargo your rc puts first is still behind Switchboard's own.
     server.ok(&[
         "respawn-pane",

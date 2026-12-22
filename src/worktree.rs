@@ -1111,11 +1111,18 @@ pub fn through_shell(command: Vec<String>) -> Vec<String> {
         return command;
     }
     let shell = work_shell();
-    // An alias or a function of the program's name (`init`'s `claude`) goes,
-    // so the pane runs the program rather than a shell running it.
+    // The program's file is looked up and run by its path, since zsh's
+    // `exec` would take a function (`init`'s `claude`) or a builtin
+    // (`log`) of its name first.
+    let file_of = if shell.ends_with("bash") {
+        "type -P"
+    } else {
+        "whence -p"
+    };
     let line = format!(
-        "PATH={}:\"$PATH\"; unalias -- \"$1\" 2>/dev/null; unset -f -- \"$1\" 2>/dev/null; \
-         command -v -- \"$1\" >/dev/null && exec \"$@\"; \"$@\"; exec {} -i",
+        "PATH={}:\"$PATH\"; \
+         if sb_file=$({file_of} -- \"$1\"); then shift; exec \"$sb_file\" \"$@\"; fi; \
+         \"$@\"; exec {} -i",
         shell_quote(&crate::cmd::slot::bin_dir().to_string_lossy()),
         shell_quote(&shell)
     );
