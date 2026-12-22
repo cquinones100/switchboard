@@ -4,6 +4,7 @@
 //! its key does in a terminal.
 
 use crate::common::TestServer;
+use crate::mission::{slack_connector, slack_with_a_message};
 use crate::native::NativeClient;
 use switchboard::mission::described::{Act, Entry, Mission};
 use switchboard::mux::input::{Key, Mouse, MouseButton, MouseKind};
@@ -291,6 +292,95 @@ fn going_from_tab_to_tab_in_the_workspace_leaves_mission_controls_window() {
     native.send(FromNative::Front(Window::Mission));
     key(&mut native, "M-Tab");
     native.wait("it closed", |c| c.mission.is_none());
+}
+
+/// Takes the option called this from the menu over mission control.
+fn pick(native: &mut NativeClient, label: &str) {
+    let at = |c: &NativeClient| {
+        let menu = menu(c, Window::Mission)?;
+        menu.options.iter().position(|o| o.label.contains(label))
+    };
+    native.wait(label, |c| at(c).is_some());
+    let row = at(native).unwrap();
+    act(native, Window::Mission, describe::Act::Take(row));
+}
+
+#[test]
+fn a_click_on_another_views_row_only_chooses_it() {
+    let server = slack_with_a_message();
+    let choice = r#"{"views": ["tabs", "slack"], "layout": "side"}"#;
+    std::fs::write(server.state.join("mission-grid.json"), choice).unwrap();
+    let mut native = NativeClient::attach(&server, 200, 40);
+    native.wait_text("$");
+    server.ok(&["press", "mission-control"]);
+    native.wait("mission control", |c| c.mission.is_some());
+    key(&mut native, "m");
+    pick(&mut native, "Several views at once");
+    native.wait("the views to pick", |c| {
+        top(c, Window::Mission).is_some() && menu(c, Window::Mission).is_none()
+    });
+    key(&mut native, "Enter");
+    native.wait("two views, the message in the other", |c| {
+        let m = mission(c);
+        m.views.len() == 2 && m.views[0].front && !m.views[1].sections.is_empty()
+    });
+    let slack = mission(&native).views[1].clone();
+    let at = slack
+        .sections
+        .iter()
+        .flat_map(|s| &s.items)
+        .next()
+        .unwrap()
+        .at;
+    native.send(FromNative::Mission(Act::CellRow(slack.cell, at)));
+    native.wait("its keys", |c| mission(c).views[1].front);
+    native.settle();
+    assert_eq!(mission(&native).views[1].chosen, at);
+    assert!(top(&native, Window::Mission).is_none(), "no menu");
+    native.send(FromNative::Mission(Act::Row(at)));
+    native.wait("its menu", |c| menu(c, Window::Mission).is_some());
+}
+
+#[test]
+fn what_follows_a_send_opens_where_it_was_started_and_leaves_the_keys() {
+    let server = slack_with_a_message();
+    let calls = slack_connector(
+        &server,
+        "mcp__claude_ai_Slack__slack_send_message_draft",
+        "attached_draft_exists",
+        true,
+    );
+    // Slack answers once the prompt is read from here.
+    let made = std::process::Command::new("mkfifo").arg(&calls).status();
+    assert!(made.unwrap().success());
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    server.ok(&["press", "mission-slack"]);
+    native.wait("the message", |c| {
+        c.mission.as_ref().is_some_and(|m| !entries(m).is_empty())
+    });
+    key(&mut native, "Enter");
+    pick(&mut native, "Reply in Ben's thread");
+    native.wait("the reply box", |c| {
+        top(c, Window::Mission).is_some() && menu(c, Window::Mission).is_none()
+    });
+    let reply = top(&native, Window::Mission).unwrap().id;
+    native.type_text("On it");
+    key(&mut native, "Enter");
+    native.wait("it being sent", |c| {
+        top(c, Window::Mission).is_some_and(|b| b.id != reply)
+    });
+    native.send(FromNative::Front(Window::Main));
+    native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
+    assert!(!std::fs::read_to_string(&calls).unwrap().is_empty());
+    native.wait("what Slack said, over mission control", |c| {
+        menu(c, Window::Mission)
+            .is_some_and(|m| m.options.iter().any(|o| o.label.contains("Take me to it")))
+    });
+    assert_eq!(native.boxes.front, Window::Main);
+    assert!(top(&native, Window::Main).is_none());
+    native.type_text("echo still''-typing\n");
+    native.wait_text("still-typing");
 }
 
 #[test]

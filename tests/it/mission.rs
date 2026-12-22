@@ -4914,7 +4914,7 @@ fn the_slack_reply_box_takes_s_enter_then_a_dash_and_the_words_after() {
 /// A Claude whose Slack connector answers `tool` with `result` (an error
 /// of the tool's with `is_error`), in `server`'s home; gives the file it
 /// writes each prompt's arguments in, a line a call.
-fn slack_connector(
+pub(crate) fn slack_connector(
     server: &TestServer,
     tool: &str,
     result: &str,
@@ -4978,7 +4978,7 @@ fn slack_reply_typed(server: &TestServer, client: &mut TestClient) -> String {
 
 /// A server whose Slack view holds one message in #dev from Ben, with
 /// replies on and how they go out left at its default, a draft.
-fn slack_with_a_message() -> TestServer {
+pub(crate) fn slack_with_a_message() -> TestServer {
     // Set from the start, so no thread is read before they hold.
     let server = start(json!({ "view_slack": true, "slack_threads": false,
         "slack_background": false, "photos": false, "slack_reply": true }));

@@ -313,8 +313,7 @@ private struct OneView: View {
 
     /// A press on another view gives it the keys as it chooses the item.
     private func press(_ at: Int) {
-        if !view.front { act(.cell(view.cell)) }
-        act(.row(at))
+        act(view.front ? .row(at) : .cellRow(view.cell, at))
     }
 
     private func menu(_ at: Int) {

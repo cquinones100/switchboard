@@ -123,12 +123,17 @@ extension Mission.Text: Decodable {
 public enum MissionAct: Encodable, Equatable {
     case view(Int), viewMenu(Int), row(Int), rowMenu(Int), cell(Int), scroll(Int), resize(Int)
     case filter, viewsFilter, close
+    /// An item of a view without the keys, by its cell: given them, and chosen.
+    case cellRow(Int, Int)
     /// The most the pane beside scrolls, and the lines it shows.
     case fits(last: Int, rows: Int)
 
     public func encode(to encoder: Encoder) throws {
         if case .fits(let last, let rows) = self {
             return try ["Fits": ["last": last, "rows": rows]].encode(to: encoder)
+        }
+        if case .cellRow(let cell, let at) = self {
+            return try ["CellRow": [cell, at]].encode(to: encoder)
         }
         let (name, number): (String, Int?) =
             switch self {
@@ -142,6 +147,7 @@ public enum MissionAct: Encodable, Equatable {
             case .filter: ("Filter", nil)
             case .viewsFilter: ("ViewsFilter", nil)
             case .close: ("Close", nil)
+            case .cellRow: ("CellRow", nil)
             case .fits: ("Fits", nil)
             }
         guard let number else { return try name.encode(to: encoder) }

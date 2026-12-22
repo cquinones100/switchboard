@@ -211,6 +211,9 @@ pub enum Act {
     RowMenu(i64),
     /// One of several views shown at once given the keys, by its cell.
     Cell(usize),
+    /// An item clicked in one without them, by its cell: given the keys, and
+    /// the item chosen only, though it is the one that view was left on.
+    CellRow(usize, i64),
     /// The pane beside scrolled by this many lines, or made this wide.
     Scroll(i32),
     Resize(usize),

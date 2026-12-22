@@ -1335,19 +1335,30 @@ impl Server {
                 note,
                 after,
             } => {
-                self.close_overlays(client, "busy");
-                if let Some(after) = after {
-                    self.mission_after(client, after);
-                }
-                if let Some(note) = note {
-                    self.mission_note(client, note);
-                }
+                let started = self.clients.get(&client);
+                let started = started.and_then(|c| c.overlays.holding("busy"));
+                self.in_window(client, started, |server| {
+                    server.close_overlays(client, "busy");
+                    if let Some(after) = after {
+                        server.mission_after(client, after);
+                    }
+                    if let Some(note) = note {
+                        server.mission_note(client, note);
+                    }
+                });
             }
             MissionEvent::Press { pane, presses } => self.press(pane, presses),
-            MissionEvent::Reanswer { client, tab, note } => {
+            MissionEvent::Reanswer {
+                client,
+                tab,
+                window,
+                note,
+            } => {
                 let found = self.prompt_of(tab);
                 if found.is_some() && self.clients.contains_key(&client) {
-                    self.open_answer(client, tab, Some(note));
+                    self.in_window(client, window, |server| {
+                        server.open_answer(client, tab, Some(note));
+                    });
                 } else {
                     self.mission_note(client, note);
                 }
@@ -2394,6 +2405,10 @@ impl Server {
             Act::Row(at) => left_press(m, nowhere, Spot::Index(at as isize)),
             Act::RowMenu(at) => right_press(m, nowhere, Some(Spot::Index(at as isize))),
             Act::Cell(cell) => left_press(m, nowhere, Spot::Cell(cell)),
+            Act::CellRow(cell, at) => {
+                left_press(m, nowhere, Spot::Cell(cell));
+                choose_row(m, at as isize)
+            }
             Act::Resize(cols) => {
                 m.set_side_width(cols);
                 Then::Redraw
@@ -3860,6 +3875,28 @@ impl Server {
         });
     }
 
+    /// Does what comes after a wait in the window it was started from, the
+    /// keys staying in the one they are in by now.
+    fn in_window(
+        &mut self,
+        client: ClientId,
+        window: Option<Window>,
+        then: impl FnOnce(&mut Self),
+    ) {
+        let before = self.clients.get_mut(&client).and_then(|c| {
+            let before = c.overlays.front();
+            // Mission control's has gone once it closes.
+            if c.overlays.mission_apart() {
+                c.overlays.bring(window?);
+            }
+            Some(before)
+        });
+        then(self);
+        if let Some(before) = before {
+            self.keys_back(client, before);
+        }
+    }
+
     /// What a busy option leaves the server to do once it has answered.
     fn mission_after(&mut self, client: ClientId, after: After) {
         match after {
@@ -4215,12 +4252,14 @@ impl Server {
                         .filter(|p| **p == screen::Press::Settle)
                         .count();
                     let settle = Duration::from_millis(screen::PASTE_SETTLE_MS);
+                    let window = self.clients.get(&client).map(|c| c.overlays.front());
                     self.press(pane, presses);
                     self.send_later(
                         REANSWER_AFTER + settle * pauses as u32,
                         Event::to::<MissionState>(MissionEvent::Reanswer {
                             client,
                             tab,
+                            window,
                             note: screen::answer_said(&a),
                         }),
                     );
@@ -4766,6 +4805,18 @@ fn mouse_in(m: &mut Mission, mouse: Mouse) -> Then {
     }
 }
 
+/// Puts the cursor on an item, as a click does.
+fn choose_row(m: &mut Mission, i: isize) -> Then {
+    m.cursor = i;
+    m.at_top = false;
+    row_clicked(m);
+    if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
+        own.clicked(m, Spot::Index(i));
+    }
+    chosen_moved(m);
+    Then::Prepare
+}
+
 /// A left press on a part of mission control.
 fn left_press(m: &mut Mission, mouse: Mouse, spot: Spot) -> Then {
     // A key on the footer is pressed as typed, the focus kept for it.
@@ -4885,16 +4936,7 @@ fn left_press(m: &mut Mission, mouse: Mouse, spot: Spot) -> Then {
             row_clicked(m);
             Then::Part(n)
         }
-        Spot::Index(i) => {
-            m.cursor = i;
-            m.at_top = false;
-            row_clicked(m);
-            if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
-                own.clicked(m, Spot::Index(i));
-            }
-            chosen_moved(m);
-            Then::Prepare
-        }
+        Spot::Index(i) => choose_row(m, i),
         Spot::Side(_) | Spot::InPlace | Spot::Paged(_) => Then::Redraw,
         Spot::SideEdge(width) => {
             m.side_drag = Some(mouse.col + width as u16);

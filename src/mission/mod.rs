@@ -1781,6 +1781,8 @@ pub enum MissionEvent {
     /// several shown, or what was done said.
     Reanswer {
         client: ClientId,
+        /// The window it was answered in.
+        window: Option<crate::ui::windows::Window>,
         tab: TabId,
         note: String,
     },
