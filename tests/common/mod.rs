@@ -424,6 +424,8 @@ impl TestServer {
             )
             .env("SHELL", "/bin/sh")
             .env("ENV", "")
+            // A named program starts through zsh, whose rc is the test home's.
+            .env_remove("ZDOTDIR")
             .env("PS1", "$ ")
             // M-p's restart builds no checkout, this repository least of all:
             // cargo gives a test build.rs's values for both, the real main

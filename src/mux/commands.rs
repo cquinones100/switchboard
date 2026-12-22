@@ -491,6 +491,19 @@ enum Target {
     Tab(TabId),
 }
 
+/// The program named to `new-tab`, `split` or `respawn-pane`, if one is:
+/// Claude with Switchboard's statusline, as every Claude started in a pane
+/// (`plugin::claude_command`), and any program through your shell, for your
+/// rc's PATH (`worktree::through_shell`).
+fn named_program(words: &[String]) -> Option<Vec<String>> {
+    (!words.is_empty()).then(|| {
+        crate::worktree::through_shell(crate::setup::plugin::claude_command(
+            words.to_vec(),
+            crate::setup::plugin::statusline_wanted,
+        ))
+    })
+}
+
 impl Server {
     /// Runs one command; `pane` is the caller's `SWITCHBOARD_PANE`, and
     /// `by_hand` whether it was run as `switchboard <command>` from a
@@ -1144,14 +1157,7 @@ impl Server {
             .value('c')
             .map(|d| resolve(cwd, d))
             .unwrap_or_else(|| cwd.to_path_buf());
-        // Claude with Switchboard's statusline, as every Claude started in
-        // a pane (`plugin::claude_command`).
-        let command = (!a.rest.is_empty()).then(|| {
-            crate::setup::plugin::claude_command(
-                a.rest.clone(),
-                crate::setup::plugin::statusline_wanted,
-            )
-        });
+        let command = named_program(&a.rest);
         let (tab, pane) = self
             .new_tab(
                 &session,
@@ -1227,12 +1233,7 @@ impl Server {
                     .map_err(|_| format!("-p {p} isn't a percentage"))
             })
             .transpose()?;
-        let command = (!a.rest.is_empty()).then(|| {
-            crate::setup::plugin::claude_command(
-                a.rest.clone(),
-                crate::setup::plugin::statusline_wanted,
-            )
-        });
+        let command = named_program(&a.rest);
         let pane = self
             .split(target, side, dir, command, percent, a.has('d'))
             .map_err(|e| format!("{e:#}"))?;
@@ -1248,12 +1249,7 @@ impl Server {
         let a = Args::parse(rest, "tc")?;
         let pane = self.pane_from(&a, caller)?;
         let dir = a.value('c').map(|d| resolve(cwd, d));
-        let command = (!a.rest.is_empty()).then(|| {
-            crate::setup::plugin::claude_command(
-                a.rest.clone(),
-                crate::setup::plugin::statusline_wanted,
-            )
-        });
+        let command = named_program(&a.rest);
         self.respawn_pane(pane, dir, command, a.has('k'))
             .map_err(|e| format!("{e:#}"))?;
         Ok(Reply::ok(""))
