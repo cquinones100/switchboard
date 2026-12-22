@@ -42,9 +42,10 @@ static RULE: LazyLock<Regex> =
 static TOP_RULE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[\x{2500}-\x{257F}][\s\x{2500}-\x{257F}]*$").expect("a regex"));
 /// The start of a line of the transcript (Claude's words, a tool's output,
-/// what you typed), further out than a prompt's command is set in.
+/// what you typed), further out than a prompt's command is set in; ● only at
+/// the margin, since a review of answers lists each with one.
 static TRANSCRIPT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\s{0,2}[⏺⎿✻❯]").expect("a regex"));
+    LazyLock::new(|| Regex::new(r"^(?:●|\s{0,2}[⏺⎿✻❯])").expect("a regex"));
 static QUESTION_TABS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[☐☒]").expect("a regex"));
 /// Claude Code 2.1.341's line of a question's name, `Ask · Colors`, or of
 /// several, `Ask  Colors ✔   Size   Submit`, each answered one with ✔
@@ -457,7 +458,8 @@ pub fn step_presses(found: &Prompt, to: &StepTo) -> Result<(Vec<Press>, String),
 /// The numbered choices a waiting tab is showing (a permission prompt, or a
 /// question Claude asked), or `None`. Read from the bottom of the screen:
 /// the last run of lines numbered 1, 2, 3…, which may have description
-/// lines between them, and the few lines above it as the question.
+/// lines between them, and what is above it as the question: every line
+/// back to the rule drawn over the prompt, or, with none, the few nearest.
 ///
 /// A question Claude asks with AskUserQuestion has more to it. Its options
 /// end with "Type something", for an answer of your own, `free`: in
@@ -706,7 +708,7 @@ pub fn options_in(text: &str) -> Option<Prompt> {
     // questions or the rule drawn over the prompt, else the few nearest. A
     // permission prompt's comes from the rows as drawn, less its box's
     // sides, so an answer from elsewhere is given with the whole command in
-    // sight, whatever is drawn in it.
+    // sight, whatever is drawn in it, its lines kept apart.
     let named = names_at.is_some();
     let above: Vec<&str> = match top {
         Some(top) if named => lines[top + 2..first].iter().map(|l| l.trim()).collect(),
@@ -736,7 +738,7 @@ pub fn options_in(text: &str) -> Option<Prompt> {
         }
     };
     Some(Prompt {
-        question: above.join(if named { "\n" } else { " " }),
+        question: above.join(if named || top.is_some() { "\n" } else { " " }),
         options: options
             .into_iter()
             .zip(under)
@@ -1329,7 +1331,7 @@ mod tests {
         let found = options_in(PERMISSION).expect("a prompt");
         assert_eq!(
             found.question,
-            "Bash command git push origin main Do you want to proceed?"
+            "Bash command\ngit push origin main\nDo you want to proceed?"
         );
         let labels: Vec<&str> = found.options.iter().map(|o| o.label.as_str()).collect();
         assert_eq!(

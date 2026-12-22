@@ -300,8 +300,8 @@ fn a_permission_prompt_a_rule_made_ask_on_2_1_355() {
     let found = read("2.1.355", "permission-rule-override");
     assert_eq!(
         found.question,
-        "Bash command node scripts/publish.js --dry-run Check what publishing would send \
-         Rule Bash(node scripts/publish.js *) from project settings overrides auto mode. \
+        "Bash command\nnode scripts/publish.js --dry-run\nCheck what publishing would send\n\
+         Rule Bash(node scripts/publish.js *) from project settings overrides auto mode.\n\
          Do you want to proceed?"
     );
     assert_eq!(labels(&found), ["Yes", "No"]);
@@ -325,27 +325,28 @@ fn a_long_command_is_whole_in_a_permission_prompts_question() {
         let screen = shown.replace("node scripts/publish.js --dry-run", command);
         options_in(&screen).expect("a prompt").question
     };
-    let question = ask(&long);
-    assert!(
-        question.starts_with(&format!(
-            "Bash command {command} <<'EOF' --- ──────── ❯ ls echo \"┌ Build\"; rm out again again 1. First step 1 step 2 "
-        )),
-        "{question}"
+    let drawn: Vec<&str> = long.lines().map(str::trim).collect();
+    assert_eq!(
+        ask(&long),
+        format!(
+            "Bash command\n{}\nCheck what publishing would send\n\
+             Rule Bash(node scripts/publish.js *) from project settings overrides auto mode.\n\
+             Do you want to proceed?",
+            drawn.join("\n")
+        )
     );
-    assert!(
-        question.contains(" step 20 ☐ Write the docs Ask · Layout EOF Check what"),
-        "{question}"
-    );
-    assert!(question.ends_with("Do you want to proceed?"), "{question}");
     // An earlier prompt's rule, the transcript under it, isn't this one's.
     let unruled: String = shown.lines().skip(1).map(|l| format!("{l}\n")).collect();
-    let after = format!("────────\n⏺ Checking the script.\n{unruled}");
-    assert_eq!(
-        options_in(&after).expect("a prompt").question,
-        "Check what publishing would send \
-         Rule Bash(node scripts/publish.js *) from project settings overrides auto mode. \
-         Do you want to proceed?"
-    );
+    for mark in ["⏺", "●"] {
+        let after = format!("────────\n{mark} Checking the script.\n{unruled}");
+        assert_eq!(
+            options_in(&after).expect("a prompt").question,
+            "Check what publishing would send \
+             Rule Bash(node scripts/publish.js *) from project settings overrides auto mode. \
+             Do you want to proceed?",
+            "{mark}"
+        );
+    }
 }
 
 #[test]
