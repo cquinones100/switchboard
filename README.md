@@ -46,7 +46,7 @@ sh install.sh)
 
 Then set Switchboard up, as a step of its own, with the line the installer ends on (`~/.local/bin/switchboard setup`, or the folder `SWITCHBOARD_BIN_DIR` named). With `SWITCHBOARD_SETUP=1` set, `install.sh` runs it once installed.
 
-The macOS app, `Switchboard.app` in `~/Applications`, is for macOS 14 or later on Apple silicon and Intel, signed and notarized by Apple. For now it is one window, which starts the workspace's server when none runs and says how it is; the workspace itself opens in a terminal, with `switchboard`.
+The macOS app, `Switchboard.app` in `~/Applications`, is for macOS 14 or later on Apple silicon and Intel, signed and notarized by Apple. It opens the workspace in a window of its own, starting the server when none runs, with the same tabs a terminal shows, in a font you choose (JetBrains Mono, which it carries under the SIL Open Font License, until you do); a terminal can be attached at the same time. [The guide](docs/guide.md#the-macos-app) says how to use it.
 
 Or download a release yourself: each one on the repository's Releases page has `switchboard-<version>-<target>.tar.gz` for `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin` and `x86_64-apple-darwin`, with its `.sha256` and its signature, `.sig`, beside the release's `install.sh`. To check the signature, put the key from [`src/update/release-signing-keys.pub`](src/update/release-signing-keys.pub) in a file as `switchboard-release namespaces="switchboard-release" ssh-ed25519 <key>` and run `ssh-keygen -Y verify -f <that file> -I switchboard-release -n switchboard-release -s <archive>.sig < <archive>`. Unpack it, put `switchboard` on your PATH, and run `switchboard setup`.
 

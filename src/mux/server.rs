@@ -2938,6 +2938,7 @@ impl Server {
     /// used last of those still showing it, as tmux's `window-size latest`
     /// did, rather than keeping the size of the one gone.
     pub fn client_left(&mut self, session: &str) {
+        self.terminal_colors_sync();
         let latest = self
             .clients
             .values()

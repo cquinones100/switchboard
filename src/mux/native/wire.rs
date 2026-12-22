@@ -87,6 +87,13 @@ pub struct Screen {
     /// The tab in front, and where its panes are.
     pub tab: Option<TabId>,
     pub panes: Vec<PaneArea>,
+    /// The name of the tab in front, for the window's title.
+    #[serde(default)]
+    pub title: String,
+    /// Whether it is drawn for a light background, which the client's own
+    /// text and background then follow, else for a dark one.
+    #[serde(default)]
+    pub light: bool,
 }
 
 /// Cells of one row.

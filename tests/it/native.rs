@@ -209,6 +209,51 @@ fn a_native_client_gets_data_while_a_terminal_gets_escapes_and_both_type_in_one_
 }
 
 #[test]
+fn a_screen_names_its_tab_and_says_whether_it_is_light() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 90, 24);
+    native.wait_text("$");
+    assert!(!native.screen.light);
+    let tab = server.list()["sessions"][0]["tabs"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    server.ok(&["set", "-t", &tab, "@tab_name", "planning"]);
+    native.wait("the tab's name", |c| c.screen.title.contains("planning"));
+    common::write_settings(&server.home, serde_json::json!({ "theme": "light" }));
+    native.wait("a light screen", |c| c.screen.light);
+}
+
+#[test]
+fn a_panes_program_is_told_the_colors_a_native_client_draws_in() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 200, 30);
+    native.wait_text("$");
+    common::write_settings(&server.home, serde_json::json!({ "theme": "light" }));
+    native.wait("a light screen", |c| c.screen.light);
+    let script =
+        r#"printf '\033]11;?\007'; IFS= read -rs -d $'\a' bg; echo "bg:${bg#*;}"; sleep 30"#;
+    server.ok(&["new-tab", "-n", "ask", "--", "bash", "-c", script]);
+    native.wait_text("bg:rgb:ffff/ffff/ffff");
+    // A terminal beside it answers for itself, until it leaves.
+    let mut client = server.attach(200, 30);
+    client.wait_text("bg:");
+    client.send(b"\x1b]11;rgb:fafa/f8f8/f0f0\x1b\\");
+    let asked = |native: &mut NativeClient, name: &str, bg: &str| {
+        let script = script.replace("bg:", &format!("{name}:"));
+        server.ok(&["new-tab", "-n", name, "--", "bash", "-c", &script]);
+        native.wait_text(&format!("{name}:rgb:{bg}"));
+    };
+    std::thread::sleep(Duration::from_millis(200) * common::patience());
+    asked(&mut native, "both", "fafa/f8f8/f0f0");
+    drop(client);
+    native.wait("the terminal gone", |_| {
+        server.list()["clients"].as_array().unwrap().len() == 1
+    });
+    asked(&mut native, "alone", "ffff/ffff/ffff");
+}
+
+#[test]
 fn a_native_client_of_another_version_is_told_the_servers() {
     let server = TestServer::start();
     let mut native = NativeClient::attach_speaking(&server, 90, 24, VERSION + 1);

@@ -1,0 +1,205 @@
+import XCTest
+
+@testable import SwitchboardKit
+
+/// The app's side of the protocol against a real server, of the binary cargo
+/// built for the tests.
+final class AttachTests: XCTestCase {
+    private var home: URL!
+    private var process: Process?
+
+    override func setUpWithError() throws {
+        home = try temporaryHome()
+    }
+
+    override func tearDownWithError() throws {
+        if let process {
+            process.terminate()
+            process.waitUntilExit()
+        }
+        try FileManager.default.removeItem(at: home)
+    }
+
+    /// CI names the binary; elsewhere cargo's debug build is used where
+    /// there is one.
+    private func binary() throws -> URL {
+        if let named = ProcessInfo.processInfo.environment["SWITCHBOARD_TEST_BINARY"] {
+            return URL(filePath: named)
+        }
+        let built = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../../target/debug/switchboard").standardizedFileURL
+        guard FileManager.default.isExecutableFile(atPath: built.path) else {
+            throw XCTSkip("no server to attach to: cargo build makes \(built.path)")
+        }
+        return built
+    }
+
+    /// A server of the test's own, as tests/common starts one.
+    private func startServer() throws -> Server {
+        let state = home.appending(path: "s")
+        try "PS1='$ '\n".write(to: home.appending(path: ".profile"), atomically: true, encoding: .utf8)
+        let settings = home.appending(path: ".config/switchboard")
+        try FileManager.default.createDirectory(at: settings, withIntermediateDirectories: true)
+        try #"{"theme":"dark","routines":false,"slack":false,"standup_note":false}"#
+            .write(to: settings.appending(path: "settings.json"), atomically: true, encoding: .utf8)
+        let environment = [
+            "HOME": home.path, "PATH": "/usr/bin:/bin", "SWITCHBOARD_STATE_DIR": state.path,
+            "SHELL": "/bin/sh", "ENV": "", "PS1": "$ ", "SWITCHBOARD_PRESENCE": "unknown",
+            "SWITCHBOARD_CHECKOUT": "", "SWITCHBOARD_MAIN_CLONE": "", "LANG": "en_US.UTF-8",
+        ]
+        let binary = try binary()
+        let process = Process()
+        process.executableURL = binary
+        process.arguments = ["server"]
+        process.environment = environment
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        self.process = process
+        let server = Server(binary: binary, environment: environment, home: home)
+        try wait("the server") { server.isRunning }
+        return server
+    }
+
+    private func wait(_ what: String, until isDone: () -> Bool) throws {
+        let deadline = Date.now.addingTimeInterval(30)
+        while !isDone() {
+            guard Date.now < deadline else { throw Late(what: what) }
+            RunLoop.main.run(until: .now.addingTimeInterval(0.02))
+        }
+    }
+
+    private struct Late: Error { let what: String }
+
+    /// What a window attached to the server holds.
+    private final class Window {
+        var connection: Connection?
+        var cells = Cells()
+        var screen: Screen?
+        var history: History?
+        var end: Connection.End?
+
+        init(_ server: Server, home: URL, patience: Double = Connection.patience) {
+            let size = GridSize(cols: 90, rows: 24, xpixel: 1440, ypixel: 840)
+            connection = Connection(
+                to: server, size: size, home: home, patience: patience,
+                receive: { [weak self] in self?.take($0) }, end: { [weak self] in self?.end = $0 })
+        }
+
+        private func take(_ message: FromServer) {
+            switch message {
+            case .screen(let screen):
+                self.screen = screen
+                _ = cells.take(screen)
+            case .history(let history): self.history = history
+            default: break
+            }
+        }
+
+        func shows(_ text: String) -> Bool {
+            cells.rows.contains { $0.map(\.text).joined().contains(text) }
+        }
+
+        func type(_ text: String) {
+            for scalar in text.unicodeScalars { connection?.send(.key(Key(.char(scalar)))) }
+            connection?.send(.key(Key(.named("Enter"))))
+        }
+    }
+
+    func testTwoWindowsShowTheSamePaneAndBothTypeInIt() throws {
+        let server = try startServer()
+        let one = Window(server, home: home), two = Window(server, home: home)
+        try wait("a prompt in each") { one.shows("$") && two.shows("$") }
+        one.type("echo from''-one")
+        try wait("what one typed") { one.shows("from-one") && two.shows("from-one") }
+        two.connection?.send(.paste("echo from''-two"))
+        two.type("")
+        try wait("what two pasted") { one.shows("from-two") }
+        XCTAssertEqual(one.screen?.light, false)
+        XCTAssertEqual(one.screen?.title?.isEmpty, false)
+    }
+
+    func testAPaneScrollsAndTheServerFollows() throws {
+        let server = try startServer()
+        let window = Window(server, home: home)
+        try wait("a prompt") { window.shows("$") }
+        window.type("seq 1 200; echo do''ne")
+        try wait("the rows") { window.shows("done") }
+        let area = try XCTUnwrap(window.screen?.panes.first)
+        XCTAssertTrue(area.scrolls)
+        var scroll = PaneScroll(pane: area.pane)
+        XCTAssertNil(scroll.move(back: 3.5))
+        window.connection?.send(.scroll(pane: area.pane, rows: 0))
+        try wait("the pane's rows") { window.history != nil }
+        let live = try XCTUnwrap(window.history)
+        let rows = try XCTUnwrap(scroll.take(live, isAnswering: true))
+        window.connection?.send(.scroll(pane: area.pane, rows: rows))
+        try wait("the pane 4 rows back") { window.history?.top == live.live - 4 }
+        XCTAssertNil(scroll.take(try XCTUnwrap(window.history), isAnswering: true))
+        XCTAssertEqual(scroll.position, Double(live.live) - 3.5)
+        // The numbers follow one another in the rows it was given.
+        let given = Cells(try XCTUnwrap(window.history), cols: area.cols).rows
+            .compactMap { Int($0.map(\.text).joined().trimmingCharacters(in: .whitespaces)) }
+        XCTAssertGreaterThan(given.count, area.rows)
+        XCTAssertEqual(given, Array(given[0]..<given[0] + given.count))
+    }
+
+    /// A server standing in for one from before the native protocol.
+    private func oldServer(_ script: String) throws -> Server {
+        let binary = try program(script, at: home.appending(path: "bin/switchboard"))
+        let server = Server(
+            binary: binary,
+            environment: [
+                "HOME": home.path, "PATH": "/usr/bin:/bin",
+                "SWITCHBOARD_STATE_DIR": home.appending(path: "s").path,
+            ], home: home)
+        try FileManager.default.createDirectory(
+            at: home.appending(path: "s"), withIntermediateDirectories: true)
+        let process = Process()
+        process.executableURL = binary
+        process.environment = server.environment
+        try process.run()
+        self.process = process
+        try wait("the socket") {
+            FileManager.default.fileExists(atPath: home.appending(path: "s/sock").path)
+        }
+        return server
+    }
+
+    func testAServerThatDrawsForATerminalIsTooOld() throws {
+        let server = try oldServer(
+            #"printf '\001\000\000\000\001x' | exec /usr/bin/nc -lU "$SWITCHBOARD_STATE_DIR/sock""#)
+        let window = Window(server, home: home)
+        try wait("the end") { window.end != nil }
+        XCTAssertEqual(window.end, .serverTooOld)
+        XCTAssertNil(window.screen)
+        XCTAssertEqual(Status.after(.serverTooOld, wasUpgraded: false).remedy, .upgrade)
+    }
+
+    func testAServerThatNeverAnswersIsTooOld() throws {
+        let server = try oldServer(
+            #"sleep 30 | exec /usr/bin/nc -lU "$SWITCHBOARD_STATE_DIR/sock""#)
+        let window = Window(server, home: home, patience: 0.3)
+        try wait("the end") { window.end != nil }
+        XCTAssertEqual(window.end, .serverTooOld)
+    }
+
+    func testAServerOfAnotherVersionIsSaidAndNothingAfterIt() throws {
+        let hello = #"{"Native":{"Hello":{"version":9}}}"#
+        let server = try oldServer(
+            #"printf '\002\000\000\000\0\#(String(hello.count, radix: 8))%s' '\#(hello)' "#
+                + #"| exec /usr/bin/nc -lU "$SWITCHBOARD_STATE_DIR/sock""#)
+        let window = Window(server, home: home)
+        try wait("the end") { window.end != nil }
+        XCTAssertEqual(window.end, .otherVersion(9))
+        XCTAssertNil(Status.after(.otherVersion(9), wasUpgraded: false).remedy)
+    }
+
+    func testAnUpgradeThatFailsSaysWhy() throws {
+        let binary = try program(
+            #"[ "$1" = upgrade ] && echo "no such command" >&2; exit 1"#,
+            at: home.appending(path: "bin/switchboard"))
+        let server = Server(binary: binary, environment: [:], home: home)
+        XCTAssertEqual(server.upgrade(), "no such command\n")
+    }
+}

@@ -19,6 +19,10 @@ app=build/Switchboard.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 cp "$products/Switchboard" "$app/Contents/MacOS/Switchboard"
+# The font it draws in first (Info.plist's ATSApplicationFontsPath), with its
+# license.
+mkdir -p "$app/Contents/Resources"
+cp -R Fonts "$app/Contents/Resources/Fonts"
 sed "s/@VERSION@/$version/" Info.plist > "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"
 codesign --force --sign - "$app"

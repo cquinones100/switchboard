@@ -1,0 +1,113 @@
+import Foundation
+
+/// The protocol's frames (src/mux/proto.rs): a tag byte, a big-endian length
+/// and the payload, JSON but for bytes meant for a terminal and a picture's
+/// or a file's.
+public enum Frames {
+    private static let raw: UInt8 = 1
+    private static let json: UInt8 = 2
+    private static let data: UInt8 = 3
+    static let header = 5
+    static let longest = 64 * 1024 * 1024
+
+    public enum Broken: Error, Equatable {
+        case unknownTag(UInt8)
+        case tooLong(Int)
+        case cutShort
+    }
+
+    public static func encode(_ message: ToServer) throws -> Data {
+        let payload = try JSONEncoder().encode(message)
+        guard payload.count <= longest else { throw Broken.tooLong(payload.count) }
+        return Data([json]) + length(payload.count) + payload
+    }
+
+    private static func length(_ count: Int) -> Data {
+        withUnsafeBytes(of: UInt32(count).bigEndian) { Data($0) }
+    }
+
+    /// The tag and the payload's length of a header.
+    static func parse(header: Data) throws -> (tag: UInt8, length: Int) {
+        let tag = header[header.startIndex]
+        guard [raw, json, data].contains(tag) else { throw Broken.unknownTag(tag) }
+        let length = number(header.dropFirst())
+        guard length <= longest else { throw Broken.tooLong(length) }
+        return (tag, length)
+    }
+
+    private static func number(_ bytes: Data) -> Int {
+        bytes.prefix(4).reduce(0) { $0 << 8 | Int($1) }
+    }
+
+    static func decode(tag: UInt8, payload: Data) throws -> FromServer {
+        switch tag {
+        case raw:
+            return .output
+        case data:
+            guard payload.count >= 4 else { throw Broken.cutShort }
+            let length = number(payload)
+            let rest = payload.dropFirst(4)
+            guard rest.count >= length else { throw Broken.cutShort }
+            let what = try JSONDecoder().decode(What.self, from: rest.prefix(length))
+            let bytes = Data(rest.dropFirst(length))
+            if let picture = what.Picture {
+                return .picture(
+                    key: picture.key, width: picture.width, height: picture.height, pixels: bytes)
+            }
+            return what.File.map { .file(name: $0.name, bytes) } ?? .other
+        default:
+            return try message(payload)
+        }
+    }
+
+    private static func message(_ payload: Data) throws -> FromServer {
+        // A message with nothing in it is a string alone; the app has no use
+        // for any.
+        guard payload.first == UInt8(ascii: "{") else { return .other }
+        let message = try JSONDecoder().decode(Message.self, from: payload)
+        if let exit = message.Exit { return .exit(message: exit.message) }
+        if message.Output != nil { return .output }
+        guard let native = message.Native else { return .other }
+        if let hello = native.Hello { return .hello(version: hello.version) }
+        if let screen = native.Frame { return .screen(screen) }
+        if let history = native.History { return .history(history) }
+        if let page = native.Page { return .page(tab: page.tab, page.shown) }
+        if let shape = native.Pointer { return .pointer(shape) }
+        if let text = native.Clipboard { return .clipboard(text) }
+        if let keys = native.Forget { return .forget(keys) }
+        return .other
+    }
+
+    // The messages as JSON has them: one key, the message's name.
+    private struct Message: Decodable {
+        struct Exit: Decodable { let message: String? }
+        struct Native: Decodable {
+            struct Hello: Decodable { let version: Int }
+            struct Shown: Decodable {
+                let tab: Int
+                let shown: SwitchboardKit.Page?
+            }
+            let Hello: Hello?
+            let Frame: Screen?
+            let History: SwitchboardKit.History?
+            let Page: Shown?
+            let Pointer: String?
+            let Clipboard: String?
+            let Forget: [UInt64]?
+        }
+        let Exit: Exit?
+        let Output: [UInt8]?
+        let Native: Native?
+    }
+
+    private struct What: Decodable {
+        struct Picture: Decodable {
+            let key: UInt64
+            let width: Int
+            let height: Int
+        }
+        struct File: Decodable { let name: String }
+        let Picture: Picture?
+        let File: File?
+    }
+}

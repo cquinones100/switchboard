@@ -1,5 +1,5 @@
+import AppKit
 import Darwin
-import Foundation
 
 /// The workspace's server: whether one listens, and starting the installed
 /// binary's when none does, as the terminal client does
@@ -16,6 +16,36 @@ public struct Server {
     let environment: [String: String]
     let directory: URL
 
+    /// Restarts the server on the binary now at the path it started from,
+    /// keeping every pane (`switchboard upgrade`); gives why it didn't.
+    public func upgrade() -> String? {
+        let ran = run(binary, ["upgrade"], environment: environment, seconds: 60)
+        guard let ran else { return "switchboard upgrade didn't finish." }
+        return ran.status == 0 ? nil : String(decoding: ran.errors, as: UTF8.self)
+    }
+
+    /// Opens a link as every link Switchboard opens is (src/links.rs), in the
+    /// browser profile its site has, the workspace saying where it goes, as
+    /// for one opened by the program in `pane`; one it can't, and a mail's, as
+    /// macOS does.
+    public func open(_ url: URL, from pane: Int?) {
+        let isWebPage = ["http", "https"].contains(url.scheme?.lowercased())
+        guard isWebPage else {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        var environment = environment
+        if let pane {
+            environment["SWITCHBOARD"] = socket
+            environment["SWITCHBOARD_PANE"] = "%\(pane)"
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [environment] in
+            let ran = run(
+                binary, ["open-url", url.absoluteString], environment: environment, seconds: 30)
+            if ran?.status != 0 { NSWorkspace.shared.open(url) }
+        }
+    }
+
     /// The binary's server under `environment`, whose
     /// `SWITCHBOARD_STATE_DIR` moves its state as it does for the binary.
     public init(binary: URL, environment: [String: String], home: URL) {
@@ -31,20 +61,30 @@ public struct Server {
 
     /// Whether a server answers on the socket.
     public var isRunning: Bool {
+        guard let descriptor = connection() else { return false }
+        close(descriptor)
+        return true
+    }
+
+    /// A connection to the socket, the caller's to close; `nil` when no
+    /// server answers.
+    func connection() -> Int32? {
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         let path = Array(socket.utf8)
         let room = MemoryLayout.size(ofValue: address.sun_path)
-        guard path.count < room else { return false }
+        guard path.count < room else { return nil }
         withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path) }
         let descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-        guard descriptor >= 0 else { return false }
-        defer { close(descriptor) }
-        return withUnsafePointer(to: &address) {
+        guard descriptor >= 0 else { return nil }
+        let isConnected = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                 connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) == 0
             }
         }
+        if isConnected { return descriptor }
+        close(descriptor)
+        return nil
     }
 
     /// Starts a server when none answers, and waits up to `seconds` for it to
