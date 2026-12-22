@@ -31,6 +31,9 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
     /// What was scrolled and is short of a notch, in points.
     private var wheel = CGSize.zero
     private var lastMove: Mouse?
+    /// The buttons whose press was sent, so what follows one that wasn't (on
+    /// the title bar, or opening a link) isn't either.
+    private var held: Set<Mouse.Button> = []
 
     init() {
         painter = CellPainter(font: FontChoice.current, scale: 2, theme: .dark)
@@ -439,7 +442,30 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
             mods: KeyMap.mods(of: event.modifierFlags))
     }
 
+    private func isOnBar(_ event: NSEvent) -> Bool {
+        convert(event.locationInWindow, from: nil).y < bar
+    }
+
+    /// What a title bar does with a press, which this view, under it, gets
+    /// instead: a drag moves the window, and a double-click does what System
+    /// Settings says.
+    private func pressBar(_ event: NSEvent) {
+        guard event.clickCount == 2 else {
+            window?.performDrag(with: event)
+            return
+        }
+        switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+        case "None": break
+        case "Minimize": window?.performMiniaturize(nil)
+        default: window?.performZoom(nil)
+        }
+    }
+
     private func press(_ button: Mouse.Button, _ event: NSEvent) {
+        if isOnBar(event) {
+            if button == .left { pressBar(event) }
+            return
+        }
         let mouse = mouse(.press, button, event)
         let area = pane(at: convert(event.locationInWindow, from: nil))
         if event.modifierFlags.contains(.command), button == .left,
@@ -450,11 +476,18 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
         }
         if let area { endScroll(area.pane) }
         lastMove = mouse
+        held.insert(button)
         send(.mouse(mouse))
+    }
+
+    private func release(_ button: Mouse.Button, _ event: NSEvent) {
+        guard held.remove(button) != nil else { return }
+        send(.mouse(mouse(.release, button, event)))
     }
 
     /// Sent once for each cell it comes to.
     private func move(_ kind: Mouse.Kind, _ button: Mouse.Button, _ event: NSEvent) {
+        if kind == .drag ? !held.contains(button) : isOnBar(event) { return }
         let mouse = mouse(kind, button, event)
         if let lastMove, (lastMove.col, lastMove.row) == (mouse.col, mouse.row) { return }
         lastMove = mouse
@@ -462,13 +495,13 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
     }
 
     override func mouseDown(with event: NSEvent) { press(.left, event) }
-    override func mouseUp(with event: NSEvent) { send(.mouse(mouse(.release, .left, event))) }
+    override func mouseUp(with event: NSEvent) { release(.left, event) }
     override func mouseDragged(with event: NSEvent) { move(.drag, .left, event) }
     override func rightMouseDown(with event: NSEvent) { press(.right, event) }
-    override func rightMouseUp(with event: NSEvent) { send(.mouse(mouse(.release, .right, event))) }
+    override func rightMouseUp(with event: NSEvent) { release(.right, event) }
     override func rightMouseDragged(with event: NSEvent) { move(.drag, .right, event) }
     override func otherMouseDown(with event: NSEvent) { press(.middle, event) }
-    override func otherMouseUp(with event: NSEvent) { send(.mouse(mouse(.release, .middle, event))) }
+    override func otherMouseUp(with event: NSEvent) { release(.middle, event) }
     override func otherMouseDragged(with event: NSEvent) { move(.drag, .middle, event) }
     override func mouseMoved(with event: NSEvent) { move(.move, .none, event) }
 
