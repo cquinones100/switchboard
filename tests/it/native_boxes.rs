@@ -93,11 +93,8 @@ fn the_palette_is_a_list_whose_row_does_what_its_key_does() {
     native.wait("a tab", |_| tabs(&server) == 2);
 }
 
-#[test]
-fn a_tabs_menu_opens_beside_the_click_and_takes_the_mouse_and_the_keys() {
-    let server = TestServer::start();
-    let mut native = NativeClient::attach(&server, 160, 40);
-    native.wait_text("$");
+/// A tab's menu, by a right click on its line in the sidebar, where it is.
+fn open_tab_menu(server: &TestServer, native: &mut NativeClient) {
     let tab = server.list()["sessions"][0]["tabs"][0]["id"].to_string();
     let tab = tab.trim_matches('"');
     server.ok(&["set", "-t", tab, "@tab_name", "planning"]);
@@ -110,7 +107,7 @@ fn a_tabs_menu_opens_beside_the_click_and_takes_the_mouse_and_the_keys() {
         Some((lines[y + 2].find("planning")? as u16, y as u16 + 2))
     };
     native.wait("the tab in the sidebar", |c| side(c).is_some());
-    let (x, y) = side(&native).unwrap();
+    let (x, y) = side(native).unwrap();
     let press = |button| {
         FromNative::Mouse(Mouse {
             kind: MouseKind::Press,
@@ -122,7 +119,15 @@ fn a_tabs_menu_opens_beside_the_click_and_takes_the_mouse_and_the_keys() {
     };
     native.send(press(MouseButton::Right));
     native.wait("the menu", |c| menu(c, Window::Main).is_some());
-    assert_eq!(top(&native, Window::Main).unwrap().near, Some((x, y)));
+    assert_eq!(top(native, Window::Main).unwrap().near, Some((x, y)));
+}
+
+#[test]
+fn a_tabs_menu_opens_beside_the_click_and_takes_the_mouse_and_the_keys() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    open_tab_menu(&server, &mut native);
     let first = menu(&native, Window::Main).unwrap().clone();
     assert!(first.options.len() > 2, "{first:?}");
     act(&mut native, Window::Main, describe::Act::Go(1));
@@ -323,6 +328,25 @@ fn a_scroll_in_a_window_behind_leaves_the_keys_where_they_are() {
     act(&mut native, Window::Main, describe::Act::Go(3));
     native.wait("its fourth row", |c| row(c) == Some(3));
     assert_eq!(native.boxes.front, Window::Mission);
+}
+
+#[test]
+fn closing_mission_control_leaves_a_box_in_the_workspace() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    open_tab_menu(&server, &mut native);
+    let kept = top(&native, Window::Main).unwrap().id;
+    server.ok(&["press", "mission-control"]);
+    native.wait("mission control in front", |c| {
+        c.boxes.front == Window::Mission
+    });
+    native.type_text("m");
+    native.wait("its own menu", |c| menu(c, Window::Mission).is_some());
+    native.send(FromNative::Mission(Act::Close));
+    native.wait("it closed", |c| c.mission.is_none());
+    native.settle();
+    assert_eq!(top(&native, Window::Main).map(|s| s.id), Some(kept));
 }
 
 #[test]

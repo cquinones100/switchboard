@@ -352,10 +352,15 @@ impl Server {
     /// Closes every overlay of a kind on a client, each opener told it was
     /// dismissed.
     pub fn close_overlays(&mut self, client: ClientId, kind: &str) {
+        self.close_layers(client, |l| l.overlay.kind() == kind);
+    }
+
+    /// Closes the overlays `which` picks, as `close_overlays` does.
+    pub(crate) fn close_layers(&mut self, client: ClientId, which: impl FnMut(&Layer) -> bool) {
         let Some(c) = self.clients.get_mut(&client) else {
             return;
         };
-        let gone = c.overlays.take(|l| l.overlay.kind() == kind);
+        let gone = c.overlays.take(which);
         for layer in gone {
             self.finished(client, layer, Outcome::Dismissed);
         }

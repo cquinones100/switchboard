@@ -5,11 +5,12 @@ import SwitchboardKit
 /// The page of a tab's browser view, over the view's pane: WebKit's own,
 /// loaded from its address, with a bar to go by (board 234). It says where
 /// the page goes, so the tab's page is the same one wherever it is shown.
-final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldDelegate {
+final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
     /// The pages' cookies and sign-ins, kept apart from any browser's.
     private static let store = WKWebsiteDataStore(
         forIdentifier: UUID(uuidString: "5B1B8A52-7C0E-4F0B-9E43-2D6C1F7A90C4")!)
     private static let barHeight = 36.0
+    private static let blank = "about:blank"
 
     private(set) var pane: Int
     private var address = ""
@@ -22,15 +23,18 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
     private let close: () -> Void
 
     private let web: WKWebView
+    private let dialogs = PageDialogs()
+    /// When its process last stopped by itself.
+    private var stopped: Date?
     private let bar = NSStackView()
     private let field = NSTextField()
     private let find = NSSearchField()
     private let failure = NSTextField(wrappingLabelWithString: "")
     private lazy var back = button("chevron.left", "Back (⌘[)", #selector(goBack))
     private lazy var forward = button("chevron.right", "Forward (⌘])", #selector(goForward))
-    private lazy var again = button("arrow.clockwise", "Read the page again", #selector(reload))
+    private lazy var again = button("arrow.clockwise", "Read the page again (⌃R)", #selector(reload))
     private lazy var zoom = NSButton(title: "", target: self, action: #selector(makeTextUsualSize))
-    private lazy var more = button("ellipsis", "More", #selector(showMenu))
+    private lazy var more = button("ellipsis", "More (⌃O)", #selector(showMenu))
     private lazy var shut = button("xmark", "Close (⌘⎋)", #selector(closePage))
     private var watching: [NSKeyValueObservation] = []
 
@@ -49,7 +53,7 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
         super.init(frame: .zero)
         wantsLayer = true
         web.navigationDelegate = self
-        web.uiDelegate = self
+        web.uiDelegate = dialogs
         web.allowsBackForwardNavigationGestures = true
         web.allowsMagnification = true
         field.delegate = self
@@ -108,8 +112,14 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
     /// blank one is an address bar to type in.
     private func load(_ text: String) {
         address = text
+        ask(for: text)
+    }
+
+    /// `address` stays what the server knows until a page it wasn't told of
+    /// opens, which it is told then.
+    private func ask(for text: String) {
         failure.isHidden = true
-        if isBlank { return }
+        if text == Self.blank { return }
         guard let url = URL(string: text), PageAddress.isAllowed(url) else {
             failure.stringValue = "The browser view doesn't open \(text)"
             failure.isHidden = false
@@ -147,7 +157,7 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
         asked.flatMap { URL(string: $0) } ?? web.url ?? URL(string: address)
     }
 
-    private var isBlank: Bool { address == "about:blank" }
+    private var isBlank: Bool { address == Self.blank }
 
     private var isEditing: Bool { field.currentEditor() != nil }
 
@@ -186,6 +196,8 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
         case (.char("]"), Mods(alt: true)): goForward()
         case (.char("l"), Mods(ctrl: true)): editAddress()
         case (.char("f"), Mods(ctrl: true)): startFind()
+        case (.char("r"), Mods(ctrl: true)): reload()
+        case (.char("o"), Mods(ctrl: true)): showMenu()
         default: return false
         }
         return true
@@ -271,7 +283,7 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
     @objc private func findOnPage() { startFind() }
 
     @objc private func reload() {
-        if let asked { load(asked) } else if web.url == nil { load(address) } else {
+        if let asked { ask(for: asked) } else if web.url == nil { load(address) } else {
             failure.isHidden = true
             web.reload()
         }
@@ -370,15 +382,6 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
         }
     }
 
-    /// A page asking for a window of its own goes on in this one.
-    func webView(
-        _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
-        for action: WKNavigationAction, windowFeatures: WKWindowFeatures
-    ) -> WKWebView? {
-        if PageAddress.isAllowed(action.request.url) { webView.load(action.request) }
-        return nil
-    }
-
     func webView(
         _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
         withError error: Error
@@ -409,7 +412,15 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
         wentElsewhere()
     }
 
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
+    /// Read again, unless it stops as soon as it is.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        let isStopping = stopped.map { Date().timeIntervalSince($0) < 30 } ?? false
+        stopped = Date()
+        guard isStopping else { return _ = webView.reload() }
+        isLasting = false
+        failure.stringValue = "The page keeps stopping. ⌃R reads it again"
+        failure.isHidden = false
+    }
 }
 
 /// The links the app opens: a program in a pane can name any address, and

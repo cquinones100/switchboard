@@ -67,14 +67,14 @@ impl Part for Browser {
             .palette(
                 OPEN,
                 "Open a page in the side panel",
-                "Asks for an address (https://, or http://localhost) and shows the page beside the pane in the browser view, a headless Chrome in a profile of Switchboard's own, clickable, scrolled with the wheel and typed into while it has the keys; M-Esc closes it, M-g gives the keys back (Settings' browser_view).",
+                "Asks for an address (https://, or http://localhost) and shows the page beside the pane in the browser view, a headless Chrome in a profile of Switchboard's own (in the macOS app, a page of macOS's own web engine), clickable, scrolled with the wheel and typed into while it has the keys; M-Esc closes it, M-g gives the keys back (Settings' browser_view).",
                 &["browser", "web", "page", "url"],
                 None,
             )
             .palette(
                 ARTIFACTS,
                 "Show this tab's artifacts",
-                "The claude.ai artifacts the tab's Claude linked to or published, newest first and chosen, with their titles; the one chosen opens in the browser view beside the pane, and a tab with one opens it with no list (Settings' browser_view; sign in to claude.ai once with \"Sign in to a site for the browser view\").",
+                "The claude.ai artifacts the tab's Claude linked to or published, newest first and chosen, with their titles; the one chosen opens in the browser view beside the pane, and a tab with one opens it with no list (Settings' browser_view; sign in to claude.ai once with \"Sign in to a site for the browser view\", or in the macOS app on the page itself).",
                 &["browser", "artifact", "claude"],
                 Some("M-k"),
             )
@@ -88,7 +88,7 @@ impl Part for Browser {
             .palette(
                 SIGN_IN,
                 "Sign in to a site for the browser view",
-                "Opens the browser view's own Chrome profile in a visible window at a site you pick (claude.ai first), so you sign in once and the view is signed in after; closes any browser view open, since Chrome lets one window at a time use a profile (Settings' browser_view).",
+                "Opens the browser view's own Chrome profile in a visible window at a site you pick (claude.ai first), so you sign in once and the view is signed in after; closes any browser view open, since Chrome lets one window at a time use a profile; in the macOS app, sign in on the page itself (Settings' browser_view).",
                 &["browser", "login", "claude", "profile"],
                 None,
             )
