@@ -573,7 +573,7 @@ impl Server {
     }
 
     /// Whether the key a client pressed is for the pane's program alone.
-    pub(super) fn for_program(&self, id: ClientId) -> bool {
+    pub(crate) fn for_program(&self, id: ClientId) -> bool {
         self.clients.get(&id).is_some_and(Client::for_program)
     }
 
@@ -581,6 +581,16 @@ impl Server {
         if let Some(n) = self.clients.get_mut(&id).and_then(|c| c.native.as_mut()) {
             n.for_program = is;
         }
+    }
+
+    /// Whether easy mode's Cmd keys would reach the pane in front: a box
+    /// over it has every key as it is.
+    fn takes_easy_keys(&self, id: ClientId) -> bool {
+        let is_under_a_box = self
+            .clients
+            .get(&id)
+            .is_some_and(|c| !c.overlays.lets_through());
+        !is_under_a_box && self.cmd_keys_pane(id).is_some()
     }
 
     fn native_copy(&mut self, id: ClientId) {
@@ -662,7 +672,7 @@ impl Server {
             panes: areas,
             title: tab.map(|t| self.tab_label(t)).unwrap_or_default(),
             light: crate::status::theme::light(),
-            easy: self.cmd_keys_pane(id).is_some(),
+            easy: self.takes_easy_keys(id),
         };
         self.native_menu(id);
         let Some(c) = self.clients.get_mut(&id) else {

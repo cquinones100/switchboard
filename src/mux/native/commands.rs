@@ -43,10 +43,10 @@ pub(super) struct Menu {
     /// sent again.
     made_for: Option<InFront>,
     sent: Option<Vec<Command>>,
-    /// What each command in it runs, and the front app's socket.
+    /// What each command in it runs, and what the front app last answered.
     front: Vec<FrontEntry>,
     entries: Vec<Entry>,
-    socket: Option<PathBuf>,
+    answered: Option<palette::Answered>,
 }
 
 impl Server {
@@ -127,9 +127,17 @@ impl Server {
         asked_for: InFront,
         answered: Option<palette::Answered>,
     ) {
-        if self.native_in_front(id) == asked_for {
-            self.send_native_commands(id, answered);
+        if self.native_in_front(id) != asked_for {
+            return;
         }
+        // One too busy to answer still has the commands it last gave.
+        let last = || {
+            let menu = &self.clients.get(&id)?.native.as_ref()?.menu;
+            let (_, socket) = asked_for.app.as_ref()?;
+            menu.answered.clone().filter(|(_, _, from)| from == socket)
+        };
+        let answered = answered.or_else(last);
+        self.send_native_commands(id, answered);
     }
 
     fn send_native_commands(&mut self, id: ClientId, front: Option<palette::Answered>) {
@@ -146,7 +154,7 @@ impl Server {
         };
         n.menu.front = commands.front;
         n.menu.entries = commands.entries;
-        n.menu.socket = front.map(|(_, _, socket)| socket);
+        n.menu.answered = front;
         if n.menu.sent.as_ref() != Some(&list) {
             n.menu.sent = Some(list.clone());
             let _ = c.tx.send(ServerMsg::Native(ToNative::Commands(list)));
@@ -168,7 +176,7 @@ impl Server {
             .iter()
             .find(|f| f.item.value == name && !f.hidden);
         if let Some(pick) = front.map(|f| f.pick.clone()) {
-            let socket = menu.socket.clone();
+            let socket = menu.answered.as_ref().map(|(_, _, s)| s.clone());
             palette::remember(name, "");
             self.run_front(id, &pick, socket.as_deref());
             return;

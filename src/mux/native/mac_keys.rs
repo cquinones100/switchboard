@@ -3,7 +3,9 @@
 //! Mac app's (`KEPT`), so a binding on one of those moves: Ctrl is added,
 //! or Shift where it has Ctrl already, and again until it lands on a key
 //! neither kept nor bound (`M-c` is Ctrl-Cmd-c, `M-Space`
-//! Ctrl-Cmd-Shift-Space). The rule is here alone: the app is sent what each
+//! Ctrl-Cmd-Shift-Space). A kept key with no binding moves the same way,
+//! after them, since a box or a program may take it (the reminder box's
+//! `M-x`). The rule is here alone: the app is sent what each
 //! bound key is pressed as (`wire::Keys`), which it undoes as it sends one,
 //! and the menu bar's list (`commands`) shows a command's key by the same
 //! table (`Pressed`), in the Mac's marks (`marks`).
@@ -40,7 +42,7 @@ fn kept() -> impl Iterator<Item = Key> {
     KEPT.iter().filter_map(|k| Key::parse(k))
 }
 
-/// What each bound key is pressed as in the app; one with nowhere left to
+/// What each bound or kept key is pressed as in the app; one with nowhere left to
 /// move to isn't in it.
 pub(super) struct Pressed(HashMap<Key, Key>);
 
@@ -59,6 +61,8 @@ impl Pressed {
         let (mut moving, staying): (Vec<Key>, Vec<Key>) =
             bound.iter().partition(|k| kept.contains(k));
         moving.sort_by_key(Key::notation);
+        // The bindings' first, so none gives way to a key with none.
+        moving.extend(self::kept().filter(|k| !bound.contains(k)));
         let mut taken = bound.clone();
         let mut pressed: HashMap<Key, Key> = staying.into_iter().map(|k| (k, k)).collect();
         for key in moving {
@@ -198,6 +202,15 @@ mod tests {
         let two = with(json!({ "root": { "C-M-q": "new-tab", "M-q": "zoom" } }));
         assert_eq!(pressed(&two, "C-M-q").as_deref(), Some("⌃⇧⌘Q"));
         assert_eq!(pressed(&two, "M-q"), None);
+    }
+
+    #[test]
+    fn a_kept_key_with_no_binding_moves_after_those_with_one() {
+        let bindings = Bindings::default();
+        assert_eq!(pressed(&bindings, "M-x").as_deref(), Some("⌃⌘X"));
+        let bound = with(json!({ "root": { "C-M-x": "new-tab" } }));
+        assert_eq!(pressed(&bound, "C-M-x").as_deref(), Some("⌃⌘X"));
+        assert_eq!(pressed(&bound, "M-x").as_deref(), Some("⌃⇧⌘X"));
     }
 
     #[test]

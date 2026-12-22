@@ -354,6 +354,30 @@ fn a_pane_that_takes_easy_modes_keys_is_said_and_gets_them_as_ghostty_sends_them
     // Not while the sidebar has the keys.
     native.send(key("M-s"));
     native.wait("the sidebar's keys", |c| !c.screen.easy);
+    native.send(key("M-s"));
+    native.wait("the pane's keys", |c| c.screen.easy);
+    // Nor under a box, which has its own Cmd-s.
+    native.send(key("M-p"));
+    native.wait("the palette's keys", |c| !c.screen.easy);
+    native.send(key("Escape"));
+    native.wait("the pane's keys again", |c| c.screen.easy);
+}
+
+#[test]
+fn a_key_for_the_program_is_no_binding_of_mission_controls() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 200, 40);
+    native.wait_text("$");
+    let first = native.screen.tab.unwrap();
+    server.ok(&["new-tab", "-n", "second"]);
+    native.wait("the second tab", |c| c.screen.tab != Some(first));
+    native.send(key("M-Space"));
+    native.wait_text("Settings");
+    native.send(FromNative::Program(Key::parse("M-1").unwrap()));
+    native.settle();
+    assert_ne!(native.screen.tab, Some(first));
+    native.send(key("M-1"));
+    native.wait("the first tab", |c| c.screen.tab == Some(first));
 }
 
 #[test]
