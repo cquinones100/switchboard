@@ -349,6 +349,12 @@ impl Notes {
             .min()
     }
 
+    /// Whether Notes has a tab of its own but no app in it.
+    pub(crate) fn has_tab_alone(&self, ctx: &dyn Ctx) -> bool {
+        self.home_notes_pane(ctx).is_none()
+            && ctx.tabs().values().any(|t| is_on(t.opts.get("@notes")))
+    }
+
     /// The note the app in `pane` shows: its `@notes_note`, which an app
     /// started with an app in each tab keeps, else, for the one Notes,
     /// `.notes.json`'s last.

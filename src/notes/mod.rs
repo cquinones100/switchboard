@@ -8,7 +8,8 @@
 //!
 //! - `host`: this program answering Notes for the workspace.
 //! - `serve`: Notes on the server: M-N, M-e, a note's tab, a tab's note
-//!   and the palette's commands.
+//!   and the palette's commands;
+//! - `spotlight`: the notes as the macOS app indexes them.
 //!
 //! The app's own modules are given at the paths they had (`notes::store`,
 //! `notes::id`, `notes::render` and the rest), for the parts that read a
@@ -18,6 +19,7 @@ use std::process::ExitCode;
 
 pub mod host;
 pub mod serve;
+pub mod spotlight;
 #[cfg(test)]
 mod tests;
 

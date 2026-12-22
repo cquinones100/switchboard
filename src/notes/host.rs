@@ -82,10 +82,12 @@ impl Host for Core {
             Action::Desktop(ask::Desktop::PasteImage { file }) => Answer::Flag {
                 on: platform::paste_image(&file),
             },
-            Action::Desktop(ask::Desktop::Preview { file }) => match platform::preview(&file) {
-                Ok(()) => Answer::Done,
-                Err(_) => Answer::None,
-            },
+            Action::Desktop(ask::Desktop::Preview { file }) => {
+                match crate::mux::native::preview::ask(&file) {
+                    Ok(()) => Answer::Done,
+                    Err(_) => Answer::None,
+                }
+            }
             Action::Desktop(ask::Desktop::LinkWords { url }) => Answer::Text {
                 text: links::opening_words(&url, &links::Via::Link),
             },

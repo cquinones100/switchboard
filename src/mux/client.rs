@@ -186,6 +186,7 @@ pub fn attach(session: Option<String>) -> Result<ExitCode> {
             .ok()
             .map(|d| d.to_string_lossy().into_owned()),
         native: None,
+        quick_look: false,
     };
     let end = run(stream, libc::STDIN_FILENO, hello, signal_pipe, size, || {
         measure(libc::STDOUT_FILENO)
@@ -1151,6 +1152,7 @@ mod tests {
             ypixel: 0,
             cwd: None,
             native: None,
+            quick_look: false,
         }
     }
 

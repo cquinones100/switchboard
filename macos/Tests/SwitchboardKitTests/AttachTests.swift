@@ -80,6 +80,8 @@ final class AttachTests: XCTestCase {
         var keys: KeyTable?
         var commands: [Command] = []
         var end: Connection.End?
+        var previewed: [String]?
+        var isSpotlightOn: Bool?
 
         init(_ server: Server, home: URL, patience: Double = Connection.patience) {
             let size = GridSize(cols: 90, rows: 24, xpixel: 1440, ypixel: 840)
@@ -96,6 +98,8 @@ final class AttachTests: XCTestCase {
             case .history(let history): self.history = history
             case .keys(let keys): self.keys = keys
             case .commands(let commands): self.commands = commands
+            case .preview(let files): previewed = files
+            case .spotlight(let on): isSpotlightOn = on
             default: break
             }
         }
@@ -145,6 +149,27 @@ final class AttachTests: XCTestCase {
         window.connection?.send(.copy)
         window.connection?.send(.run("split-right"))
         try wait("two panes") { window.screen?.panes.count == 2 }
+    }
+
+    func testADropIsTypedAFileIsPreviewedAndSpotlightIsOff() throws {
+        let server = try startServer()
+        let window = Window(server, home: home)
+        try wait("a prompt") { window.shows("$") }
+        try wait("the setting") { window.isSpotlightOn == false }
+        XCTAssertNil(server.notes([]))
+        XCTAssertEqual(server.tabs()?.count, 1)
+        let area = try XCTUnwrap(window.screen?.panes.first)
+        window.connection?.send(.paste("echo "))
+        let file = home.appending(path: "it's a drop.png")
+        try Data("not much of one".utf8).write(to: file)
+        XCTAssertTrue(server.paste(try XCTUnwrap(Drops.typed([file])), into: area.pane))
+        window.type("")
+        try wait("the path as the shell reads it") { window.shows("/it's a drop.png") }
+        XCTAssertNotNil(
+            output(
+                of: server.binary, ["preview", file.path], environment: server.environment,
+                seconds: 30))
+        try wait("the file") { window.previewed == [file.path] }
     }
 
     func testAPaneScrollsAndTheServerFollows() throws {

@@ -808,7 +808,7 @@ impl Server {
         let launch = self.part::<MissionState>().slack_launches;
         m.slack_launch = launch;
         tokio::task::spawn_blocking(move || {
-            if let Err(why) = crate::platform::preview(&file) {
+            if let Err(why) = crate::mux::native::preview::show(&file, &tx) {
                 eprintln!(
                     "switchboard server: Slack file {id} chosen from {row}: showing {shown}: {why:#}"
                 );

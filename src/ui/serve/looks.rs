@@ -31,16 +31,35 @@ pub(super) fn not_here(why: &str) -> String {
     format!("Can't show this tab's pictures: {why}.")
 }
 
-/// Opens a file a tab shows in the desktop's viewer, which titles its
-/// window with the file's name, as a copy named `tab-<n> <file name>`
+/// Opens files a tab shows in the desktop's viewer, which titles its
+/// window with the file's name, each as a copy named `tab-<n> <file name>`
 /// (`titled_copy`); the file itself where no numbered tab shows it or no
-/// copy can be made. Reads and writes files, so from a task of its own.
-pub(super) fn open_titled(file: &Path, number: usize, tx: &ToServer, client: Option<ClientId>) {
+/// copy can be made. Those said to be for Quick Look open together in the
+/// macOS app's while it is attached. Reads and writes files, so from a task
+/// of its own.
+pub(super) fn open_titled(
+    files: &[(PathBuf, bool)],
+    number: usize,
+    tx: &ToServer,
+    client: Option<ClientId>,
+) {
     let dir = crate::paths::cache_dir().join("look");
-    let copy = (number > 0)
-        .then(|| titled_copy(&dir, file, number, SystemTime::now()).ok())
-        .flatten();
-    open_file(copy.as_deref().unwrap_or(file), tx, client);
+    let titled = |file: &PathBuf| {
+        let copy = (number > 0).then(|| titled_copy(&dir, file, number, SystemTime::now()).ok());
+        copy.flatten().unwrap_or_else(|| file.clone())
+    };
+    let files: Vec<(PathBuf, bool)> = files.iter().map(|(f, q)| (titled(f), *q)).collect();
+    let quick: Vec<&Path> = files
+        .iter()
+        .filter(|(_, is_for_quick_look)| *is_for_quick_look)
+        .map(|(f, _)| f.as_path())
+        .collect();
+    let in_app = !quick.is_empty() && crate::mux::native::preview::in_app(&quick, tx);
+    for (file, is_for_quick_look) in &files {
+        if !(in_app && *is_for_quick_look) {
+            open_file(file, tx, client);
+        }
+    }
 }
 
 /// Copies `file` into `dir` as `tab-<n> <file name>`, removing the copies

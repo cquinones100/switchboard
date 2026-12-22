@@ -1577,6 +1577,7 @@ mod tests {
                     pages: Vec::new(),
                     notices: true,
                     behind: true,
+                    quick_look: true,
                 }),
             }],
             next_pane: 9,

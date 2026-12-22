@@ -763,6 +763,7 @@ impl Client {
             ypixel: pixels(rows, CELL.1),
             cwd: None,
             native: None,
+            quick_look: false,
         }))?;
         let shared = Arc::new(Mutex::new(Shared {
             screen: Screen::new(cols, rows),

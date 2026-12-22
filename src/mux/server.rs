@@ -128,8 +128,8 @@ pub enum Event {
         hold: mpsc::UnboundedSender<Hold>,
         /// How far behind its connection is (src/mux/frames.rs).
         backlog: Arc<super::frames::Backlog>,
-        /// A native client's version (src/mux/native).
-        native: Option<u32>,
+        /// What a native client said of itself (src/mux/native).
+        native: Option<Handed>,
     },
     Input(ClientId, Vec<u8>),
     /// What a native client did (src/mux/native).
@@ -975,6 +975,7 @@ async fn connection(stream: tokio::net::UnixStream, tx: mpsc::UnboundedSender<Ev
             ypixel,
             cwd,
             native,
+            quick_look,
         } => {
             let id = ClientId(NEXT_CLIENT.fetch_add(1, Ordering::Relaxed));
             let (otx, orx) = mpsc::unbounded_channel::<ServerMsg>();
@@ -991,7 +992,7 @@ async fn connection(stream: tokio::net::UnixStream, tx: mpsc::UnboundedSender<Ev
                     tx: otx,
                     hold: htx,
                     backlog: backlog.clone(),
-                    native,
+                    native: native.map(|version| Handed::new(version, quick_look)),
                 })
                 .is_err()
             {
@@ -1406,6 +1407,10 @@ impl Server {
                     self.restore_layout_asked(super::persist::Asker::Command(reply), file);
                     return;
                 }
+                // `preview` and `notes-index`, answered off this task.
+                let Some(reply) = super::native::asked(&args, &cwd, &self.tx, reply) else {
+                    return;
+                };
                 // Answered once its fields are checked, off this task.
                 if args.first().is_some_and(|a| a == "autopilot-start")
                     && !matches!(args.get(1).map(String::as_str), Some("--help" | "-h"))
@@ -2663,9 +2668,9 @@ impl Server {
         tx: mpsc::UnboundedSender<ServerMsg>,
         hold: mpsc::UnboundedSender<Hold>,
         backlog: Arc<super::frames::Backlog>,
-        native: Option<u32>,
+        native: Option<Handed>,
     ) {
-        let Ok(native) = Native::greet(native.map(Handed::new), &tx) else {
+        let Ok(native) = Native::greet(native, &tx) else {
             return;
         };
         let name = session.unwrap_or_else(|| {

@@ -79,6 +79,9 @@ public enum Frames {
         if let commands = native.Commands { return .commands(commands) }
         if let notice = native.Notice { return .notice(notice) }
         if let waiting = native.Waiting { return .waiting(waiting) }
+        if let preview = native.Preview { return .preview(files: preview.files) }
+        if let spotlight = native.Spotlight { return .spotlight(on: spotlight.on) }
+        if native.TabsChanged != nil { return .tabsChanged }
         return .other
     }
 
@@ -87,6 +90,9 @@ public enum Frames {
         struct Exit: Decodable { let message: String? }
         struct Native: Decodable {
             struct Hello: Decodable { let version: Int }
+            struct Preview: Decodable { let files: [String] }
+            struct Spotlight: Decodable { let on: Bool }
+            struct Empty: Decodable {}
             struct Shown: Decodable {
                 let tab: Int
                 let shown: SwitchboardKit.Page?
@@ -102,6 +108,9 @@ public enum Frames {
             let Commands: [Command]?
             let Notice: SwitchboardKit.Notice?
             let Waiting: SwitchboardKit.Waiting?
+            let Preview: Preview?
+            let Spotlight: Spotlight?
+            let TabsChanged: Empty?
         }
         let Exit: Exit?
         let Output: [UInt8]?

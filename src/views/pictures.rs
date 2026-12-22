@@ -685,7 +685,7 @@ impl Pictures {
                     .to_str()
                     .is_some_and(|f| crate::mux::socket::ask_ok(&["picture", f]).is_ok());
             if !shown_in_place {
-                let _ = crate::platform::preview(&file);
+                let _ = crate::mux::native::preview::ask(&file);
             }
         });
     }

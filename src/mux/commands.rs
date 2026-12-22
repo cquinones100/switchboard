@@ -33,9 +33,9 @@
 //!                                        between its own windows hands off
 //!                                        at its edges
 //! select-tab -t tab
-//! switch-client -t tab                   the client used last shown the
-//!                                        tab, in its session (tmux's
-//!                                        switch-client)
+//! switch-client [-a] -t tab              the client used last shown the
+//!                                        tab, in its session; -a, the
+//!                                        macOS app while it is attached
 //! kill-pane [-t pane] | kill-tab [-t tab]
 //! rename-tab [-t tab] name               "" to name it after its directory
 //! set [-t target] [-u] @option [value]   a tab's or pane's option
@@ -60,7 +60,18 @@
 //!                                        several; in the desktop's viewer
 //!                                        with no room there (over the
 //!                                        diff, asked from it), and a video
+//!                                        (in the macOS app while attached)
 //!                                        or a PDF always (src/ui/pictures.rs)
+//! preview <file>                         the file in Quick Look: the macOS
+//!                                        app's while it is attached, else
+//!                                        the desktop's
+//!                                        (src/mux/native/preview.rs)
+//! notes-index [--after path] [path...]   your notes, or those at the paths,
+//!                                        as JSON for the macOS app to put
+//!                                        in Spotlight's index
+//!                                        (src/mux/native/spotlight.rs)
+//! open-note <path>                       a note opened in Notes, as M-N
+//!                                        opens Notes
 //! seen [-t tab] [-s from]                the tab seen, as if looked at: its
 //!                                        finished or waiting Claude and a
 //!                                        reminder come due (the Slack relay's
@@ -148,6 +159,9 @@ pub const NAMES: &[&str] = &[
     "app-notice",
     "picture",
     "look",
+    "preview",
+    "notes-index",
+    "open-note",
     "behavior-map-show",
     #[cfg(feature = "browser")]
     "browse-open",
@@ -214,7 +228,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ("select-tab", "select-tab -t tab"),
     (
         "switch-client",
-        "switch-client -t tab: the terminal used last shown the tab, in its session",
+        "switch-client [-a] -t tab: the terminal used last shown the tab, in its session; -a, the macOS app while it is attached, over any view open there",
     ),
     ("kill-pane", "kill-pane [-t pane]"),
     (
@@ -271,7 +285,19 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "look",
-        "look [-t pane] [--over] [--before-after <before> <after> | <file>...]: pictures shown in the side panel beside the tab's narrow lone pane or panes stacked one above another, stacked when there are several, the two --before-after takes headed tab-<n> Before and after, M-Esc or the × closing them, a click choosing one and giving them the keys; opened with the desktop's viewer where there is no room beside it, printing why, and a video or a PDF always; --over is for a pane asking for you, as the diff does: they show over it where there is no room beside it, and aren't sent to the phone",
+        "look [-t pane] [--over] [--before-after <before> <after> | <file>...]: pictures shown in the side panel beside the tab's narrow lone pane or panes stacked one above another, stacked when there are several, the two --before-after takes headed tab-<n> Before and after, M-Esc or the × closing them, a click choosing one and giving them the keys; opened with the desktop's viewer where there is no room beside it, printing why, and a video (the macOS app's Quick Look while it is attached) or a PDF always; --over is for a pane asking for you, as the diff does: they show over it where there is no room beside it, and aren't sent to the phone",
+    ),
+    (
+        "preview",
+        "preview <file>: the file in Quick Look, the macOS app's over its window while the app is attached, else the desktop's own (its viewer on Linux)",
+    ),
+    (
+        "notes-index",
+        "notes-index [--after path] [path...]: from the macOS app, your notes (or only those at the paths) by path, a page at a time (next the path to give --after for the rest), as JSON for Spotlight's index, each with its path, title and text without its ID, with the notes directory; refused while Settings' mac_spotlight is off",
+    ),
+    (
+        "open-note",
+        "open-note <path>: the note opened in Notes, as M-N opens Notes, in the macOS app while it is attached; refused for a path that isn't a note's",
     ),
     (
         "behavior-map-show",
@@ -588,6 +614,7 @@ impl Server {
             // tmux's `switch-client` with no `-c`: the client used last
             // among those showing the caller's session (else any), moved to
             // the session holding the tab, and the tab made current there.
+            "switch-client" if rest.iter().any(|a| a == "-a") => self.cmd_switch_app(rest),
             "switch-client" => self.target_tab(rest, caller).map(|t| {
                 if let Some(s) = self.session_of_tab(t).map(|s| s.name.clone()) {
                     self.select_tab(&s, t);
@@ -758,9 +785,8 @@ impl Server {
             // connection.
             "watch" => Err("watch takes nothing".into()),
             // Answered by `Server::handle`, once the option has run.
-            "phone-item" | "phone-view" | "phone-tab" | "claude-tab" => {
-                Err(format!("{name} is answered as it runs"))
-            }
+            "phone-item" | "phone-view" | "phone-tab" | "claude-tab" | "preview"
+            | "notes-index" => Err(format!("{name} is answered as it runs")),
             #[cfg(feature = "phone")]
             "phone-pair" => match rest.first() {
                 Some(device) => crate::phone::serve::pair_ask(self, device),
@@ -775,6 +801,7 @@ impl Server {
                 self.tab_ready(tab, what.trim());
                 Ok(Reply::ok(""))
             }),
+            "open-note" => self.cmd_open_note(rest),
             "tip" => Ok(self.cmd_tip(rest, caller)),
             "press" => Ok(self.cmd_press(rest, caller)),
             "autopilot-next" => {
@@ -939,7 +966,11 @@ impl Server {
         self.pane_from(&Args::parse(rest, "t")?, caller)
     }
 
-    fn target_tab(&self, rest: &[String], caller: Option<PaneId>) -> Result<TabId, String> {
+    pub(super) fn target_tab(
+        &self,
+        rest: &[String],
+        caller: Option<PaneId>,
+    ) -> Result<TabId, String> {
         self.tab_from(&Args::parse(rest, "t")?, caller)
     }
 
@@ -1057,6 +1088,8 @@ impl Server {
         let w = self.part::<crate::presence::Watch>();
         let idle_ms = u64::try_from(w.last_input.elapsed().as_millis()).unwrap_or(u64::MAX);
         json!({
+            // Whose the tabs' ids are: kept across an upgrade, as they are.
+            "pid": std::process::id(),
             "sessions": sessions,
             "clients": clients,
             "idle_ms": idle_ms,
