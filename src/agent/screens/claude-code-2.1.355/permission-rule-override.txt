@@ -1,0 +1,13 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+
+   node scripts/publish.js --dry-run
+   Check what publishing would send
+
+ Rule Bash(node scripts/publish.js *) from project settings overrides auto mode.
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel

@@ -48,12 +48,18 @@ static REVIEW_LINE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(\s*)(\S[^:]*):\s{2,}(\S.*)$").expect("a regex"));
 /// Claude Code's footer under a prompt or a dialog it draws, a line of
 /// its own made of its hints set apart by `·` (each a key, then "to" and
-/// what it does in a word or a few: `← to go back`), the first one of
-/// these, in either case (2.1.341 writes them in lower case), which a
-/// numbered list in Claude's own reply never has.
+/// what it does in a word or a few: `← to go back`), at least one of
+/// them, in any place, one of the four in `known`, in either case (2.1.341
+/// writes them in lower case, and 2.1.355 starts a permission prompt's
+/// with `tab to amend`), which a numbered list in Claude's own reply never
+/// has.
 static FOOTER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\s*(?i:Enter to select|Enter to confirm|Esc to cancel|↑/↓ to navigate)(?:\s+·\s+[^\s·.]+(?:\s[^\s·.]+){0,2}\sto\s\w+(?:\s\w+){0,2})*$")
-        .expect("a regex")
+    let known = "(?i:Enter to select|Enter to confirm|Esc to cancel|↑/↓ to navigate)";
+    let hint = r"[^\s·.]+(?:\s[^\s·.]+){0,2}\sto\s\w+(?:\s\w+){0,2}";
+    Regex::new(&format!(
+        r"^\s*(?:{hint}\s+·\s+)*{known}(?:\s+·\s+{hint})*$"
+    ))
+    .expect("a regex")
 });
 /// The title of an MCP server's input prompt (an elicitation).
 static ELICITATION: LazyLock<Regex> =

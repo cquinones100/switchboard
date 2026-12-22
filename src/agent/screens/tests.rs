@@ -1,8 +1,8 @@
-//! Claude Code's question prompts as each version drew them, recorded from
-//! its screen into the folder named for that version, and what reading
-//! each one gives: its options, steps and review, and the keys its answers
-//! press. Every version with screens here stays read: a new layout gets a
-//! folder of its own beside these, never in place of one.
+//! Claude Code's question and permission prompts as each version drew
+//! them, recorded from its screen into the folder named for that version,
+//! and what reading each one gives: its options, steps and review, and the
+//! keys its answers press. Every version with screens here stays read: a
+//! new layout gets a folder of its own beside these, never in place of one.
 
 use super::*;
 
@@ -63,6 +63,7 @@ fn downs_then_enter(n: usize) -> Vec<Press> {
     out
 }
 
+/// The versions whose question prompts are recorded.
 const VERSIONS: [&str; 2] = ["2.1.335", "2.1.341"];
 
 #[test]
@@ -293,17 +294,45 @@ fn two_questions_submit_step_reviews_each_and_one_left_unanswered() {
 }
 
 #[test]
-fn both_versions_footers_are_read() {
+fn a_permission_prompt_a_rule_made_ask_on_2_1_355() {
+    let shown = screen("2.1.355", "permission-rule-override");
+    assert!(footer_shown(&shown));
+    let found = read("2.1.355", "permission-rule-override");
+    assert!(
+        found.question.ends_with("Do you want to proceed?"),
+        "{}",
+        found.question
+    );
+    assert_eq!(labels(&found), ["Yes", "No"]);
+    assert_eq!(found.options[1].detail, "", "the footer is no part of No");
+    assert!(!found.multi);
+    assert_eq!(found.free, None);
+    let yes = answer_for(&found, "1").expect("an answer");
+    assert_eq!(presses(&found, &yes), [text("1")]);
+}
+
+#[test]
+fn every_versions_footers_are_read() {
     for footer in [
         "Enter to select · ↑/↓ to navigate · Esc to cancel",
         "Enter to select · Tab/Arrow keys to navigate · Esc to cancel",
         "  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel",
         "  ↑/↓ to navigate · ← to go back · enter to select · esc to cancel",
         "  ↑/↓ to navigate · enter to confirm · esc to cancel",
+        " tab to amend · ctrl+x r to report unwanted prompt · esc to cancel",
+        " Tab to amend · Esc to cancel · ctrl+e to explain",
     ] {
         assert!(FOOTER.is_match(footer), "{footer}");
     }
-    assert!(!FOOTER.is_match("Enter to select the option you want, then run it"));
+    for reply in [
+        "Enter to select the option you want, then run it",
+        "  Add a test to cover it",
+        "  tab to amend · ctrl+x r to report unwanted prompt",
+        "  Press tab to amend, or esc to cancel",
+        "  Use the menu · then press esc to cancel",
+    ] {
+        assert!(!FOOTER.is_match(reply), "{reply}");
+    }
 }
 
 /// The line of names as 2.1.341 draws it, the step at `lit` reversed.
