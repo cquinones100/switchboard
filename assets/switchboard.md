@@ -70,7 +70,7 @@ When I name one of these, I mean what Switchboard shows me:
 
 # Showing me an image
 
-To show me an image for feedback (a screenshot, a rendering, a chart), run `switchboard look <file>...` (`switchboard look --before-after <before> <after>` for a before and after, and the files alone for any others) rather than `open`: it shows them in this tab's side panel, beside its pane, where there is room, without taking me out of the workspace, and in the desktop's viewer otherwise, as it does a video, and a PDF unless I'm in the macOS app, which shows it beside the pane too. When it prints "Opening in <place>: <why>", tell me so, with the why, since nothing shows beside the pane.
+To show me an image for feedback (a screenshot, a rendering, a chart), run `switchboard look <file>...` (`switchboard look --before-after <before> <after>` for a before and after, and the files alone for any others) rather than `open`: it shows them in this tab's side panel, beside its pane, where there is room, without taking me out of the workspace, and in the desktop's viewer otherwise, as it does a video. When it prints "Opening in <place>: <why>", tell me so, with the why, since nothing shows beside the pane.
 
 When a skill (`/shape`) says to show me a draft, run `switchboard view --beside <file>` after each write.
 

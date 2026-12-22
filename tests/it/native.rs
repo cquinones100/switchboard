@@ -1077,6 +1077,12 @@ mod page {
             shown(c).is_some_and(|p| p.address.ends_with("/next"))
         });
         assert_eq!(page().trim(), "https://example.com/next");
+        // Its tab closed from behind another, its page is over.
+        server.ok(&["new-tab"]);
+        native.wait("another tab", |c| c.screen.tab.is_some_and(|t| t != tab));
+        assert!(native.pages[&tab].is_some());
+        server.ok(&["kill-tab", "-t", &named]);
+        native.wait("no page", |c| c.pages[&tab].is_none());
     }
 
     #[test]

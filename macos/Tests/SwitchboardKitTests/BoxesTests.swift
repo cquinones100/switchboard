@@ -23,7 +23,7 @@ final class BoxesTests: XCTestCase {
                 "cols":40,"rows":30,"title":"Before and after","tab":"planning","items":[
                 {"title":"a.png","key":7,"pdf":false,"width":10,"height":20},
                 {"title":"b.pdf","key":8,"pdf":true,"width":10,"height":20}],
-                "chosen":null,"first":0}}},
+                "chosen":null,"first":0,"under":[[70,5,20,6]]}}},
               {"id":3,"window":"Mission","near":null,"about":null,"what":{"Later":{}}}]}}}
             """)
         guard case .boxes(let boxes) = message else { return XCTFail("\(message)") }
@@ -33,6 +33,7 @@ final class BoxesTests: XCTestCase {
             case .looks(let looks) = boxes.shown[1].what
         else { return XCTFail("\(boxes)") }
         XCTAssertEqual(question.chosen, .yes)
+        XCTAssertEqual(looks.under, [[70, 5, 20, 6]])
         XCTAssertEqual(looks.subtitle, "1 picture · 1 PDF · planning")
         XCTAssertEqual(boxes.shown[2].what, .other)
     }

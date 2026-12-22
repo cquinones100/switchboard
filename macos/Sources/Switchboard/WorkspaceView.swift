@@ -66,7 +66,9 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
             place: { [unowned self] in rect($0[0], $0[1], 1, 1) }, anchor: { nil })
         monitor = NSEvent.addLocalMonitorForEvents(
             matching: [.keyDown, .leftMouseDown, .rightMouseDown]
-        ) { [weak self] in self?.pageTakes($0) == true ? nil : $0 }
+        ) { [weak self] in
+            self?.pdfTakes($0) == true || self?.pageTakes($0) == true ? nil : $0
+        }
         registerForDraggedTypes(Dropped.types)
         addTrackingArea(
             NSTrackingArea(
@@ -275,6 +277,26 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
         } else if isHeldByHidden || view?.hasKeys == true {
             window?.makeFirstResponder(self)
         }
+    }
+
+    /// PDFKit takes the mouse over its pages, and the keys after a click: a
+    /// press there chooses the PDF as one on a picture does, a right one
+    /// opens its menu, and the keys stay the server's.
+    private func pdfTakes(_ event: NSEvent) -> Bool {
+        guard let window, event.window === window, let looks, let looksView else { return false }
+        if event.type == .keyDown {
+            let held = window.firstResponder as? NSView
+            if held?.isDescendant(of: looksView) == true, !KeyMap.keys(for: event).isEmpty {
+                window.makeFirstResponder(self)
+            }
+            return false
+        }
+        guard let hit = window.contentView?.hitTest(event.locationInWindow),
+            let at = pdfScroller.place(of: hit)
+        else { return false }
+        let isMenu = event.type == .rightMouseDown || event.modifierFlags.contains(.control)
+        if isMenu || at != looks.held.chosen { send(.act(box: looks.id, isMenu ? .take(at) : .go(at))) }
+        return isMenu
     }
 
     /// What a page is typed or clicked that isn't the page's: the workspace's

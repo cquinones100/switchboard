@@ -73,7 +73,9 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
         bar.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
         failure.isHidden = true
         failure.alignment = .center
-        failure.textColor = .secondaryLabelColor
+        failure.textColor = .labelColor
+        failure.drawsBackground = true
+        failure.backgroundColor = .windowBackgroundColor
         for view in [bar, web, failure] { addSubview(view) }
         watch()
     }
@@ -310,7 +312,40 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
             openLink(link, pane)
             return decisionHandler(.cancel)
         }
-        decisionHandler(PageAddress.isAllowed(url) && !action.shouldPerformDownload ? .allow : .cancel)
+        let isAllowed = PageAddress.isAllowed(url)
+        if isAllowed, !action.shouldPerformDownload { return decisionHandler(.allow) }
+        decisionHandler(.cancel)
+        // A page trying another app's address by itself says nothing.
+        guard isClicked || asked != nil else { return }
+        let why = isAllowed ? "is a download" : "isn't an https:// page or one on this computer"
+        refuse(url, why)
+    }
+
+    func webView(
+        _ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+        decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+    ) {
+        if response.canShowMIMEType { return decisionHandler(.allow) }
+        decisionHandler(.cancel)
+        if response.isForMainFrame { refuse(response.response.url, "isn't something it can show") }
+    }
+
+    /// Says why a page isn't opened: for good when it was asked for, else
+    /// over the page a moment. The one still shown goes on as the tab's.
+    private func refuse(_ url: URL?, _ why: String) {
+        failure.stringValue = "The browser view didn't open \(url?.absoluteString ?? "it"): it \(why)"
+        failure.isHidden = false
+        let isPassing = asked == nil
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            asked = nil
+            wentElsewhere()
+        }
+        guard isPassing else { return }
+        let said = failure.stringValue
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            if self?.failure.stringValue == said { self?.failure.isHidden = true }
+        }
     }
 
     /// A page asking for a window of its own goes on in this one.
@@ -328,7 +363,7 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
     ) {
         let error = error as NSError
         let isGivenUp = error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled
-        // WebKit's own for a policy that canceled it (102).
+        // WebKit's own is for a policy that canceled it, which said why.
         let failed = (error.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.absoluteString
         if isGivenUp || error.domain == "WebKitErrorDomain" {
             if let asked, failed == nil || URL(string: asked) == URL(string: failed ?? "") {

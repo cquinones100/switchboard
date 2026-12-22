@@ -100,7 +100,7 @@ pub enum ToNative {
     History(History),
     /// The page of a tab's browser view, as the view opens, as the page
     /// moves and as the view closes (`None`), said while the tab is the one
-    /// in front.
+    /// in front, or once it has closed.
     Page { tab: TabId, shown: Option<Page> },
     /// The boxes up, as they or what they hold change.
     Boxes(Boxes),

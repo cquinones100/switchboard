@@ -747,12 +747,26 @@ impl Server {
             easy: self.takes_easy_keys(id),
         };
         self.native_menu(id);
+        // A tab since closed, in front no more, still has its page open there.
+        let known = self.clients.get(&id).and_then(|c| c.native.as_ref());
+        let is_gone = |tab: &TabId, page: &wire::Page| {
+            self.tab(*tab).is_none() || !self.panes.contains_key(&page.pane)
+        };
+        let gone: Vec<TabId> = known.map_or_else(Vec::new, |n| {
+            let pages = n.pages.iter().filter(|(t, p)| is_gone(t, p));
+            pages.map(|(t, _)| *t).collect()
+        });
         let Some(c) = self.clients.get_mut(&id) else {
             return;
         };
         let Some(n) = c.native.as_mut() else {
             return;
         };
+        for tab in gone.into_iter().filter(|t| Some(*t) != tab) {
+            n.pages.remove(&tab);
+            let said = ToNative::Page { tab, shown: None };
+            let _ = c.tx.send(ServerMsg::Native(said));
+        }
         if let Some(screen) = n.show(&frame.buf, &frame.links, screen) {
             let _ = c.tx.send(ServerMsg::Native(ToNative::Frame(screen)));
         }

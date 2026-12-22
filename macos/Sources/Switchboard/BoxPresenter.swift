@@ -27,6 +27,7 @@ final class BoxPresenter {
     private var shown: [Box] = []
     private lazy var shield = Shield { [weak self] in self?.pressedOutside() }
     private var monitor: Any?
+    private var observer: Any?
     private var lastClick: (place: NSPoint, at: TimeInterval)?
 
     init(
@@ -43,9 +44,20 @@ final class BoxPresenter {
             }
             return event
         }
+        // Going back to a window with a sheet makes the sheet key, never the
+        // window, and what is typed in it is this window's.
+        observer = NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification, object: nil, queue: nil
+        ) { [weak self] now in
+            guard let self, owns(now.object as? NSWindow) else { return }
+            typing.send(.front(self.name))
+        }
     }
 
-    deinit { monitor.map(NSEvent.removeMonitor) }
+    deinit {
+        monitor.map(NSEvent.removeMonitor)
+        observer.map(NotificationCenter.default.removeObserver)
+    }
 
     /// Whether a box has the window's keys and its mouse.
     var isBlocking: Bool { !shown.isEmpty }

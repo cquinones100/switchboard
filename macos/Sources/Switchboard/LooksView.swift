@@ -119,6 +119,12 @@ final class PDFScroller {
     /// Each PDF shown, by its place in the panel.
     fileprivate let views = NSMapTable<NSNumber, PDFView>.strongToWeakObjects()
 
+    /// The place of the PDF a view is part of.
+    func place(of view: NSView) -> Int? {
+        let places = views.keyEnumerator().allObjects.compactMap { $0 as? NSNumber }
+        return places.first { views.object(forKey: $0).map(view.isDescendant) == true }?.intValue
+    }
+
     /// Whether a key moved it: half a page, a page, or with nothing else to
     /// choose, a few lines.
     func press(_ key: Key, at place: Int, isAlone: Bool) -> Bool {
