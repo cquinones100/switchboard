@@ -20,6 +20,11 @@
 //! which no hook tells of, so the screen is read again in a moment
 //! (`Later::Next`).
 //!
+//! A permission has its answers only when the notification shows all it
+//! would allow: a short Bash command the screen shows too. An edit's change,
+//! a connector's input or a long command, which macOS cuts, is answered in
+//! the tab, as mission control's menus leave them to it.
+//!
 //! A wait has been seen once its tab has been in front for a moment in a
 //! window with the keys: a tab in front of an app behind the others hasn't.
 
@@ -37,6 +42,9 @@ use crate::settings::{self, Key};
 
 /// Who answered, as the server's log names it after "from your".
 const APP: &str = "Mac app";
+
+/// The longest command a notification is sure to show whole.
+const COMMAND_SHOWN: usize = 100;
 
 /// How long an answer has to bring the next question.
 const NEXT_QUESTION: Duration = Duration::from_secs(1);
@@ -117,17 +125,32 @@ impl Server {
     /// about: a permission's whole command or path, else the question.
     pub(crate) fn ask_of(&self, pane: PaneId) -> (Ask, Option<String>) {
         let found = self.part::<Remote>().prompt_of(self, pane);
+        let is_question = found.as_ref().is_some_and(is_question);
         let permission = self
             .agents
             .get(pane)
             .and_then(|a| a.ask.as_ref())
-            .filter(|w| w.kind == WaitKind::Permission && !w.words.is_empty())
-            .map(|w| w.words.clone());
-        let about = permission.or_else(|| found.as_ref().map(|p| p.question.clone()));
+            .filter(|w| !is_question && w.kind == WaitKind::Permission && !w.words.is_empty());
+        let is_shown_whole = permission.is_some_and(|w| {
+            let screen = self.panes.get(&pane).map(|slot| slot.pane.text(0));
+            w.tool == "Bash" && shows_whole(&w.words, &screen.unwrap_or_default())
+        });
+        let answers = match &found {
+            Some(found) if is_question => answers_of(found),
+            Some(found) if is_shown_whole => {
+                let mut whole = found.clone();
+                whole.options.retain(|o| !found.more.contains(&o.n));
+                answers_of(&whole)
+            }
+            _ => Vec::new(),
+        };
+        let about = permission
+            .map(|w| w.words.clone())
+            .or_else(|| found.as_ref().map(|p| p.question.clone()));
         let ask = Ask {
             pane,
             prompt: found.as_ref().map(screen::hash_of),
-            answers: found.as_ref().map(answers_of).unwrap_or_default(),
+            answers,
         };
         (ask, about)
     }
@@ -372,6 +395,20 @@ impl Server {
     }
 }
 
+/// Whether a prompt is a question Claude asked, or a step of several, rather
+/// than something it wants allowed.
+fn is_question(found: &screen::Prompt) -> bool {
+    found.free.is_some() || !found.steps.is_empty()
+}
+
+/// Whether a notification shows all of a command, and the screen, whose
+/// prompt an answer goes to, shows the same one, however it wraps it.
+fn shows_whole(command: &str, screen: &str) -> bool {
+    let solid = |text: &str| -> String { text.split_whitespace().collect() };
+    let is_plain = !command.chars().any(char::is_control);
+    is_plain && command.chars().count() <= COMMAND_SHOWN && solid(screen).contains(&solid(command))
+}
+
 /// The answers a notification can give a prompt with one press: its options
 /// but the one your own words replace, and none for a question of several
 /// answers, where a press only ticks one.
@@ -409,5 +446,15 @@ mod tests {
         assert_eq!(labels(review), ["Submit answers", "Cancel"]);
         let several = include_str!("../../agent/screens/claude-code-2.1.341/multi-select.txt");
         assert!(labels(several).is_empty());
+    }
+
+    #[test]
+    fn only_a_short_command_the_screen_shows_is_shown_whole() {
+        let screen = "Bash command\n   cargo test\n   --all\n Do you want to proceed?";
+        assert!(shows_whole("cargo test --all", screen));
+        assert!(!shows_whole("cargo run", screen), "another's request");
+        assert!(!shows_whole("cargo test\n--all", screen), "lines");
+        let long = format!("echo {}", "a".repeat(COMMAND_SHOWN));
+        assert!(!shows_whole(&long, &long));
     }
 }

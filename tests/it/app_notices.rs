@@ -19,7 +19,7 @@ use crate::native::NativeClient;
 
 const QUESTION: &str =
     include_str!("../../src/agent/screens/claude-code-2.1.341/single-select.txt");
-const PERMISSION: &str = "───\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n";
+const PERMISSION: &str = "───\n Bash command\n\n   cargo test\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n";
 const BOX: &str = "────────\n❯ \n────────\n";
 
 /// The notifications on, as yours are.
@@ -163,19 +163,26 @@ fn a_reply_is_the_questions_answer_or_a_message_once_a_prompt_is_declined() {
     // The free option's number, the words and Enter, which brings the next
     // prompt, told with no hook to say so.
     let next = notice(&mut app).ask.expect("the prompt after it");
-    assert_eq!(labels(&next), ["Yes", "No"]);
     assert_ne!(next.prompt, ask.prompt);
+    assert!(next.answers.is_empty(), "nothing said what it would allow");
 
     // A permission takes no words of your own: Esc, then the message once
     // Claude's prompt box is back.
     draw_after_escape(&server, &pane);
-    notified(
-        &server,
-        &pane,
-        "permission_prompt",
-        "Claude needs your permission",
-    );
-    let ask = notice(&mut app).ask.unwrap();
+    let asked = |tool: &str, input: Value| {
+        let request = json!({"tool_name": tool, "tool_input": input});
+        hook(&server, &pane, "PermissionRequest", request);
+        let says = "Claude needs your permission";
+        notified(&server, &pane, "permission_prompt", says);
+    };
+    // An edit's change isn't in its notification, which can't allow it.
+    asked("Edit", json!({"file_path": "/work/a.rs"}));
+    assert!(notice(&mut app).ask.unwrap().answers.is_empty());
+    asked("Bash", json!({"command": "cargo test"}));
+    let told = notice(&mut app);
+    assert!(told.text.ends_with("\ncargo test"), "{told:?}");
+    let ask = told.ask.unwrap();
+    assert_eq!(labels(&ask), ["Yes", "No"]);
     app.send(reply(&ask, "Use the other branch"));
     wait_until(&server, "Esc pressed", || {
         screen(&server, &pane).contains("^[")

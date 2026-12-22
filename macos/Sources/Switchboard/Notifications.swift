@@ -59,13 +59,16 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         center.getNotificationCategories { _ in center.add(request()) }
     }
 
+    /// None works while the screen is locked.
     private func buttons(_ ask: Notice.Ask) -> [UNNotificationAction] {
         ask.answers.enumerated().map { place, answer in
-            UNNotificationAction(identifier: Self.answer + String(place), title: answer.label)
+            UNNotificationAction(
+                identifier: Self.answer + String(place), title: answer.label,
+                options: .authenticationRequired)
         } + [
             UNTextInputNotificationAction(
-                identifier: Self.reply, title: "Reply…", textInputButtonTitle: "Send",
-                textInputPlaceholder: "Tell Claude")
+                identifier: Self.reply, title: "Reply…", options: .authenticationRequired,
+                textInputButtonTitle: "Send", textInputPlaceholder: "Tell Claude")
         ]
     }
 
