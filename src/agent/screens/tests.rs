@@ -318,7 +318,7 @@ fn a_long_command_is_whole_in_a_permission_prompts_question() {
     let command = "node scripts/publish.js --dry-run";
     let script: Vec<String> = (1..=20).map(|n| format!("   step {n}")).collect();
     let long = format!(
-        "{command} <<'EOF'\n   ---\n   ────────\n   ❯ ls\n   1. First\n{}\n   EOF",
+        "{command} <<'EOF'\n   ---\n   ────────\n   ❯ ls\n   echo \"┌ Build\"; rm out\n   again\n   again\n   1. First\n{}\n   ☐ Write the docs\n   Ask · Layout\n   EOF",
         script.join("\n")
     );
     let ask = |command: &str| {
@@ -328,8 +328,12 @@ fn a_long_command_is_whole_in_a_permission_prompts_question() {
     let question = ask(&long);
     assert!(
         question.starts_with(&format!(
-            "Bash command {command} <<'EOF' --- ──────── ❯ ls 1. First step 1 step 2 "
+            "Bash command {command} <<'EOF' --- ──────── ❯ ls echo \"┌ Build\"; rm out again again 1. First step 1 step 2 "
         )),
+        "{question}"
+    );
+    assert!(
+        question.contains(" step 20 ☐ Write the docs Ask · Layout EOF Check what"),
         "{question}"
     );
     assert!(question.ends_with("Do you want to proceed?"), "{question}");

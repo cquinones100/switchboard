@@ -612,12 +612,22 @@ pub fn options_in(text: &str) -> Option<Prompt> {
             .filter(|l| !l.trim_start().starts_with(['╰', '└']))
             .any(|l| RULE.is_match(l) || l.trim_start().starts_with('❯'))
     });
-    // The line of names is the nearest above the options, back to the
-    // prompt's rule, however many answers Submit's review lists.
-    let names_at = (0..first)
+    // The rule drawn over the prompt; the transcript in between means it is
+    // an earlier one's.
+    let top = (0..first)
         .rev()
-        .take_while(|&i| !RULE.is_match(lines[i]))
-        .find(|&i| names_line(lines[i]));
+        .take_while(|&i| !TRANSCRIPT.is_match(lines[i]))
+        .find(|&i| TOP_RULE.is_match(lines[i]));
+    // The line of names is the first under that rule, however many answers
+    // Submit's review lists, and one further down is a command's or a
+    // question's words; with no rule, it is the nearest above the options.
+    let names_at = match top {
+        Some(top) => Some(top + 1).filter(|&i| i < first && names_line(lines[i])),
+        None => (0..first)
+            .rev()
+            .take_while(|&i| !RULE.is_match(lines[i]))
+            .find(|&i| names_line(lines[i])),
+    };
     // Submit's step, whose options are these two; 2.1.335 draws no footer
     // under it, so there it is read only as the screen's last lines.
     let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
@@ -664,21 +674,6 @@ pub fn options_in(text: &str) -> Option<Prompt> {
             .find(|o| o.marked)
             .map(|o| Cursor::Option(o.n)),
     };
-    // The question is the few lines just above the options, back to the
-    // nearest rule or the names of the questions; under the names it is
-    // every line back to them.
-    let named = lines[first.saturating_sub(13)..first]
-        .iter()
-        .any(|l| names_line(l));
-    // A permission prompt's is every line back to the rule drawn over it,
-    // however long the command, so an answer from elsewhere is given with
-    // the whole command in sight. The transcript in between means the rule
-    // is an earlier one's.
-    let top = (0..first)
-        .rev()
-        .take_while(|&i| !TRANSCRIPT.is_match(lines[i]))
-        .find(|&i| TOP_RULE.is_match(lines[i]))
-        .filter(|_| !named);
     let mut steps = names_at.map(|i| steps_in(lines[i])).unwrap_or_default();
     // One question that takes one answer is answered as it is chosen, with
     // no Submit step, and 2.1.341's one question of several answers moves
@@ -707,10 +702,28 @@ pub fn options_in(text: &str) -> Option<Prompt> {
         2 => Some(0),
         _ => None,
     };
-    let most = if named { 12 } else { 3 };
+    // The question is every line above the options, back to the names of the
+    // questions or the rule drawn over the prompt, else the few nearest. A
+    // permission prompt's comes from the rows as drawn, less its box's
+    // sides, so an answer from elsewhere is given with the whole command in
+    // sight, whatever is drawn in it.
+    let named = names_at.is_some();
     let above: Vec<&str> = match top {
-        Some(top) => lines[top + 1..first].iter().map(|l| l.trim()).collect(),
+        Some(top) if named => lines[top + 2..first].iter().map(|l| l.trim()).collect(),
+        Some(top) => raw[kept[top] + 1..kept[first]]
+            .iter()
+            .map(|l| {
+                let l = l.trim();
+                if boxed {
+                    l.trim_matches(['│', '┃']).trim()
+                } else {
+                    l
+                }
+            })
+            .filter(|l| !l.is_empty())
+            .collect(),
         None => {
+            let most = if named { 12 } else { 3 };
             let mut above: Vec<&str> = lines[..first]
                 .iter()
                 .rev()
