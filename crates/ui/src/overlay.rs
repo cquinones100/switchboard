@@ -179,6 +179,12 @@ pub trait Overlay: AsAny + Send {
         false
     }
 
+    /// Whether a chord it has no use for goes on to the tab, closing it or
+    /// not (`Step::Through`, `Step::Pass`).
+    fn passes_chords_on(&self) -> bool {
+        self.lets_through()
+    }
+
     /// Where it last drew its box, for the pointer's shape over it.
     fn drawn(&self) -> Option<&draw::Drawn> {
         None

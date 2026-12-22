@@ -584,12 +584,12 @@ impl Server {
     }
 
     /// Whether easy mode's Cmd keys would reach the pane in front: a box
-    /// over it has every key as it is.
+    /// over it that keeps the keys has each as it is, a tip's go on.
     fn takes_easy_keys(&self, id: ClientId) -> bool {
         let is_under_a_box = self
             .clients
             .get(&id)
-            .is_some_and(|c| !c.overlays.lets_through());
+            .is_some_and(|c| !c.overlays.passes_chords_on());
         !is_under_a_box && self.cmd_keys_pane(id).is_some()
     }
 

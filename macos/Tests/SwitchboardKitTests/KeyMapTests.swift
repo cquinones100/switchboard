@@ -71,7 +71,15 @@ final class KeyMapTests: XCTestCase {
         let all = Mods(shift: true, alt: true, ctrl: true)
         XCTAssertEqual(try press(1, "s", .command, isEasy: true), .key(Key(.char("s"), all)))
         XCTAssertEqual(try press(7, "x", .command, isEasy: true), .key(Key(.char("x"), all)))
+        XCTAssertEqual(
+            try press(6, "z", [.command, .shift], isEasy: true), .key(Key(.char("y"), all)))
         XCTAssertEqual(try press(1, "s", .command), .key(Key(.char("s"), cmd)))
+    }
+
+    func testALayoutWithNoLatinLettersHasItsShortcutsLetters() {
+        XCTAssertEqual(KeyMap.shortcut("ы", withCommand: "s"), "s")
+        XCTAssertEqual(KeyMap.shortcut("s", withCommand: "x"), "s")
+        XCTAssertEqual(KeyMap.shortcut("é", withCommand: "é"), "é")
     }
 
     func testNoCmdKeyIsSentToAServerThatHasNotSaidWhichAreIts() throws {

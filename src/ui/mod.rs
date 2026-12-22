@@ -167,6 +167,11 @@ impl Stack {
         self.layers.iter().all(|l| l.overlay.lets_through())
     }
 
+    /// Whether a chord no overlay up has a use for reaches the tab.
+    pub fn passes_chords_on(&self) -> bool {
+        self.layers.iter().all(|l| l.overlay.passes_chords_on())
+    }
+
     pub fn len(&self) -> usize {
         self.layers.len()
     }

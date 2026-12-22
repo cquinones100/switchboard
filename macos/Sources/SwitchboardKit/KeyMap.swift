@@ -36,7 +36,9 @@ public enum KeyMap {
 
     /// Notes' easy mode's Cmd keys, sent as the Ctrl-Alt-Shift ones Ghostty
     /// sends for them (src/mux/passthrough.rs).
-    private static let easyMode: [String: Unicode.Scalar] = ["s": "s", "z": "z", "Z": "y", "x": "x"]
+    private static let easyMode: [Unicode.Scalar: Unicode.Scalar] = [
+        "s": "s", "z": "z", "Z": "y", "x": "x",
+    ]
 
     /// What a key pressed is. `keys` is the server's table, with none yet
     /// every Cmd key macOS's; `isEasy` whether the pane takes easy mode's
@@ -59,15 +61,12 @@ public enum KeyMap {
     ) -> Press {
         // With Option too, it is macOS's or no key.
         guard let keys, !mods.alt else { return .mac }
-        if isEasy, !mods.ctrl {
-            let typed = event.characters(byApplyingModifiers: mods.shift ? .shift : []) ?? ""
-            if let key = easyMode[typed] {
-                return .key(Key(.char(key), Mods(shift: true, alt: true, ctrl: true)))
-            }
-        }
         let held = Mods(shift: mods.shift, alt: true, ctrl: mods.ctrl)
         let pressed = named[event.keyCode].map { Key($0, held) } ?? character(of: event, held)
         guard let pressed = pressed?.normalized else { return .mac }
+        if isEasy, !mods.ctrl, case .char(let typed) = pressed.code, let key = easyMode[typed] {
+            return .key(Key(.char(key), Mods(shift: true, alt: true, ctrl: true)))
+        }
         if let bound = keys.bound[pressed] { return .key(bound) }
         if keys.kept.contains(pressed) { return .mac }
         if case .char(let scalar) = pressed.code, menus.contains(scalar), !mods.ctrl { return .mac }
@@ -93,12 +92,15 @@ public enum KeyMap {
     /// on a layout with no Latin letters, what it is in a shortcut.
     private static func character(of event: NSEvent, _ mods: Mods) -> Key? {
         let shift: NSEvent.ModifierFlags = mods.shift ? .shift : []
-        var typed = event.characters(byApplyingModifiers: shift) ?? ""
-        if !typed.unicodeScalars.allSatisfy(\.isASCII) {
-            let latin = event.characters(byApplyingModifiers: shift.union(.command)) ?? ""
-            if !latin.isEmpty, latin.unicodeScalars.allSatisfy(\.isASCII) { typed = latin }
-        }
+        let typed = shortcut(
+            event.characters(byApplyingModifiers: shift) ?? "",
+            withCommand: event.characters(byApplyingModifiers: shift.union(.command)) ?? "")
         return typed.unicodeScalars.first.flatMap { key($0, mods) }
+    }
+
+    static func shortcut(_ typed: String, withCommand latin: String) -> String {
+        let isLatin = { (text: String) in text.unicodeScalars.allSatisfy(\.isASCII) }
+        return isLatin(typed) || latin.isEmpty || !isLatin(latin) ? typed : latin
     }
 
     /// Shift is in the character itself, but for a letter, which Ctrl makes

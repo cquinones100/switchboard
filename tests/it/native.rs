@@ -361,6 +361,10 @@ fn a_pane_that_takes_easy_modes_keys_is_said_and_gets_them_as_ghostty_sends_them
     native.wait("the palette's keys", |c| !c.screen.easy);
     native.send(key("Escape"));
     native.wait("the pane's keys again", |c| c.screen.easy);
+    // A tip hands its keys on, so they are the pane's still.
+    server.ok(&["tip", "pinned"]);
+    native.wait_text("Pinned.");
+    assert!(native.screen.easy);
 }
 
 #[test]

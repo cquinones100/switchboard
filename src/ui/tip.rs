@@ -220,6 +220,10 @@ impl Overlay for Tip {
         self.drawn = Some(draw::draw_box(buf, &spec, look));
     }
 
+    fn passes_chords_on(&self) -> bool {
+        true
+    }
+
     /// Any key closes it and goes on.
     fn key(&mut self, _key: Key, _look: &Look) -> Step {
         Step::Pass
