@@ -298,10 +298,11 @@ fn a_permission_prompt_a_rule_made_ask_on_2_1_355() {
     let shown = screen("2.1.355", "permission-rule-override");
     assert!(footer_shown(&shown));
     let found = read("2.1.355", "permission-rule-override");
-    assert!(
-        found.question.ends_with("Do you want to proceed?"),
-        "{}",
-        found.question
+    assert_eq!(
+        found.question,
+        "Bash command node scripts/publish.js --dry-run Check what publishing would send \
+         Rule Bash(node scripts/publish.js *) from project settings overrides auto mode. \
+         Do you want to proceed?"
     );
     assert_eq!(labels(&found), ["Yes", "No"]);
     assert_eq!(found.options[1].detail, "", "the footer is no part of No");

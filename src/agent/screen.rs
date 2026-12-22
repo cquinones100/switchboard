@@ -656,11 +656,13 @@ pub fn options_in(text: &str) -> Option<Prompt> {
             .map(|o| Cursor::Option(o.n)),
     };
     // The question is the few lines just above the options, back to the
-    // nearest rule or the names of the questions; under the names it is
-    // every line back to them.
-    let named = lines[first.saturating_sub(13)..first]
-        .iter()
-        .any(|l| names_line(l));
+    // nearest rule or the names of the questions; under the names, or a
+    // rule as near, it is every line back to them, so a permission prompt
+    // keeps the command it asks about above a description and 2.1.355's
+    // notice of the rule that made it ask.
+    let near = &lines[first.saturating_sub(13)..first];
+    let named = near.iter().any(|l| names_line(l));
+    let ruled = near.iter().any(|l| RULE.is_match(l));
     let mut steps = names_at.map(|i| steps_in(lines[i])).unwrap_or_default();
     // One question that takes one answer is answered as it is chosen, with
     // no Submit step, and 2.1.341's one question of several answers moves
@@ -689,7 +691,7 @@ pub fn options_in(text: &str) -> Option<Prompt> {
         2 => Some(0),
         _ => None,
     };
-    let most = if named { 12 } else { 3 };
+    let most = if named || ruled { 12 } else { 3 };
     let mut above: Vec<&str> = Vec::new();
     for i in (0..first).rev() {
         let l = lines[i];
