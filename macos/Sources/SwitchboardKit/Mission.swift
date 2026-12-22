@@ -28,6 +28,8 @@ public struct Mission: Decodable, Equatable {
         public let title: String
         public let front: Bool
         public let says: [Words]
+        /// Its words are Switchboard's own, the keys they name among them.
+        public let own: Bool
         /// Its sections stand side by side.
         public let board: Bool
         public let across: Int

@@ -245,8 +245,16 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
         return button
     }
 
-    /// Whether a page is still shown under the word of one that didn't open.
-    private var hasPageUnder: Bool { !failure.isHidden && asked != nil && web.url != nil }
+    /// Whether the word of one that didn't open stays until it is left.
+    private var isLasting = false
+    /// Whether a page is still shown under it.
+    private var hasPageUnder: Bool { !failure.isHidden && isLasting && web.url != nil }
+
+    private func offerBack() {
+        guard hasPageUnder else { return }
+        failure.stringValue += "\n⌘[ goes back to the page before"
+        back.isEnabled = true
+    }
 
     /// Back from a page that didn't open is the one still shown.
     @objc private func goBack() {
@@ -346,11 +354,13 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
     private func refuse(_ url: URL?, _ why: String) {
         failure.stringValue = "The browser view didn't open \(url?.absoluteString ?? "it"): it \(why)"
         failure.isHidden = false
-        let isPassing = asked == nil
+        isLasting = asked != nil
+        let isPassing = !isLasting
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             asked = nil
             wentElsewhere()
+            offerBack()
         }
         guard isPassing else { return }
         let said = failure.stringValue
@@ -387,10 +397,8 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
         sayAddress()
         failure.stringValue = "The page didn't open: \(error.localizedDescription)"
         failure.isHidden = false
-        if hasPageUnder {
-            failure.stringValue += "\n⌘[ goes back to the page before"
-            back.isEnabled = true
-        }
+        isLasting = true
+        offerBack()
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {

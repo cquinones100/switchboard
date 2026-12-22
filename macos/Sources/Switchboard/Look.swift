@@ -54,6 +54,17 @@ final class Caret {
     var rect = CGRect.zero
 }
 
+private struct NamesKeysKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// Whether the words are Switchboard's own, whose keys are shown as they
+    /// are pressed on a Mac.
+    var namesKeys: Bool {
+        get { self[NamesKeysKey.self] }
+        set { self[NamesKeysKey.self] = newValue }
+    }
+}
+
 private struct ComposedKey: EnvironmentKey { static let defaultValue = "" }
 private struct CaretKey: EnvironmentKey { static let defaultValue = Caret() }
 

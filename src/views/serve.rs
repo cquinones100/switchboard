@@ -2083,7 +2083,7 @@ impl Views {
             && !copy
         {
             let n = ctx.tab_number(tab);
-            if ctx.mission_open(client) {
+            if ctx.mission_in_front(client) {
                 ctx.mission_close(client);
             }
             ctx.go_to_tab(client, tab);
@@ -2134,7 +2134,7 @@ impl Views {
                     server.to_clipboard(Some(client), &n);
                     server.say(Some(client), &format!("Copied tab {n}"));
                 } else {
-                    if server.mission_open(client) {
+                    if server.mission_in_front(client) {
                         server.mission_close(client);
                     }
                     server.go_to_tab(client, tab);
@@ -2169,7 +2169,7 @@ impl Views {
             return;
         }
         // Read beside the tab's pane, which mission control would cover.
-        if ctx.mission_open(client) {
+        if ctx.mission_in_front(client) {
             ctx.mission_close(client);
         }
         let pane = Some(pane)

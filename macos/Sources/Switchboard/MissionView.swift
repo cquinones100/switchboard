@@ -29,7 +29,7 @@ struct MissionView: View {
                     views(mission)
                     if let note = mission.note {
                         Divider()
-                        Text(note).font(.system(size: 12)).foregroundStyle(model.look.dim)
+                        Text(note.withMacKeys).font(.system(size: 12)).foregroundStyle(model.look.dim)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 18).padding(.vertical, 7)
                     }
@@ -83,6 +83,7 @@ private struct ChosenFrame: PreferenceKey {
 /// Words side by side, the chips among them drawn as chips.
 struct WordsView: View {
     @Environment(\.look) private var look
+    @Environment(\.namesKeys) private var namesKeys
     let words: [Mission.Words]
     var lines: Int? = 1
 
@@ -99,7 +100,7 @@ struct WordsView: View {
     private var parts: [Part] {
         var parts: [Part] = []
         for one in words {
-            let said = bare(one.text)
+            let said = namesKeys ? bare(one.text).withMacKeys : bare(one.text)
             if said.isEmpty { continue }
             if one.chip {
                 let name = said.trimmingCharacters(in: .whitespaces)
@@ -271,6 +272,7 @@ private struct OneView: View {
                 ForEach(Array(view.says.enumerated()), id: \.offset) { _, said in
                     WordsView(words: [said], lines: nil).font(.system(size: 13))
                         .textSelection(.enabled).padding(.horizontal, 18).padding(.top, 12)
+                        .environment(\.namesKeys, true)
                 }
                 if !view.sections.isEmpty { items }
                 Spacer(minLength: 0)
@@ -285,6 +287,7 @@ private struct OneView: View {
             }
         }
         .opacity(view.front || isAlone ? 1 : 0.7)
+        .environment(\.namesKeys, view.own)
     }
 
     private var items: some View {

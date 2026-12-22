@@ -268,6 +268,27 @@ fn mission_control_has_a_window_of_its_own_beside_the_workspaces() {
 }
 
 #[test]
+fn going_from_tab_to_tab_in_the_workspace_leaves_mission_controls_window() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    let first = native.screen.tab.unwrap();
+    server.ok(&["new-tab"]);
+    native.wait("another tab", |c| c.screen.tab != Some(first));
+    server.ok(&["press", "mission-control"]);
+    native.wait("mission control", |c| c.mission.is_some());
+    native.send(FromNative::Front(Window::Main));
+    key(&mut native, "M-Tab");
+    native.wait("the last tab", |c| c.screen.tab == Some(first));
+    native.settle();
+    assert!(native.mission.is_some());
+    // From its own window, going to a tab leaves it, as in a terminal.
+    native.send(FromNative::Front(Window::Mission));
+    key(&mut native, "M-Tab");
+    native.wait("it closed", |c| c.mission.is_none());
+}
+
+#[test]
 fn every_mission_control_view_is_described() {
     let server = TestServer::start();
     let mut native = NativeClient::attach(&server, 160, 40);
@@ -287,6 +308,8 @@ fn every_mission_control_view_is_described() {
         };
         native.send(FromNative::Mission(Act::View(named.place)));
         native.wait(&named.title, at);
+        let own = matches!(named.title.as_str(), "Settings" | "Keys");
+        assert_eq!(mission(&native).views[0].own, own, "{}", named.title);
         if named.title == "Settings" {
             native.wait("the settings", |c| entries(mission(c)).len() > 20);
         }

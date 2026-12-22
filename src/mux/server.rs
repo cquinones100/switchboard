@@ -2367,7 +2367,7 @@ impl Server {
         match place {
             Place::Tab(tab) => {
                 s.trail.set_view(None);
-                if self.mission_open(client) {
+                if self.mission_in_front(client) {
                     self.mission_close(client);
                 }
                 self.select_tab_as(session, tab, true);

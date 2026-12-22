@@ -999,8 +999,8 @@ pub trait Ctx {
     fn in_place_of_last(&mut self, client: crate::mux::server::ClientId);
     /// Closes mission control on a client, and whatever is open over it.
     fn mission_close(&mut self, client: crate::mux::server::ClientId);
-    /// Whether a client has mission control open.
-    fn mission_open(&self, client: crate::mux::server::ClientId) -> bool;
+    /// Whether mission control is open in the window that has a client's keys.
+    fn mission_in_front(&self, client: crate::mux::server::ClientId) -> bool;
     /// How the next box opened on a client opens again, for one opened from
     /// it to go back to it: M-p's palette, and the command picked in it.
     fn reopens_with(&mut self, client: crate::mux::server::ClientId, reopen: crate::ui::Reopen);

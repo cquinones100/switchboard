@@ -97,6 +97,9 @@ pub struct Shown {
     /// What stands over its items or in place of them: how to set it up, why
     /// its last look failed, that it is loading or has nothing.
     pub says: Vec<Words>,
+    /// Whether its words are Switchboard's own (the keys', the settings'), so
+    /// a key they name is shown as it is pressed.
+    pub own: bool,
     /// Whether its sections stand side by side, a board's columns.
     pub board: bool,
     /// How many cards go side by side in a section of them, which `j` and
@@ -339,6 +342,7 @@ fn view(m: &super::Mission, cell: usize, place: usize, front: bool, drawn: &Buff
         tabs(m, &mut shown);
         return shown;
     };
+    shown.own = [super::keys_view::ID, super::settings_view::ID].contains(&v.id);
     let mut say = |text: &str, tone| shown.says.push(Words::toned(text, tone, m));
     if let Some(setup) = &v.data.setup {
         say(setup, Tone::Text);

@@ -629,7 +629,7 @@ impl Ctx for Server {
         fn session_of_tab(tab: TabId) -> Option<&Session>;
         fn away_now() -> bool;
         fn tab_in_front(tab: TabId) -> bool;
-        fn mission_open(client: ClientId) -> bool;
+        fn mission_in_front(client: ClientId) -> bool;
     }
 
     forward! { &mut self:
