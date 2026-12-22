@@ -384,7 +384,7 @@ impl Server {
             summary::TIMEOUT.as_secs() + 5,
             ASKING,
         );
-        let tx = self.tx.clone();
+        let tx = self.answers(client);
         tokio::spawn(async move {
             let asked: Vec<(usize, TabId)> = tabs.iter().map(|t| t.number).zip(ids).collect();
             let found = summary::one_shot(
@@ -396,7 +396,7 @@ impl Server {
             )
             .await
             .and_then(|answer| suggestions(&answer, &asked));
-            let _ = tx.send(Event::to::<MissionState>(MissionEvent::TabSuggested(
+            tx.send(Event::to::<MissionState>(MissionEvent::TabSuggested(
                 Box::new(Answered {
                     client,
                     ask,
@@ -425,13 +425,11 @@ impl Server {
         if !latest || !still_asking {
             return;
         }
-        self.in_window(client, self.window_with(client, ASKING), |server| {
-            server.close_overlays(client, ASKING);
-            match found {
-                Ok(suggested) => server.send_to_tab(client, handoff, true, Some(&suggested)),
-                Err(why) => server.tab_not_suggested(client, handoff, &why),
-            }
-        });
+        self.close_overlays(client, ASKING);
+        match found {
+            Ok(suggested) => self.send_to_tab(client, handoff, true, Some(&suggested)),
+            Err(why) => self.tab_not_suggested(client, handoff, &why),
+        }
     }
 
     fn tab_not_suggested(&mut self, client: ClientId, handoff: Handoff, why: &str) {

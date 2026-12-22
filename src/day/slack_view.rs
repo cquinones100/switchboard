@@ -967,7 +967,7 @@ impl Server {
         way: crate::day::slack_reply::Way,
     ) {
         use crate::day::slack_reply::{Delivered, Delivery, Way, deliver_with, token_unused};
-        let tx = self.tx.clone();
+        let tx = self.answers(client);
         let state = crate::day::Dirs::here().state;
         let signed_in = crate::day::slack_reply::sends_as_you(&state);
         let label = match way {

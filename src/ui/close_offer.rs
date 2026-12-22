@@ -21,10 +21,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::mux::part::CtxExt;
-use crate::mux::server::{ClientId, Server};
+use crate::mux::part::{Ctx, CtxExt};
+use crate::mux::server::{ClientId, Event, Server};
 use crate::mux::{PaneId, TabId};
-use crate::ui::{Confirm, Menu, MenuOption, Outcome, Then};
+use crate::ui::{Confirm, Menu, MenuOption, Outcome, Then, Ui, UiEvent};
 use crate::worktree_sweep::offer::{self, Offer};
 
 /// What happens once a yes has closed the tab.
@@ -189,7 +189,7 @@ impl Server {
                 Outcome::Chose(REMOVE) => {
                     let pids = server.pids_of(tab);
                     if server.close_as_asked(client, tab, closed) {
-                        server.remove_offered(found, pids);
+                        server.remove_offered(client, found, pids);
                     }
                 }
                 _ => {}
@@ -278,16 +278,20 @@ impl Server {
 
     /// The offered worktree removed once `pids` have ended and nothing the
     /// question was built from has changed; what happened said.
-    fn remove_offered(&mut self, found: Offer, pids: Vec<u32>) {
+    fn remove_offered(&mut self, client: ClientId, found: Offer, pids: Vec<u32>) {
+        // Done though the client has gone, its words then for whoever is there.
+        let answers = self.answers(client);
+        let say = move |ctx: &mut dyn Ctx, text: String| {
+            let client = ctx.clients().contains_key(&client).then_some(client);
+            answers.send(Event::to::<Ui>(UiEvent::Said { client, text }));
+        };
         self.in_background(
             move || ended(&pids, ENDING),
             move |ctx, ended| {
                 let name = found.name();
                 if !ended {
-                    ctx.say(
-                        None,
-                        &format!("Kept the worktree {name}: its tab's programs hadn't ended"),
-                    );
+                    let text = format!("Kept the worktree {name}: its tab's programs hadn't ended");
+                    say(ctx, text);
                     return;
                 }
                 let open = crate::worktree_sweep::serve::Sweep::open(ctx);
@@ -298,9 +302,8 @@ impl Server {
                             .map(|()| format!("Removed the worktree {name}, kept its branch"))
                             .map_err(|e| format!("Couldn't remove the worktree {name}: {e}")),
                     },
-                    |ctx, said| {
-                        let words = said.unwrap_or_else(|e| e);
-                        ctx.say(None, &words);
+                    move |ctx, said| {
+                        say(ctx, said.unwrap_or_else(|e| e));
                         ctx.mission_worktrees_removed();
                     },
                 );

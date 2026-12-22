@@ -123,6 +123,7 @@ final class BoxesTests: XCTestCase {
             | a | b |
             |---|:-:|
             | 1 | 2 |
+            | - | - |
 
             ```mermaid
             graph TD
@@ -137,7 +138,7 @@ final class BoxesTests: XCTestCase {
                 .heading(2, "Why"), .paragraph("One line\nand the next."),
                 .item(depth: 0, mark: "☑", "done"), .item(depth: 1, mark: "•", "deeper"),
                 .item(depth: 0, mark: "1.", "first"), .quote("quoted\non"),
-                .table([["a", "b"], ["1", "2"]]), .code("mermaid", "graph TD\n\nA-->B"), .rule,
+                .table([["a", "b"], ["1", "2"], ["-", "-"]]), .code("mermaid", "graph TD\n\nA-->B"), .rule,
             ])
     }
 }

@@ -1100,11 +1100,6 @@ pub trait CtxExt: Ctx {
         self.open(client, Box::new(picker), Some(then));
     }
 
-    /// The client's window with an overlay of this kind.
-    fn window_with(&self, client: ClientId, kind: &str) -> Option<Window> {
-        self.clients().get(&client)?.overlays.holding(kind)
-    }
-
     /// Does what comes after a wait in the window it was started from, while
     /// that one is still open, the keys staying in the one they are in by
     /// now.
@@ -1118,14 +1113,16 @@ pub trait CtxExt: Ctx {
             let front = c.overlays.front();
             let elsewhere = window.filter(|w| c.overlays.mission_apart() && *w != front)?;
             c.overlays.bring(elsewhere);
-            Some(front)
+            Some((front, c.overlays.answering.replace(elsewhere)))
         });
         then(self);
-        if let Some(front) = away_from
+        if let Some((front, answering)) = away_from
             && let Some(c) = self.clients_mut().get_mut(&client)
-            && c.overlays.mission_apart()
         {
-            c.overlays.bring(front);
+            c.overlays.answering = answering;
+            if c.overlays.mission_apart() {
+                c.overlays.bring(front);
+            }
         }
     }
 
@@ -1155,9 +1152,13 @@ pub trait CtxExt: Ctx {
             return;
         }
         // The window is read once the command has run, which may open mission
-        // control for what comes to stand over (autopilot's settings).
+        // control for what comes to stand over (autopilot's settings); one
+        // that is itself an answer is in the window that is handled in.
+        let answering = self.clients().get(&client);
+        let answering = answering.and_then(|c| c.overlays.answering);
         self.soon(move |ctx| {
-            let window = ctx.clients().get(&client).map(|c| c.overlays.front());
+            let front = ctx.clients().get(&client).map(|c| c.overlays.front());
+            let window = answering.or(front);
             let tx = ctx.queue();
             tokio::task::spawn_blocking(move || {
                 let found = work();

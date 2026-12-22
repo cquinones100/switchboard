@@ -171,6 +171,9 @@ pub struct Stack {
     pub(crate) layers: Vec<Layer>,
     pub(crate) behind: Vec<Layer>,
     pub(crate) front: windows::Window,
+    /// The window an answer is being handled in, while the keys wait in the
+    /// other (`CtxExt::in_window`).
+    pub(crate) answering: Option<windows::Window>,
     pub(crate) look: Look,
     /// The tab the next box opened is about, while `Server::about_tab`
     /// opens it.

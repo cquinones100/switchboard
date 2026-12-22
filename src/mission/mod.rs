@@ -1751,9 +1751,11 @@ pub enum After {
 pub enum MissionEvent {
     /// Time for the spinners to turn.
     Spin,
-    /// An option at work under the busy box has done: what to say of it.
+    /// An option at work under the busy box has done: the box, and what to
+    /// say of it.
     Done {
         client: ClientId,
+        busy: Option<u64>,
         note: Option<String>,
         after: Option<After>,
     },

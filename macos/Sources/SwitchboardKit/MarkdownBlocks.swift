@@ -16,6 +16,7 @@ public enum MarkdownBlock: Equatable {
     public static func parse(_ text: String) -> [MarkdownBlock] {
         var blocks: [MarkdownBlock] = []
         var words: [String] = []
+        var isUnderHeader = false
         let end = {
             if !words.isEmpty { blocks.append(.paragraph(words.joined(separator: "\n"))) }
             words = []
@@ -59,9 +60,12 @@ public enum MarkdownBlock: Equatable {
                 let cells = cells(bare)
                 let isRuled = cells.allSatisfy { !$0.isEmpty && $0.allSatisfy("-: ".contains) }
                 if case .table(let rows) = blocks.last {
-                    if !isRuled { blocks[blocks.count - 1] = .table(rows + [cells]) }
+                    // Only the line under the header rules it.
+                    if !isRuled || !isUnderHeader { blocks[blocks.count - 1] = .table(rows + [cells]) }
+                    isUnderHeader = false
                 } else {
                     blocks.append(.table([cells]))
+                    isUnderHeader = true
                 }
             } else if let item = item(line) {
                 end()

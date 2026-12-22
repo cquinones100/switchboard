@@ -84,9 +84,12 @@ extension KeyTable {
         "BSpace": (.named("Backspace"), "⌫"), "Delete": (.named("Delete"), "⌦"),
         "Left": (.named("Left"), "←"), "Right": (.named("Right"), "→"),
         "Up": (.named("Up"), "↑"), "Down": (.named("Down"), "↓"),
+        "Home": (.named("Home"), "↖"), "End": (.named("End"), "↘"),
+        "PPage": (.named("PageUp"), "⇞"), "NPage": (.named("PageDown"), "⇟"),
+        "IC": (.named("Insert"), "Insert"), "DC": (.named("Delete"), "⌦"),
     ]
     private static let written = try! NSRegularExpression(
-        pattern: #"(?<![\w-])(C-)?M-(S-)?((?:Space|Enter|BTab|Tab|Escape|Esc|BSpace|Delete|Left|Right|Up|Down)\b|\S)"#)
+        pattern: #"(?<![\w-])(C-)?M-(S-)?((?:Space|Enter|BTab|Tab|Escape|Esc|BSpace|Delete|Left|Right|Up|Down|Home|End|PPage|NPage|IC|DC|F\d+)\b|\S(?![A-Za-z0-9]))"#)
 
     /// The words with each `M-` key in them in the Mac's marks, as the table
     /// has it pressed: `M-d` is `⌘D`, and `M-c`, moved off the Mac's own,
@@ -97,7 +100,10 @@ extension KeyTable {
         for found in written.matches(in: words, range: all).reversed() {
             let holds = { (group: Int) in found.range(at: group).location != NSNotFound }
             let name = text.substring(with: found.range(at: 3))
-            guard let code = named[name]?.code ?? name.unicodeScalars.first.map(Key.Code.char)
+            let function = name.count > 1 ? Int(name.dropFirst()).map(Key.Code.function) : nil
+            guard
+                let code = named[name]?.code ?? function
+                    ?? name.unicodeScalars.first.map(Key.Code.char)
             else { continue }
             let key = Key(code, Mods(shift: holds(2), alt: true, ctrl: holds(1))).normalized
             let pressed = table?.bound.first { $0.value == key }?.key ?? key
@@ -107,6 +113,7 @@ extension KeyTable {
                 isShifted = isShifted || scalar.properties.isUppercase
                 mark = String(Character(scalar)).uppercased()
             }
+            if case .function(let number) = pressed.code { mark = "F\(number)" }
             if pressed.code == .named("BackTab") { mark = "⇥" }
             let held =
                 (pressed.mods.ctrl ? "⌃" : "") + (isShifted ? "⇧" : "")

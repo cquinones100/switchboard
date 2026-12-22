@@ -68,16 +68,6 @@ impl Stack {
         }
     }
 
-    /// The window with an overlay of this kind, the one with the keys first.
-    pub(crate) fn holding(&self, kind: &str) -> Option<Window> {
-        let other = match self.front {
-            Window::Main => Window::Mission,
-            Window::Mission => Window::Main,
-        };
-        let has = |w: &Window| self.of(*w).iter().any(|l| l.overlay.kind() == kind);
-        [self.front, other].into_iter().find(has)
-    }
-
     /// The workspace's own window's overlays.
     pub(crate) fn main(&self) -> &[Layer] {
         self.of(Window::Main)

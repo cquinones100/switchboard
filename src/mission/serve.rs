@@ -1283,9 +1283,12 @@ impl Server {
                 self.part_mut::<MissionState>().spin_pending = false;
                 let mut again = false;
                 for c in self.clients.values_mut() {
-                    let kinds = c.overlays.kinds();
-                    let busy = kinds.contains(&"busy");
-                    let cards = c.overlays.top() == Some("mission")
+                    let busy = c.overlays.every().any(|l| l.overlay.kind() == "busy");
+                    let on_top = |w| {
+                        let top = c.overlays.of(w).last();
+                        top.is_some_and(|l| l.overlay.kind() == "mission")
+                    };
+                    let cards = [Window::Main, Window::Mission].into_iter().any(on_top)
                         && c.overlays.find::<Mission>().is_some_and(|m| {
                             (m.view == 0 || m.grid_has(super::grid::TABS))
                                 && m.snap.tabs.iter().any(|t| {
@@ -1302,11 +1305,16 @@ impl Server {
                 }
             }
             MissionEvent::Relabel { client, text } => {
-                if let Some(c) = self.clients.get_mut(&client)
-                    && let Some(busy) = c.overlays.find_mut::<Busy>()
-                {
-                    busy.set_text(text);
-                    c.dirty = true;
+                // The window it was asked in, whose busy box is its own: the
+                // other may have one too.
+                if let Some(c) = self.clients.get_mut(&client) {
+                    let mut own = c.overlays.layers.iter_mut();
+                    if let Some(busy) =
+                        own.find_map(|l| l.overlay.as_mut().as_any_mut().downcast_mut::<Busy>())
+                    {
+                        busy.set_text(text);
+                        c.dirty = true;
+                    }
                 }
             }
             // On mission control's footer while its launch is still the one
@@ -1332,18 +1340,17 @@ impl Server {
             }
             MissionEvent::Done {
                 client,
+                busy,
                 note,
                 after,
             } => {
-                self.in_window(client, self.window_with(client, "busy"), |server| {
-                    server.close_overlays(client, "busy");
-                    if let Some(after) = after {
-                        server.mission_after(client, after);
-                    }
-                    if let Some(note) = note {
-                        server.mission_note(client, note);
-                    }
-                });
+                self.close_layers(client, |l| Some(l.id) == busy);
+                if let Some(after) = after {
+                    self.mission_after(client, after);
+                }
+                if let Some(note) = note {
+                    self.mission_note(client, note);
+                }
             }
             MissionEvent::Press { pane, presses } => self.press(pane, presses),
             MissionEvent::Reanswer {
@@ -3428,12 +3435,12 @@ impl Server {
             Do::Open(url) => {
                 // The busy box says where it is opening as soon as that is
                 // read, and lasts until the browser comes to the front.
-                let tx = self.tx.clone();
+                let tx = self.answers(client);
                 let via = crate::links::Via::Link;
                 self.mission_busy(client, label, None, open_under_busy(tx, client, url, via));
             }
             Do::OpenCalendar(url) => {
-                let tx = self.tx.clone();
+                let tx = self.answers(client);
                 let via = crate::links::Via::Calendar;
                 self.mission_busy(client, label, None, open_under_busy(tx, client, url, via));
             }
@@ -3861,12 +3868,15 @@ impl Server {
             return;
         }
         self.open(client, Box::new(Busy::new(format!("{label}…"))), None);
+        let opened = self.clients.get(&client);
+        let busy = opened.and_then(|c| c.overlays.layers.last()).map(|l| l.id);
         self.mission_spin_later();
-        let tx = self.tx.clone();
+        let tx = self.answers(client);
         tokio::spawn(async move {
             let (note, after) = work.await;
-            let _ = tx.send(Event::to::<MissionState>(MissionEvent::Done {
+            tx.send(Event::to::<MissionState>(MissionEvent::Done {
                 client,
+                busy,
                 note,
                 after,
             }));
@@ -5863,14 +5873,14 @@ fn jump_key(m: &mut Mission, k: Key) {
 /// that is read and lasts until the browser comes to the front; gives what
 /// to say when it didn't open or hasn't shown yet.
 pub(crate) async fn open_under_busy(
-    tx: tokio::sync::mpsc::UnboundedSender<Event>,
+    tx: crate::mux::part::Answers,
     client: ClientId,
     url: String,
     via: crate::links::Via,
 ) -> Option<String> {
     let opened = tokio::task::spawn_blocking(move || {
         let text = crate::links::opening_words(&url, &via);
-        let _ = tx.send(Event::to::<MissionState>(MissionEvent::Relabel {
+        tx.send(Event::to::<MissionState>(MissionEvent::Relabel {
             client,
             text,
         }));

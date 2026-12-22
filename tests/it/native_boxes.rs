@@ -4,7 +4,7 @@
 //! its key does in a terminal.
 
 use crate::common::TestServer;
-use crate::mission::{ask_where_to_send_held, slack_connector, slack_with_a_message};
+use crate::mission::{ask_where_to_send_held, slack_connector, slack_with, slack_with_a_message};
 use crate::native::NativeClient;
 #[cfg(feature = "net")]
 use crate::tabs::git;
@@ -385,6 +385,70 @@ fn what_follows_a_send_opens_where_it_was_started_and_leaves_the_keys() {
     native.wait_text("still-typing");
 }
 
+#[test]
+fn a_wait_in_each_window_ends_in_its_own() {
+    let server = slack_with("mention", true);
+    // Another message, whose notification is still there once the first's
+    // menu has been opened.
+    let kept = server.state.join("slack.json");
+    let text = std::fs::read_to_string(&kept).unwrap();
+    let mut found: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let mut other = found["items"][0].clone();
+    let ts = other["ts"].as_str().unwrap().replace(".000100", ".000200");
+    (other["ts"], other["channel"], other["where"]) = (ts.into(), "C2".into(), "#web".into());
+    found["items"].as_array_mut().unwrap().push(other);
+    std::fs::write(&kept, found.to_string()).unwrap();
+    let calls = slack_connector(
+        &server,
+        "mcp__claude_ai_Slack__slack_send_message_draft",
+        "attached_draft_exists",
+        true,
+    );
+    let made = std::process::Command::new("mkfifo").arg(&calls).status();
+    assert!(made.unwrap().success());
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    server.ok(&["press", "mission-slack"]);
+    native.wait("the message", |c| {
+        c.mission.as_ref().is_some_and(|m| entries(m).len() > 1)
+    });
+    key(&mut native, "Enter");
+    pick(&mut native, "Reply");
+    native.wait("the reply box", |c| {
+        top(c, Window::Mission).is_some() && menu(c, Window::Mission).is_none()
+    });
+    let reply = top(&native, Window::Mission).unwrap().id;
+    native.type_text("On it");
+    key(&mut native, "Enter");
+    native.wait("it being sent", |c| {
+        top(c, Window::Mission).is_some_and(|b| b.id != reply)
+    });
+    let sending = top(&native, Window::Mission).unwrap().id;
+    // A link opened from the workspace's own Notifications window meanwhile.
+    native.send(FromNative::Front(Window::Main));
+    native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
+    key(&mut native, "M-O");
+    native.wait_text("Ben");
+    key(&mut native, "Enter");
+    native.wait("its menu", |c| menu(c, Window::Main).is_some());
+    let at = |c: &NativeClient| {
+        let menu = menu(c, Window::Main)?;
+        menu.options.iter().position(|o| o.label.contains("Open"))
+    };
+    let row = at(&native).unwrap();
+    act(&mut native, Window::Main, describe::Act::Take(row));
+    native.wait("the link opened", |c| top(c, Window::Main).is_none());
+    let still = top(&native, Window::Mission).map(|b| b.id);
+    assert_eq!(still, Some(sending), "the send still waits");
+    assert!(!std::fs::read_to_string(&calls).unwrap().is_empty());
+    native.wait("what Slack said, over mission control", |c| {
+        menu(c, Window::Mission)
+            .is_some_and(|m| m.options.iter().any(|o| o.label.contains("Take me to it")))
+    });
+    assert_eq!(native.boxes.front, Window::Main);
+    assert!(top(&native, Window::Main).is_none());
+}
+
 /// "Ask Claude where to send this" on the Slack message, asked in mission
 /// control's window and answered once the workspace has the keys: the picker
 /// is over mission control, and what is typed goes to the shell.
@@ -439,7 +503,28 @@ fn what_github_answers_opens_in_the_window_it_was_asked_for_in() {
     let waits = held.clone();
     let github = Fake::github("test-token", move |request| {
         drop(waits.lock());
-        let asked = request.path() == "/graphql" && request.text().contains("issues(states: OPEN");
+        let text = request.text();
+        // A contributor's PR, ready for review, that can't be read again.
+        if text.contains("isCrossRepository maintainerCanModify") {
+            let none = serde_json::json!({ "data": { "repository": { "pullRequest": null } } });
+            return Some(Reply::json(200, none));
+        }
+        if text.contains("pullRequest(number:") {
+            let pr = serde_json::json!({ "number": 11, "title": "Old work", "state": "OPEN",
+                "url": "https://github.com/acme/widgets/pull/11", "isDraft": false,
+                "baseRefName": "main", "headRefName": "old" });
+            let found = serde_json::json!({ "data": { "repository": { "pullRequest": pr } } });
+            return Some(Reply::json(200, found));
+        }
+        if text.contains("states: OPEN") && !text.contains("issues(") {
+            let pr = serde_json::json!({ "number": 7, "title": "Add a theme", "state": "OPEN",
+                "url": "https://github.com/acme/widgets/pull/7", "isDraft": false,
+                "baseRefName": "main", "headRefName": "topic", "isCrossRepository": true,
+                "author": { "login": "someone" } });
+            let listed = serde_json::json!({ "data": { "repository": { "pullRequests": { "nodes": [pr] } } } });
+            return Some(Reply::json(200, listed));
+        }
+        let asked = request.path() == "/graphql" && text.contains("issues(states: OPEN");
         asked.then(|| {
             let issue = serde_json::json!({ "number": 12, "title": "An issue", "assignees": { "nodes": [] } });
             Reply::json(
@@ -460,6 +545,8 @@ fn what_github_answers_opens_in_the_window_it_was_asked_for_in() {
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "start"]);
     let origin = "https://github.com/acme/widgets.git";
     git(&repo, &["remote", "add", "origin", origin]);
+    std::fs::create_dir_all(repo.join(".claude/skills/review-pr")).unwrap();
+    std::fs::write(repo.join(".claude/skills/review-pr/SKILL.md"), "x").unwrap();
     let mut native = NativeClient::attach(&server, 160, 40);
     native.wait_text("$");
     let first = native.screen.tab;
@@ -498,6 +585,33 @@ fn what_github_answers_opens_in_the_window_it_was_asked_for_in() {
     drop(holds);
     native.wait("the answer, over the workspace", |c| {
         top(c, Window::Main).is_some()
+    });
+    assert_eq!(native.boxes.front, Window::Mission);
+    assert!(top(&native, Window::Mission).is_none());
+    // An answer that waits again: a PR looked up by its number, then its
+    // worktree, which can't be made.
+    native.send(FromNative::Front(Window::Main));
+    native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
+    key(&mut native, "Escape");
+    native.wait("no box", |c| top(c, Window::Main).is_none());
+    server.ok(&["press", "review-pr"]);
+    native.wait("the PRs", |c| {
+        list(c).is_some_and(|l| l.rows.iter().any(|r| r.text.contains("#7 Add a theme")))
+    });
+    let holds = held.lock().unwrap();
+    native.type_text("#11");
+    key(&mut native, "Enter");
+    native.wait("the number taken", |c| list(c).is_none());
+    native.send(FromNative::Front(Window::Mission));
+    native.wait("mission control in front", |c| {
+        c.boxes.front == Window::Mission
+    });
+    drop(holds);
+    native.wait("why not, over the workspace", |c| {
+        top(c, Window::Main).is_some_and(|b| {
+            matches!(&b.what, What::Described(Described::Message(m))
+                if format!("{m:?}").contains("Couldn't check out PR #11"))
+        })
     });
     assert_eq!(native.boxes.front, Window::Mission);
     assert!(top(&native, Window::Mission).is_none());

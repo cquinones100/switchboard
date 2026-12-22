@@ -4982,15 +4982,21 @@ fn slack_reply_typed(server: &TestServer, client: &mut TestClient) -> String {
 /// A server whose Slack view holds one message in #dev from Ben, with
 /// replies on and how they go out left at its default, a draft.
 pub(crate) fn slack_with_a_message() -> TestServer {
+    slack_with("channel", false)
+}
+
+/// The same with the message of this kind, and the sidebar when asked.
+pub(crate) fn slack_with(kind: &str, sidebar: bool) -> TestServer {
     // Set from the start, so no thread is read before they hold.
     let server = start(json!({ "view_slack": true, "slack_threads": false,
-        "slack_background": false, "photos": false, "slack_reply": true }));
+        "slack_background": false, "photos": false, "slack_reply": true,
+        "sidebar": sidebar }));
     std::fs::create_dir_all(&server.state).unwrap();
     let secs = switchboard::util::now_ms() / 1000;
     std::fs::write(
         server.state.join("slack.json"),
         json!({ "checked": secs * 1000, "items": [
-            { "kind": "channel", "channel": "C1", "from": "Ben", "where": "#dev",
+            { "kind": kind, "channel": "C1", "from": "Ben", "where": "#dev",
                 "text": "a deploy question", "ts": format!("{}.000100", secs - 500),
                 "link": "https://acme.slack.com/archives/C1/p1" },
         ] })
