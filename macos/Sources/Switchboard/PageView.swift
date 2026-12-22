@@ -194,6 +194,7 @@ final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
         switch (key.code, key.mods) {
         case (.char("["), Mods(alt: true)): goBack()
         case (.char("]"), Mods(alt: true)): goForward()
+        case (.named("Esc"), Mods(alt: true)): closePage()
         case (.char("l"), Mods(ctrl: true)): editAddress()
         case (.char("f"), Mods(ctrl: true)): startFind()
         case (.char("r"), Mods(ctrl: true)): reload()

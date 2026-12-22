@@ -256,11 +256,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
             },
             typed: { [weak self] in self?.send(.go(tab: tab, typed: $0)) },
             openLink: { [weak self] in self?.openLink($0, $1) },
-            close: { [weak self] in
-                guard let self, let pane = pages[tab]?.pane else { return }
-                send(.pane(pane))
-                send(.key(Key(.named("Esc"), Mods(alt: true))))
-            })
+            close: { [weak self] in self?.send(.shut(tab: tab)) })
         pageViews[tab] = view
         addSubview(view, positioned: .below, relativeTo: nil)
         return view

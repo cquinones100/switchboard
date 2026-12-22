@@ -46,6 +46,9 @@ pub enum FromNative {
     /// Typed in the address bar of the tab's page: an address, or words to
     /// search for, which the page is told where to go for.
     Go { tab: TabId, typed: String },
+    /// The tab's page closed by its button or key, which no pane's keyboard
+    /// mode has a say in.
+    Shut(TabId),
     /// What is selected in the pane, for the clipboard.
     Copy,
     /// The menu bar is opening: the commands as they are now, sent when

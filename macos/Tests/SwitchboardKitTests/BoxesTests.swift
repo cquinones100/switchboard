@@ -63,6 +63,7 @@ final class BoxesTests: XCTestCase {
         XCTAssertEqual(try sent(.mission(.filter)), #"{"Native":{"Mission":"Filter"}}"#)
         XCTAssertEqual(try sent(.front(.main)), #"{"Native":{"Front":"Main"}}"#)
         XCTAssertEqual(try sent(.pane(3)), #"{"Native":{"Pane":3}}"#)
+        XCTAssertEqual(try sent(.shut(tab: 2)), #"{"Native":{"Shut":2}}"#)
         XCTAssertEqual(
             try sent(.page(tab: 1, address: "https://a.b/")),
             #"{"Native":{"Page":{"address":"https://a.b/","tab":1}}}"#)

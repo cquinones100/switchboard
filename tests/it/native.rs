@@ -1098,6 +1098,21 @@ mod page {
     }
 
     #[test]
+    fn a_page_closes_by_its_button_with_extended_keys_off() {
+        let server = TestServer::start_with_settings(
+            r#"{"browser_view": true, "lone_pane_width": "100", "extended_keys": false}"#,
+        );
+        stand_in_chrome(&server);
+        let mut native = NativeClient::attach(&server, 220, 40);
+        native.wait_text("$");
+        browse(&server, "https://example.com/");
+        native.wait("the page", |c| shown(c).is_some());
+        native.send(FromNative::Shut(native.screen.tab.unwrap()));
+        native.wait("no page", |c| shown(c).is_none());
+        native.wait("its pane alone", |c| c.screen.panes.len() == 1);
+    }
+
+    #[test]
     fn a_view_opened_for_a_native_client_alone_starts_no_chrome() {
         let server =
             TestServer::start_with_settings(r#"{"browser_view": true, "lone_pane_width": "100"}"#);

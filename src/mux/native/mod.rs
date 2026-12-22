@@ -586,8 +586,10 @@ impl Server {
             FromNative::Page { tab, address } => return self.native_page(id, tab, &address, true),
             #[cfg(feature = "browser")]
             FromNative::Go { tab, typed } => return self.native_go(id, tab, &typed),
+            #[cfg(feature = "browser")]
+            FromNative::Shut(tab) => return self.native_shut(id, tab),
             #[cfg(not(feature = "browser"))]
-            FromNative::Page { .. } | FromNative::Go { .. } => return,
+            FromNative::Page { .. } | FromNative::Go { .. } | FromNative::Shut(_) => return,
             FromNative::Copy => return self.native_copy(id),
             FromNative::Commands => return self.ask_native_commands(id, 0),
             FromNative::Run(name) => return self.run_native_command(id, &name),
@@ -844,6 +846,15 @@ impl Server {
         match address::go(typed, &address::search_page()) {
             Ok(to) => self.native_page(id, tab, to.url(), false),
             Err(why) => self.say(Some(id), &why),
+        }
+    }
+
+    /// A native client's page closed, and the browser view it stands for.
+    #[cfg(feature = "browser")]
+    fn native_shut(&mut self, id: ClientId, tab: TabId) {
+        self.take_input(id, Vec::new());
+        if let Some(view) = crate::browser::serve::open_in(self, tab) {
+            crate::views::Views::close_view(self, view);
         }
     }
 
