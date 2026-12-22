@@ -8,6 +8,7 @@
 mod common;
 
 mod agent;
+mod app_notices;
 mod apply_actions;
 mod autopilot;
 mod awake;

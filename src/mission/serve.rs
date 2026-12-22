@@ -1425,9 +1425,9 @@ impl Server {
         self.mission_redraw();
     }
 
-    /// A reminder come due says so once: a banner (with the notifications
-    /// setting on) and a box on the client used last, naming the tab and
-    /// what it is for. Once said, the tab's `@remind_said` holds its time,
+    /// A reminder come due says so once: a notification (with the
+    /// notifications setting on; the macOS app's, else a banner) and a box
+    /// on the client used last, naming the tab and what it is for. Once said, the tab's `@remind_said` holds its time,
     /// so it isn't said again, and one that came due while nothing could
     /// show it is said when something can. Come due in the tab in front, it
     /// is done with once you have typed in that session since, as going to
@@ -1458,7 +1458,14 @@ impl Server {
                     .map(|n| format!(" · {n}"))
                     .unwrap_or_default();
                 let text = format!("Reminder: {} {}{note}", t.index, t.name);
-                if notify && tokio::runtime::Handle::try_current().is_ok() {
+                let notice = crate::mux::native::wire::Notice {
+                    title: "Switchboard".into(),
+                    text: text.clone(),
+                    tab: Some(t.id),
+                    ask: None,
+                };
+                let in_app = notify && self.tell_app(notice);
+                if notify && !in_app && tokio::runtime::Handle::try_current().is_ok() {
                     let words = text.clone();
                     tokio::task::spawn_blocking(move || {
                         crate::platform::notify("Switchboard", &words)

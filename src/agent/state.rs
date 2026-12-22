@@ -181,6 +181,9 @@ pub struct PaneAgent {
     /// The call the wait is on (its `tool_use_id`), when the hook that
     /// began the wait named one: another call ending leaves the wait.
     pub wait_call: Option<String>,
+    /// Whether you have looked at its tab since it began to wait, which
+    /// takes it off the macOS app's badge (src/mux/native/notices.rs).
+    pub wait_seen: bool,
     /// When the conversation itself last ran a hook (ms), which tells work
     /// you interrupted from work a prompt came after.
     pub heard: i64,
@@ -1012,6 +1015,15 @@ impl Agents {
         changed
     }
 
+    /// The waits of these panes have been looked at.
+    pub fn waits_seen(&mut self, panes: &[PaneId]) {
+        for pane in panes {
+            if let Some(agent) = self.panes.get_mut(pane) {
+                agent.wait_seen = agent.state == Some(State::Waiting);
+            }
+        }
+    }
+
     /// Claude Code said the pane's session went idle at `at_ms` (ms), its
     /// session file's status: a turn can end with no hook, as a /compact you
     /// typed that failed or that you cancelled does (no PostCompact), so a
@@ -1284,6 +1296,7 @@ fn set_state(agent: &mut PaneAgent, state: Option<State>, now: i64, front: bool)
     };
     let changed = agent.state != state;
     agent.state = state;
+    agent.wait_seen = false;
     agent.since = if state.is_some() { now } else { 0 };
     changed
 }

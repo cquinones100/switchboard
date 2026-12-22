@@ -27,8 +27,8 @@
   {
     "key": "notifications",
     "category": "Notifications",
-    "label": "Push notifications",
-    "description": "A desktop notification, named for the tab, when a Claude tab waits on you",
+    "label": "Desktop notifications",
+    "description": "A notification named for the tab when its Claude waits on you or its reminder comes due, and the macOS app's own: its notifications with their answers, its Dock badge and its menu bar item; off stops all of them",
     "default": true
   },
   {

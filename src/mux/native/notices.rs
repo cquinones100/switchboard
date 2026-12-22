@@ -1,0 +1,413 @@
+//! What a native client shows outside its window: notifications in place of
+//! the desktop's own, with a waiting Claude's answers on them, and the tabs
+//! waiting on you, for its badge and its menu. All of it follows Settings'
+//! `notifications`.
+//!
+//! A notice goes to one client, the one used last of those that said they
+//! can show one (`FromNative::Notices`, sent as macOS allows it or not);
+//! with none, whoever has the notice tells you another way (`tell_app`).
+//!
+//! An answer or a reply chosen on a notification may come long after it was
+//! shown, so each names the prompt it was shown for and is refused once
+//! another shows. Both go through the remote front-ends' own code
+//! (src/remote/serve.rs), and one that couldn't be given is told in a notice
+//! of its own, since the window may be behind everything.
+//!
+//! A reply is the question's own answer where it takes your words. Any other
+//! prompt is declined with Esc, and the reply sent as a message once Claude's
+//! prompt box is back, as Claude Code's "No, and tell Claude what to do
+//! differently" does. An answer may bring the next of several questions,
+//! which no hook tells of, so the screen is read again in a moment
+//! (`Later::Next`).
+//!
+//! A wait has been seen once its tab has been in front for a moment in a
+//! window with the keys: a tab in front of an app behind the others hasn't.
+
+use std::time::Duration;
+
+use super::wire::{Answer, Ask, Notice, ToNative, Waiting, WaitingTab};
+use super::{NativeClients, NativeEvent};
+use crate::agent::{SEEN_DELAY, State, WaitKind, screen};
+use crate::mux::proto::ServerMsg;
+use crate::mux::server::{Client, ClientId, Event, Reply, Server};
+use crate::mux::{PaneId, TabId};
+use crate::remote::protocol::How;
+use crate::remote::serve::{Remote, Replied};
+use crate::settings::{self, Key};
+
+/// Who answered, as the server's log names it after "from your".
+const APP: &str = "Mac app";
+
+/// How long an answer has to bring the next question.
+const NEXT_QUESTION: Duration = Duration::from_secs(1);
+/// How often, and how many times, a declined prompt is looked for before
+/// the message after it is given up on.
+const DECLINED_EVERY: Duration = Duration::from_millis(300);
+const DECLINED_LOOKS: u32 = 20;
+
+/// What is done in a moment, once a pane has taken what was pressed.
+#[derive(Debug)]
+pub enum Later {
+    /// A tab that came to the front, or whose window took the keys.
+    LookedAt(TabId),
+    /// A prompt answered, by its id: the one it brought, if any, told.
+    Next { pane: PaneId, answered: String },
+    /// Your own answer ticked in a question of several: submitted.
+    Submit { pane: PaneId, answered: String },
+    /// A prompt declined: `text` sent once it is gone.
+    Message {
+        pane: PaneId,
+        text: String,
+        looks: u32,
+    },
+}
+
+fn later(event: Later) -> Event {
+    Event::to::<NativeClients>(NativeEvent::Later(event))
+}
+
+/// Whether the app's notifications, badge and menu are on, read now as the
+/// banner reads it.
+fn notifications_on() -> bool {
+    settings::setting(Key::NOTIFICATIONS) != Some(serde_json::Value::Bool(false))
+}
+
+impl Server {
+    /// Sends a notice to the attached app: whether one that can show it is
+    /// attached.
+    pub(crate) fn tell_app(&self, notice: Notice) -> bool {
+        self.clients
+            .values()
+            .filter(|c| c.native.as_ref().is_some_and(|n| n.notices))
+            .max_by_key(|c| c.activity)
+            .is_some_and(|c| {
+                let said = ToNative::Notice(notice);
+                c.tx.send(ServerMsg::Native(said)).is_ok()
+            })
+    }
+
+    /// `app-notice [-s source] text...`: the text shown by the attached app,
+    /// refused where it wouldn't reach you: with none attached that can show
+    /// it, with Settings' `notifications` off, and while you're away from the
+    /// computer it is on.
+    pub(crate) fn cmd_app_notice(&self, source: Option<&str>, text: &str) -> Result<Reply, String> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err("Usage: switchboard app-notice [-s source] <text>".into());
+        }
+        if !notifications_on() {
+            return Err("notifications are off in Settings".into());
+        }
+        if self.away_now() {
+            return Err("you're away from the computer".into());
+        }
+        let notice = Notice {
+            title: source.unwrap_or("Switchboard").to_string(),
+            text: text.to_string(),
+            tab: None,
+            ask: None,
+        };
+        if !self.tell_app(notice) {
+            return Err("no app that can show it is attached".into());
+        }
+        Ok(Reply::ok(""))
+    }
+
+    /// What a waiting pane's notification offers, and the words it asks
+    /// about: a permission's whole command or path, else the question.
+    pub(crate) fn ask_of(&self, pane: PaneId) -> (Ask, Option<String>) {
+        let found = self.part::<Remote>().prompt_of(self, pane);
+        let permission = self
+            .agents
+            .get(pane)
+            .and_then(|a| a.ask.as_ref())
+            .filter(|w| w.kind == WaitKind::Permission && !w.words.is_empty())
+            .map(|w| w.words.clone());
+        let about = permission.or_else(|| found.as_ref().map(|p| p.question.clone()));
+        let ask = Ask {
+            pane,
+            prompt: found.as_ref().map(screen::hash_of),
+            answers: found.as_ref().map(answers_of).unwrap_or_default(),
+        };
+        (ask, about)
+    }
+
+    /// The title a tab's notifications have, as the banner's.
+    pub(crate) fn notice_title(&self, tab: TabId) -> String {
+        let name = self.tabs.get(&tab).map(|t| t.display_name().to_string());
+        format!(
+            "Claude Code: {}:{}",
+            self.tab_number(tab),
+            name.unwrap_or_default()
+        )
+    }
+
+    /// A native client's window took the keys, or lost them; a terminal's
+    /// too, as it reports it.
+    pub(in crate::mux) fn window_focus(&mut self, id: ClientId, has: bool) {
+        if let Some(pane) = self.current_pane(id) {
+            self.send_focus(pane, has);
+        }
+        let Some(c) = self.clients.get_mut(&id) else {
+            return;
+        };
+        let session = c.session.clone();
+        if let Some(n) = c.native.as_mut() {
+            n.behind = !has;
+        } else {
+            let terminals = &mut self.part_mut::<NativeClients>().behind;
+            terminals.retain(|other| *other != id);
+            terminals.extend((!has).then_some(id));
+        }
+        if has && let Some(tab) = self.session(&session).map(|s| s.current) {
+            self.send_later(SEEN_DELAY, later(Later::LookedAt(tab)));
+        }
+    }
+
+    /// Whether a tab is in front in a window that has the keys, as far as
+    /// its terminal says.
+    fn looked_at(&self, tab: TabId) -> bool {
+        let terminals = &self.part::<NativeClients>().behind;
+        let is_behind = |c: &Client| match &c.native {
+            Some(n) => n.behind,
+            None => terminals.contains(&c.id),
+        };
+        self.session_of_tab(tab).is_some_and(|s| {
+            s.current == tab
+                && self
+                    .clients
+                    .values()
+                    .any(|c| c.session == s.name && !is_behind(c))
+        })
+    }
+
+    /// A tab's waits have been seen, when it is being looked at.
+    pub(crate) fn see_waits(&mut self, tab: TabId) {
+        if self.looked_at(tab) {
+            self.waits_seen(tab);
+        }
+    }
+
+    /// A tab's waits have been seen, here or from elsewhere.
+    pub(crate) fn waits_seen(&mut self, tab: TabId) {
+        let panes = self.tab_panes(tab);
+        self.agents.waits_seen(&panes);
+    }
+
+    /// Tells the native clients what each draw may have changed for them:
+    /// the browser views at rest, and the tabs waiting on you.
+    pub(in crate::mux) fn tell_native_clients(&mut self) {
+        self.rest_browser_views();
+        if self.clients.values().all(|c| c.native.is_none()) {
+            return;
+        }
+        let waiting = self.waiting_tabs();
+        for c in self.clients.values_mut() {
+            if let Some(n) = c.native.as_mut()
+                && n.waiting.as_ref() != Some(&waiting)
+            {
+                n.waiting = Some(waiting.clone());
+                let said = ToNative::Waiting(waiting.clone());
+                let _ = c.tx.send(ServerMsg::Native(said));
+            }
+        }
+    }
+
+    /// The tabs whose Claude waits on you, by their numbers.
+    fn waiting_tabs(&self) -> Waiting {
+        if !settings::is_on(Key::NOTIFICATIONS) {
+            return Waiting::default();
+        }
+        let mut tabs: Vec<WaitingTab> = Vec::new();
+        for pane in self.agents.waiting() {
+            let (Some(agent), Some(slot)) = (self.agents.get(pane), self.panes.get(&pane)) else {
+                continue;
+            };
+            let id = slot.tab;
+            if self.session_of_tab(id).is_none() {
+                continue;
+            }
+            // Of two panes waiting in one tab, seen once both are.
+            if let Some(tab) = tabs.iter_mut().find(|t| t.tab == id) {
+                tab.seen &= agent.wait_seen;
+                continue;
+            }
+            let name = self.tabs.get(&id).map(|t| t.display_name().to_string());
+            tabs.push(WaitingTab {
+                tab: id,
+                number: self.tab_number(id),
+                name: name.unwrap_or_default(),
+                about: agent.wait.clone().unwrap_or_default(),
+                seen: agent.wait_seen,
+            });
+        }
+        tabs.sort_by_key(|t| t.number);
+        Waiting { on: true, tabs }
+    }
+
+    /// A tab chosen in a notification or the menu, brought to the front.
+    pub(super) fn native_open(&mut self, id: ClientId, tab: TabId) {
+        if self.session_of_tab(tab).is_some() {
+            self.mission_close(id);
+            self.go_to_tab(id, tab);
+        }
+    }
+
+    /// An answer chosen on a notification, for the prompt it was shown for.
+    pub(super) fn native_answer(&mut self, pane: PaneId, prompt: String, reply: &str) {
+        let how = How {
+            from: Some(APP),
+            expect: Some(&prompt),
+            ..How::default()
+        };
+        match self.with(|r: &mut Remote, ctx| r.answer(ctx, pane, reply, false, how)) {
+            Ok(_) => self.next_later(pane, prompt),
+            Err(why) => self.not_given(pane, "Your answer wasn't given", &why, None),
+        }
+    }
+
+    /// A reply typed on a notification.
+    pub(super) fn native_reply(&mut self, pane: PaneId, prompt: Option<String>, text: String) {
+        let expect = prompt.as_deref();
+        let done = self.with(|r: &mut Remote, ctx| r.reply(ctx, pane, &text, expect, APP));
+        let answered = prompt.unwrap_or_default();
+        match done {
+            Ok(Replied::Sent) => {}
+            Ok(Replied::Answered) => self.next_later(pane, answered),
+            Ok(Replied::Ticked) => {
+                self.send_later(NEXT_QUESTION, later(Later::Submit { pane, answered }));
+            }
+            Ok(Replied::Declined) => {
+                let message = Later::Message {
+                    pane,
+                    text,
+                    looks: DECLINED_LOOKS,
+                };
+                self.send_later(DECLINED_EVERY, later(message));
+            }
+            Err(why) => self.not_given(pane, "Your reply wasn't sent", &why, Some(&text)),
+        }
+    }
+
+    fn next_later(&self, pane: PaneId, answered: String) {
+        self.send_later(NEXT_QUESTION, later(Later::Next { pane, answered }));
+    }
+
+    pub(crate) fn native_later(&mut self, event: Later) {
+        match event {
+            Later::LookedAt(tab) => self.see_waits(tab),
+            Later::Next { pane, answered } => self.tell_next(pane, &answered),
+            Later::Submit { pane, answered } => {
+                let how = How {
+                    from: Some(APP),
+                    ..How::default()
+                };
+                let ticking = self
+                    .part::<Remote>()
+                    .prompt_of(self, pane)
+                    .is_some_and(|p| p.multi);
+                if !ticking {
+                    return self.next_later(pane, answered);
+                }
+                match self.with(|r: &mut Remote, ctx| r.answer(ctx, pane, "submit", false, how)) {
+                    Ok(_) => self.next_later(pane, answered),
+                    Err(why) => self.not_given(pane, "Your answer wasn't submitted", &why, None),
+                }
+            }
+            Later::Message { pane, text, looks } => {
+                if !self.part::<Remote>().at_its_box(self, pane) && looks > 0 {
+                    let again = Later::Message {
+                        pane,
+                        text,
+                        looks: looks - 1,
+                    };
+                    return self.send_later(DECLINED_EVERY, later(again));
+                }
+                let how = How {
+                    from: Some(APP),
+                    ..How::default()
+                };
+                let sent = self.with(|r: &mut Remote, ctx| r.answer(ctx, pane, &text, true, how));
+                if let Err(why) = sent {
+                    let what = "It was declined, but your reply wasn't sent";
+                    self.not_given(pane, what, &why, Some(&text));
+                }
+            }
+        }
+    }
+
+    /// The question an answer brought, told as the one before it was.
+    fn tell_next(&self, pane: PaneId, answered: &str) {
+        let Some(tab) = self.panes.get(&pane).map(|s| s.tab) else {
+            return;
+        };
+        if self.agents.state(pane) != Some(State::Waiting) || !notifications_on() {
+            return;
+        }
+        let (ask, about) = self.ask_of(pane);
+        if ask.prompt.as_deref().is_none_or(|id| id == answered) {
+            return;
+        }
+        self.tell_app(Notice {
+            title: self.notice_title(tab),
+            text: about.unwrap_or_default(),
+            tab: Some(tab),
+            ask: Some(ask),
+        });
+    }
+
+    /// Says that what was chosen or typed on a notification went nowhere,
+    /// with the words typed, which are nowhere else.
+    fn not_given(&self, pane: PaneId, what: &str, why: &str, typed: Option<&str>) {
+        let Some(tab) = self.panes.get(&pane).map(|s| s.tab) else {
+            return;
+        };
+        let typed = typed.map(|t| format!("\nYou wrote: {t}"));
+        self.tell_app(Notice {
+            title: self.notice_title(tab),
+            text: format!("{what}: {why}{}", typed.unwrap_or_default()),
+            tab: Some(tab),
+            ask: None,
+        });
+    }
+}
+
+/// The answers a notification can give a prompt with one press: its options
+/// but the one your own words replace, and none for a question of several
+/// answers, where a press only ticks one.
+fn answers_of(found: &screen::Prompt) -> Vec<Answer> {
+    if found.multi {
+        return Vec::new();
+    }
+    found
+        .options
+        .iter()
+        .filter(|o| Some(o.n) != found.free)
+        .map(|o| Answer {
+            reply: o.n.to_string(),
+            label: o.label.clone(),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn labels(screen: &str) -> Vec<String> {
+        let found = screen::options_in(screen).expect("a prompt");
+        answers_of(&found).into_iter().map(|a| a.label).collect()
+    }
+
+    #[test]
+    fn a_question_offers_its_answers_but_your_own_and_none_to_tick() {
+        let single = include_str!("../../agent/screens/claude-code-2.1.341/single-select.txt");
+        assert_eq!(labels(single), ["Sidebar", "Top bar", "Single page"]);
+        let review = include_str!(
+            "../../agent/screens/claude-code-2.1.341/two-questions-submit-answered.txt"
+        );
+        assert_eq!(labels(review), ["Submit answers", "Cancel"]);
+        let several = include_str!("../../agent/screens/claude-code-2.1.341/multi-select.txt");
+        assert!(labels(several).is_empty());
+    }
+}

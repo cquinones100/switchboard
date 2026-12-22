@@ -12,6 +12,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let workspace = WorkspaceView()
     private let menuBar = MenuBar()
     private lazy var status = StatusView { [weak self] in self?.act($0) }
+    private let notifications = Notifications()
+    private lazy var waiting = WaitingMenu { [weak self] in self?.open(tab: $0) }
+    /// Whether macOS lets the app show notifications, once it has said.
+    private var mayNotify: Bool?
     private var connection: Connection?
     private var server: Server?
     /// Whether the server was upgraded for the attach under way.
@@ -35,14 +39,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.setFrameAutosaveName("workspace")
         workspace.send = { [weak self] in self?.connection?.send($0) }
         workspace.openLink = { [weak self] in self?.server?.open($0, from: $1) }
+        notifications.allowed = { [weak self] in self?.tell(mayNotify: $0) }
+        notifications.choose = { [weak self] in self?.choose($1, on: $0) }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
+        notifications.askLeave()
         attach()
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) { notifications.look() }
+
+    private func tell(mayNotify may: Bool) {
+        if mayNotify != may { connection?.send(.notices(may)) }
+        mayNotify = may
+    }
+
+    private func choose(_ choice: Notice.Choice, on notice: Notice) {
+        // Attached to nothing, the window says why an answer went nowhere.
+        if choice == .click || connection == nil { bringForward() }
+        if let message = notice.message(for: choice) { connection?.send(message) }
+    }
+
+    private func open(tab: Int) {
+        bringForward()
+        connection?.send(.open(tab: tab))
+    }
+
+    private func bringForward() {
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+
+    private func take(_ now: Waiting) {
+        waiting.show(now)
+        notifications.keep(now)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
     }
+
+    func applicationWillTerminate(_ notification: Notification) { notifications.letGo() }
 
     func windowDidBecomeKey(_ notification: Notification) { workspace.focusChanged() }
     func windowDidResignKey(_ notification: Notification) { workspace.focusChanged() }
@@ -50,6 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func show(_ said: Status) {
         connection = nil
         menuBar.show([])
+        take(.off)
         status.show(said)
         window.title = "Switchboard"
         window.contentView = status
@@ -87,13 +125,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             to: server, size: workspace.grid(in: window), home: home,
             receive: { [weak self] in self?.receive($0) },
             end: { [weak self] in self?.end($0) })
-        if connection == nil { end(.gone) }
+        guard let connection else { return end(.gone) }
+        if let mayNotify { connection.send(.notices(mayNotify)) }
     }
 
     /// The workspace takes the window with its first screen, so nothing is
     /// drawn for a server that turns out to speak another version.
     private func receive(_ message: FromServer) {
         if case .commands(let commands) = message { return menuBar.show(commands) }
+        switch message {
+        case .notice(let notice): return notifications.show(notice)
+        case .waiting(let now): return take(now)
+        default: break
+        }
         guard case .screen = message, window.contentView !== workspace else {
             return workspace.take(message)
         }

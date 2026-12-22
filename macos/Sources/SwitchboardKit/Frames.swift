@@ -77,6 +77,8 @@ public enum Frames {
         if let keys = native.Forget { return .forget(keys) }
         if let keys = native.Keys { return .keys(keys) }
         if let commands = native.Commands { return .commands(commands) }
+        if let notice = native.Notice { return .notice(notice) }
+        if let waiting = native.Waiting { return .waiting(waiting) }
         return .other
     }
 
@@ -98,6 +100,8 @@ public enum Frames {
             let Forget: [UInt64]?
             let Keys: KeyTable?
             let Commands: [Command]?
+            let Notice: SwitchboardKit.Notice?
+            let Waiting: SwitchboardKit.Waiting?
         }
         let Exit: Exit?
         let Output: [UInt8]?

@@ -61,7 +61,7 @@ fn run_hook(
 }
 
 /// A hook in `pane`, which must succeed and say nothing.
-fn hook(server: &TestServer, pane: &str, event: &str, input: Value) {
+pub fn hook(server: &TestServer, pane: &str, event: &str, input: Value) {
     let got = run_hook(
         &server.home,
         &server.state,
@@ -99,7 +99,7 @@ fn start(extra: Value) -> TestServer {
 
 /// Writes a Claude session file for `pid`, as Claude Code does for each of
 /// its processes.
-fn session_file(home: &Path, pid: u64, session: Value) {
+pub fn session_file(home: &Path, pid: u64, session: Value) {
     let dir = home.join(".claude/sessions");
     std::fs::create_dir_all(&dir).unwrap();
     let mut file = json!({"pid": pid, "entrypoint": "cli"});

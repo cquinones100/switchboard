@@ -5,7 +5,7 @@ import Foundation
 /// from 0 at the top left.
 public enum Wire {
     /// The version of the protocol the app speaks (`native::VERSION`).
-    public static let version = 2
+    public static let version = 3
 }
 
 public struct Mods: Codable, Hashable {
@@ -115,10 +115,18 @@ public enum ToServer: Encodable, Equatable {
     case commands
     /// A command chosen in the menu bar, by its name.
     case run(String)
+    /// Whether macOS lets the app show notifications.
+    case notices(Bool)
+    /// A tab to bring to the front.
+    case open(tab: Int)
+    /// An answer chosen on a notification, and a reply typed on one, for the
+    /// prompt it was shown for.
+    case answer(pane: Int, prompt: String, reply: String)
+    case reply(pane: Int, prompt: String?, text: String)
 
     private enum Outer: String, CodingKey { case Attach, Resize, Native }
     private enum Inner: String, CodingKey {
-        case Key, Program, Mouse, Paste, Focus, Scroll, Run
+        case Key, Program, Mouse, Paste, Focus, Scroll, Run, Notices, Open, Answer, Reply
     }
 
     private struct Attach: Encodable {
@@ -135,6 +143,18 @@ public enum ToServer: Encodable, Equatable {
     private struct Scroll: Encodable {
         let pane: Int
         let rows: Int
+    }
+
+    private struct Answer: Encodable {
+        let pane: Int
+        let prompt: String
+        let reply: String
+    }
+
+    private struct Reply: Encodable {
+        let pane: Int
+        let prompt: String?
+        let text: String
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -165,6 +185,12 @@ public enum ToServer: Encodable, Equatable {
         case .focus(let has): try inner.encode(has, forKey: .Focus)
         case .scroll(let pane, let rows):
             try inner.encode(Scroll(pane: pane, rows: rows), forKey: .Scroll)
+        case .notices(let can): try inner.encode(can, forKey: .Notices)
+        case .open(let tab): try inner.encode(tab, forKey: .Open)
+        case .answer(let pane, let prompt, let reply):
+            try inner.encode(Answer(pane: pane, prompt: prompt, reply: reply), forKey: .Answer)
+        case .reply(let pane, let prompt, let text):
+            try inner.encode(Reply(pane: pane, prompt: prompt, text: text), forKey: .Reply)
         case .attach, .resize, .copy, .commands: break
         }
     }
@@ -188,6 +214,8 @@ public enum FromServer: Equatable {
     case commands([Command])
     case picture(key: UInt64, width: Int, height: Int, pixels: Data)
     case file(name: String, Data)
+    case notice(Notice)
+    case waiting(Waiting)
     /// One the app has no use for, or a later server's.
     case other
 }

@@ -2,17 +2,20 @@
 //! first way that takes it: a DM from your Slack app's bot, when its token
 //! and its owner are stored (`integrations::slack`), the DM's channel kept
 //! in the state directory (`slack::DM_FILE`) so the Slack view leaves its posts
-//! out; else, while the phone's policy pushes a notice (`remote::notify`,
-//! Settings' `phone`), a push to each paired device that turned
-//! notifications on (`phone::push`), titled `<computer> · <source>`; else a
-//! notification in Notifications, through the server's `notice` command.
+//! out; else, while the macOS app is attached and you're at the computer, a
+//! notification of the app's, through the server's `app-notice` command,
+//! which follows Settings' `notifications`; else, while the phone's policy
+//! pushes a notice (`remote::notify`, Settings' `phone`), a push to each
+//! paired device that turned notifications on (`phone::push`), titled
+//! `<computer> · <source>`; else a notification in Notifications, through
+//! the server's `notice` command.
 //! A way that fails passes it on to the next, saying why on stderr. It
-//! prints which way it went, and exits 0 when Slack or a push took it and
-//! 1 when only Notifications did, for the skill that ran it (`oncall`) to
-//! count as not reaching you. `land-lock`'s landing notice takes the Slack
+//! prints which way it went, and exits 0 when Slack, the app or a push took
+//! it and 1 when only Notifications did, for the skill that ran it
+//! (`oncall`) to count as not reaching you. `land-lock`'s landing notice takes the Slack
 //! step alone (`to_slack`), since Notifications has the landing already.
 //!
-//! No setting: it runs only when a skill or the person runs it.
+//! No setting of its own: it runs only when a skill or the person runs it.
 
 use std::process::ExitCode;
 
@@ -22,6 +25,7 @@ use crate::integrations::slack;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Way {
     Slack,
+    App,
     Phone,
     Notifications,
 }
@@ -31,6 +35,7 @@ impl Way {
     pub fn words(self) -> &'static str {
         match self {
             Way::Slack => "Sent to your Slack app's DM.",
+            Way::App => "Shown by the macOS app.",
             Way::Phone => "Pushed to your phone.",
             Way::Notifications => "Added to Notifications.",
         }
@@ -51,6 +56,9 @@ pub fn send(text: &str, source: Option<&str>) -> Result<Way, String> {
     if to_slack(&slack_text) {
         return Ok(Way::Slack);
     }
+    if in_app(text, source.unwrap_or("Switchboard")) {
+        return Ok(Way::App);
+    }
     match push(text, source.unwrap_or("Switchboard")) {
         Ok(true) => return Ok(Way::Phone),
         Ok(false) => {}
@@ -65,6 +73,13 @@ pub fn send(text: &str, source: Option<&str>) -> Result<Way, String> {
         Ok((_, _, err)) => Err(format!("Notifications: {}", err.trim())),
         Err(e) => Err(format!("Notifications: {e:#}")),
     }
+}
+
+/// `text` shown by the attached macOS app: whether it was. An app not
+/// attached is no failure, so nothing is said of it.
+fn in_app(text: &str, source: &str) -> bool {
+    let asked = crate::mux::socket::ask(&["app-notice", "-s", source, "--", text]);
+    matches!(asked, Ok((0, _, _)))
 }
 
 /// `text` posted in the Slack app's DM: whether it was. The DM's channel

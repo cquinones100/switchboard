@@ -1570,6 +1570,8 @@ mod tests {
                     pictures: vec![(u64::MAX, 64)],
                     scrolled: vec![PaneId(4)],
                     pages: Vec::new(),
+                    notices: true,
+                    behind: true,
                 }),
             }],
             next_pane: 9,

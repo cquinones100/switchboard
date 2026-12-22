@@ -656,6 +656,7 @@ impl Ctx for Server {
         fn statusline_tick();
         fn unprompted_tick();
         fn agent_seen(tab: TabId);
+        fn native_later(event: crate::mux::native::notices::Later);
         fn ui_event(event: crate::ui::UiEvent);
         fn upgrade_event(event: crate::mux::upgrade::UpgradeEvent);
         fn spawn_pane(

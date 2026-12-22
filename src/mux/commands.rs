@@ -145,6 +145,7 @@ pub const NAMES: &[&str] = &[
     "upgrade",
     "say",
     "notice",
+    "app-notice",
     "picture",
     "look",
     "behavior-map-show",
@@ -259,6 +260,10 @@ pub const USAGE: &[(&str, &str)] = &[
     (
         "notice",
         "notice text...: a notification in Notifications, kept there until dismissed or the server restarts (switchboard notify's last way)",
+    ),
+    (
+        "app-notice",
+        "app-notice [-s source] text...: a notification shown by the attached macOS app, titled source (switchboard notify's way after Slack); refused with none attached that can show one, with Settings' notifications off and while you're away from the computer",
     ),
     (
         "picture",
@@ -666,6 +671,8 @@ impl Server {
             }
             "say" => Ok(self.cmd_say(rest, caller)),
             "notice" => Ok(self.cmd_notice(rest)),
+            "app-notice" => Args::parse(rest, "s")
+                .and_then(|a| self.cmd_app_notice(a.value('s'), &a.rest.join(" "))),
             "picture" => Ok(self.cmd_picture(rest, caller)),
             "look" => Ok(self.cmd_look(rest, cwd, caller)),
             "behavior-map-show" => Ok(self.cmd_behavior_map(rest, cwd, caller)),
@@ -675,6 +682,7 @@ impl Server {
             "seen" => Args::parse(rest, "ts").and_then(|a| {
                 let tab = self.tab_from(&a, caller)?;
                 self.mark_seen(tab);
+                self.waits_seen(tab);
                 if let Some(from) = a.value('s') {
                     self.part::<crate::remote::serve::Remote>()
                         .did(self, from, tab, "Marked seen");

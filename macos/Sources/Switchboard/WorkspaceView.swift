@@ -90,7 +90,7 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
             NSPasteboard.general.setString(text, forType: .string)
         case .file(let name, let bytes): open(bytes, name)
         case .keys(let table): keys = table
-        case .commands, .output, .exit, .hello, .other: break
+        case .commands, .output, .exit, .hello, .notice, .waiting, .other: break
         }
     }
 

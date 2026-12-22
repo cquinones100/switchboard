@@ -150,7 +150,7 @@ The state and the screens come from what the server saw: each change of state as
 
 A tab holds one Claude. A session started in a tab that already runs one is moved to a tab of its own as it starts, and a box says so, since the sidebar, mission control, `M-c` and the PR view's /resolve-conflicts each take a tab's Claude to be one pane.
 
-Each notification Claude Code sends (it waits on your permission or an answer, or has sat idle) also shows as a desktop notification, titled with the tab's number and name, `Claude Code: 3:app:fix-login`, so you know where to go: a banner on macOS, and the desktop's notifications on Linux. A reminder that comes due shows one too. Settings' "Push notifications" (`notifications`) turns them off.
+Each notification Claude Code sends (it waits on your permission or an answer, or has sat idle) also shows as a desktop notification, titled with the tab's number and name, `Claude Code: 3:app:fix-login`, so you know where to go: a banner on macOS, and the desktop's notifications on Linux. A reminder that comes due shows one too. While the macOS app is attached and macOS lets it show notifications, they are the app's instead, each told once, and one for a Claude waiting on you can be answered there (see [The macOS app](#the-macos-app)). Settings' "Desktop notifications" (`notifications`) turns them all off.
 
 ## Keys
 
@@ -2011,7 +2011,7 @@ Each site keeps a Chrome profile of its own in `~/.cache/deploy-test/profiles/<h
 
 ### On call: `/oncall`
 
-`/oncall` watches your team's Slack alert channels while you're on call, started as `/loop /oncall`. It reaches you only through `switchboard notify` (your Slack app's DM, so Slack notifies you of its bot's message; else the phone, else Notifications): an urgent alert at once, the rest only if they are still a problem after about 30 minutes with nobody on them. It reads Slack through the Slack connector and posts nothing there. It needs `~/.config/switchboard/oncall.json`, which is yours and never in a repository; `config.example.json` beside the skill shows its shape:
+`/oncall` watches your team's Slack alert channels while you're on call, started as `/loop /oncall`. It reaches you only through `switchboard notify` (your Slack app's DM, so Slack notifies you of its bot's message; else the macOS app while you are at the computer, else the phone, else Notifications): an urgent alert at once, the rest only if they are still a problem after about 30 minutes with nobody on them. It reads Slack through the Slack connector and posts nothing there. It needs `~/.config/switchboard/oncall.json`, which is yours and never in a repository; `config.example.json` beside the skill shows its shape:
 
 - `channels`: each alert channel's `id` and `name`, with an optional `watch` (a sentence saying which posts in it count) and `urgent` (a sentence saying what in it is urgent);
 - `rules`: optional, the path of a Markdown file of your team's own rules, followed over the general ones;
@@ -2035,18 +2035,20 @@ A Slack app of your own lets Switchboard reach you in Slack and see people's fac
 switchboard notify [--from <name>] [<text>]
 ```
 
-sends the text to you the first way that takes it, prints which way it went, and exits 0 when Slack or the phone took it and 1 when only Notifications did:
+sends the text to you the first way that takes it, prints which way it went, and exits 0 when Slack, the macOS app or the phone took it and 1 when only Notifications did:
 
 ```mermaid
 flowchart LR
   N[switchboard notify text] --> A{Bot token and owner stored?}
   A -->|yes| S[DM from the Slack app's bot, exit 0]
-  A -->|no or Slack fails| B{phone on and a push sent?}
+  A -->|no or Slack fails| M{macOS app attached and you at the computer?}
+  M -->|yes| D[Notification from the app, exit 0]
+  M -->|no| B{phone on and a push sent?}
   B -->|yes| P[Phone push, exit 0]
   B -->|no| W[Notice in Notifications, exit 1]
 ```
 
-With no text it reads stdin, so words that aren't yours (an alert's) never pass through a shell's command line; `--from` puts who sent it, up to 40 letters, digits, spaces and `. : _ -`, in bold above the text. A way that fails passes it on to the next, saying why on stderr. A push goes, while Settings' `phone` is on, to each paired phone that turned notifications on, titled `<computer> · <source>` (`Switchboard` with no `--from`) with the text under it. A post records the DM's channel in `~/.local/state/switchboard/slack-app.json`, so the Slack view leaves the bot's posts out. A notice in Notifications stays there until you dismiss it, or the server restarts, as the newest 20 do. It has no setting, since it runs only when you or a skill run it: the `oncall` skill (`/oncall`) reaches you through it, and autopilot's notice of each landing it makes without asking takes its Slack step alone, with "Notify when autopilot lands" on, since Notifications has the landing already.
+With no text it reads stdin, so words that aren't yours (an alert's) never pass through a shell's command line; `--from` puts who sent it, up to 40 letters, digits, spaces and `. : _ -`, in bold above the text. A way that fails passes it on to the next, saying why on stderr. The macOS app shows it, titled with who sent it, while it is attached, may show notifications and Settings' `notifications` is on; while you are away from the computer (idle, or the screen locked) it is passed over, so the phone gets it. A push goes, while Settings' `phone` is on, to each paired phone that turned notifications on, titled `<computer> · <source>` (`Switchboard` with no `--from`) with the text under it. A post records the DM's channel in `~/.local/state/switchboard/slack-app.json`, so the Slack view leaves the bot's posts out. A notice in Notifications stays there until you dismiss it, or the server restarts, as the newest 20 do. It has no setting of its own, since it runs only when you or a skill run it: the `oncall` skill (`/oncall`) reaches you through it, and autopilot's notice of each landing it makes without asking takes its Slack step alone, with "Notify when autopilot lands" on, since Notifications has the landing already.
 
 ### Setting it up
 
@@ -2201,7 +2203,7 @@ Building runs the PR's code (its `build.rs` and proc macros), so cargo builds in
 
 Opening `Switchboard.app` attaches to the workspace, starting its server when none runs, as `switchboard` does. It shows the same tabs as a terminal attached at the same time, and what you type in either reaches the same pane. Closing the window quits the app and leaves the server running.
 
-It draws the workspace itself rather than through a terminal: text in the font you choose with its ligatures joined, pictures (`switchboard look`, a note's) at the display's full resolution, and a pane's history scrolled with the trackpad a pixel at a time, with a scroll bar to drag. It has no setting of its own in Settings; the theme and everything else you set are the workspace's, but for the `system` theme, which goes by the last terminal's background and is dark until a terminal has attached.
+It draws the workspace itself rather than through a terminal: text in the font you choose with its ligatures joined, pictures (`switchboard look`, a note's) at the display's full resolution, and a pane's history scrolled with the trackpad a pixel at a time, with a scroll bar to drag. Its notifications, Dock badge and menu bar item follow Settings' `notifications`, and it has no setting of its own; the theme and everything else you set are the workspace's, but for the `system` theme, which goes by the last terminal's background and is dark until a terminal has attached.
 
 - Cmd is `M-`: `⌘D` for `M-d`, `⇧⌘H` for `M-H`, `⌃⌘U` for `C-M-u`, `⌘B` then `D` for `M-b d`. A key with no `M-` (`S-F10`, `C-w`) is itself, and a Cmd key nothing is bound to goes to the pane's program as its `M-` key.
 - The keys macOS and every Mac app have stay theirs: `⌘C`, `⌘V`, `⌘X`, `⌘H`, `⌘Q`, `⌘W`, `⌘M`, `⌘Tab` and `⌘Space`; `⌃⌘D`, `⌃⌘F`, `⌃⌘Q` and `⌃⌘Space`; and every Cmd key with Option. A binding that would land on one, a default or yours in `keys.json`, gains Ctrl, or Shift where it has Ctrl, until it lands on a key that is free: `M-c` is `⌃⌘C`, `M-w` `⌃⌘W`, `M-h` `⌃⌘H`, `M-m` `⌃⌘M`, `M-Tab` `⌃⌘Tab`, `M-Space` `⌃⇧⌘Space` and `C-M-d` `⌃⇧⌘D`. A key you bind keeps its place: with `C-M-c` bound, `M-c` is `⌃⇧⌘C`. A key of a box's or a program's own moves the same way: the reminder box's `M-x` is `⌃⌘X`.
@@ -2212,6 +2214,14 @@ It draws the workspace itself rather than through a terminal: text in the font y
 - The View menu's Font… picks the font and its size, `⌘+` and `⌘-` change the size, and `⌘0` puts it back to 13 points, unless you bind their `M-` keys (`⌘=` is `M-=`, which zooms the pane). The app keeps your choice. It starts in JetBrains Mono, which it carries.
 - `⌘` and a click opens a link, or a web address written in a pane, in the Chrome profile `browser.json` gives its site.
 - A PDF `switchboard look` shows opens in the desktop's viewer, and a tab's browser view shows its page's address with a button that opens it in your browser.
+
+While it is attached, it tells you what the desktop's notifications would, in their place. macOS asks once whether it may; until you allow it, the desktop's go on.
+
+- A click on a notification opens its tab.
+- One for a Claude waiting on you shows the question, with a button for each answer and Reply… for words of your own. Where the question takes your own words, the reply is its answer. Anywhere else (a permission, a prompt that can't be read) the reply declines the prompt, as `Esc` does, and is then sent as a message.
+- A question that takes several answers has Reply… alone: click it to choose them in the tab. After an answer, the next question of the same prompt comes as a notification of its own.
+- An answer for a prompt that has changed since is not sent, and a notification says so, with your words in it.
+- The Dock's badge counts the tabs waiting on you that you haven't looked at since they began to wait. The menu bar item counts and lists every tab waiting on you until it is answered, each opening its tab.
 
 When the server is older than the app and can't send it the workspace, the app says so and offers to upgrade it, which runs `switchboard upgrade` and keeps every pane. When the two speak other versions of the protocol, it says that instead of drawing. When the server can't be started, it says why, with a button to try again.
 
@@ -2305,7 +2315,7 @@ Mission control's Settings view (`M-p`, then "Settings: turn the workspace's opt
 
 | Setting | Default | What it does |
 |---|---|---|
-| Push notifications (`notifications`) | on | A desktop notification, named for the tab, when a Claude tab waits on you |
+| Desktop notifications (`notifications`) | on | A notification named for the tab when its Claude waits on you or its reminder comes due, and the macOS app's own: its notifications with their answers, its Dock badge and its menu bar item; off stops all of them |
 | Finished tabs clear (`done_clears`) | when seen | When a tab's finished mark goes: once you look at the tab, or only when you next prompt it |
 
 ### Sidebar
@@ -2656,6 +2666,13 @@ switchboard display [-t pane] pane|tab|session|cwd|tab-dirs|command|title
 switchboard say [-t seconds] text...     a message in a box
 switchboard notice text...               a notification in Notifications
                                          (switchboard notify's last way)
+switchboard app-notice [-s source] text...
+                                         a notification shown by the
+                                         attached macOS app, titled source
+                                         (switchboard notify's way after
+                                         Slack); refused with no app that
+                                         can show one, with notifications
+                                         off and while you're away
 switchboard picture [-t pane] <file>     show a picture full size over the
                                          pane, Esc going back; fails where
                                          the terminal draws no images

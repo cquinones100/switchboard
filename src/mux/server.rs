@@ -2616,7 +2616,7 @@ impl Server {
         }
     }
 
-    fn send_focus(&mut self, pane: PaneId, focused: bool) {
+    pub(super) fn send_focus(&mut self, pane: PaneId, focused: bool) {
         if let Some(slot) = self.panes.get_mut(&pane)
             && let Some(bytes) = input::encode_focus(focused, &slot.pane.modes())
         {
@@ -3464,9 +3464,7 @@ impl Server {
                 {
                     c.drag = None;
                 }
-                if let Some(pane) = self.current_pane(id) {
-                    self.send_focus(pane, parsed.input == Input::FocusIn);
-                }
+                self.window_focus(id, parsed.input == Input::FocusIn);
             }
             Input::Unknown => {
                 if let Some(slot) = self.current_pane(id).and_then(|p| self.panes.get_mut(&p))
@@ -4641,7 +4639,7 @@ impl Server {
         for id in ids {
             self.draw(id);
         }
-        self.rest_browser_views();
+        self.tell_native_clients();
     }
 
     /// Draws a client, in the canvas's colors when its terminal draws
