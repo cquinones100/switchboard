@@ -153,7 +153,8 @@ impl Server {
         let about = match (&found, command) {
             (_, Some(shown)) => Some(shown.join("\n")),
             (Some(found), None) => Some(found.question.clone()),
-            (None, None) => permission.map(|w| w.words.clone()),
+            // The last hook's words may be of a request since answered.
+            (None, None) => None,
         };
         let ask = Ask {
             pane,
@@ -381,7 +382,8 @@ impl Server {
                 }
             }
             Later::Message { pane, text, looks } => {
-                if !self.part::<Remote>().at_its_box(self, pane) && looks > 0 {
+                let is_at_its_box = self.part::<Remote>().at_its_box(self, pane);
+                if !is_at_its_box && looks > 0 {
                     let again = Later::Message {
                         pane,
                         text,
@@ -393,7 +395,13 @@ impl Server {
                     from: Some(APP),
                     ..How::default()
                 };
-                let sent = self.with(|r: &mut Remote, ctx| r.answer(ctx, pane, &text, true, how));
+                let sent = self.with(|r: &mut Remote, ctx| {
+                    if is_at_its_box {
+                        r.answer(ctx, pane, &text, true, how)
+                    } else {
+                        Err("its prompt box didn't come back".into())
+                    }
+                });
                 if let Err(why) = sent {
                     self.agents.wait_answered(pane, false);
                     let what = "It was declined, but your reply wasn't sent";

@@ -62,9 +62,9 @@
 //!                                        diff, asked from it), and a video
 //!                                        or a PDF always (src/ui/pictures.rs)
 //! seen [-t tab] [-s from]                the tab seen, as if looked at: its
-//!                                        finished Claude and a reminder come
-//!                                        due (the Slack relay's Open); -s
-//!                                        names who asked (src/remote)
+//!                                        finished or waiting Claude and a
+//!                                        reminder come due (the Slack relay's
+//!                                        Open); -s names who asked (src/remote)
 //! prompt [-t pane]                       a Claude pane's prompt, else its
 //!                                        opening dialog, as JSON (src/remote)
 //! answer [-t pane] [-m] [-h id] [-s from] [-d] [-a] reply
@@ -288,7 +288,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "seen",
-        "seen [-t tab] [-s from]: the tab seen, as if looked at: its finished Claude and a reminder come due; -s names who asked (phone), written in the server's log",
+        "seen [-t tab] [-s from]: the tab seen, as if looked at: its finished Claude, one waiting (off the macOS app's badge) and a reminder come due; -s names who asked (phone), written in the server's log",
     ),
     (
         "prompt",

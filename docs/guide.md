@@ -2219,9 +2219,9 @@ While it is attached, it tells you what the desktop's notifications would, in th
 
 - A click on a notification opens its tab.
 - One for a Claude waiting on you shows the question, with a button for each answer and Reply… for words of your own. Where the question takes your own words, the reply is its answer. Anywhere else (a permission, a prompt that can't be read) the reply declines the prompt, as `Esc` does, and is then sent as a message.
-- A permission has its buttons only where the notification shows all it would allow, a Bash command and its description of up to 100 characters together. What an MCP server asks you to accept or decline has them as short. An edit, a connector's call or a longer request has Reply… alone, as a question that takes several answers does: click it to answer in the tab. After an answer, the next question of the same prompt comes as a notification of its own.
+- A permission has its buttons only where the notification shows all it would allow, a Bash command of one line and its description, up to 100 characters together. What an MCP server asks you to accept or decline has them as short. An edit, a connector's call, a command of several lines or a longer request has Reply… alone, as a question that takes several answers does: click it to answer in the tab. After an answer, the next question of the same prompt comes as a notification of its own.
 - An answer for a prompt that has changed since is not sent, and a notification says so, with your words in it.
-- The Dock's badge counts the tabs waiting on you that you haven't looked at since they began to wait. The menu bar item counts and lists every tab waiting on you until it is answered, each opening its tab.
+- The Dock's badge counts the tabs waiting on you that you haven't looked at since they began to wait. The menu bar item counts and lists every tab waiting on you, each opening its tab, until you answer its notification or its Claude goes on. A permission allowed in the tab or on the phone stays there until its command ends, as it stays under Needs you in the sidebar, since Claude Code says nothing sooner.
 
 When the server is older than the app and can't send it the workspace, the app says so and offers to upgrade it, which runs `switchboard upgrade` and keeps every pane. When the two speak other versions of the protocol, it says that instead of drawing. When the server can't be started, it says why, with a button to try again.
 
@@ -2690,9 +2690,10 @@ switchboard browse <url>                 the page in the browser view in the
                                          left there (https:// or localhost;
                                          Settings' browser_view)
 switchboard seen [-t tab] [-s from]      mark the tab seen, as looking at it
-                                         does: a finished Claude and a
-                                         reminder come due; -s names who
-                                         asked (phone), written in the
+                                         does: a finished Claude, one
+                                         waiting (off the macOS app's badge)
+                                         and a reminder come due; -s names
+                                         who asked (phone), written in the
                                          server's log
 switchboard prompt [-t pane]             the prompt a Claude pane waits on,
                                          else the dialog it shows before its
