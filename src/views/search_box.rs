@@ -460,6 +460,11 @@ impl SearchBox {
         Step::Redraw
     }
 
+    /// Whether the search it asked last is this one.
+    pub fn asks(&self, id: u64) -> bool {
+        self.asked.as_ref().is_some_and(|a| a.id == id)
+    }
+
     /// A source's answer to search `id`: taken while that search is the
     /// one shown and its source is lit; whether anything changed.
     pub fn answered(&mut self, id: u64, source: Source, rows: Vec<Found>) -> bool {

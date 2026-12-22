@@ -903,8 +903,11 @@ impl Server {
                     let got = crate::day::slack_reply::people(&state, &sign_in.team).await;
                     let _ = tx.send(Event::Run(Box::new(move |ctx| {
                         if let Some(c) = ctx.client_mut(client)
-                            && let Some(b) = c.overlays.find_mut::<ReplyBox>()
-                            && b.id == id
+                            // Either window may hold one.
+                            && let Some(b) = c.overlays.every_mut().find_map(|l| {
+                                let b = l.overlay.as_mut().as_any_mut().downcast_mut::<ReplyBox>();
+                                b.filter(|b| b.id == id)
+                            })
                         {
                             match got {
                                 Ok(people) => b.set_people(people),

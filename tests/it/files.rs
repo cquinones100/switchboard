@@ -174,6 +174,7 @@ fn what_leak_check_finds_in_your_files_is_asked_about_before_the_push() {
         git(&home, &remote, &["ls-tree", "-r", "--name-only", "main"])
             .contains("switchboard/browser.json")
     });
+    client.wait_text("Your Switchboard files are pushed");
 }
 
 #[test]

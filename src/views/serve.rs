@@ -1685,11 +1685,19 @@ impl Views {
         source: Source,
         rows: Vec<Found>,
     ) {
-        if let Some(c) = ctx.client_mut(client)
-            && let Some(b) = c.overlays.find_mut::<SearchBox>()
-            && b.answered(id, source, rows)
-        {
-            c.dirty = true;
+        let Some(c) = ctx.client_mut(client) else {
+            return;
+        };
+        // Either window may hold one.
+        for l in c.overlays.every_mut() {
+            if let Some(b) = l.overlay.as_mut().as_any_mut().downcast_mut::<SearchBox>()
+                && b.asks(id)
+            {
+                if b.answered(id, source, rows) {
+                    c.dirty = true;
+                }
+                return;
+            }
         }
     }
 

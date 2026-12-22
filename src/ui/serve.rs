@@ -470,8 +470,11 @@ impl Server {
                     // that has its pane's keys (the restart's steps)
                     // passes them to the bindings alone, never to the pane
                     // under the picture, and a paste nowhere.
-                    let held_under = !c.overlays.lets_through()
-                        && c.overlays.find::<Picture>().is_some_and(|p| p.focused);
+                    let mut own = c.overlays.layers.iter();
+                    let picture =
+                        own.find_map(|l| l.overlay.as_ref().as_any().downcast_ref::<Picture>());
+                    let held_under =
+                        !c.overlays.lets_through() && picture.is_some_and(|p| p.focused);
                     if (now == Some(false) || held_under) && matches!(parsed.input, Input::Key(_)) {
                         return Handed::Held(parsed);
                     }
@@ -694,7 +697,10 @@ impl Server {
                     Ok(img) => {
                         self.close_overlays(client, "picture");
                         let shown = Picture::new(pane, &title, img);
-                        self.open(client, Box::new(shown), None);
+                        // Over its pane, whichever window has the keys.
+                        self.in_window(client, Some(Window::Main), |server| {
+                            server.open(client, Box::new(shown), None);
+                        });
                     }
                     Err(why) => self.say(Some(client), &why),
                 }

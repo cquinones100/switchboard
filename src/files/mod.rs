@@ -554,13 +554,17 @@ static NOW: AtomicBool = AtomicBool::new(false);
 /// client and in the window that asked.
 static BY_HAND: Mutex<Option<(ClientId, Answers)>> = Mutex::new(None);
 
-/// Records the answer to a `Found`, and has the next look act on it.
-pub fn answer(tip: &str, push: bool) {
+/// Records the answer to a `Found`, and has the next look act on it, a yes
+/// as a sync asked for by hand, which tells who answered how it went.
+pub fn answer(tip: &str, push: bool, client: ClientId, answers: Answers) {
     ANSWERS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get_or_insert_with(HashMap::new)
         .insert(tip.to_string(), push);
+    if push {
+        return sync_now(client, answers);
+    }
     NOW.store(true, Ordering::SeqCst);
 }
 

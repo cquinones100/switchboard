@@ -3913,7 +3913,7 @@ impl Server {
                 // so with mission control open a box says it whole too, as
                 // `SlackUnshown` does.
                 if let Some(said) = token_refused
-                    && self.mission_open(client)
+                    && self.mission_in_front(client)
                 {
                     self.say(Some(client), &said);
                 }
@@ -3931,10 +3931,10 @@ impl Server {
                 token_refused,
             } => {
                 // The footer says why the token wasn't used, as a send does,
-                // while there is one: with mission control closed the draft's
+                // while there is one: with it not in this window the draft's
                 // box says it alone, rather than a second box over it.
                 if let Some(unused) = &token_refused
-                    && self.mission_open(client)
+                    && self.mission_in_front(client)
                 {
                     self.mission_note(client, unused.clone());
                 }

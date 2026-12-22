@@ -520,6 +520,28 @@ fn how_a_sync_by_hand_went_is_said_in_the_window_that_asked() {
     assert!(top(&native, Window::Mission).is_none());
 }
 
+#[test]
+fn a_picture_over_a_pane_opens_in_the_workspace_and_leaves_mission_controls_keys() {
+    let server = TestServer::start_with_settings(r#"{"tips": false}"#);
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    key(&mut native, "M-Space");
+    native.wait("mission control", |c| c.mission.is_some());
+    let file = server.dir.path().join("shot.png");
+    crate::common::four_colours(&file, 64);
+    let list = server.list();
+    let pane = list["sessions"][0]["tabs"][0]["panes"][0]["id"].clone();
+    let pane = pane.as_str().unwrap();
+    server.ok(&["picture", "-t", pane, file.to_str().unwrap()]);
+    // Drawn over its pane, among the workspace's cells.
+    native.wait_text("shot.png  Esc back");
+    assert_eq!(native.boxes.front, Window::Mission);
+    assert!(top(&native, Window::Mission).is_none());
+    key(&mut native, "Escape");
+    native.wait("mission control closed by its key", |c| c.mission.is_none());
+    native.wait_text("shot.png  Esc back");
+}
+
 #[cfg(feature = "net")]
 #[test]
 fn a_notification_linear_keeps_unread_is_said_in_the_window_that_asked() {

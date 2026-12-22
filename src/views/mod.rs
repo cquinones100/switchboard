@@ -184,7 +184,7 @@ pub fn manifest() -> switchboard_plugin_api::Manifest {
         .palette(
             OPEN_PR_BESIDE,
             "Open the branch's PR in a browser in the side panel",
-            "The PR M-r opens, shown in the browser view beside the pane rather than the desktop's browser (Settings' browser_view; sign in to GitHub once with \"Sign in to a site for the browser view\").",
+            "The PR M-r opens, shown in the browser view beside the pane rather than the desktop's browser (Settings' browser_view; sign in to GitHub once with \"Sign in to a site for the browser view\", or in the macOS app on the page itself).",
             &["github", "pr", "browser", "side"],
             None,
         )
@@ -198,7 +198,7 @@ pub fn manifest() -> switchboard_plugin_api::Manifest {
         .palette(
             OPEN_TICKET_BESIDE,
             "Open the tab's ticket in a browser in the side panel",
-            "The ticket M-l opens (its Linear ticket or project, or its GitHub issue), shown in the browser view beside the pane rather than the desktop's browser (Settings' browser_view; sign in to Linear once with \"Sign in to a site for the browser view\").",
+            "The ticket M-l opens (its Linear ticket or project, or its GitHub issue), shown in the browser view beside the pane rather than the desktop's browser (Settings' browser_view; sign in to Linear once with \"Sign in to a site for the browser view\", or in the macOS app on the page itself).",
             &["linear", "github", "ticket", "browser", "side"],
             None,
         )

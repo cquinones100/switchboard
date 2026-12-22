@@ -107,7 +107,7 @@ impl Files {
         ))
         .list(hits);
         ctx.ask(client, question, move |ctx: &mut dyn Ctx, client, yes| {
-            super::answer(&tip, yes);
+            super::answer(&tip, yes, client, ctx.answers(client));
             if !yes {
                 ctx.say(
                     Some(client),
