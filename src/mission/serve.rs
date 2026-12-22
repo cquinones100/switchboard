@@ -2410,7 +2410,7 @@ impl Server {
     /// cut or lines under it), one wider than the menu shows whole, or one
     /// whose line reached the pane's edge, which may go on in a line the
     /// screen's reading leaves out. Anything else is answered in the tab, or
-    /// with "Answer it here", which shows all of it.
+    /// with "Answer it here", which shows it up to what its box has room for.
     fn answer_choices(
         &self,
         tab: &crate::sidebar::model::TabModel,

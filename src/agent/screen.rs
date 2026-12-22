@@ -36,6 +36,16 @@ static SUBMIT_ROW: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*(?:❯\s*)?(?:Submit|Next)$").expect("a regex"));
 static RULE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[\s\x{2500}-\x{257F}—-]+$").expect("a regex"));
+/// The line Claude Code draws over a prompt, or its box's top: box-drawing
+/// from the first column, where a command, set in under its title, draws
+/// none of its own.
+static TOP_RULE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[\x{2500}-\x{257F}][\s\x{2500}-\x{257F}]*$").expect("a regex"));
+/// The start of a line of the transcript (Claude's words, a tool's output,
+/// what you typed), further out than a prompt's command is set in; ● only at
+/// the margin, since a review of answers lists each with one.
+static TRANSCRIPT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:●|\s{0,2}[⏺⎿✻❯])").expect("a regex"));
 static QUESTION_TABS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[☐☒]").expect("a regex"));
 /// Claude Code 2.1.341's line of a question's name, `Ask · Colors`, or of
 /// several, `Ask  Colors ✔   Size   Submit`, each answered one with ✔
@@ -48,12 +58,18 @@ static REVIEW_LINE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(\s*)(\S[^:]*):\s{2,}(\S.*)$").expect("a regex"));
 /// Claude Code's footer under a prompt or a dialog it draws, a line of
 /// its own made of its hints set apart by `·` (each a key, then "to" and
-/// what it does in a word or a few: `← to go back`), the first one of
-/// these, in either case (2.1.341 writes them in lower case), which a
-/// numbered list in Claude's own reply never has.
+/// what it does in a word or a few: `← to go back`), at least one of
+/// them, in any place, one of the four in `known`, in either case (2.1.341
+/// writes them in lower case, and 2.1.355 starts a permission prompt's
+/// with `tab to amend`), which a numbered list in Claude's own reply never
+/// has.
 static FOOTER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\s*(?i:Enter to select|Enter to confirm|Esc to cancel|↑/↓ to navigate)(?:\s+·\s+[^\s·.]+(?:\s[^\s·.]+){0,2}\sto\s\w+(?:\s\w+){0,2})*$")
-        .expect("a regex")
+    let known = "(?i:Enter to select|Enter to confirm|Esc to cancel|↑/↓ to navigate)";
+    let hint = r"[^\s·.]+(?:\s[^\s·.]+){0,2}\sto\s\w+(?:\s\w+){0,2}";
+    Regex::new(&format!(
+        r"^\s*(?:{hint}\s+·\s+)*{known}(?:\s+·\s+{hint})*$"
+    ))
+    .expect("a regex")
 });
 /// The title of an MCP server's input prompt (an elicitation).
 static ELICITATION: LazyLock<Regex> =
@@ -442,7 +458,8 @@ pub fn step_presses(found: &Prompt, to: &StepTo) -> Result<(Vec<Press>, String),
 /// The numbered choices a waiting tab is showing (a permission prompt, or a
 /// question Claude asked), or `None`. Read from the bottom of the screen:
 /// the last run of lines numbered 1, 2, 3…, which may have description
-/// lines between them, and the few lines above it as the question.
+/// lines between them, and what is above it as the question: every line
+/// back to the rule drawn over the prompt, or, with none, the few nearest.
 ///
 /// A question Claude asks with AskUserQuestion has more to it. Its options
 /// end with "Type something", for an answer of your own, `free`: in
@@ -597,12 +614,22 @@ pub fn options_in(text: &str) -> Option<Prompt> {
             .filter(|l| !l.trim_start().starts_with(['╰', '└']))
             .any(|l| RULE.is_match(l) || l.trim_start().starts_with('❯'))
     });
-    // The line of names is the nearest above the options, back to the
-    // prompt's rule, however many answers Submit's review lists.
-    let names_at = (0..first)
+    // The rule drawn over the prompt; the transcript in between means it is
+    // an earlier one's.
+    let top = (0..first)
         .rev()
-        .take_while(|&i| !RULE.is_match(lines[i]))
-        .find(|&i| names_line(lines[i]));
+        .take_while(|&i| !TRANSCRIPT.is_match(lines[i]))
+        .find(|&i| TOP_RULE.is_match(lines[i]));
+    // The line of names is the first under that rule, however many answers
+    // Submit's review lists, and one further down is a command's or a
+    // question's words; with no rule, it is the nearest above the options.
+    let names_at = match top {
+        Some(top) => Some(top + 1).filter(|&i| i < first && names_line(lines[i])),
+        None => (0..first)
+            .rev()
+            .take_while(|&i| !RULE.is_match(lines[i]))
+            .find(|&i| names_line(lines[i])),
+    };
     // Submit's step, whose options are these two; 2.1.335 draws no footer
     // under it, so there it is read only as the screen's last lines.
     let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
@@ -649,12 +676,6 @@ pub fn options_in(text: &str) -> Option<Prompt> {
             .find(|o| o.marked)
             .map(|o| Cursor::Option(o.n)),
     };
-    // The question is the few lines just above the options, back to the
-    // nearest rule or the names of the questions; under the names it is
-    // every line back to them.
-    let named = lines[first.saturating_sub(13)..first]
-        .iter()
-        .any(|l| names_line(l));
     let mut steps = names_at.map(|i| steps_in(lines[i])).unwrap_or_default();
     // One question that takes one answer is answered as it is chosen, with
     // no Submit step, and 2.1.341's one question of several answers moves
@@ -683,17 +704,41 @@ pub fn options_in(text: &str) -> Option<Prompt> {
         2 => Some(0),
         _ => None,
     };
-    let most = if named { 12 } else { 3 };
-    let mut above: Vec<&str> = Vec::new();
-    for i in (0..first).rev() {
-        let l = lines[i];
-        if above.len() >= most || RULE.is_match(l) || names_line(l) || OPTION.is_match(l) {
-            break;
+    // The question is every line above the options, back to the names of the
+    // questions or the rule drawn over the prompt, else the few nearest. A
+    // permission prompt's comes from the rows as drawn, less its box's
+    // sides, so an answer from elsewhere is given with the whole command in
+    // sight, whatever is drawn in it, its lines kept apart.
+    let named = names_at.is_some();
+    let above: Vec<&str> = match top {
+        Some(top) if named => lines[top + 2..first].iter().map(|l| l.trim()).collect(),
+        Some(top) => raw[kept[top] + 1..kept[first]]
+            .iter()
+            .map(|l| {
+                let l = l.trim();
+                if boxed {
+                    l.trim_matches(['│', '┃']).trim()
+                } else {
+                    l
+                }
+            })
+            .filter(|l| !l.is_empty())
+            .collect(),
+        None => {
+            let most = if named { 12 } else { 3 };
+            let mut above: Vec<&str> = lines[..first]
+                .iter()
+                .rev()
+                .take(most)
+                .take_while(|l| !(RULE.is_match(l) || names_line(l) || OPTION.is_match(l)))
+                .map(|l| l.trim())
+                .collect();
+            above.reverse();
+            above
         }
-        above.insert(0, l.trim());
-    }
+    };
     Some(Prompt {
-        question: above.join(if named { "\n" } else { " " }),
+        question: above.join(if named || top.is_some() { "\n" } else { " " }),
         options: options
             .into_iter()
             .zip(under)
@@ -1311,7 +1356,7 @@ mod tests {
         let found = options_in(PERMISSION).expect("a prompt");
         assert_eq!(
             found.question,
-            "Bash command git push origin main Do you want to proceed?"
+            "Bash command\ngit push origin main\nDo you want to proceed?"
         );
         let labels: Vec<&str> = found.options.iter().map(|o| o.label.as_str()).collect();
         assert_eq!(
