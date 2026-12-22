@@ -90,7 +90,7 @@ sh install.sh --notes)
 
 ## First keys
 
-`M` is Alt (Option on a Mac), and a capital letter is with Shift: `M-N` is Alt+Shift+n.
+`M` is Alt (Option on a Mac, Cmd in the macOS app), and a capital letter is with Shift: `M-N` is Alt+Shift+n.
 
 | Key | What it does |
 |---|---|

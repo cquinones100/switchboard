@@ -395,6 +395,11 @@ fn a_key_for_the_program_passes_the_bindings_and_typed_text_reaches_it() {
     native.send(FromNative::Program(Key::parse("M-Left").unwrap()));
     native.type_text("d\n");
     native.wait_text("^[b^[[1;3Dd");
+    // It ends a C-w's wait for its direction, so the h is typed.
+    native.send(key("C-w"));
+    native.send(FromNative::Program(Key::parse("M-b").unwrap()));
+    native.type_text("here\n");
+    native.wait_text("^[bhere");
     native.type_text("\u{4}");
     native.type_text("echo 日本é''x\n");
     native.wait_text("日本éx");

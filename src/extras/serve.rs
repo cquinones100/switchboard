@@ -96,10 +96,11 @@ impl Extras {
     /// Alt, which bring their tip once and go on to the pane.
     pub fn key(&mut self, ctx: &mut dyn Ctx, client: ClientId, key: Key) -> KeyFate {
         let is_for_program = ctx.clients().get(&client).is_some_and(|c| c.for_program());
+        let was_waiting = self.nav.remove(&client);
         if is_for_program {
             return KeyFate::ToPane;
         }
-        if self.nav.remove(&client) {
+        if was_waiting {
             let dir = match key.code {
                 KeyCode::Char('h') => Some(Direction::Left),
                 KeyCode::Char('j') => Some(Direction::Down),

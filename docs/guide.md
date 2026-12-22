@@ -1,6 +1,6 @@
 # Switchboard's guide
 
-Every feature, key and command of Switchboard, as the `switchboard` binary has them. [README.md](../README.md) is the place to start: what Switchboard is, installing it and the first keys. `M` in a key is Alt (Option on a Mac), and a capital letter after it is with Shift: `M-N` is Alt+Shift+n.
+Every feature, key and command of Switchboard, as the `switchboard` binary has them. [README.md](../README.md) is the place to start: what Switchboard is, installing it and the first keys. `M` in a key is Alt (Option on a Mac, Cmd in [the macOS app](#the-macos-app)), and a capital letter after it is with Shift: `M-N` is Alt+Shift+n.
 
 ## Contents
 

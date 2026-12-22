@@ -23,7 +23,7 @@ final class TextInputTests: XCTestCase {
         XCTAssertEqual(sent, KeyMap.keys(typing: "日本").map { .key($0) })
     }
 
-    func testWhatIsComposedIsCommittedBeforeAPaste() {
+    func testWhatIsComposedIsCommittedOnceBeforeAnythingElse() {
         let view = WorkspaceView()
         var sent: [ToServer] = []
         view.send = { sent.append($0) }
@@ -31,6 +31,7 @@ final class TextInputTests: XCTestCase {
             "´", selectedRange: NSRange(location: 1, length: 0), replacementRange: nowhere)
         view.commitComposed()
         view.commitComposed()
+        view.unmarkText()
         XCTAssertEqual(sent, KeyMap.keys(typing: "´").map { .key($0) })
     }
 }

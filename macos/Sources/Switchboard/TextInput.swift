@@ -19,13 +19,12 @@ extension WorkspaceView: NSTextInputClient {
     /// done.
     func commitComposed() {
         if composed.isEmpty { return }
-        let text = composed
-        setComposed("")
+        unmarkText()
         inputContext?.discardMarkedText()
-        type(text)
     }
 
     private func type(_ text: String) {
+        if text.isEmpty { return }
         settleFocused()
         for key in KeyMap.keys(typing: text) { send(.key(key)) }
     }
@@ -83,7 +82,12 @@ extension WorkspaceView: NSTextInputClient {
         setComposed(plain(string))
     }
 
-    func unmarkText() { setComposed("") }
+    /// What is composed stands as typed, as when the input source changes.
+    func unmarkText() {
+        let text = composed
+        setComposed("")
+        type(text)
+    }
 
     func hasMarkedText() -> Bool { !composed.isEmpty }
 

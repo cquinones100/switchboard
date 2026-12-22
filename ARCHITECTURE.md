@@ -38,7 +38,12 @@ switchboard <command>     ──┘            ├─ background tasks: GitHub, 
   | `Key`, `Mouse`, `Paste`, `Focus` | client | input, as the server's own parses into |
   | `Scroll` | client | a pane and how many rows back |
   | `Page` | client | a tab and the address its page moved to |
+  | `Program` | client | a key past the bindings |
+  | `Copy`, `Commands` | client | nothing: the pane's selection and the commands are asked for |
+  | `Run` | client | a command's name |
   | `Hello` | server | the version it speaks |
+  | `Keys` | server | the keys left to macOS, and each other as it is pressed |
+  | `Commands` | server | the palette's commands |
   | `Frame` | server | the cells changed, the cursor, the pictures placed, the panes' places |
   | `History` | server | a pane's rows around its view |
   | `Page` | server | a tab's page and its view's pane, or none |
