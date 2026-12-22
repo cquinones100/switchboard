@@ -1398,8 +1398,8 @@ impl Server {
                 value,
                 last,
             } => super::inbox_view::ticket_read(self, ticket, value, last),
-            MissionEvent::InboxRead { id, error } => {
-                super::inbox_view::marked_read(self, id, error)
+            MissionEvent::InboxRead { client, id, error } => {
+                super::inbox_view::marked_read(self, client, id, error)
             }
             MissionEvent::CalendarNotes(id, lines) => {
                 self.part_mut::<MissionState>().calendar_notes_busy = false;

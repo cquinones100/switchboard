@@ -1804,7 +1804,11 @@ pub enum MissionEvent {
     },
     /// An Inbox notification marked read in Linear as its menu closed, or
     /// why it couldn't be.
-    InboxRead { id: String, error: Option<String> },
+    InboxRead {
+        client: ClientId,
+        id: String,
+        error: Option<String>,
+    },
     /// The note items that name a Calendar event, by its item's id.
     CalendarNotes(String, Vec<calendar::NoteLine>),
     /// The worktrees no tab is in, from wherever they are known; `None`

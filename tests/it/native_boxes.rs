@@ -4,6 +4,8 @@
 //! its key does in a terminal.
 
 use crate::common::TestServer;
+#[cfg(feature = "net")]
+use crate::mission::all_settings;
 use crate::mission::{ask_where_to_send_held, slack_connector, slack_with, slack_with_a_message};
 use crate::native::NativeClient;
 #[cfg(feature = "net")]
@@ -493,6 +495,81 @@ fn the_tab_claude_was_asked_for_is_picked_in_the_window_it_was_asked_in() {
 #[test]
 fn no_answer_from_claude_leaves_the_picker_in_the_window_it_was_asked_in() {
     a_tab_is_asked_for_in_its_window("Not logged in", true);
+}
+
+/// Whether the window's top box says `words`.
+fn says(c: &NativeClient, window: Window, words: &str) -> bool {
+    top(c, window).is_some_and(|b| format!("{:?}", b.what).contains(words))
+}
+
+#[test]
+fn how_a_sync_by_hand_went_is_said_in_the_window_that_asked() {
+    let server = TestServer::start_with_settings(r#"{"tips": false}"#);
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    key(&mut native, "M-Space");
+    native.wait("mission control", |c| c.mission.is_some());
+    native.send(FromNative::Front(Window::Main));
+    native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
+    server.ok(&["press", "sync-your-files"]);
+    native.send(FromNative::Front(Window::Mission));
+    native.wait("how it went, over the workspace", |c| {
+        says(c, Window::Main, "(files.json)")
+    });
+    assert_eq!(native.boxes.front, Window::Mission);
+    assert!(top(&native, Window::Mission).is_none());
+}
+
+#[cfg(feature = "net")]
+#[test]
+fn a_notification_linear_keeps_unread_is_said_in_the_window_that_asked() {
+    use crate::common::http::{Fake, Reply};
+    let held = std::sync::Arc::new(std::sync::Mutex::new(()));
+    let waits = held.clone();
+    let linear = Fake::linear("test-key", move |request| {
+        let query = request.query();
+        if query.contains("notificationUpdate") {
+            drop(waits.lock());
+            let refused = serde_json::json!({ "errors": [{ "message": "not today" }] });
+            return Some(Reply::json(200, refused));
+        }
+        query.contains("notifications(").then(|| {
+            let one = serde_json::json!({ "id": "n1", "type": "issueAssignedToYou",
+                "createdAt": jiff::Timestamp::now().to_string(),
+                "actor": { "id": "u-ana", "name": "Ana" }, "comment": null,
+                "issue": { "identifier": "ABC-8", "title": "Count the requests",
+                    "url": "https://linear.app/acme/issue/ABC-8" } });
+            let all = serde_json::json!({ "data": { "notifications": { "nodes": [one] } } });
+            Reply::json(200, all)
+        })
+    });
+    let on = serde_json::json!({ "linear": true, "view_inbox": true, "photos": false });
+    let server = TestServer::start_with_env_and_settings(
+        &[
+            ("LINEAR_API_KEY", "test-key"),
+            ("SWITCHBOARD_LINEAR_API", &linear.graphql_url()),
+        ],
+        &all_settings(on).to_string(),
+    );
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    server.ok(&["press", "mission-inbox"]);
+    native.wait("the notification", |c| {
+        c.mission.as_ref().is_some_and(|m| !entries(m).is_empty())
+    });
+    key(&mut native, "Enter");
+    native.wait("its menu", |c| menu(c, Window::Mission).is_some());
+    let holds = held.lock().unwrap();
+    key(&mut native, "Escape");
+    native.wait("the menu closed", |c| top(c, Window::Mission).is_none());
+    native.send(FromNative::Front(Window::Main));
+    native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
+    drop(holds);
+    native.wait("why, over mission control", |c| {
+        says(c, Window::Mission, "Couldn't mark it read in Linear")
+    });
+    assert_eq!(native.boxes.front, Window::Main);
+    assert!(top(&native, Window::Main).is_none());
 }
 
 #[cfg(feature = "net")]

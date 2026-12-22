@@ -35,6 +35,7 @@ use super::{HitBox, Mission, MissionEvent, Spot};
 use crate::items::{Item, ViewData};
 use crate::mission::MissionState;
 use crate::mux::input::{Key, KeyCode, Mods};
+use crate::mux::part::CtxExt;
 use crate::mux::server::{ClientId, Event, Server};
 use crate::photos::{Service, Who};
 use crate::sidebar::history::Sidebar;
@@ -205,10 +206,13 @@ pub(crate) fn ticket_read(s: &mut Server, ticket: String, value: Option<Value>, 
 }
 
 /// What Linear answered to marking a notification read.
-pub(crate) fn marked_read(s: &mut Server, id: String, error: Option<String>) {
+pub(crate) fn marked_read(s: &mut Server, client: ClientId, id: String, error: Option<String>) {
     match error {
         None => s.inbox_dropped(&id),
-        Some(why) => s.say(None, &format!("Couldn't mark it read in Linear: {why}")),
+        Some(why) => {
+            let client = s.clients.contains_key(&client).then_some(client);
+            s.say(client, &format!("Couldn't mark it read in Linear: {why}"));
+        }
     }
 }
 
@@ -358,7 +362,7 @@ impl Server {
         self.choose(client, menu, move |server, client, chose| {
             let c = chose.and_then(|i| list.into_iter().nth(i));
             if !c.as_ref().is_some_and(|c| choices::puts_away(&c.act)) {
-                server.inbox_mark_read(id);
+                server.inbox_mark_read(client, id);
             }
             if let Some(c) = c {
                 if let Some(at) = server.clients.get_mut(&client) {
@@ -370,17 +374,18 @@ impl Server {
     }
 
     /// Marks an Inbox notification read in Linear in the background.
-    fn inbox_mark_read(&mut self, id: String) {
+    fn inbox_mark_read(&mut self, client: ClientId, id: String) {
         if tokio::runtime::Handle::try_current().is_err() {
             return;
         }
-        let tx = self.tx.clone();
+        let tx = self.answers(client);
         tokio::spawn(async move {
             let error = crate::sources::inbox::mark_read(&id)
                 .await
                 .err()
                 .map(|e| format!("{e:#}"));
-            let _ = tx.send(Event::to::<MissionState>(MissionEvent::InboxRead {
+            tx.send(Event::to::<MissionState>(MissionEvent::InboxRead {
+                client,
                 id,
                 error,
             }));

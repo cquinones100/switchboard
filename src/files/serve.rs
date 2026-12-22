@@ -41,9 +41,15 @@ impl Part for Files {
         manifest()
     }
 
-    fn run(&mut self, _: &mut dyn Ctx, _: ClientId, name: &str, _: Option<crate::mux::PaneId>) {
+    fn run(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        name: &str,
+        _: Option<crate::mux::PaneId>,
+    ) {
         if name == commands::SYNC_YOUR_FILES {
-            super::sync_now();
+            super::sync_now(client, ctx.answers(client));
         }
     }
 
@@ -57,19 +63,23 @@ impl Part for Files {
 
     fn on_event(&mut self, ctx: &mut dyn Ctx, event: Box<dyn std::any::Any + Send>) {
         if let Ok(event) = event.downcast::<FilesEvent>() {
-            self.event(ctx, *event);
+            self.event(ctx, *event, None);
         }
     }
 }
 
 impl Files {
     /// What a look at your files' repository found.
-    fn event(&mut self, ctx: &mut dyn Ctx, event: FilesEvent) {
+    fn event(&mut self, ctx: &mut dyn Ctx, event: FilesEvent, asked: Option<ClientId>) {
         match event {
-            FilesEvent::Said(text) => ctx.say(None, &text),
+            FilesEvent::Asked(client, event) => {
+                let asked = ctx.clients().contains_key(&client).then_some(client);
+                self.event(ctx, *event, asked);
+            }
+            FilesEvent::Said(text) => ctx.say(asked, &text),
             FilesEvent::Found { tip, hits } => {
                 self.waiting = Some((tip, hits));
-                self.ask(ctx);
+                self.ask(ctx, asked);
             }
         }
     }
@@ -77,14 +87,14 @@ impl Files {
     /// On the server's tick: a question still waiting for a terminal.
     fn tick(&mut self, ctx: &mut dyn Ctx) {
         if self.waiting.is_some() {
-            self.ask(ctx);
+            self.ask(ctx, None);
         }
     }
 
     /// Asks whether to push what leak-check found something in. No leaves
     /// the commits in the clone, unpushed.
-    fn ask(&mut self, ctx: &mut dyn Ctx) {
-        let Some(client) = ctx.latest_client() else {
+    fn ask(&mut self, ctx: &mut dyn Ctx, asked: Option<ClientId>) {
+        let Some(client) = asked.or_else(|| ctx.latest_client()) else {
             return;
         };
         let Some((tip, hits)) = self.waiting.take() else {
