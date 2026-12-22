@@ -187,9 +187,10 @@ pub struct PaneAgent {
     /// Whether it was answered from a notification, no hook telling of a
     /// permission allowed until its command ends.
     pub wait_answered: bool,
-    /// Whether auto mode took a request up while the pane waited on another:
-    /// one it doesn't allow is told by a Notification alone.
-    pub asked_since: bool,
+    /// The request auto mode took up while the pane waited on another, by
+    /// who asked and its call, until that call ends: one it doesn't allow is
+    /// told by a Notification alone.
+    pub asked_since: Option<(Waiter, String)>,
     /// When the conversation itself last ran a hook (ms), which tells work
     /// you interrupted from work a prompt came after.
     pub heard: i64,
@@ -854,6 +855,12 @@ impl Agents {
         {
             agent.others.retain(|d| d.call != hook.call);
         }
+        if call_ended
+            && let Some(agent) = self.panes.get_mut(&pane)
+            && agent.asked_since == Some((hook.waiter(), hook.call.clone()))
+        {
+            agent.asked_since = None;
+        }
         if tool_event
             && !asks
             && let Some(agent) = self.panes.get(&pane)
@@ -880,7 +887,12 @@ impl Agents {
         // One made while the pane already waits on you leaves that wait.
         if hook.event == "PermissionRequest" && hook.permission_mode == "auto" {
             if agent.state == Some(State::Waiting) {
-                agent.asked_since = true;
+                // The question it waits on may ask leave too.
+                let is_same = hook.tool == "AskUserQuestion"
+                    || !hook.call.is_empty() && agent.wait_call.as_ref() == Some(&hook.call);
+                if !is_same {
+                    agent.asked_since = Some((hook.waiter(), hook.call.clone()));
+                }
                 return false;
             }
             agent.asked = Some(Asked {
@@ -930,7 +942,7 @@ impl Agents {
         let agent = self.panes.entry(pane).or_default();
         let already = agent.state == Some(State::Waiting);
         let changed = set_state(agent, Some(State::Waiting), now, front);
-        if std::mem::take(&mut agent.asked_since) {
+        if agent.asked_since.take().is_some() {
             (agent.wait_seen, agent.wait_answered) = (false, false);
         }
         // A request auto mode kept as work reached you after all, unless
@@ -1323,7 +1335,7 @@ fn set_state(agent: &mut PaneAgent, state: Option<State>, now: i64, front: bool)
     let changed = agent.state != state;
     agent.state = state;
     (agent.wait_seen, agent.wait_answered) = (false, false);
-    agent.asked_since = false;
+    agent.asked_since = None;
     agent.since = if state.is_some() { now } else { 0 };
     changed
 }
@@ -1744,6 +1756,15 @@ mod tests {
         assert!(a.get(P).unwrap().wait_seen, "it may be allowed");
         a.wait(P, 161, false, true);
         assert!(!a.get(P).unwrap().wait_seen);
+        // Not one it allowed, once that call ended, nor the question's own.
+        a.waits_seen(&[P]);
+        let auto = json!({"agent_id": "a1", "permission_mode": "auto", "tool_use_id": "c"});
+        on(&mut a, "PermissionRequest", auto.clone(), 161);
+        on(&mut a, "PostToolUse", auto, 161);
+        let own = json!({"tool_name": "AskUserQuestion", "permission_mode": "auto"});
+        on(&mut a, "PermissionRequest", own, 161);
+        a.wait(P, 161, false, true);
+        assert!(a.get(P).unwrap().wait_seen);
         on(&mut a, "PostToolUse", json!({}), 161);
         // An automatic compaction leaves a subagent's wait with the subagent.
         on(&mut a, "PermissionRequest", json!({"agent_id": "a1"}), 162);
