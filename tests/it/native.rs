@@ -715,7 +715,7 @@ fn a_note_opened_by_its_path_shows_its_picture_in_the_apps_quick_look() {
     assert_eq!((code, err.contains("no note")), (1, true), "{err}");
     // Over mission control, which closes for it.
     server.ok(&["press", "mission-control"]);
-    native.wait_text("Notifications");
+    native.wait("mission control", |c| c.mission.is_some());
     server.ok(&["open-note", &note.to_string_lossy()]);
     native.wait_text("map");
     native.wait("Notes in front", |c| c.screen.title.contains("Notes"));
@@ -728,11 +728,10 @@ fn a_note_opened_by_its_path_shows_its_picture_in_the_apps_quick_look() {
 
     let first = server.list()["sessions"][0]["tabs"][0]["id"].clone();
     server.ok(&["press", "mission-control"]);
-    native.wait_text("Notifications");
+    native.wait("mission control", |c| c.mission.is_some());
     server.ok(&["switch-client", "-a", "-t", first.as_str().unwrap()]);
-    native.wait_text("$");
     native.wait("the tab alone", |c| {
-        !c.lines().iter().any(|l| l.contains("Notifications"))
+        c.mission.is_none() && c.screen.title.contains("home")
     });
 }
 
