@@ -106,10 +106,8 @@ struct TypedText: View {
 }
 
 extension String {
-    /// Its keys as a Mac names them, Option for what a terminal calls Alt.
-    var withMacKeys: String {
-        replacingOccurrences(of: #"\bM-(?=\S)"#, with: "⌥", options: .regularExpression)
-    }
+    /// Its keys as they are pressed on a Mac, in its marks.
+    var withMacKeys: String { KeyTable.marking(KeyTable.current, in: self) }
 }
 
 /// A button drawn as its label alone, the keys staying the server's.

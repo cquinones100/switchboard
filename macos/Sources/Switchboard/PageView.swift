@@ -26,12 +26,12 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
     private let field = NSTextField()
     private let find = NSSearchField()
     private let failure = NSTextField(wrappingLabelWithString: "")
-    private lazy var back = button("chevron.left", "Back (⌥[)", #selector(goBack))
-    private lazy var forward = button("chevron.right", "Forward (⌥])", #selector(goForward))
+    private lazy var back = button("chevron.left", "Back (⌘[)", #selector(goBack))
+    private lazy var forward = button("chevron.right", "Forward (⌘])", #selector(goForward))
     private lazy var again = button("arrow.clockwise", "Read the page again", #selector(reload))
     private lazy var zoom = NSButton(title: "", target: self, action: #selector(makeTextUsualSize))
     private lazy var more = button("ellipsis", "More", #selector(showMenu))
-    private lazy var shut = button("xmark", "Close (⌥esc)", #selector(closePage))
+    private lazy var shut = button("xmark", "Close (⌘⎋)", #selector(closePage))
     private var watching: [NSKeyValueObservation] = []
 
     init(
@@ -388,7 +388,7 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
         failure.stringValue = "The page didn't open: \(error.localizedDescription)"
         failure.isHidden = false
         if hasPageUnder {
-            failure.stringValue += "\n⌥[ goes back to the page before"
+            failure.stringValue += "\n⌘[ goes back to the page before"
             back.isEnabled = true
         }
     }

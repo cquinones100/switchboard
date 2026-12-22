@@ -409,7 +409,7 @@ fn a_key_for_the_program_is_no_binding_of_mission_controls() {
     server.ok(&["new-tab", "-n", "second"]);
     native.wait("the second tab", |c| c.screen.tab != Some(first));
     native.send(key("M-Space"));
-    native.wait_text("Settings");
+    native.wait("mission control", |c| c.mission.is_some());
     native.send(FromNative::Program(Key::parse("M-1").unwrap()));
     native.settle();
     assert_ne!(native.screen.tab, Some(first));

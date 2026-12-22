@@ -113,7 +113,9 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
         case .clipboard(let text):
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
-        case .keys(let table): keys = table
+        case .keys(let table):
+            keys = table
+            KeyTable.current = table
         case .commands, .output, .exit, .hello, .mission, .notice, .waiting, .preview, .spotlight,
             .tabsChanged, .other:
             break
@@ -286,7 +288,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
         guard let window, event.window === window, let looks, let looksView else { return false }
         if event.type == .keyDown {
             let held = window.firstResponder as? NSView
-            if held?.isDescendant(of: looksView) == true, !KeyMap.keys(for: event).isEmpty {
+            if held?.isDescendant(of: looksView) == true, typing.press(of: event) != .mac {
                 window.makeFirstResponder(self)
             }
             return false
@@ -300,7 +302,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
     }
 
     /// What a page is typed or clicked that isn't the page's: the workspace's
-    /// keys, which have Option, and the view's own. A click gives its pane
+    /// keys, which have Cmd, and the view's own. A click gives its pane
     /// the focus on its way.
     private func pageTakes(_ event: NSEvent) -> Bool {
         guard let window, event.window === window, let tab = screen?.tab,
