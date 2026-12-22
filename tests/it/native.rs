@@ -954,6 +954,17 @@ mod page {
         // Its page is open there, not still loading.
         terminal.wait_text("example.com");
 
+        // Opened again where it is, it is told again, which loads it again.
+        native.settle();
+        let told = native.pages_told;
+        browse(&server, first);
+        native.wait("the page again", |c| {
+            c.pages_told > told && shown(c).is_some_and(|p| p.address == first)
+        });
+        wait_call(&calls, "Page.navigate", first, 1, &server);
+        terminal.wait_text("example.com");
+        native.settle();
+
         // Moved in the native client, it moves in Chrome.
         let tab = native.screen.tab.unwrap();
         let told = native.pages_told;
@@ -1015,8 +1026,9 @@ mod page {
 
         // The terminal gone, Chrome closes; one attaching starts it again
         // on the page it was left at.
+        let closed = count(&calls, "Browser.close", "");
         terminal.detach();
-        wait_call(&calls, "Browser.close", "", 0, &server);
+        wait_call(&calls, "Browser.close", "", closed, &server);
         let third = "https://example.com/three";
         native.send(go(third));
         native.settle();

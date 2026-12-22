@@ -417,6 +417,10 @@ pub fn open(
         ctx.replace_program(old, Some(command))
             .map_err(|e| failed(ctx, e))?;
         mark(ctx, old);
+        // Loaded again, as the view started again loads it.
+        for c in ctx.clients_mut().values_mut() {
+            crate::mux::native::tell_page_again(c, tab);
+        }
         if opening == Opening::ByYou {
             ctx.focus_pane(old);
         }

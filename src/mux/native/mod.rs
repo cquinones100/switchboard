@@ -557,6 +557,17 @@ impl Part for NativeClients {
     }
 }
 
+/// Has a native client told a tab's page once more even where it is that
+/// already, which loads it again. Known still, by no address, so it is told
+/// when the page is gone.
+#[cfg(feature = "browser")]
+pub(crate) fn tell_page_again(c: &mut Client, tab: TabId) {
+    if let Some(page) = c.native.as_mut().and_then(|n| n.pages.get_mut(&tab)) {
+        page.address.clear();
+        c.dirty = true;
+    }
+}
+
 impl Server {
     /// What a native client sent; from any other, nothing.
     pub(super) fn native_input(&mut self, id: ClientId, sent: FromNative) {
@@ -844,13 +855,8 @@ impl Server {
         let (Ok(address), Some(pane)) = (check_address(address), serve::open_in(self, tab)) else {
             return;
         };
-        if !is_there
-            && let Some(c) = self.clients.get_mut(&id)
-            && let Some(n) = &mut c.native
-        {
-            // Told it even where it is that already, to load it again.
-            n.pages.remove(&tab);
-            c.dirty = true;
+        if !is_there && let Some(c) = self.clients.get_mut(&id) {
+            tell_page_again(c, tab);
         }
         if self.tab_opt(tab, TAB_BROWSE).as_ref() == Some(&address) {
             return;
