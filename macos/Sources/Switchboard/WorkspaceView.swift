@@ -102,6 +102,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
         case .boxes(let boxes): show(boxes)
         case .page(let tab, let page):
             pages[tab] = page
+            if let page { pageViews[tab]?.goAgain(to: page) }
             if page == nil { pageViews.removeValue(forKey: tab)?.removeFromSuperview() }
             placePage()
         case .pointer(let name):
@@ -219,8 +220,12 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
             looks: looks.held, pictures: pictures, scroller: pdfScroller,
             openLink: { [weak self] in self?.openLink($0, nil) },
             act: { [weak self] in self?.send(.act(box: looks.id, $0)) })
-        view.show(shown, look: Look(theme: painter.theme))
-        view.frame = rect(looks.held.x, looks.held.y, looks.held.cols, looks.held.rows)
+        let frame = rect(looks.held.x, looks.held.y, looks.held.cols, looks.held.rows)
+        view.holes = looks.held.under.filter { $0.count == 4 }.map {
+            rect($0[0], $0[1], $0[2], $0[3]).offsetBy(dx: -frame.minX, dy: -frame.minY)
+        }
+        view.show(shown.mask(Holed(holes: view.holes)), look: Look(theme: painter.theme))
+        view.frame = frame
     }
 
     private func placePage() {
@@ -245,6 +250,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
                 pages[tab] = pages[tab].map { Page(pane: $0.pane, address: address) }
                 send(.page(tab: tab, address: address))
             },
+            typed: { [weak self] in self?.send(.go(tab: tab, typed: $0)) },
             openLink: { [weak self] in self?.openLink($0, $1) },
             close: { [weak self] in
                 guard let self, let pane = pages[tab]?.pane else { return }

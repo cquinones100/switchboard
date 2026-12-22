@@ -184,3 +184,18 @@ private struct PDFPages: NSViewRepresentable {
         scroller.views.setObject(view, forKey: at as NSNumber)
     }
 }
+
+/// All but the places a box on the screen under it is.
+struct Holed: View {
+    let holes: [CGRect]
+
+    var body: some View {
+        GeometryReader { room in
+            Path { path in
+                path.addRect(CGRect(origin: .zero, size: room.size))
+                for hole in holes { path.addRect(hole) }
+            }
+            .fill(style: FillStyle(eoFill: true))
+        }
+    }
+}

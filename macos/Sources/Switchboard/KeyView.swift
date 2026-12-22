@@ -55,6 +55,14 @@ final class KeyView: TypingView {
 
     var wanted: NSSize { hosting.fittingSize }
 
+    /// Where what is under it shows through, and takes the mouse.
+    var holes: [NSRect] = []
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let at = convert(point, from: superview)
+        return holes.contains { $0.contains(at) } ? nil : super.hitTest(point)
+    }
+
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { takesKeys }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

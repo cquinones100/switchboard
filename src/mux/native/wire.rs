@@ -43,6 +43,9 @@ pub enum FromNative {
     Scroll { pane: PaneId, rows: i32 },
     /// The page of the tab's browser view moved to this address.
     Page { tab: TabId, address: String },
+    /// Typed in the address bar of the tab's page: an address, or words to
+    /// search for, which the page is told where to go for.
+    Go { tab: TabId, typed: String },
     /// What is selected in the pane, for the clipboard.
     Copy,
     /// The menu bar is opening: the commands as they are now, sent when
@@ -276,6 +279,9 @@ pub struct Looks {
     pub chosen: Option<usize>,
     /// The first of those shown, while more are up than fit.
     pub first: usize,
+    /// Where boxes drawn as cells are over them on the screen: each one's
+    /// column, row, columns and rows.
+    pub under: Vec<[u16; 4]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

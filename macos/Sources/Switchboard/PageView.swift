@@ -17,6 +17,7 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
     /// for the reload to ask for again.
     private var asked: String?
     private let moved: (String) -> Void
+    private let typed: (String) -> Void
     private let openLink: (URL, Int?) -> Void
     private let close: () -> Void
 
@@ -34,10 +35,11 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
     private var watching: [NSKeyValueObservation] = []
 
     init(
-        pane: Int, moved: @escaping (String) -> Void, openLink: @escaping (URL, Int?) -> Void,
-        close: @escaping () -> Void
+        pane: Int, moved: @escaping (String) -> Void, typed: @escaping (String) -> Void,
+        openLink: @escaping (URL, Int?) -> Void, close: @escaping () -> Void
     ) {
-        (self.pane, self.moved, self.openLink, self.close) = (pane, moved, openLink, close)
+        (self.pane, self.moved, self.typed) = (pane, moved, typed)
+        (self.openLink, self.close) = (openLink, close)
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = Self.store
         // Sites that ask for a browser they know are told WebKit's.
@@ -52,7 +54,7 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
         web.allowsMagnification = true
         field.delegate = self
         field.bezelStyle = .roundedBezel
-        field.placeholderString = "Address"
+        field.placeholderString = "An address, or words to search for"
         field.setAccessibilityLabel("Address")
         field.lineBreakMode = .byTruncatingTail
         field.cell?.sendsActionOnEndEditing = false
@@ -95,12 +97,23 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
         if page.address != address { load(page.address) }
     }
 
-    /// The server's address checked again here, since only these may load.
+    /// Told where to go, there already or not.
+    func goAgain(to page: Page) {
+        if page.address == address { load(page.address) }
+    }
+
+    /// The server's address checked again here, since only these may load. A
+    /// blank one is an address bar to type in.
     private func load(_ text: String) {
-        guard let url = URL(string: text), PageAddress.isAllowed(url) else { return }
         address = text
-        asked = text
         failure.isHidden = true
+        if isBlank { return }
+        guard let url = URL(string: text), PageAddress.isAllowed(url) else {
+            failure.stringValue = "The browser view doesn't open \(text)"
+            failure.isHidden = false
+            return
+        }
+        asked = text
         web.load(URLRequest(url: url))
     }
 
@@ -131,6 +144,8 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
         asked.flatMap { URL(string: $0) } ?? web.url ?? URL(string: address)
     }
 
+    private var isBlank: Bool { address == "about:blank" }
+
     private var isEditing: Bool { field.currentEditor() != nil }
 
     /// Where it is and its title, or while it is edited, the address alone.
@@ -157,7 +172,9 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
         (window?.firstResponder as? NSView)?.isDescendant(of: self) == true
     }
 
-    func takeKeys() { window?.makeFirstResponder(web) }
+    func takeKeys() {
+        if isBlank { editAddress() } else { window?.makeFirstResponder(web) }
+    }
 
     /// The view's own keys, the rest being the page's.
     func press(_ key: Key) -> Bool {
@@ -172,7 +189,7 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
     }
 
     private func editAddress() {
-        field.stringValue = web.url?.absoluteString ?? address
+        field.stringValue = isBlank ? "" : current?.absoluteString ?? address
         window?.makeFirstResponder(field)
         field.currentEditor()?.selectAll(nil)
     }
@@ -202,13 +219,9 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
     }
 
     private func go() {
-        guard let url = PageAddress.typed(field.stringValue) else {
-            NSSound.beep()
-            return
-        }
-        takeKeys()
-        failure.isHidden = true
-        web.load(URLRequest(url: url))
+        let text = field.stringValue
+        window?.makeFirstResponder(web)
+        typed(text)
         sayAddress()
     }
 
@@ -236,8 +249,10 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
     @objc private func findOnPage() { startFind() }
 
     @objc private func reload() {
-        failure.isHidden = true
-        if let asked { load(asked) } else if web.url == nil { load(address) } else { web.reload() }
+        if let asked { load(asked) } else if web.url == nil { load(address) } else {
+            failure.isHidden = true
+            web.reload()
+        }
     }
 
     @objc private func openInBrowser() {
@@ -322,7 +337,7 @@ final class PageView: NSView, WKNavigationDelegate, WKUIDelegate, NSSearchFieldD
             }
             return
         }
-        asked = asked ?? failed
+        asked = failed ?? asked
         sayAddress()
         failure.stringValue = "The page didn't open: \(error.localizedDescription)"
         failure.isHidden = false

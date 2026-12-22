@@ -74,10 +74,7 @@ final class BoxesTests: XCTestCase {
         }
         XCTAssertTrue(PageAddress.isAllowedInFrame(URL(string: "about:blank")))
         XCTAssertFalse(PageAddress.isAllowedInFrame(URL(string: "file:///etc/passwd")))
-        XCTAssertEqual(PageAddress.typed(" example.com/a ")?.absoluteString, "https://example.com/a")
-        XCTAssertEqual(PageAddress.typed("localhost:3000")?.absoluteString, "http://localhost:3000")
-        XCTAssertNil(PageAddress.typed("http://example.com"))
-        XCTAssertNil(PageAddress.typed(""))
+        XCTAssertTrue(PageAddress.isAllowed(URL(string: "http://[::1]:5173/")))
     }
 
     func testMarkdownIsReadAsBlocks() {

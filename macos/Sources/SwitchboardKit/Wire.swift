@@ -127,6 +127,8 @@ public enum ToServer: Encodable, Equatable {
     case page(tab: Int, address: String)
     /// A pane something of the app's own is drawn over, clicked there.
     case pane(Int)
+    /// Typed in the address bar of a tab's page.
+    case go(tab: Int, typed: String)
     /// The window what is typed goes to from here on.
     case front(WindowName)
     case act(box: UInt64, BoxAct)
@@ -137,7 +139,7 @@ public enum ToServer: Encodable, Equatable {
     private enum Outer: String, CodingKey { case Attach, Resize, Native }
     private enum Inner: String, CodingKey {
         case Key, Program, Mouse, Paste, Focus, Scroll, Run, Notices, Open, Answer, Reply
-        case Page, Pane, Front, Act, Over, Mission
+        case Page, Go, Pane, Front, Act, Over, Mission
     }
 
     private struct Attach: Encodable {
@@ -173,6 +175,11 @@ public enum ToServer: Encodable, Equatable {
     private struct Moved: Encodable {
         let tab: Int
         let address: String
+    }
+
+    private struct Go: Encodable {
+        let tab: Int
+        let typed: String
     }
 
     private struct Acted: Encodable {
@@ -221,6 +228,7 @@ public enum ToServer: Encodable, Equatable {
             try inner.encode(Reply(pane: pane, prompt: prompt, text: text), forKey: .Reply)
         case .page(let tab, let address):
             try inner.encode(Moved(tab: tab, address: address), forKey: .Page)
+        case .go(let tab, let typed): try inner.encode(Go(tab: tab, typed: typed), forKey: .Go)
         case .pane(let pane): try inner.encode(pane, forKey: .Pane)
         case .front(let window): try inner.encode(window, forKey: .Front)
         case .act(let id, let act): try inner.encode(Acted(id: id, act: act), forKey: .Act)

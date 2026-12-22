@@ -482,10 +482,11 @@ impl Server {
         }
     }
 
-    /// What an act on the pictures beside a pane asked for: the keys, a menu.
-    pub(crate) fn pictures_acted(&mut self, id: ClientId) {
+    /// What an act on the box on top asked for, which let the keys through
+    /// before it or didn't: pictures beside a pane, the keys or a menu.
+    pub(crate) fn pictures_acted(&mut self, id: ClientId, let_through: bool) {
         let holds = |c: &crate::mux::server::Client| !c.overlays.lets_through();
-        if self.clients.get(&id).is_some_and(holds) {
+        if let_through && self.clients.get(&id).is_some_and(holds) {
             self.pictures_took_keys(id);
         }
         self.picture_menu_asked(id);

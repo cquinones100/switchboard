@@ -224,6 +224,7 @@ impl Server {
         let tx = self.tx.clone();
         tokio::task::spawn_blocking(move || {
             let mut shown = Vec::new();
+            let mut pdfs = 0;
             for kept in kept {
                 // Held to what `look` checks, links followed again, since
                 // a file may have changed since it was shown.
@@ -236,15 +237,22 @@ impl Server {
                 if crate::trust::in_review_dir(&file) || untrusted(&file, &tx, Some(client)) {
                     continue;
                 }
+                // There still, but only the macOS app draws its pages.
+                if kind == Kind::Pdf && !native {
+                    pdfs += 1;
+                    continue;
+                }
                 if let Some(mut read) = read(&file, kind, native) {
                     read.img = pictures::scaled_to_side(read.img);
                     shown.push(read);
                 }
             }
+            let only_there = "A PDF shown in this tab shows beside the pane in the macOS app alone";
             let event = if shown.is_empty() {
+                let gone = "The pictures shown in this tab are gone.";
                 UiEvent::Said {
                     client: Some(client),
-                    text: "The pictures shown in this tab are gone.".to_string(),
+                    text: if pdfs > 0 { only_there } else { gone }.to_string(),
                 }
             } else {
                 UiEvent::Look {
@@ -256,7 +264,14 @@ impl Server {
                     over: None,
                 }
             };
+            let left_out = pdfs > 0 && matches!(event, UiEvent::Look { .. });
             let _ = tx.send(Event::to::<Ui>(event));
+            if left_out {
+                let _ = tx.send(Event::to::<Ui>(UiEvent::Said {
+                    client: Some(client),
+                    text: only_there.to_string(),
+                }));
+            }
         });
     }
 

@@ -127,6 +127,7 @@ impl Server {
         let look = *c.overlays.look();
         let size = Rect::new(0, 0, c.cols, c.rows);
         let mut held: Vec<(Shown, Held)> = Vec::new();
+        let mut over: Vec<Rect> = Vec::new();
         for window in [Window::Main, Window::Mission] {
             for layer in c.overlays.of_mut(window) {
                 let is_mission = layer.overlay.kind() == "mission";
@@ -147,6 +148,13 @@ impl Server {
                     Held::Panel(panel)
                 } else if window == Window::Main {
                     // On the screen, over the boxes under it.
+                    let outer = layer.overlay.drawn().map(|d| d.outer);
+                    over.extend(outer.or_else(|| {
+                        let mut alone = Frame::new(size.width, size.height);
+                        alone.graphics = graphics;
+                        layer.overlay.draw_frame(&mut alone, &look);
+                        drawn_in(&alone.buf)
+                    }));
                     if !layer.overlay.lets_through() {
                         held.retain(|(_, h)| matches!(h, Held::Panel(_)));
                     }
@@ -208,6 +216,11 @@ impl Server {
                         items,
                         chosen: panel.chosen,
                         first: panel.first,
+                        under: over
+                            .iter()
+                            .filter(|r| r.intersects(panel.area))
+                            .map(|r| [r.x, r.y, r.width, r.height])
+                            .collect(),
                     })
                 }
             };
@@ -361,15 +374,20 @@ impl Server {
         if self.box_on_top(id, on).is_none() {
             return;
         }
-        let step = self.clients.get_mut(&id).and_then(|c| {
-            c.dirty = true;
-            Some(c.overlays.layers.last_mut()?.overlay.act(act))
-        });
+        // Pictures beside the pane, which leave the keys where they were
+        // until one is chosen.
+        let Some(c) = self.clients.get_mut(&id) else {
+            return;
+        };
+        c.dirty = true;
+        let let_through = c.overlays.lets_through();
+        let top = c.overlays.layers.last_mut();
+        let step = top.map(|l| l.overlay.act(act));
         self.forget_coming(id);
         match step {
             Some(Step::Close(outcome)) => self.finish_top(id, outcome),
             Some(Step::Pass) => self.finish_top(id, Outcome::Dismissed),
-            Some(Step::Redraw) => self.pictures_acted(id),
+            Some(Step::Redraw) => self.pictures_acted(id, let_through),
             _ => {}
         }
         self.mission_changed();

@@ -979,6 +979,21 @@ mod page {
         native.send(go(second));
         wait_call(&calls, "Page.navigate", second, 1, &server);
 
+        // Typed in its address bar, words are searched for and it is told
+        // where to go, there already or not.
+        let found = "https://duckduckgo.com/?q=two+words";
+        for _ in 0..2 {
+            native.settle();
+            let told = native.pages_told;
+            native.send(FromNative::Go {
+                tab,
+                typed: "two words".into(),
+            });
+            native.wait("the search", |c| {
+                c.pages_told > told && shown(c).is_some_and(|p| p.address == found)
+            });
+        }
+
         // Where Chrome is sent from there isn't where the client goes.
         let private = "https://example.com/private";
         native.settle();

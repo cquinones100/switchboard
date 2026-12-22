@@ -387,3 +387,27 @@ fn a_message_taller_than_the_screen_scrolls() {
     key(&mut native, "x");
     native.wait("nothing", |c| message(c).is_none());
 }
+
+#[test]
+fn a_box_drawn_as_cells_is_let_through_the_pictures_it_is_over() {
+    let server = TestServer::start_with_settings(r#"{"lone_pane_width": "100"}"#);
+    let mut native = NativeClient::attach(&server, 220, 40);
+    native.wait_text("$");
+    let png = server.dir.path().join("a shot.png");
+    image::RgbaImage::from_pixel(30, 20, image::Rgba([9, 8, 7, 255]))
+        .save(&png)
+        .unwrap();
+    server.ok(&["look", png.to_str().unwrap()]);
+    native.wait("the picture", |c| looks(c).is_some());
+    assert!(looks(&native).unwrap().under.is_empty());
+    server.ok(&["press", "rename-tab"]);
+    native.wait("the box over it", |c| {
+        looks(c).is_some_and(|l| !l.under.is_empty())
+    });
+    let [x, _, cols, _] = looks(&native).unwrap().under[0];
+    assert!(x + cols > looks(&native).unwrap().x);
+    key(&mut native, "Escape");
+    native.wait("the picture alone", |c| {
+        looks(c).is_some_and(|l| l.under.is_empty())
+    });
+}

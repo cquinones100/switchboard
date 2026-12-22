@@ -572,9 +572,11 @@ impl Server {
             FromNative::Focus(false) => Input::FocusOut,
             FromNative::Scroll { pane, rows } => return self.native_scroll(id, pane, rows),
             #[cfg(feature = "browser")]
-            FromNative::Page { tab, address } => return self.native_page(id, tab, &address),
+            FromNative::Page { tab, address } => return self.native_page(id, tab, &address, true),
+            #[cfg(feature = "browser")]
+            FromNative::Go { tab, typed } => return self.native_go(id, tab, &typed),
             #[cfg(not(feature = "browser"))]
-            FromNative::Page { .. } => return,
+            FromNative::Page { .. } | FromNative::Go { .. } => return,
             FromNative::Copy => return self.native_copy(id),
             FromNative::Commands => return self.ask_native_commands(id, 0),
             FromNative::Run(name) => return self.run_native_command(id, &name),
@@ -806,20 +808,39 @@ impl Server {
         None
     }
 
-    /// A native client's page moved: the tab's from now on, where its
-    /// browser view may open it, which goes there too.
+    /// What was typed in a native client's address bar goes where it goes
+    /// in the browser view's own.
     #[cfg(feature = "browser")]
-    fn native_page(&mut self, id: ClientId, tab: TabId, address: &str) {
+    fn native_go(&mut self, id: ClientId, tab: TabId, typed: &str) {
+        use crate::browser::address;
+        match address::go(typed, &address::search_page()) {
+            Ok(to) => self.native_page(id, tab, to.url(), false),
+            Err(why) => self.say(Some(id), &why),
+        }
+    }
+
+    /// A native client's page moved, or is to (`is_there`): the tab's from
+    /// now on, where its browser view may open it, which goes there too.
+    #[cfg(feature = "browser")]
+    fn native_page(&mut self, id: ClientId, tab: TabId, address: &str, is_there: bool) {
         use crate::browser::{TAB_BROWSE, cdp, check_address, serve};
         let (Ok(address), Some(pane)) = (check_address(address), serve::open_in(self, tab)) else {
             return;
         };
+        if !is_there
+            && let Some(c) = self.clients.get_mut(&id)
+            && let Some(n) = &mut c.native
+        {
+            // Told it even where it is that already, to load it again.
+            n.pages.remove(&tab);
+            c.dirty = true;
+        }
         if self.tab_opt(tab, TAB_BROWSE).as_ref() == Some(&address) {
             return;
         }
         let counted = address.clone();
         tokio::task::spawn_blocking(move || cdp::count(&counted));
-        if let Some(n) = self.clients.get_mut(&id).and_then(|c| c.native.as_mut()) {
+        if is_there && let Some(n) = self.clients.get_mut(&id).and_then(|c| c.native.as_mut()) {
             // It is there already, so it isn't told.
             let address = address.clone();
             n.pages.insert(tab, wire::Page { pane, address });

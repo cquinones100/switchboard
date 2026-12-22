@@ -307,6 +307,13 @@ fn artifacts(ctx: &mut dyn Ctx, client: ClientId, choose: Choose) {
 /// Chrome has quit, which is asked first while either is open, since Chrome
 /// opens a profile in one Chrome at a time.
 fn sign_in(ctx: &mut dyn Ctx, client: ClientId) {
+    let is_native = |c: &crate::mux::server::Client| c.native.is_some();
+    if ctx.clients().get(&client).is_some_and(is_native) {
+        return ctx.say(
+            Some(client),
+            "Sign in on the page itself: the macOS app's pages keep their own sign-ins, apart from the browser view's Chrome",
+        );
+    }
     let picker = Picker::new(
         "Sign in to a site for the browser view",
         vec![PickItem::new(CLAUDE, CLAUDE)],

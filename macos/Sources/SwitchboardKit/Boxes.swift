@@ -177,6 +177,8 @@ public struct Looks: Decodable, Equatable {
     public let items: [Item]
     public let chosen: Int?
     public let first: Int
+    /// Where boxes drawn as cells are over them: column, row, columns, rows.
+    public let under: [[Int]]
 
     /// What the panel's bar says after its title.
     public var subtitle: String {

@@ -68,7 +68,12 @@ final class BoxPresenter {
             if case .looks = box.what { return false }
             return box.what != .other
         }
-        let up = Set(shown.map(\.id))
+        // One sheet shows at a time, and the box on top has the keys: a
+        // question under another box comes back once that has closed.
+        let isUnder = { (box: Box) in
+            if case .question = box.what { box.id != self.shown.last?.id } else { false }
+        }
+        let up = Set(shown.filter { !isUnder($0) }.map(\.id))
         for (id, holder) in holders where !up.contains(id) {
             holders[id] = nil
             close(holder)
@@ -82,7 +87,7 @@ final class BoxPresenter {
             shield.autoresizingMask = [.width, .height]
             container.addSubview(shield)
         }
-        for box in shown { show(box, Look(theme: theme)) }
+        for box in shown where up.contains(box.id) { show(box, Look(theme: theme)) }
     }
 
     /// Puts the boxes in the window's middle back there, its size changed.
