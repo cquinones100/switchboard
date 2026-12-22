@@ -2201,7 +2201,7 @@ Building runs the PR's code (its `build.rs` and proc macros), so cargo builds in
 
 Opening `Switchboard.app` attaches to the workspace, starting its server when none runs, as `switchboard` does. It shows the same tabs as a terminal attached at the same time, and what you type in either reaches the same pane. Closing the window quits the app and leaves the server running.
 
-It draws the workspace itself rather than through a terminal: text in the font you choose with its ligatures joined, pictures (`switchboard look`, a note's) at the display's full resolution, and a pane's history scrolled with the trackpad a pixel at a time, with a scroll bar to drag. It has no setting of its own in Settings; the theme and everything else you set are the workspace's.
+It draws the workspace itself rather than through a terminal: text in the font you choose with its ligatures joined, pictures (`switchboard look`, a note's) at the display's full resolution, and a pane's history scrolled with the trackpad a pixel at a time, with a scroll bar to drag. It has no setting of its own in Settings; the theme and everything else you set are the workspace's, but for the `system` theme, which follows a terminal's background and so is dark with only the app attached.
 
 - Every key does what it does in a terminal, with Option as `M-`. Easy mode's `Cmd` keys (`⌘S`, `⌘Z`, `⇧⌘Z`, `⌘X`) reach Notes, and `⌘V` pastes.
 - The View menu's Font… picks the font and its size, `⌘+` and `⌘-` change the size, and `⌘0` puts it back to 13 points. The app keeps your choice. It starts in JetBrains Mono, which it carries.

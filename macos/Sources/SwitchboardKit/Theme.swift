@@ -3,8 +3,8 @@ import CoreGraphics
 /// The app's own colors, for what the server leaves to a terminal: the text
 /// and background of cells that name none, and the 16 a program names
 /// without saying what they are. The dark ones are the design's. The server
-/// tells the panes' programs the same text and background
-/// (`Server::pane_colors`, src/mux/terminal.rs).
+/// tells the panes' programs the same ones (`native::colors`,
+/// src/mux/native/mod.rs), which a test there holds to these.
 public struct Theme: Equatable {
     public let isLight: Bool
     public let text: RGB

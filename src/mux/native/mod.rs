@@ -64,11 +64,47 @@ use super::part::{Ctx, Part};
 use super::proto::{self, ServerMsg, ToView};
 use super::server::{Client, ClientId, Event, Server};
 use super::sixel::place::Drawn;
+use super::terminal::Colors;
 use super::{MouseReporting, PaneId, PaneModes, TabId};
 use crate::ui::pointer::Pointer;
 use crate::ui::serve::{open_outside, untrusted};
+use alacritty_terminal::vte::ansi::Rgb;
 use pictures::{Pictures, PicturesEvent, Sent};
 use wire::{Data, FromNative, History, PaneArea, Row, Run, Screen, ToNative};
+
+/// The colors a native client draws in where the cells name none: the text,
+/// the background and the 16 of the palette, as the macOS app has them
+/// (macos/Sources/SwitchboardKit/Theme.swift).
+const DARK: (u32, u32, [u32; 16]) = (
+    0xC9CDD9,
+    0x15161E,
+    [
+        0x2A2E3D, 0xFF8A94, 0x7FD18B, 0xF2C56B, 0x82AAFF, 0xC49BFF, 0x5FD7FF, 0xC9CDD9, 0x8D93A8,
+        0xFFA8B0, 0xA6DA95, 0xFFD98A, 0xA6C1FF, 0xD9BDFF, 0x91E4FF, 0xFFFFFF,
+    ],
+);
+const LIGHT: (u32, u32, [u32; 16]) = (
+    0x303030,
+    0xFFFFFF,
+    [
+        0x24262E, 0xC4314B, 0x2B7A3D, 0x8A6100, 0x2F5FD0, 0x8445C4, 0x0B7A94, 0x8A8D96, 0x5E616B,
+        0xD9485F, 0x35914A, 0xA37300, 0x4774E0, 0x9A5CD8, 0x1690AD, 0x4A4D57,
+    ],
+);
+
+/// What the panes' programs are told of a native client's colors.
+pub fn colors(light: bool) -> Colors {
+    let rgb = |hex: u32| {
+        let [_, r, g, b] = hex.to_be_bytes();
+        Some(Rgb { r, g, b })
+    };
+    let (fg, bg, ansi) = if light { LIGHT } else { DARK };
+    Colors {
+        fg: rgb(fg),
+        bg: rgb(bg),
+        ansi: ansi.map(rgb),
+    }
+}
 
 pub use wire::VERSION;
 
@@ -762,6 +798,21 @@ fn history_of(pane: &super::pane::Pane) -> History {
 mod tests {
     use super::*;
     use ratatui::style::{Modifier, Style};
+
+    #[test]
+    fn the_colors_are_the_apps_own() {
+        let swift = include_str!("../../../macos/Sources/SwitchboardKit/Theme.swift");
+        let theirs: Vec<u32> = swift
+            .split("0x")
+            .skip(1)
+            .filter_map(|rest| u32::from_str_radix(rest.get(..6)?, 16).ok())
+            .collect();
+        let ours: Vec<u32> = [DARK, LIGHT]
+            .into_iter()
+            .flat_map(|(fg, bg, ansi)| [fg, bg].into_iter().chain(ansi))
+            .collect();
+        assert_eq!(theirs, ours);
+    }
 
     fn screen(buf: &Buffer) -> Screen {
         Screen {

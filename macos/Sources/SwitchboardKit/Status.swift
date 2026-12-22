@@ -103,10 +103,12 @@ public struct Status: Equatable {
         }
     }
 
+    /// Trying again attaches, since the server may be gone, or restarted with
+    /// something lost, as well as still too old.
     public static func notUpgraded(_ why: String) -> Status {
         Status(
-            title: "The server wasn't upgraded",
-            detail: why.trimmingCharacters(in: .whitespacesAndNewlines), remedy: .upgrade)
+            title: "The upgrade didn't go through whole",
+            detail: why.trimmingCharacters(in: .whitespacesAndNewlines), remedy: .tryAgain)
     }
 }
 
