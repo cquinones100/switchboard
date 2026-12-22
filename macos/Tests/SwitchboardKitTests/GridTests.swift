@@ -31,7 +31,7 @@ final class GridTests: XCTestCase {
     }
 
     func testAPaneWithoutTheKeysIsToldByItsBackground() throws {
-        let area = PaneArea(pane: 1, x: 0, y: 0, cols: 2, rows: 1, scrolls: true, covered: false)
+        let area = PaneArea(pane: 1, x: 0, y: 0, cols: 2, rows: 1, scrolls: true, covered: false, focused: nil)
         let tint = { (cells: String) in
             let json = """
                 {"cols":2,"rows":1,"whole":true,"changed":[{"y":0,"runs":[\(cells)]}],"cursor":null,

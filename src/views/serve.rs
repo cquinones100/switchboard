@@ -1879,11 +1879,7 @@ impl Views {
     /// tabs is: what it shows as text (`mission::view_text`), its chosen
     /// row's Slack thread after the row, and its rows in that order.
     fn in_front(ctx: &dyn Ctx, client: ClientId) -> Option<InFront> {
-        let m = ctx
-            .clients()
-            .get(&client)?
-            .overlays
-            .find::<crate::mission::Mission>()?;
+        let m = ctx.clients().get(&client)?.overlays.mission()?;
         let view = m.current()?;
         let chosen = m.chosen_item().map(|_| m.cursor as usize);
         let beside = m
@@ -1931,7 +1927,7 @@ impl Views {
     pub(crate) fn shown_in_mission(ctx: &dyn Ctx, client: ClientId) -> bool {
         ctx.clients()
             .get(&client)
-            .and_then(|c| c.overlays.find::<crate::mission::Mission>())
+            .and_then(|c| c.overlays.mission())
             .is_some_and(|m| m.current().is_some())
     }
 

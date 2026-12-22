@@ -54,16 +54,20 @@ public enum Frames {
                 return .picture(
                     key: picture.key, width: picture.width, height: picture.height, pixels: bytes)
             }
-            return what.File.map { .file(name: $0.name, bytes) } ?? .other
+            return what.Pdf.map { .pdf(key: $0.key, bytes) } ?? .other
         default:
             return try message(payload)
         }
     }
 
+    /// Mission control closing, whose null reads as no message at all.
+    private static let closed = Data(#"{"Native":{"Mission":null}}"#.utf8)
+
     private static func message(_ payload: Data) throws -> FromServer {
         // A message with nothing in it is a string alone; the app has no use
         // for any.
         guard payload.first == UInt8(ascii: "{") else { return .other }
+        if payload == closed { return .mission(nil) }
         let message = try JSONDecoder().decode(Message.self, from: payload)
         if let exit = message.Exit { return .exit(message: exit.message) }
         if message.Output != nil { return .output }
@@ -82,6 +86,8 @@ public enum Frames {
         if let preview = native.Preview { return .preview(files: preview.files) }
         if let spotlight = native.Spotlight { return .spotlight(on: spotlight.on) }
         if native.TabsChanged != nil { return .tabsChanged }
+        if let boxes = native.Boxes { return .boxes(boxes) }
+        if let mission = native.Mission { return .mission(mission) }
         return .other
     }
 
@@ -111,6 +117,8 @@ public enum Frames {
             let Preview: Preview?
             let Spotlight: Spotlight?
             let TabsChanged: Empty?
+            let Boxes: SwitchboardKit.Boxes?
+            let Mission: SwitchboardKit.Mission?
         }
         let Exit: Exit?
         let Output: [UInt8]?
@@ -123,8 +131,8 @@ public enum Frames {
             let width: Int
             let height: Int
         }
-        struct File: Decodable { let name: String }
+        struct Pdf: Decodable { let key: UInt64 }
         let Picture: Picture?
-        let File: File?
+        let Pdf: Pdf?
     }
 }

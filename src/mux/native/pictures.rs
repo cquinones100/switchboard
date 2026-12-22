@@ -100,8 +100,8 @@ impl Sent {
         }
     }
 
-    /// The keys to let go of to be back under `HELD`, none of `placed`.
-    fn over(&mut self, placed: &[Placed]) -> Vec<u64> {
+    /// The keys to let go of to be back under `HELD`, none of `shown`.
+    fn over(&mut self, shown: &HashSet<u64>) -> Vec<u64> {
         let mut gone = Vec::new();
         if self.bytes <= HELD {
             return gone;
@@ -110,7 +110,7 @@ impl Sent {
             if self.bytes <= HELD {
                 break;
             }
-            if placed.iter().all(|p| p.key != key) {
+            if !shown.contains(&key) {
                 self.keys.remove(&key);
                 self.bytes -= bytes + EACH;
                 gone.push(key);
@@ -172,6 +172,7 @@ impl Default for Pictures {
 /// How a picture's pixels are made.
 #[derive(Clone)]
 enum Make {
+    Given(Arc<RgbaImage>),
     Read(Given),
     Raster(Draw),
 }
@@ -225,6 +226,7 @@ fn name(given: &Given) -> Option<Named> {
 /// A picture's pixels, no more than `MOST_PIXELS` of them.
 fn make(make: &Make) -> Option<RgbaImage> {
     let image = match make {
+        Make::Given(image) => image.as_ref().clone(),
         Make::Read(Given::Path(path)) => encode::read_png(path).ok()?,
         Make::Read(Given::Data(data)) => {
             encode::read_png_bytes(&crate::util::unbase64(data)?).ok()?
@@ -416,16 +418,56 @@ impl Server {
                     stretched: piece.pane.is_none(),
                 });
             }
-            if let Some(c) = ctx.clients_mut().get_mut(&id)
-                && let Some(n) = &mut c.native
-            {
-                let gone = n.pictures.over(&placed);
-                if !gone.is_empty() {
-                    let _ = c.tx.send(ServerMsg::Native(ToNative::Forget(gone)));
-                }
-            }
             placed
         })
+    }
+
+    /// Has a client holding too many pictures let go of those longest out of
+    /// sight, none of the `shown`.
+    pub(super) fn pictures_let_go(&mut self, id: ClientId, shown: impl Iterator<Item = u64>) {
+        let Some(c) = self.clients.get_mut(&id) else {
+            return;
+        };
+        let Some(n) = &mut c.native else {
+            return;
+        };
+        let gone = n.pictures.over(&shown.collect());
+        if !gone.is_empty() {
+            let _ = c.tx.send(ServerMsg::Native(ToNative::Forget(gone)));
+        }
+    }
+
+    /// Sends a client a picture whole, by the key made of its pixels, and
+    /// gives the key it is known by there.
+    pub(super) fn send_picture(
+        &mut self,
+        id: ClientId,
+        content: u64,
+        pixels: &Arc<RgbaImage>,
+    ) -> u64 {
+        let shown = Shown {
+            key: key_of(("whole", content)),
+            of: (0, 0),
+            make: Make::Given(pixels.clone()),
+            at_once: false,
+        };
+        self.with(|this: &mut NativeClients, ctx| this.pictures.send(ctx, id, &shown));
+        shown.key
+    }
+
+    /// Sends a client a PDF whole, once, as `send_picture`.
+    pub(super) fn send_pdf(&mut self, id: ClientId, bytes: &Arc<Vec<u8>>, content: u64) -> u64 {
+        let key = key_of(("pdf", content));
+        if let Some(c) = self.clients.get_mut(&id)
+            && let Some(n) = &mut c.native
+            && !n.pictures.holds(key)
+        {
+            n.pictures.add(key, bytes.len());
+            let what = Data::Pdf { key };
+            let bytes = bytes.to_vec();
+            let _ = c.tx.send(ServerMsg::NativeData { what, bytes });
+        }
+        key
     }
 
     /// What a pane gave for a piece of a picture; nothing for the browser
@@ -449,30 +491,17 @@ impl Server {
 mod tests {
     use super::*;
 
-    fn placed(key: u64) -> Placed {
-        Placed {
-            key,
-            x: 0,
-            y: 0,
-            cols: 1,
-            rows: 1,
-            from: (0, 0),
-            of: (1, 1),
-            stretched: false,
-        }
-    }
-
     #[test]
     fn a_client_holding_too_much_lets_go_of_what_was_placed_longest_ago() {
         let mut sent = Sent::default();
         for key in 1..=3 {
             sent.add(key, HELD / 3 - EACH);
         }
-        assert!(sent.over(&[]).is_empty());
+        assert!(sent.over(&HashSet::new()).is_empty());
         assert!(sent.holds(1) && !sent.holds(9));
         sent.add(4, 10);
         // 2 was placed longest ago, but shows now.
-        assert_eq!(sent.over(&[placed(2)]), [3]);
+        assert_eq!(sent.over(&HashSet::from([2])), [3]);
         assert!(!sent.holds(3));
         // Handed over, it is as it was.
         let held = sent.held();

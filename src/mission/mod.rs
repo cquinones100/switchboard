@@ -81,6 +81,8 @@
 //! - `settings_view`: the Settings view as a board: the
 //!   categories and your files at the left, the category in front's
 //!   options with their switches beside them.
+//! - `described`: what mission control shows as data, for the window a
+//!   native client draws it in.
 //! - `diagrams`: the Mermaid diagrams of the description beside the PR and
 //!   ticket boards, drawn as pictures off the server's task and kept.
 //! - `serve`: the server's side: opening it, its keys and mouse, the menus,
@@ -93,6 +95,7 @@ pub mod busy;
 pub mod calendar;
 pub mod choices;
 pub mod ci_view;
+pub mod described;
 pub mod diagrams;
 pub mod find_key;
 pub mod grid;

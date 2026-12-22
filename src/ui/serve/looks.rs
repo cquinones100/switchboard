@@ -31,6 +31,27 @@ pub(super) fn not_here(why: &str) -> String {
     format!("Can't show this tab's pictures: {why}.")
 }
 
+/// Reads a file to show beside a pane: a picture, or for a native client a
+/// PDF a frame to it holds. None for what the desktop's viewer opens.
+pub(super) fn read(file: &Path, kind: Kind, native: bool) -> Option<pictures::Shown> {
+    let holds = |m: std::fs::Metadata| m.len() <= crate::mux::native::MOST_FILE;
+    let (img, pdf) = match kind {
+        Kind::Picture => (picture::decode(file).ok()?, None),
+        Kind::Pdf if native && std::fs::metadata(file).is_ok_and(holds) => {
+            let bytes = std::fs::read(file).ok()?;
+            (image::RgbaImage::new(1, 1), Some(bytes.into()))
+        }
+        _ => return None,
+    };
+    let title = file.file_name().unwrap_or_default().to_string_lossy();
+    Some(pictures::Shown {
+        title: title.into_owned(),
+        file: file.to_path_buf(),
+        img,
+        pdf,
+    })
+}
+
 /// Opens files a tab shows in the desktop's viewer, which titles its
 /// window with the file's name, each as a copy named `tab-<n> <file name>`
 /// (`titled_copy`); the file itself where no numbered tab shows it or no
@@ -147,7 +168,7 @@ impl Server {
             let mut any = false;
             for p in c
                 .overlays
-                .layers
+                .of_mut(Window::Main)
                 .iter_mut()
                 .filter_map(|l| l.overlay.as_any_mut().downcast_mut::<Pictures>())
                 .filter(|p| p.chosen_file().is_some())
@@ -162,7 +183,7 @@ impl Server {
         }
         let chosen = self.clients.get_mut(&client).is_some_and(|c| {
             c.overlays
-                .layers
+                .of_mut(Window::Main)
                 .iter_mut()
                 .rev()
                 .filter_map(|l| l.overlay.as_any_mut().downcast_mut::<Pictures>())
@@ -199,6 +220,7 @@ impl Server {
         if let Spare::Gone(why) = self.look_spare(client, tab, None) {
             return self.say(Some(client), &not_here(why));
         }
+        let native = self.is_native(client);
         let tx = self.tx.clone();
         tokio::task::spawn_blocking(move || {
             let mut shown = Vec::new();
@@ -208,22 +230,15 @@ impl Server {
                 let Ok(file) = kept.canonicalize() else {
                     continue;
                 };
-                if !file.is_file()
-                    || Kind::of(&file) != Some(Kind::Picture)
-                    || crate::trust::in_review_dir(&file)
-                    || untrusted(&file, &tx, Some(client))
-                {
+                let Some(kind) = Kind::of(&file).filter(|_| file.is_file()) else {
+                    continue;
+                };
+                if crate::trust::in_review_dir(&file) || untrusted(&file, &tx, Some(client)) {
                     continue;
                 }
-                if let Ok(img) = picture::decode(&file).map(pictures::scaled_to_side) {
-                    shown.push(pictures::Shown {
-                        title: file
-                            .file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .unwrap_or_default(),
-                        file,
-                        img,
-                    });
+                if let Some(mut read) = read(&file, kind, native) {
+                    read.img = pictures::scaled_to_side(read.img);
+                    shown.push(read);
                 }
             }
             let event = if shown.is_empty() {

@@ -33,6 +33,11 @@ public struct Cells: Equatable {
         self.init(cols: cols, rows: history.given, first: history.first, changed: history.rows)
     }
 
+    /// A box shown as cells.
+    public init(_ box: CellsBox) {
+        self.init(cols: box.cols, rows: box.rows, first: 0, changed: box.lines)
+    }
+
     private init(cols: Int, rows: Int, first: Int, changed: [Row]) {
         self.cols = cols
         self.rows = Array(repeating: Array(repeating: .blank, count: cols), count: rows)

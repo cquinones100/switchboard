@@ -13,22 +13,26 @@ use switchboard::mux::TabId;
 use switchboard::mux::input::{Key, Mouse, MouseButton, MouseKind};
 use switchboard::mux::native::VERSION;
 use switchboard::mux::native::wire::{
-    Command, Data, FromNative, History, Keys, Notice, Page, Row, Screen, ToNative, Waiting,
+    Boxes, Command, Data, FromNative, History, Keys, Mission, Notice, Page, Row, Screen, ToNative,
+    Waiting, What,
 };
 use switchboard::mux::proto::{self, ClientMsg, ServerMsg};
 
 pub struct NativeClient {
     stream: UnixStream,
     rx: mpsc::Receiver<ServerMsg>,
-    cells: Vec<Vec<String>>,
+    pub cells: Vec<Vec<String>>,
     /// The last screen but its cells.
     pub screen: Screen,
     pub notices: Vec<Notice>,
     pub waiting: Option<Waiting>,
     hellos: Vec<u32>,
     /// Each picture sent, by its key, in order.
-    pictures: Vec<(u64, u32, u32, Vec<u8>)>,
-    files: Vec<(String, Vec<u8>)>,
+    pub pictures: Vec<(u64, u32, u32, Vec<u8>)>,
+    /// Each PDF sent, by its key.
+    pub pdfs: Vec<(u64, Vec<u8>)>,
+    pub boxes: Boxes,
+    pub mission: Option<Box<Mission>>,
     pages: HashMap<TabId, Option<Page>>,
     pages_told: usize,
     history: Option<History>,
@@ -88,7 +92,9 @@ impl NativeClient {
             waiting: None,
             hellos: Vec::new(),
             pictures: Vec::new(),
-            files: Vec::new(),
+            pdfs: Vec::new(),
+            boxes: Boxes::default(),
+            mission: None,
             pages: HashMap::new(),
             pages_told: 0,
             history: None,
@@ -107,7 +113,7 @@ impl NativeClient {
         self.stream.write_all(&msg).unwrap();
     }
 
-    fn type_text(&mut self, text: &str) {
+    pub fn type_text(&mut self, text: &str) {
         for c in text.chars() {
             let name = match c {
                 '\n' => "Enter".to_string(),
@@ -143,12 +149,14 @@ impl NativeClient {
             ServerMsg::Native(ToNative::Preview { files }) => self.previews.push(files),
             ServerMsg::Native(ToNative::Spotlight { on }) => self.spotlight.push(on),
             ServerMsg::Native(ToNative::TabsChanged {}) => self.tabs_changed += 1,
+            ServerMsg::Native(ToNative::Boxes(boxes)) => self.boxes = boxes,
+            ServerMsg::Native(ToNative::Mission(mission)) => self.mission = mission,
             ServerMsg::Native(_) => {}
             ServerMsg::NativeData { what, bytes } => match what {
                 Data::Picture { key, width, height } => {
                     self.pictures.push((key, width, height, bytes));
                 }
-                Data::File { name } => self.files.push((name, bytes)),
+                Data::Pdf { key } => self.pdfs.push((key, bytes)),
             },
             ServerMsg::Exit { message } => self.exit = Some(message),
             other => panic!("a native client was sent {other:?}"),
@@ -178,7 +186,7 @@ impl NativeClient {
         }
     }
 
-    fn lines(&self) -> Vec<String> {
+    pub fn lines(&self) -> Vec<String> {
         self.cells.iter().map(|row| row.concat()).collect()
     }
 
@@ -604,31 +612,25 @@ fn the_servers_own_pictures_reach_a_native_client_and_change_at_once() {
     let server = TestServer::start_with_settings(r#"{"sidebar": false}"#);
     let mut native = NativeClient::attach(&server, 164, 40);
     native.wait_text("$");
-    server.ok(&["press", "settings"]);
+    // A box of its own kind, drawn as cells: autopilot's settings.
+    let notes = server.home.join("Notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::write(notes.join("Work.md"), "# Work\n\n- [ ] one\n").unwrap();
+    server.ok(&["press", "palette"]);
+    native.type_text("Autopilot: work a note");
+    native.send(FromNative::Key(Key::parse("Enter").unwrap()));
     // A switch is four cells by one, of the 10 by 20 pixels it said.
     let switch = |c: &NativeClient| {
-        let at = c.screen.pictures.iter().find(|p| p.of == (4, 1))?;
+        let shown = c.boxes.shown.iter().find_map(|b| match &b.what {
+            What::Cells(cells) => Some(cells),
+            _ => None,
+        })?;
+        let at = shown.pictures.iter().find(|p| p.of == (4, 1))?;
         let sent = c.pictures.iter().find(|p| p.0 == at.key)?;
         Some((at.stretched, sent.1, sent.2))
     };
     native.wait("a switch", |c| switch(c).is_some());
     assert_eq!(switch(&native), Some((true, 40, 20)));
-    // What they fill is said covered.
-    assert!(native.screen.panes.iter().all(|p| p.covered));
-}
-
-#[test]
-fn look_on_a_pdf_sends_a_native_client_its_bytes() {
-    let server = TestServer::start();
-    let mut native = NativeClient::attach(&server, 100, 30);
-    native.wait_text("$");
-    let pdf = server.dir.path().join("a page.pdf");
-    let bytes = b"%PDF-1.4 \x00\xff not much of one".to_vec();
-    std::fs::write(&pdf, &bytes).unwrap();
-    let said = server.ok(&["look", &pdf.to_string_lossy()]);
-    assert_eq!(said, "", "nothing opened on the desktop");
-    native.wait("the PDF", |c| !c.files.is_empty());
-    assert_eq!(native.files, [("a page.pdf".to_string(), bytes)]);
 }
 
 /// What the desktop was asked to open.

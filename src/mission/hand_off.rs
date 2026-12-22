@@ -415,7 +415,7 @@ impl Server {
         let still_asking = self
             .clients
             .get(&client)
-            .is_some_and(|c| c.overlays.layers.iter().any(|l| l.overlay.kind() == ASKING));
+            .is_some_and(|c| c.overlays.every().any(|l| l.overlay.kind() == ASKING));
         if !latest || !still_asking {
             return;
         }

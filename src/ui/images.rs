@@ -614,7 +614,7 @@ impl std::fmt::Debug for Placed {
     }
 }
 
-fn key_of(parts: impl Hash) -> u64 {
+pub fn key_of(parts: impl Hash) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     parts.hash(&mut h);
     h.finish()

@@ -28,6 +28,7 @@
 //!   given to it; `message`, `confirm`, `menu` and `picker` are the boxes,
 //!   `rank` the order what is typed gives a list, `pointer` the mouse
 //!   pointer's shape over one.
+//! - `describe`: a box as data, for a program that draws it itself.
 //! - `markdown`, `mermaid`: Markdown laid out in columns, its diagrams as text.
 //! - `placeholder`: the cells a kitty image is placed by, the ids of the
 //!   workspace's own, and a box's shadow as text.
@@ -37,6 +38,7 @@
 //! - `settings`: the settings the drawing follows, asked of the program.
 
 pub mod confirm;
+pub mod describe;
 pub mod draw;
 pub mod field;
 pub mod form;

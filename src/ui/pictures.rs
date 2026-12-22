@@ -55,6 +55,7 @@ use super::{Look, Outcome, Overlay, Step};
 use crate::mux::compose::Frame;
 use crate::mux::input::{Key, KeyCode, Mods, Mouse, MouseButton, MouseKind};
 use crate::mux::{PaneId, TabId};
+use switchboard_ui::describe::Act;
 
 /// The narrowest the spare columns are for pictures to go there, as a box
 /// about the tab needs.
@@ -134,6 +135,8 @@ pub struct Shown {
     pub file: PathBuf,
     pub title: String,
     pub img: RgbaImage,
+    /// A PDF's bytes, which a native client alone is shown, with no `img`.
+    pub pdf: Option<Arc<Vec<u8>>>,
 }
 
 struct Item {
@@ -141,6 +144,26 @@ struct Item {
     title: String,
     img: Arc<RgbaImage>,
     key: u64,
+    pdf: Option<Arc<Vec<u8>>>,
+}
+
+/// What a native client is to draw of them (src/mux/native/boxes.rs).
+pub struct Panel {
+    pub area: Rect,
+    pub title: String,
+    pub tab: String,
+    pub items: Vec<PanelItem>,
+    pub chosen: Option<usize>,
+    pub first: usize,
+}
+
+/// One of them: its name, its pixels with the key made of them, and a PDF's
+/// bytes.
+pub struct PanelItem {
+    pub title: String,
+    pub key: u64,
+    pub img: Arc<RgbaImage>,
+    pub pdf: Option<Arc<Vec<u8>>>,
 }
 
 pub struct Pictures {
@@ -192,8 +215,12 @@ impl Pictures {
             .map(|s| Item {
                 file: s.file,
                 title: s.title,
-                key: images::picture_key(&s.img),
+                key: match &s.pdf {
+                    Some(bytes) => images::key_of(bytes),
+                    None => images::picture_key(&s.img),
+                },
                 img: Arc::new(s.img),
+                pdf: s.pdf,
             })
             .collect();
         Pictures {
@@ -215,6 +242,28 @@ impl Pictures {
             pane: None,
             cards: Vec::new(),
         }
+    }
+
+    /// What is shown now, for a client that draws it itself; none while
+    /// hidden. How many fit is worked out here, as nothing else is drawn.
+    pub fn panel(&mut self) -> Option<Panel> {
+        let area = self.area?;
+        self.fit = fits(area.height.saturating_sub(4), self.items.len());
+        self.first = self.first.min(self.items.len() - self.fit);
+        let items = self.items.iter().map(|i| PanelItem {
+            title: i.title.clone(),
+            key: i.key,
+            img: i.img.clone(),
+            pdf: i.pdf.clone(),
+        });
+        Some(Panel {
+            area,
+            title: self.title(),
+            tab: self.name.clone(),
+            items: items.collect(),
+            chosen: self.chosen,
+            first: self.first,
+        })
     }
 
     /// The chosen picture's file and name, once its menu was asked for,
@@ -556,6 +605,24 @@ impl Overlay for Pictures {
         self.drawn.as_ref()
     }
 
+    /// A click on one chooses it, a right click or its button asks for its
+    /// menu, and the close button closes them all.
+    fn act(&mut self, act: Act) -> Step {
+        match act {
+            Act::Go(i) if i < self.items.len() => {
+                self.choose(i);
+                Step::Redraw
+            }
+            Act::Take(i) if i < self.items.len() => {
+                self.choose(i);
+                self.asked = true;
+                Step::Redraw
+            }
+            Act::Close => Step::Close(Outcome::Dismissed),
+            _ => Step::Same,
+        }
+    }
+
     /// Keys go on to the tab, the pictures staying up, but M-Esc, which
     /// closes them, and the paging keys while there are more than fit;
     /// while a picture is chosen they are the pictures' (`chosen_key`).
@@ -721,6 +788,7 @@ mod tests {
                 file: PathBuf::from(format!("/tmp/{n}")),
                 title: n.to_string(),
                 img: RgbaImage::new(40, 20),
+                pdf: None,
             })
             .collect()
     }

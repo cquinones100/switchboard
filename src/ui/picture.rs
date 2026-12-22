@@ -291,7 +291,7 @@ impl Server {
         };
         let panes: Vec<PaneId> = c
             .overlays
-            .layers
+            .main()
             .iter()
             .filter_map(|l| l.overlay.as_ref().as_any().downcast_ref::<Picture>())
             .map(|p| p.pane)
@@ -307,7 +307,7 @@ impl Server {
         let c = self.clients.get_mut(&id).expect("checked above");
         let shown = c
             .overlays
-            .layers
+            .of_mut(crate::ui::windows::Window::Main)
             .iter_mut()
             .filter_map(|l| l.overlay.as_mut().as_any_mut().downcast_mut::<Picture>());
         for (p, place) in shown.zip(places) {
@@ -336,7 +336,7 @@ impl Server {
             return;
         };
         let mut changed = false;
-        for layer in &mut c.overlays.layers {
+        for layer in c.overlays.of_mut(crate::ui::windows::Window::Main) {
             if let Some(p) = layer.overlay.as_any_mut().downcast_mut::<Picture>() {
                 let focused = current == Some(p.pane);
                 changed |= p.focused != focused;

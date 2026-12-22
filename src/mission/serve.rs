@@ -27,6 +27,7 @@
 //! something (a browser, Linear, git) runs in a task of its own under the
 //! busy box and answers with its part's event.
 
+use crate::mux::native::boxes;
 use crate::mux::part::Ctx as _;
 use crate::mux::part::CtxExt;
 use crate::sidebar::history::Sidebar;
@@ -55,6 +56,7 @@ use crate::sidebar::text::SPINNER_MS;
 use crate::tabs::TabNames;
 use crate::ui::kit::nav::{self, Move};
 use crate::ui::menu::{Filter, Filtered};
+use crate::ui::windows::Window;
 use crate::ui::{Confirm, Menu, MenuOption, Outcome, Theme};
 use crate::usage::ViewKind;
 use crate::{paths, settings, util};
@@ -264,7 +266,7 @@ impl Server {
 
     /// M-Space: mission control, or, when it is open, closed.
     pub fn toggle_mission(&mut self, client: ClientId) {
-        if self.mission_open(client) {
+        if self.mission_in_front(client) {
             self.mission_close(client);
         } else {
             self.open_mission(client, Opening::Tabs);
@@ -278,6 +280,15 @@ impl Server {
             .is_some_and(|c| c.overlays.find::<Mission>().is_some())
     }
 
+    /// Whether mission control is open in the window that has the keys: a
+    /// native client's has one of its own, and leaves the workspace's as it
+    /// is without it.
+    pub fn mission_in_front(&self, client: ClientId) -> bool {
+        self.clients
+            .get(&client)
+            .is_some_and(|c| c.overlays.mission().is_some())
+    }
+
     /// Opens mission control on a client (or brings the one open there to
     /// the view asked for).
     pub fn open_mission(&mut self, client: ClientId, how: Opening) {
@@ -285,6 +296,12 @@ impl Server {
             return;
         }
         let fresh = !self.mission_open(client);
+        if self.is_native(client)
+            && let Some(c) = self.clients.get_mut(&client)
+        {
+            c.overlays.bring(Window::Mission);
+            c.dirty = true;
+        }
         if fresh {
             let mut m = Mission::new();
             m.side_widths = super::side_widths();
@@ -788,6 +805,12 @@ impl Server {
             .and_then(|c| self.session(&c.session))
             .map_or(0, |s| s.main_area().x)
             .min(cols.saturating_sub(1));
+        // In a native client's window, drawn off the screen, with its list
+        // of views a column of its own.
+        let (cols, rows, left) = match self.is_native(client) {
+            true => (boxes::COLS, boxes::ROWS, 0),
+            false => (cols, rows, left),
+        };
         let screens = self.mission_screens();
         let boxed = self.mission_boxed(client);
         let Some(mut m) = self.take_mission(client) else {
@@ -1501,7 +1524,7 @@ impl Server {
         let Some(c) = self.clients.get(&client) else {
             return Some(parsed);
         };
-        if c.overlays.find::<Mission>().is_none() {
+        if c.overlays.mission().is_none() {
             return Some(parsed);
         }
         // A tip over it closes on any key, which goes on to mission control
@@ -2142,6 +2165,11 @@ impl Server {
         let mouse = Mouse { col, ..mouse };
         let then = mouse_in(m, mouse);
         save_side(m);
+        self.mission_then(client, then);
+    }
+
+    /// Does what the mouse asked of mission control.
+    fn mission_then(&mut self, client: ClientId, then: Then) {
         match then {
             Then::Nothing => {}
             Then::Redraw => self.mission_dirty(client),
@@ -2276,6 +2304,88 @@ impl Server {
         show_view(m, view);
         self.mission_prepare(client);
         self.mission_dirty(client);
+    }
+
+    /// What the mouse did in a native client's window of mission control
+    /// (`described::Act`), as a click on the same part does in a terminal.
+    pub(crate) fn mission_act(&mut self, client: ClientId, act: super::described::Act) {
+        use super::described::Act;
+        let Some(c) = self.clients.get_mut(&client) else {
+            return;
+        };
+        c.overlays.bring(Window::Mission);
+        c.overlays.settle();
+        c.dirty = true;
+        self.forget_coming(client);
+        // A box over it has the mouse, as it has the keys.
+        let covered = self
+            .clients
+            .get(&client)
+            .is_none_or(|c| c.overlays.top() != Some("mission"));
+        if covered && act != Act::Close {
+            return;
+        }
+        let Some(m) = self.mission_mut(client) else {
+            return;
+        };
+        let last = m.side_last().unwrap_or(0);
+        if !matches!(act, Act::Scroll(_)) {
+            super::nav::end_typing(m);
+        }
+        let views = m.snap.views.len();
+        let nowhere = Mouse {
+            kind: MouseKind::Press,
+            button: MouseButton::Left,
+            col: u16::MAX,
+            row: 0,
+            mods: Mods::NONE,
+        };
+        let then = match act {
+            Act::Close => Then::Close,
+            Act::View(at) | Act::ViewMenu(at) if at > views => Then::Nothing,
+            Act::View(at) => {
+                m.focus = None;
+                m.jump = None;
+                if let Some(f) = m.filter.as_mut() {
+                    f.keep();
+                }
+                show_view(m, at);
+                Then::Prepare
+            }
+            Act::ViewMenu(at) => {
+                m.focus = None;
+                m.jump = None;
+                if let Some(f) = m.filter.as_mut() {
+                    f.keep();
+                }
+                if at != m.view {
+                    show_view(m, at);
+                    self.mission_prepare(client);
+                }
+                Then::Press(Key::new(KeyCode::Char('m'), Mods::NONE))
+            }
+            Act::Filter => left_press(m, nowhere, Spot::Filter),
+            Act::ViewsFilter => {
+                m.nav_filter.get_or_insert_default().open();
+                Then::Redraw
+            }
+            Act::Row(at) => left_press(m, nowhere, Spot::Index(at as isize)),
+            Act::RowMenu(at) => right_press(m, nowhere, Some(Spot::Index(at as isize))),
+            Act::Cell(cell) => left_press(m, nowhere, Spot::Cell(cell)),
+            Act::Scroll(lines) => match m.scroll_side(lines as isize, last) {
+                true => Then::Redraw,
+                false => Then::Nothing,
+            },
+            Act::Resize(cols) => {
+                m.set_side_width(cols);
+                Then::Redraw
+            }
+        };
+        if let Some(m) = self.mission_mut(client) {
+            save_side(m);
+        }
+        self.mission_then(client, then);
+        self.mission_changed();
     }
 
     /// Draws a client's mission control again.
@@ -4632,175 +4742,175 @@ fn mouse_in(m: &mut Mission, mouse: Mouse) -> Then {
             Then::Nothing
         }
         (MouseKind::Press, MouseButton::Left) => {
-            let Some(spot) = hit else {
-                return Then::Nothing;
-            };
-            // A key on the footer is pressed as typed, the focus kept for it.
-            if let Spot::Key(key) = spot {
-                m.hover = None;
-                // The click is the key, never the one Tab's focus is on.
-                m.focus = None;
-                // A key acts on the chosen row or the view: a filter being
-                // typed is kept, done typing, rather than given the key; the
-                // filter's own footer (the arrows move, Enter keeps it, esc
-                // clears it) takes its key as typed, the filter typing on.
-                let filters_own = m.filter.as_ref().is_some_and(|f| f.is_open())
-                    && matches!(
-                        key.code,
-                        KeyCode::Enter | KeyCode::Esc | KeyCode::Up | KeyCode::Down
-                    );
-                if !filters_own && let Some(f) = m.filter.as_mut() {
-                    f.keep();
-                }
-                return Then::Press(key);
-            }
-            // A click puts away the focus ring Tab draws, and the light.
-            m.focus = None;
-            m.hover = None;
-            // A click in one of the view's panes gives it the focus, as
-            // `C-w` and a direction do.
-            // A row drawn in the pane beside (a reminder in the Reminders
-            // detail) gives that pane the focus.
-            let in_side = m.hits.iter().any(|h| {
-                matches!(h.spot, Spot::Side(_))
-                    && h.y == mouse.row
-                    && (h.x0..=h.x1).contains(&mouse.col)
-            });
-            let pane = match spot {
-                Spot::Index(_) if in_side => Some(Pane::Beside),
-                // A picture may be the list's thumbnail or the thread's, so
-                // it leaves the focus where it is.
-                Spot::Side(_) | Spot::PaneBar { .. } => Some(Pane::Beside),
-                Spot::Category(_) => Some(Pane::Panel),
-                Spot::Choose(_)
-                    if m.current()
-                        .and_then(|v| mission_view::of(v.id))
-                        .is_some_and(|own| own.panel_at(m, mouse.col)) =>
-                {
-                    Some(Pane::Panel)
-                }
-                Spot::Index(_)
-                | Spot::Menu(_)
-                | Spot::Part(..)
-                | Spot::Check(..)
-                | Spot::Day(_)
-                | Spot::Choose(_) => Some(Pane::List),
-                _ => None,
-            };
-            if let Some(pane) = pane {
-                m.pane = Some((m.view, pane));
-                // Another pane takes the keys from a filter being typed,
-                // its words kept.
-                if pane != Pane::List
-                    && let Some(f) = m.filter.as_mut()
-                {
-                    f.keep();
-                }
-            }
-            match spot {
-                Spot::Close => Then::Close,
-                Spot::Filter => {
-                    m.filter.get_or_insert_default().open();
-                    // What the filter finds is the list's, which takes the focus.
-                    m.pane = None;
-                    Then::Prepare
-                }
-                Spot::Group(g) if first_of(m, g) != Some(m.view) => {
-                    open_group(m, g);
-                    Then::Prepare
-                }
-                Spot::Group(_) => Then::Redraw,
-                Spot::Cell(cell) => {
-                    m.focus_cell(cell);
-                    Then::Prepare
-                }
-                Spot::View(v) if v != m.view => {
-                    show_view(m, v);
-                    Then::Prepare
-                }
-                Spot::View(_) => Then::Redraw,
-                Spot::Index(i) if i == m.cursor && m.chosen_check().is_none() => {
-                    row_clicked(m);
-                    // The Reminders view's chosen day goes to the reminder
-                    // clicked, which Enter then acts on.
-                    chosen_moved(m);
-                    Then::Enter
-                }
-                spot @ (Spot::Check(..) | Spot::Day(_)) => {
-                    let own = m.current().and_then(|v| mission_view::of(v.id));
-                    match own.and_then(|own| own.clicked(m, spot)) {
-                        Some(true) => Then::Enter,
-                        Some(false) => Then::Prepare,
-                        None => Then::Nothing,
-                    }
-                }
-                Spot::Key(k) => Then::Press(k),
-                // A row's menu button or a setting's switch: chosen and
-                // opened or flipped in one click, a filter being typed
-                // ending first so Enter reaches the row.
-                Spot::Menu(i) => {
-                    if let Some(f) = m.filter.as_mut() {
-                        f.keep();
-                    }
-                    m.cursor = i;
-                    row_clicked(m);
-                    Then::Enter
-                }
-                Spot::Part(i, n) => {
-                    if let Some(f) = m.filter.as_mut() {
-                        f.keep();
-                    }
-                    m.cursor = i;
-                    row_clicked(m);
-                    Then::Part(n)
-                }
-                Spot::Index(i) => {
-                    m.cursor = i;
-                    m.at_top = false;
-                    row_clicked(m);
-                    if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
-                        own.clicked(m, Spot::Index(i));
-                    }
-                    chosen_moved(m);
-                    Then::Prepare
-                }
-                Spot::Side(_) | Spot::InPlace | Spot::Paged(_) => Then::Redraw,
-                Spot::SideEdge(width) => {
-                    m.side_drag = Some(mouse.col + width as u16);
-                    Then::Redraw
-                }
-                Spot::PaneBar { row, body, total } => {
-                    m.pane_bar_drag = Some(m.side_bar_grab((row, body, total)));
-                    // Drawn again whether it moved or not: the press gave
-                    // the pane the focus.
-                    m.side_bar_to((row, body, total), None);
-                    Then::Redraw
-                }
-                Spot::Category(i) => {
-                    m.cursor = i;
-                    row_clicked(m);
-                    Then::Prepare
-                }
-                Spot::Choose(i) => {
-                    m.cursor = i;
-                    row_clicked(m);
-                    if m.focus.is_some() {
-                        m.focus = Some(Focus::Item);
-                    }
-                    Then::Prepare
-                }
-                // A picture clicked in the thread shows, a filter being
-                // typed ending first.
-                Spot::Picture(n) => {
-                    if let Some(f) = m.filter.as_mut() {
-                        f.keep();
-                    }
-                    m.picture_clicked = Some(n);
-                    Then::Picture
-                }
-            }
+            hit.map_or(Then::Nothing, |spot| left_press(m, mouse, spot))
         }
         _ => Then::Nothing,
+    }
+}
+
+/// A left press on a part of mission control.
+fn left_press(m: &mut Mission, mouse: Mouse, spot: Spot) -> Then {
+    // A key on the footer is pressed as typed, the focus kept for it.
+    if let Spot::Key(key) = spot {
+        m.hover = None;
+        // The click is the key, never the one Tab's focus is on.
+        m.focus = None;
+        // A key acts on the chosen row or the view: a filter being
+        // typed is kept, done typing, rather than given the key; the
+        // filter's own footer (the arrows move, Enter keeps it, esc
+        // clears it) takes its key as typed, the filter typing on.
+        let filters_own = m.filter.as_ref().is_some_and(|f| f.is_open())
+            && matches!(
+                key.code,
+                KeyCode::Enter | KeyCode::Esc | KeyCode::Up | KeyCode::Down
+            );
+        if !filters_own && let Some(f) = m.filter.as_mut() {
+            f.keep();
+        }
+        return Then::Press(key);
+    }
+    // A click puts away the focus ring Tab draws, and the light.
+    m.focus = None;
+    m.hover = None;
+    // A click in one of the view's panes gives it the focus, as
+    // `C-w` and a direction do.
+    // A row drawn in the pane beside (a reminder in the Reminders
+    // detail) gives that pane the focus.
+    let in_side = m.hits.iter().any(|h| {
+        matches!(h.spot, Spot::Side(_)) && h.y == mouse.row && (h.x0..=h.x1).contains(&mouse.col)
+    });
+    let pane = match spot {
+        Spot::Index(_) if in_side => Some(Pane::Beside),
+        // A picture may be the list's thumbnail or the thread's, so
+        // it leaves the focus where it is.
+        Spot::Side(_) | Spot::PaneBar { .. } => Some(Pane::Beside),
+        Spot::Category(_) => Some(Pane::Panel),
+        Spot::Choose(_)
+            if m.current()
+                .and_then(|v| mission_view::of(v.id))
+                .is_some_and(|own| own.panel_at(m, mouse.col)) =>
+        {
+            Some(Pane::Panel)
+        }
+        Spot::Index(_)
+        | Spot::Menu(_)
+        | Spot::Part(..)
+        | Spot::Check(..)
+        | Spot::Day(_)
+        | Spot::Choose(_) => Some(Pane::List),
+        _ => None,
+    };
+    if let Some(pane) = pane {
+        m.pane = Some((m.view, pane));
+        // Another pane takes the keys from a filter being typed,
+        // its words kept.
+        if pane != Pane::List
+            && let Some(f) = m.filter.as_mut()
+        {
+            f.keep();
+        }
+    }
+    match spot {
+        Spot::Close => Then::Close,
+        Spot::Filter => {
+            m.filter.get_or_insert_default().open();
+            // What the filter finds is the list's, which takes the focus.
+            m.pane = None;
+            Then::Prepare
+        }
+        Spot::Group(g) if first_of(m, g) != Some(m.view) => {
+            open_group(m, g);
+            Then::Prepare
+        }
+        Spot::Group(_) => Then::Redraw,
+        Spot::Cell(cell) => {
+            m.focus_cell(cell);
+            Then::Prepare
+        }
+        Spot::View(v) if v != m.view => {
+            show_view(m, v);
+            Then::Prepare
+        }
+        Spot::View(_) => Then::Redraw,
+        Spot::Index(i) if i == m.cursor && m.chosen_check().is_none() => {
+            row_clicked(m);
+            // The Reminders view's chosen day goes to the reminder
+            // clicked, which Enter then acts on.
+            chosen_moved(m);
+            Then::Enter
+        }
+        spot @ (Spot::Check(..) | Spot::Day(_)) => {
+            let own = m.current().and_then(|v| mission_view::of(v.id));
+            match own.and_then(|own| own.clicked(m, spot)) {
+                Some(true) => Then::Enter,
+                Some(false) => Then::Prepare,
+                None => Then::Nothing,
+            }
+        }
+        Spot::Key(k) => Then::Press(k),
+        // A row's menu button or a setting's switch: chosen and
+        // opened or flipped in one click, a filter being typed
+        // ending first so Enter reaches the row.
+        Spot::Menu(i) => {
+            if let Some(f) = m.filter.as_mut() {
+                f.keep();
+            }
+            m.cursor = i;
+            row_clicked(m);
+            Then::Enter
+        }
+        Spot::Part(i, n) => {
+            if let Some(f) = m.filter.as_mut() {
+                f.keep();
+            }
+            m.cursor = i;
+            row_clicked(m);
+            Then::Part(n)
+        }
+        Spot::Index(i) => {
+            m.cursor = i;
+            m.at_top = false;
+            row_clicked(m);
+            if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
+                own.clicked(m, Spot::Index(i));
+            }
+            chosen_moved(m);
+            Then::Prepare
+        }
+        Spot::Side(_) | Spot::InPlace | Spot::Paged(_) => Then::Redraw,
+        Spot::SideEdge(width) => {
+            m.side_drag = Some(mouse.col + width as u16);
+            Then::Redraw
+        }
+        Spot::PaneBar { row, body, total } => {
+            m.pane_bar_drag = Some(m.side_bar_grab((row, body, total)));
+            // Drawn again whether it moved or not: the press gave
+            // the pane the focus.
+            m.side_bar_to((row, body, total), None);
+            Then::Redraw
+        }
+        Spot::Category(i) => {
+            m.cursor = i;
+            row_clicked(m);
+            Then::Prepare
+        }
+        Spot::Choose(i) => {
+            m.cursor = i;
+            row_clicked(m);
+            if m.focus.is_some() {
+                m.focus = Some(Focus::Item);
+            }
+            Then::Prepare
+        }
+        // A picture clicked in the thread shows, a filter being
+        // typed ending first.
+        Spot::Picture(n) => {
+            if let Some(f) = m.filter.as_mut() {
+                f.keep();
+            }
+            m.picture_clicked = Some(n);
+            Then::Picture
+        }
     }
 }
 

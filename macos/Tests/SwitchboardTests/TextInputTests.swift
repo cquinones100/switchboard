@@ -10,7 +10,7 @@ final class TextInputTests: XCTestCase {
     private let nowhere = NSRange(location: NSNotFound, length: 0)
 
     func testWhatIsComposedIsSentOnlyAsItIsCommitted() {
-        let view = WorkspaceView()
+        let view = WorkspaceView(pictures: Pictures())
         var sent: [ToServer] = []
         view.send = { sent.append($0) }
         view.setMarkedText(
@@ -24,7 +24,7 @@ final class TextInputTests: XCTestCase {
     }
 
     func testWhatIsComposedIsCommittedOnceBeforeAnythingElse() {
-        let view = WorkspaceView()
+        let view = WorkspaceView(pictures: Pictures())
         var sent: [ToServer] = []
         view.send = { sent.append($0) }
         view.setMarkedText(

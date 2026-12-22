@@ -599,7 +599,7 @@ pub(crate) fn with_description(
 
 /// When an item happened, shortly, for the column at a row's end; nothing
 /// for one still to come (a meeting), whose time its detail says.
-fn when(item: &Item, now_secs: i64) -> String {
+pub(crate) fn when(item: &Item, now_secs: i64) -> String {
     match item.time {
         Some(ms) if ms.div_euclid(1000) <= now_secs => {
             when::ago(Some(ms.div_euclid(1000)), now_secs, Said::Short)

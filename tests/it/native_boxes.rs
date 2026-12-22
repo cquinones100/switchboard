@@ -1,0 +1,349 @@
+//! What a native client draws itself (src/mux/native/boxes.rs): a menu, a
+//! question and a list as what they hold, the pictures and PDFs beside a
+//! pane, and mission control in a window of its own, each choice doing what
+//! its key does in a terminal.
+
+use crate::common::TestServer;
+use crate::native::NativeClient;
+use switchboard::mission::described::{Act, Entry, Mission};
+use switchboard::mux::input::{Key, Mouse, MouseButton, MouseKind};
+use switchboard::mux::native::wire::{FromNative, Looks, Shown, What, Window};
+use switchboard_ui::describe::{self, Described, List, Menu, Question};
+
+fn top(c: &NativeClient, window: Window) -> Option<&Shown> {
+    c.boxes.shown.iter().rfind(|s| s.window == window)
+}
+
+fn menu(c: &NativeClient, window: Window) -> Option<&Menu> {
+    match &top(c, window)?.what {
+        What::Described(Described::Menu(m)) => Some(m),
+        _ => None,
+    }
+}
+
+fn question(c: &NativeClient) -> Option<&Question> {
+    match &top(c, Window::Main)?.what {
+        What::Described(Described::Question(q)) => Some(q),
+        _ => None,
+    }
+}
+
+fn list(c: &NativeClient) -> Option<&List> {
+    match &top(c, Window::Main)?.what {
+        What::Described(Described::List(l)) => Some(l),
+        _ => None,
+    }
+}
+
+fn looks(c: &NativeClient) -> Option<&Looks> {
+    c.boxes.shown.iter().find_map(|s| match &s.what {
+        What::Looks(l) => Some(l),
+        _ => None,
+    })
+}
+
+fn act(c: &mut NativeClient, window: Window, act: describe::Act) {
+    let id = top(c, window).expect("a box up").id;
+    c.send(FromNative::Act { id, act });
+}
+
+fn key(c: &mut NativeClient, key: &str) {
+    c.send(FromNative::Key(Key::parse(key).unwrap()));
+}
+
+fn mission(c: &NativeClient) -> &Mission {
+    c.mission.as_ref().expect("mission control open")
+}
+
+fn entries(m: &Mission) -> Vec<&Entry> {
+    let sections = m.views[0].sections.iter();
+    sections.flat_map(|s| &s.items).collect()
+}
+
+fn tabs(server: &TestServer) -> usize {
+    server.list()["sessions"][0]["tabs"]
+        .as_array()
+        .unwrap()
+        .len()
+}
+
+#[test]
+fn the_palette_is_a_list_whose_row_does_what_its_key_does() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    server.ok(&["press", "palette"]);
+    native.wait("the palette", |c| list(c).is_some());
+    let whole = list(&native).unwrap().clone();
+    assert!(whole.of > 50 && whole.rows.iter().any(|r| !r.key.is_empty()));
+    // It is no part of the screen's cells.
+    assert!(!native.lines().concat().contains(&whole.prompt));
+    native.type_text("new tab");
+    native.wait("what matches", |c| {
+        list(c).is_some_and(|l| l.typed.text == "new tab" && l.matched < whole.matched)
+    });
+    let found = list(&native).unwrap();
+    let row = found
+        .rows
+        .iter()
+        .position(|r| r.text.starts_with("New tab"));
+    let row = found.first + row.unwrap_or_else(|| panic!("{:?}", found.rows));
+    act(&mut native, Window::Main, describe::Act::Take(row));
+    native.wait("the list gone", |c| list(c).is_none());
+    native.wait("a tab", |_| tabs(&server) == 2);
+}
+
+#[test]
+fn a_tabs_menu_opens_beside_the_click_and_takes_the_mouse_and_the_keys() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    let tab = server.list()["sessions"][0]["tabs"][0]["id"].to_string();
+    let tab = tab.trim_matches('"');
+    server.ok(&["set", "-t", tab, "@tab_name", "planning"]);
+    let side = |c: &NativeClient| {
+        let lines = c.lines();
+        let y = lines.iter().skip(2).position(|l| {
+            let left: String = l.chars().take(30).collect();
+            left.contains("planning")
+        })?;
+        Some((lines[y + 2].find("planning")? as u16, y as u16 + 2))
+    };
+    native.wait("the tab in the sidebar", |c| side(c).is_some());
+    let (x, y) = side(&native).unwrap();
+    let press = |button| {
+        FromNative::Mouse(Mouse {
+            kind: MouseKind::Press,
+            button,
+            col: x,
+            row: y,
+            mods: Default::default(),
+        })
+    };
+    native.send(press(MouseButton::Right));
+    native.wait("the menu", |c| menu(c, Window::Main).is_some());
+    assert_eq!(top(&native, Window::Main).unwrap().near, Some((x, y)));
+    let first = menu(&native, Window::Main).unwrap().clone();
+    assert!(first.options.len() > 2, "{first:?}");
+    act(&mut native, Window::Main, describe::Act::Go(1));
+    native.wait("the second chosen", |c| {
+        menu(c, Window::Main).is_some_and(|m| m.chosen == 1)
+    });
+    key(&mut native, "k");
+    native.wait("the first chosen", |c| {
+        menu(c, Window::Main).is_some_and(|m| m.chosen == 0)
+    });
+    native.type_text("/re");
+    native.wait("a search", |c| {
+        menu(c, Window::Main).is_some_and(|m| {
+            m.search.as_ref().is_some_and(|s| s.text == "re") && m.options.len() < m.of
+        })
+    });
+    act(&mut native, Window::Main, describe::Act::Close);
+    native.wait("no menu", |c| menu(c, Window::Main).is_none());
+}
+
+#[test]
+fn a_question_takes_enter_as_yes_and_closing_as_no() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    key(&mut native, "M-L");
+    let panes = || {
+        let list = server.list();
+        let panes = list["sessions"][0]["tabs"][0]["panes"].as_array().unwrap();
+        let commands = panes.iter().map(|p| p["command"].to_string());
+        commands.collect::<Vec<_>>()
+    };
+    native.wait("a second pane", |c| {
+        let cells = c.screen.panes.last().unwrap();
+        let line = c.cells[usize::from(cells.y)][usize::from(cells.x)..].concat();
+        panes().len() == 2 && c.screen.panes.len() == 2 && line.contains('$')
+    });
+    native.type_text("sleep 100\n");
+    native.wait("sleep in front", |_| {
+        panes().iter().any(|p| p.contains("sleep"))
+    });
+    let ask = |native: &mut NativeClient| {
+        key(native, "M-w");
+        native.wait("the question", |c| question(c).is_some());
+    };
+    ask(&mut native);
+    let said = question(&native).unwrap().clone();
+    assert_eq!(said.chosen, describe::Answer::Yes);
+    act(&mut native, Window::Main, describe::Act::Close);
+    native.wait("no question", |c| question(c).is_none());
+    assert_eq!(panes().len(), 2);
+    ask(&mut native);
+    key(&mut native, "Enter");
+    native.wait("the pane closed", |_| panes().len() == 1);
+}
+
+#[test]
+fn look_shows_a_picture_and_a_pdf_beside_the_pane() {
+    let server = TestServer::start_with_settings(r#"{"lone_pane_width": "100"}"#);
+    let mut native = NativeClient::attach(&server, 220, 40);
+    native.wait_text("$");
+    let png = server.dir.path().join("a shot.png");
+    image::RgbaImage::from_pixel(300, 200, image::Rgba([9, 8, 7, 255]))
+        .save(&png)
+        .unwrap();
+    let pdf = server.dir.path().join("a page.pdf");
+    let bytes = b"%PDF-1.4 \x00\xff not much of one".to_vec();
+    std::fs::write(&pdf, &bytes).unwrap();
+    server.ok(&["look", png.to_str().unwrap(), pdf.to_str().unwrap()]);
+    native.wait("both", |c| looks(c).is_some_and(|l| l.items.len() == 2));
+    let shown = looks(&native).unwrap().clone();
+    assert!(shown.x >= 100 && shown.cols > 20, "{shown:?}");
+    let [shot, page] = &shown.items[..] else {
+        panic!("{shown:?}")
+    };
+    assert_eq!((shot.pdf, shot.width, shot.height), (false, 300, 200));
+    assert!(shot.title.contains("a shot.png") && page.pdf);
+    native.wait("the picture's pixels", |c| {
+        c.pictures.iter().any(|p| (p.0, p.1) == (shot.key, 300))
+    });
+    assert_eq!(native.pdfs, [(page.key, bytes)]);
+    // Taken, one is chosen and its menu opens, as Enter on it does.
+    act(&mut native, Window::Main, describe::Act::Take(1));
+    native.wait("its menu", |c| menu(c, Window::Main).is_some());
+    assert_eq!(looks(&native).unwrap().chosen, Some(1));
+    act(&mut native, Window::Main, describe::Act::Close);
+    native.wait("the pictures' own", |c| {
+        matches!(&top(c, Window::Main).unwrap().what, What::Looks(_))
+    });
+    act(&mut native, Window::Main, describe::Act::Close);
+    native.wait("nothing", |c| looks(c).is_none());
+}
+
+#[test]
+fn mission_control_has_a_window_of_its_own_beside_the_workspaces() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    server.ok(&["press", "mission-control"]);
+    native.wait("mission control", |c| c.mission.is_some());
+    native.wait("its window in front", |c| c.boxes.front == Window::Mission);
+    let shown = mission(&native);
+    assert_eq!(shown.title, "Tabs");
+    assert_eq!(entries(shown).len(), 1);
+    // The workspace stays as it was, and takes the keys once it is in front.
+    native.send(FromNative::Front(Window::Main));
+    native.type_text("echo still''-here\n");
+    native.wait_text("still-here");
+    assert!(native.mission.is_some());
+    native.send(FromNative::Front(Window::Mission));
+    // A key in its window is mission control's.
+    native.type_text("/nothing-is-called-this");
+    native.wait("its filter", |c| {
+        let m = c.mission.as_ref().unwrap();
+        entries(m).is_empty() && m.filter.is_some()
+    });
+    key(&mut native, "Escape");
+    native.wait("the tab again", |c| entries(mission(c)).len() == 1);
+    // A row clicked once chosen opens its menu there, as Enter does.
+    let at = entries(mission(&native))[0].at;
+    native.send(FromNative::Mission(Act::RowMenu(at)));
+    native.wait("its menu", |c| menu(c, Window::Mission).is_some());
+    let by_mouse = menu(&native, Window::Mission).unwrap().clone();
+    act(&mut native, Window::Mission, describe::Act::Close);
+    native.wait("no menu", |c| menu(c, Window::Mission).is_none());
+    key(&mut native, "Enter");
+    native.wait("its menu", |c| menu(c, Window::Mission).is_some());
+    assert_eq!(menu(&native, Window::Mission), Some(&by_mouse));
+    key(&mut native, "Escape");
+    native.wait("no menu", |c| menu(c, Window::Mission).is_none());
+    // M-Space in the workspace goes to it; there, it closes it.
+    native.send(FromNative::Front(Window::Main));
+    native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
+    key(&mut native, "M-Space");
+    native.wait("mission control in front", |c| {
+        c.boxes.front == Window::Mission
+    });
+    key(&mut native, "M-Space");
+    native.wait("it closed", |c| c.mission.is_none());
+    native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
+    native.type_text("echo typed''-again\n");
+    native.wait_text("typed-again");
+}
+
+#[test]
+fn every_mission_control_view_is_described() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    server.ok(&["press", "mission-control"]);
+    native.wait("mission control", |c| c.mission.is_some());
+    let groups = mission(&native).groups.clone();
+    let views: Vec<_> = groups.into_iter().flat_map(|g| g.views).collect();
+    assert!(views.len() > 8, "{views:?}");
+    for named in views {
+        let at = |c: &NativeClient| {
+            c.mission.as_ref().is_some_and(|m| {
+                let [v] = &m.views[..] else { return false };
+                let holds = !v.sections.is_empty() || !v.says.is_empty();
+                m.title == named.title && v.title == named.title && holds
+            })
+        };
+        native.send(FromNative::Mission(Act::View(named.place)));
+        native.wait(&named.title, at);
+        if named.title == "Settings" {
+            native.wait("the settings", |c| entries(mission(c)).len() > 20);
+        }
+    }
+    // Its keys go to the list of views and back.
+    let title = mission(&native).title.clone();
+    native.send(FromNative::Mission(Act::ViewsFilter));
+    native.type_text("sett");
+    native.wait("the views found", |c| {
+        let named: usize = mission(c).groups.iter().map(|g| g.views.len()).sum();
+        named == 1
+    });
+    key(&mut native, "Escape");
+    native.wait("every view", |c| mission(c).groups.len() > 1);
+    assert_eq!(mission(&native).title, title);
+}
+
+#[test]
+fn a_box_drawn_only_as_cells_is_cut_out_over_mission_control() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    key(&mut native, "M-/");
+    native.wait("the keys", |c| {
+        let m = c.mission.as_ref();
+        m.is_some_and(|m| m.title == "Keys" && !entries(m).is_empty())
+    });
+    native.type_text("m");
+    native.wait("the view's menu", |c| menu(c, Window::Mission).is_some());
+    act(&mut native, Window::Mission, describe::Act::Take(0));
+    native.wait("the box", |c| {
+        top(c, Window::Mission).is_some_and(|s| matches!(s.what, What::Cells(_)))
+    });
+    let shown = top(&native, Window::Mission).unwrap();
+    let What::Cells(cells) = &shown.what else {
+        unreachable!()
+    };
+    assert!(cells.cols < 180 && cells.rows < 60 && !cells.lines.is_empty());
+    key(&mut native, "Escape");
+    native.wait("it closed", |c| top(c, Window::Mission).is_none());
+}
+
+#[test]
+fn a_pane_clicked_through_what_is_drawn_over_it_takes_the_focus() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 120, 30);
+    key(&mut native, "M-L");
+    let focused = |c: &NativeClient| {
+        let mut held = c.screen.panes.iter().filter(|p| p.focused);
+        held.next().map(|p| p.pane)
+    };
+    native.wait("a second pane with the keys", |c| {
+        c.screen.panes.len() == 2 && focused(c) == Some(c.screen.panes[1].pane)
+    });
+    let first = native.screen.panes[0].pane;
+    native.send(FromNative::Pane(first));
+    native.wait("the first pane focused", |c| focused(c) == Some(first));
+    key(&mut native, "M-p");
+    native.wait("a box with the keys instead", |c| focused(c).is_none());
+}

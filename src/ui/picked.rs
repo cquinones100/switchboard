@@ -37,7 +37,7 @@ impl Server {
         // reads the view in front keeps it while a view is.
         let reads_the_view = matches!(&entry.action, crate::mux::keys::Action::Part(c) if crate::mux::part::command(c).is_some_and(|(_, c)| c.reads_view))
             && crate::views::Views::shown_in_mission(self, client);
-        if self.mission_open(client) && !entry.action.in_mission() && !reads_the_view {
+        if self.mission_in_front(client) && !entry.action.in_mission() && !reads_the_view {
             self.mission_close(client);
         }
         let action = entry.action.clone();

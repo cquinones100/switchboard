@@ -33,6 +33,7 @@ use ratatui::style::Style;
 use ratatui::text::Span;
 
 use crate::Look;
+use crate::describe::{self, Act, Described, Fact};
 use crate::draw::{self, BoxLine, BoxSpec, Drawn, Gesture, Hit};
 use crate::field::{Edit, Field};
 use crate::input::{Key, KeyCode, Mods, Mouse};
@@ -78,6 +79,11 @@ impl Filter {
     /// Esc, emptied and still typed for Backspace (the sidebar's, mission control's).
     pub fn after_close(key: Key) -> Option<Filter> {
         (key.code == KeyCode::Backspace).then(|| Filter::of("", true))
+    }
+
+    /// What is typed, for a program that draws it itself.
+    pub fn described(&self) -> crate::describe::Typed {
+        crate::describe::Typed::of(&self.field)
     }
 
     pub fn is_open(&self) -> bool {
@@ -635,6 +641,52 @@ impl Overlay for Menu {
 
     fn kind(&self) -> &'static str {
         self.kind
+    }
+
+    fn described(&self) -> Option<Described> {
+        let searching = self.filter.is_open();
+        let options = self.shown.iter().map(|&i| {
+            let option = &self.options[i];
+            let heading = self.heading_at(i).filter(|_| !searching);
+            describe::MenuRow {
+                heading: heading.map(str::to_string),
+                label: option.label.clone(),
+                key: option.key.filter(|_| !option.unshown),
+                aside: option.aside.clone(),
+                detail: option.detail.clone(),
+            }
+        });
+        let chosen = self.shown.get(self.cursor).map(|&i| &self.options[i]);
+        let about = chosen.and_then(|o| o.about.as_ref());
+        Some(Described::Menu(describe::Menu {
+            title: self.title.clone(),
+            body: self.body.trim().to_string(),
+            search: searching.then(|| describe::Typed::of(&self.filter.field)),
+            of: self.options.len(),
+            options: options.collect(),
+            chosen: self.cursor,
+            about: about.map(|(heading, rows)| describe::About {
+                heading: heading.clone(),
+                facts: Fact::all(rows),
+            }),
+            under: Fact::all(&self.under),
+            foot: self.foot.as_ref().map(|(l, w)| Fact::new(l, w)),
+        }))
+    }
+
+    fn act(&mut self, act: Act) -> Step {
+        match act {
+            Act::Go(row) if row < self.shown.len() && row != self.cursor => {
+                self.cursor = row;
+                Step::Redraw
+            }
+            Act::Take(row) => match self.shown.get(row) {
+                Some(&i) => Step::Close(Outcome::Chose(i)),
+                None => Step::Same,
+            },
+            Act::Close => Step::Close(Outcome::Dismissed),
+            _ => Step::Same,
+        }
     }
 
     fn stands_out(&self) -> Option<ratatui::layout::Rect> {

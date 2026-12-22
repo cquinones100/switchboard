@@ -215,7 +215,7 @@ impl Server {
                 && self
                     .clients
                     .values()
-                    .any(|c| c.session == s.name && !is_behind(c) && !self.mission_open(c.id))
+                    .any(|c| c.session == s.name && !is_behind(c) && !self.mission_in_front(c.id))
         })
     }
 
@@ -303,7 +303,7 @@ impl Server {
     /// A tab chosen in a notification or the menu, brought to the front.
     pub(super) fn native_open(&mut self, id: ClientId, tab: TabId) {
         if self.session_of_tab(tab).is_some() {
-            self.mission_close(id);
+            self.native_front(id, super::wire::Window::Main);
             self.go_to_tab(id, tab);
         }
     }

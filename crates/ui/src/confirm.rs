@@ -11,6 +11,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 
 use crate::Look;
+use crate::describe::{Act, Answer, Described, Question};
 use crate::draw::{self, BoxLine, BoxSpec, Drawn, Gesture, Hit};
 use crate::input::{Key, KeyCode, Mouse};
 use crate::overlay::{Outcome, Overlay, Step};
@@ -108,6 +109,26 @@ impl Overlay for Confirm {
 
     fn kind(&self) -> &'static str {
         self.kind
+    }
+
+    fn described(&self) -> Option<Described> {
+        Some(Described::Question(Question {
+            text: self.text.clone(),
+            list: self.list.clone(),
+            chosen: match self.chosen {
+                Button::Yes => Answer::Yes,
+                Button::No => Answer::No,
+                Button::Close => Answer::Close,
+            },
+        }))
+    }
+
+    fn act(&mut self, act: Act) -> Step {
+        match act {
+            Act::Yes => Confirm::answer(Button::Yes),
+            Act::No | Act::Close => Confirm::answer(Button::No),
+            Act::Go(_) | Act::Take(_) => Step::Same,
+        }
     }
 
     fn stands_out(&self) -> Option<ratatui::layout::Rect> {

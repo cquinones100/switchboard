@@ -97,7 +97,7 @@ pub fn needing(m: &Mission) -> usize {
 /// What a view says without opening it, in its tone: how many tabs need
 /// you, or how many items it holds (its headings left out); `short` the
 /// number alone, for the narrow column.
-fn fact(m: &Mission, place: usize, short: bool) -> Option<(String, Tone)> {
+pub fn fact(m: &Mission, place: usize, short: bool) -> Option<(String, Tone)> {
     let Some(view) = place.checked_sub(1).and_then(|i| m.snap.views.get(i)) else {
         let needs = needing(m);
         if needs > 0 {

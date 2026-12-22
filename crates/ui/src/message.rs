@@ -14,6 +14,7 @@ use ratatui::buffer::Buffer;
 use ratatui::text::Span;
 
 use crate::Look;
+use crate::describe::{self, Act, Described, Fact};
 use crate::draw::{self, BoxLine, BoxSpec, Drawn, Gesture, Hit};
 use crate::input::{Key, Mouse};
 use crate::overlay::{Outcome, Overlay, Step};
@@ -149,6 +150,21 @@ impl Overlay for Message {
 
     fn kind(&self) -> &'static str {
         self.kind
+    }
+
+    fn described(&self) -> Option<Described> {
+        let list = self.list.iter().map(|r| Fact::new(&r.hash, &r.words));
+        Some(Described::Message(describe::Message {
+            text: self.text.clone(),
+            list: list.collect(),
+        }))
+    }
+
+    fn act(&mut self, act: Act) -> Step {
+        match act {
+            Act::Close => Step::Close(Outcome::Dismissed),
+            _ => Step::Same,
+        }
     }
 
     fn stands_out(&self) -> Option<ratatui::layout::Rect> {
