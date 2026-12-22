@@ -9,6 +9,7 @@ struct LooksView: View {
     let looks: Looks
     @ObservedObject var pictures: Pictures
     let scroller: PDFScroller
+    let openLink: (URL) -> Void
     let act: (BoxAct) -> Void
     @State private var page = 1
 
@@ -107,7 +108,9 @@ struct LooksView: View {
     }
 
     private func pdf(_ item: Looks.Item) -> some View {
-        PDFPages(document: pictures.pdfs[item.key], scroller: scroller, background: look.list)
+        PDFPages(
+            document: pictures.pdfs[item.key], scroller: scroller, background: look.list,
+            openLink: openLink)
     }
 }
 
@@ -150,9 +153,23 @@ private struct PDFPages: NSViewRepresentable {
     let document: PDFDocument?
     let scroller: PDFScroller
     let background: Color
+    let openLink: (URL) -> Void
+
+    /// Takes the links in the pages, which PDFKit would hand to the system
+    /// whatever they name.
+    final class Links: NSObject, PDFViewDelegate {
+        var open: (URL) -> Void = { _ in }
+
+        func pdfViewWillClick(onLink sender: PDFView, with url: URL) {
+            if let link = WebLink.url(url.absoluteString) { open(link) }
+        }
+    }
+
+    func makeCoordinator() -> Links { Links() }
 
     func makeNSView(context: Context) -> PDFView {
         let view = PDFView()
+        view.delegate = context.coordinator
         view.autoScales = true
         view.displayMode = .singlePageContinuous
         return view
@@ -160,6 +177,7 @@ private struct PDFPages: NSViewRepresentable {
 
     func updateNSView(_ view: PDFView, context: Context) {
         view.backgroundColor = NSColor(background)
+        context.coordinator.open = openLink
         if view.document !== document { view.document = document }
         scroller.view = view
     }

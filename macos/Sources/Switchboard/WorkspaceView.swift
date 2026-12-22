@@ -215,9 +215,10 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
             addSubview(view, positioned: .below, relativeTo: nil)
             looksView = view
         }
-        let shown = LooksView(looks: looks.held, pictures: pictures, scroller: pdfScroller) {
-            [weak self] in self?.send(.act(box: looks.id, $0))
-        }
+        let shown = LooksView(
+            looks: looks.held, pictures: pictures, scroller: pdfScroller,
+            openLink: { [weak self] in self?.openLink($0, nil) },
+            act: { [weak self] in self?.send(.act(box: looks.id, $0)) })
         view.show(shown, look: Look(theme: painter.theme))
         view.frame = rect(looks.held.x, looks.held.y, looks.held.cols, looks.held.rows)
     }
