@@ -245,6 +245,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         case .keys:
             workspace.take(message)
+            menuBar.show(keys: KeyTable.current)
             // What is up shows its keys as they are pressed now.
             if let boxes { workspace.take(.boxes(boxes)) }
             return showMission()

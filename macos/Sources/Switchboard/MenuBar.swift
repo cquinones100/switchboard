@@ -26,6 +26,7 @@ final class MenuBar: NSObject {
     var helpMenu: NSMenu? { help.submenu }
     /// How many of the app's own items lead the bar: its menu, Edit, View.
     private let leading = 3
+    private var commands: [Command] = []
     private var shown = CommandMenus([])
     private var keys: KeyTable?
     /// Whether the workspace's window has the keys, so ⌘W is its tab's.
@@ -78,6 +79,7 @@ final class MenuBar: NSObject {
     /// Shows the commands the server lists, none with no server, by how its
     /// table has the keys pressed.
     func show(_ commands: [Command], keys: KeyTable?) {
+        self.commands = commands
         let now = CommandMenus(commands)
         if now == shown, keys == self.keys { return }
         (shown, self.keys) = (now, keys)
@@ -89,6 +91,9 @@ final class MenuBar: NSObject {
         closeWindow.keyEquivalent = keys?.givesMenus("W") == false ? "" : "w"
         shareCloseKey()
     }
+
+    /// The table changed, which may change no command the server lists.
+    func show(keys: KeyTable?) { show(commands, keys: keys) }
 
     /// Gives ⌘W to the tab or to the window in front, never both.
     private func shareCloseKey() {

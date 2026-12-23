@@ -88,6 +88,10 @@ final class MenuBarTests: XCTestCase {
                 "settings | ⌘,",
             ])
         XCTAssertEqual(try shown(bar, "Window"), ["Minimize | ⌘m", "Close Window"])
+        // Unbound, with the server listing the same commands.
+        bar.show(keys: try keys("cmd", bound: "f"))
+        XCTAssertEqual(try shown(bar, "Tabs")[1], "new-claude-tab  ⌥N | ⌘t")
+        XCTAssertEqual(try shown(bar, "Window"), ["Minimize | ⌘m", "Close Window | ⇧⌘w"])
     }
 
     private func titles(_ bar: MenuBar) -> [String] { bar.menu.items.map(\.title) }
