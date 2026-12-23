@@ -232,7 +232,8 @@ async function whileSending(work) {
 
 // One line of presses a tab, for every view of it opened, so a view closed
 // and opened again goes on after the presses still being sent; text that
-// didn't land waits there, in the order typed, for the tab's field.
+// didn't land waits there, in the order typed, for the tab's field, and
+// what was left in its field as the view closed (`draft`) after it.
 const pressesOf = new Map();
 
 function busy() {
@@ -246,7 +247,7 @@ function busy() {
   // tab is listed and its screen can be opened, so a tab gone holds nothing.
   const textLost =
     state.screen !== false &&
-    [...pressesOf].some(([n, p]) => p.lost.length > 0 && state.tabs.some((t) => number(t) === n));
+    [...pressesOf].some(([n, p]) => (p.lost.length > 0 || p.draft) && state.tabs.some((t) => number(t) === n));
   return drafting || partlyAnswered || !!state.menu || !!screenShown || textLost || sending > 0 || toasts > 0 || !!unwinding || isTouched();
 }
 
@@ -3051,7 +3052,7 @@ function closeScreen() {
   if (!screenShown) return;
   // What is in its field stays the tab's, for the next opening.
   const left = screenShown.field.value;
-  if (left) tabPresses(screenShown.n).lost.push(left);
+  if (left) tabPresses(screenShown.n).draft += left;
   clearTimeout(screenShown.timer);
   screenShown.box.remove();
   screenShown = null;
@@ -3080,18 +3081,19 @@ function pressKey(name) {
 // said until the next press.
 
 function tabPresses(n) {
-  if (!pressesOf.has(n)) pressesOf.set(n, { chain: Promise.resolve(), dropped: 0, waiting: 0, lost: [] });
+  if (!pressesOf.has(n)) pressesOf.set(n, { chain: Promise.resolve(), dropped: 0, waiting: 0, lost: [], draft: "" });
   return pressesOf.get(n);
 }
 
-// Text that didn't land, put back at the front of the tab's open field,
+// Text that didn't land, then the draft, put back at the front of the tab's field,
 // before anything typed since, all at once when the presses dropped with
 // it have all been given up, so it keeps the order typed.
 function givenBack(n) {
   const p = tabPresses(n);
-  if (!p.lost.length || p.waiting > 0 || !screenShown || screenShown.n !== n) return;
-  screenShown.field.value = p.lost.join("") + screenShown.field.value;
+  if ((!p.lost.length && !p.draft) || p.waiting > 0 || !screenShown || screenShown.n !== n) return;
+  screenShown.field.value = p.lost.join("") + p.draft + screenShown.field.value;
   p.lost = [];
+  p.draft = "";
 }
 
 function sendKeys(body, failed) {
@@ -3109,6 +3111,8 @@ function sendKeys(body, failed) {
     }
     try {
       await api("/api/tabs/" + shownNow.n + "/keys", body);
+      // A view opened again while this was waiting gets its kept text now.
+      givenBack(shownNow.n);
       if (screenShown === shownNow) readScreen();
     } catch (e) {
       presses.dropped++;
