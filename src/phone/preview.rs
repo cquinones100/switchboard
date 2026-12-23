@@ -300,6 +300,13 @@ impl Preview {
         }
     }
 
+    /// The directory of the made-up tab on `pane` (`<n>` or `%<n>`),
+    /// none for no such tab.
+    fn here(&self, pane: &str) -> Option<String> {
+        let mut data = self.data();
+        made_up::dir_of(data.tab(pane.trim_start_matches('%'))?)
+    }
+
     /// `change` made to the data, and the stream sent what it is now.
     fn change<T>(&self, change: impl FnOnce(&mut Data) -> T) -> T {
         let mut data = self.data();
@@ -439,6 +446,7 @@ fn routes(preview: Arc<Preview>) -> Router {
             post(|s, p| tab_view_again(s, p, "ticket")),
         )
         .route("/api/places", get(places_list).post(open_place))
+        .route("/api/places/{pane}", get(places_from))
         .route("/api/views/{view}/item", post(view_item))
         .route("/api/views/{view}/act", post(view_act))
         .route("/api/disconnect", post(disconnect))
@@ -1037,12 +1045,26 @@ async fn stop(State(preview): State<Arc<Preview>>, UrlPath(n): UrlPath<String>) 
     })
 }
 
-/// The made-up places, as the real app's sheet lists them.
+/// The made-up places, as the real app's sheet lists them from the
+/// drawer.
 async fn places_list(State(preview): State<Arc<Preview>>) -> Response {
     if !preview.data().live {
         return offline();
     }
-    axum::Json(super::web::places_json(&made_up::places())).into_response()
+    axum::Json(super::web::places_json(&made_up::places(None))).into_response()
+}
+
+/// The made-up places, as the real app's sheet lists them from a tab's
+/// menu, the tab's directory standing for the one you are in.
+async fn places_from(
+    State(preview): State<Arc<Preview>>,
+    UrlPath(pane): UrlPath<String>,
+) -> Response {
+    if !preview.data().live {
+        return offline();
+    }
+    let here = preview.here(&pane);
+    axum::Json(super::web::places_json(&made_up::places(here.as_deref()))).into_response()
 }
 
 /// A made-up tab opened in a place listed, working on the prompt given, as
@@ -1052,20 +1074,17 @@ async fn open_place(
     axum::Json(body): axum::Json<Value>,
 ) -> Response {
     let (place, prompt) = (text_of(&body, "place"), text_of(&body, "prompt"));
+    let here = preview.here(&text_of(&body, "pane"));
     let response = preview.change(|d| {
         if !d.live {
             return Err((OFFLINE.0, OFFLINE.1.to_string()));
         }
-        let Some(group) = made_up::places()
-            .into_iter()
-            .find(|(_, choices)| choices.iter().any(|c| c.value == place))
-            .map(|(group, _)| group)
-        else {
+        if !made_up::places(here.as_deref()).contains(&place) {
             return Err((
                 StatusCode::CONFLICT,
                 format!("{place} isn't among the places to start a Claude in, so nothing started."),
             ));
-        };
+        }
         let pane = d
             .tabs
             .iter()
@@ -1086,7 +1105,7 @@ async fn open_place(
             .max()
             .unwrap_or(0) as usize
             + 1;
-        let repo = (group != "Other directories").then_some(group.as_str());
+        let repo = made_up::repo_of(&place);
         let now = crate::util::now_ms();
         d.tabs
             .push(made_up::opened_tab(pane, index, repo, &prompt, now));

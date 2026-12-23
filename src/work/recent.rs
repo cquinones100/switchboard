@@ -1,6 +1,6 @@
 //! What the work pickers last had picked, so their lists lead with it: the
 //! directories any of them was given (M-t, M-n, M-W, M-B, wtpr's, wt's,
-//! shaping's), and, for each note, the repository its items were last
+//! shaping's, and the phone's New tab, src/remote/serve.rs), and, for each note, the repository its items were last
 //! started in. New in the Rust version: the tmux version's pick-dir.zsh had
 //! no memory, so the repository items are queued in sat wherever its tabs
 //! put it.

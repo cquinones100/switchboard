@@ -1290,45 +1290,54 @@ const out = [];
 }
 
 /// The New tab sheet (assets/phone/app.js's `newTabSheet`), run in Node
-/// over a page of its own: the drawer's + opens it on the places the
-/// computer lists, by repository; from a channel's ⋯ its tab's repository
-/// leads; Start asks first, only its Start opens the tab, and the app lands
-/// in its channel once the stream lists it; skipped without Node.
+/// over a page of its own: the drawer's + opens its list on the places the
+/// computer lists from the home, a channel's ⋯ on those it lists from that
+/// tab's pane; the list's screen has no Start, a place tapped moves on to
+/// the prompt's screen, whose place at the top goes back to the list; Start
+/// asks first, only its Start opens the tab, posting the tab's pane, and
+/// the app lands in its channel once the stream lists it; skipped without
+/// Node.
 #[test]
 fn the_new_tab_sheet_lists_the_places_asks_and_lands_in_the_new_channel() {
     let script = [CHANNEL_PAGE, r##"
 document.body = new Node("body");
 document.removeEventListener = () => {};
 const posted = [];
-const groups = [
-  { name: "api", places: [{ label: "api", value: "~/code/api" }, { label: "⎇ orders", value: "~/code/api/.claude/worktrees/orders" }] },
-  { name: "web", places: [{ label: "web", value: "~/code/web" }] },
-];
+const read = [];
 ctx.fetch = (path, opts) => {
   if (opts && opts.method === "POST") posted.push(path + " " + opts.body);
-  const body = path === "/api/places" && !(opts && opts.method === "POST") ? { groups } : { pane: "9", said: "Started Claude in ~/code/web" };
+  else read.push(path);
+  const places = path === "/api/places" ? ["~/code/api", "~", "~/code/web"] : ["~/code/api", "~/code/web", "~"];
+  const body = opts && opts.method === "POST" ? { pane: "9", said: "Started Claude in ~/code/web" } : { places };
   return Promise.resolve({ ok: true, status: 200, json: async () => body });
 };
 const tab = (pane, repo) => ({ pane: "%" + pane, index: Number(pane), name: "t" + pane, repo, state: "idle", wait: "", turn: { prompt: "go" } });
 vm.runInContext(`state.me = { paired: true, computer: "mac" }; listen();`, ctx);
 const update = (tabs, extra) => source.onmessage({ data: JSON.stringify({ live: true, tabs, ...extra }) });
 const button = (label) => document.body.all().find((x) => x.tagName === "button" && x.textContent === label);
-const names = () => document.body.querySelectorAll(".group-name").map((n) => n.textContent).join(",");
+const place = (path) => document.body.all().find((x) => x.tagName === "button" && x.textContent === "\u200e" + path + "\u200e");
+const listed = () => document.body.querySelectorAll(".menu-option.dir").map((n) => n.textContent.replace(/\u200e/g, "")).join(",");
 const tick = () => new Promise((r) => setImmediate(r));
 const out = [];
 (async () => {
   update([tab("5", "web")]);
   app.querySelector(".head button.new-tab").click();
   await tick();
-  out.push("drawer=" + names());
-  out.push("chosen=" + document.body.querySelector(".menu-option.place.chosen").textContent);
+  out.push("drawer=" + read.pop() + " " + listed() + " start=" + Boolean(button("Start")));
   button("Cancel").click();
   vm.runInContext('state.open = "5"; render();', ctx);
   app.querySelector(".head button.tab-menu").click();
   button("New tab").click();
   await tick();
-  out.push("channel=" + names());
+  out.push("channel=" + read.pop() + " " + listed());
+  place("~/code/api").click();
+  out.push("prompt=" + listed() + " start=" + Boolean(button("Start")));
   document.body.querySelector("input.field").value = "fix it";
+  document.body.querySelector(".menu-option.dir.chosen").click();
+  await tick();
+  out.push("back=" + (read.pop() || "no read") + " " + listed());
+  place("~/code/web").click();
+  out.push("kept=" + document.body.querySelector("input.field").value);
   button("Start").click();
   out.push("asks=" + document.body.querySelector(".question").textContent);
   button("No").click();
@@ -1337,6 +1346,7 @@ const out = [];
   app.querySelector(".head button.tab-menu").click();
   button("New tab").click();
   await tick();
+  place("~/code/web").click();
   document.body.querySelector("input.field").value = "fix it";
   button("Start").click();
   button("Start").click();
@@ -1356,12 +1366,14 @@ const out = [];
     assert_eq!(
         lines,
         [
-            "drawer=api,web",
-            "chosen=api\u{200e}~/code/api\u{200e}",
-            "channel=web,api",
+            "drawer=/api/places ~/code/api,~,~/code/web start=false",
+            "channel=/api/places/5 ~/code/api,~/code/web,~",
+            "prompt=~/code/api start=true",
+            "back=no read ~/code/api,~/code/web,~",
+            "kept=fix it",
             "asks=Start Claude in ~/code/web? [Y/n]",
             "no=0",
-            r#"posted=/api/places {"place":"~/code/web","prompt":"fix it"}"#,
+            r#"posted=/api/places {"place":"~/code/web","prompt":"fix it","pane":"5"}"#,
             "before listed=5",
             "landed=9",
         ],
@@ -2838,8 +2850,13 @@ fn the_phone_opens_a_claude_tab_in_a_listed_place_and_refuses_any_other() {
     // As wtpr --untrusted checks a PR out, in the review folder.
     let review = server.home.join(".cache/switchboard/pr-review/o-r/12345");
     init(&review);
-    for dir in [&work, &review] {
-        server.ok(&["new-tab", "-d", "-c", dir.to_str().unwrap()]);
+    // A worktree, which M-t's list leaves out but where it is pressed.
+    let worktree = work.join(".claude/worktrees/orders");
+    std::fs::create_dir_all(&worktree).unwrap();
+    let mut worktree_pane = String::new();
+    for dir in [&work, &review, &worktree] {
+        let out = server.ok(&["new-tab", "-d", "-c", dir.to_str().unwrap()]);
+        worktree_pane = out.split_whitespace().nth(1).unwrap().to_string();
     }
     let tabs = || {
         server.list()["sessions"][0]["tabs"]
@@ -2847,7 +2864,7 @@ fn the_phone_opens_a_claude_tab_in_a_listed_place_and_refuses_any_other() {
             .unwrap()
             .clone()
     };
-    assert_eq!(tabs().len(), 3);
+    assert_eq!(tabs().len(), 4);
 
     let refused = |place: &str| {
         let (code, _, err) = server.run(&["claude-tab", "-s", "phone", "-c", place, "--", "hi"]);
@@ -2858,7 +2875,12 @@ fn the_phone_opens_a_claude_tab_in_a_listed_place_and_refuses_any_other() {
     assert!(elsewhere.contains("isn't among the places"), "{elsewhere}");
     let untrusted = refused("~/.cache/switchboard/pr-review/o-r/12345");
     assert!(untrusted.contains("isn't among the places"), "{untrusted}");
-    assert_eq!(tabs().len(), 3, "nothing opened");
+    let from_drawer = refused("~/work/.claude/worktrees/orders");
+    assert!(
+        from_drawer.contains("isn't among the places"),
+        "{from_drawer}"
+    );
+    assert_eq!(tabs().len(), 4, "nothing opened");
 
     let out = server.ok(&["claude-tab", "-s", "phone", "-c", "~/work", "--", "fix it"]);
     let parts: Vec<&str> = out.trim_end().split('\t').collect();
@@ -2881,10 +2903,44 @@ fn the_phone_opens_a_claude_tab_in_a_listed_place_and_refuses_any_other() {
             && screen(&server, pane).contains("}' 'fix it'")
     });
     assert!(
-        server.log().contains("from your phone: tab 4 (")
+        server.log().contains("from your phone: tab 5 (")
             && server.log().contains("opened it in `~/work`"),
         "logged: {}",
         server.log()
+    );
+    // Kept as M-t keeps a pick, so it leads M-t's list next time.
+    wait_until(&server, "the pick kept", || {
+        std::fs::read_to_string(server.state.join("work-recent.json"))
+            .is_ok_and(|kept| kept.contains("/home/work\""))
+    });
+
+    // The list the phone reads, the pick leading it and the worktree left
+    // out from the drawer.
+    let listed = server.ok(&["claude-tab", "-s", "phone", "-l"]);
+    assert_eq!(listed.lines().next(), Some("~/work"), "{listed}");
+    assert!(!listed.contains(".claude/worktrees"), "{listed}");
+    let from_tab = server.ok(&["claude-tab", "-s", "phone", "-l", "-p", &worktree_pane]);
+    assert!(
+        from_tab.contains("~/work/.claude/worktrees/orders\n"),
+        "{from_tab}"
+    );
+
+    // Asked from the worktree's own tab, the worktree is listed.
+    let out = server.ok(&[
+        "claude-tab",
+        "-s",
+        "phone",
+        "-c",
+        "~/work/.claude/worktrees/orders",
+        "-p",
+        &worktree_pane,
+        "--",
+        "go",
+    ]);
+    assert!(
+        out.trim_end()
+            .ends_with("`~/work/.claude/worktrees/orders`"),
+        "{out}"
     );
 }
 

@@ -155,7 +155,7 @@ fn claude_made_for_a_gone_dir(dir: &Path) -> bool {
 
 /// The directories Claude sessions ran in, the most recent first, as
 /// wt-revive's cache has them.
-fn recent_session_dirs() -> Vec<PathBuf> {
+pub fn recent_session_dirs() -> Vec<PathBuf> {
     let Some(cache) = util::read_json(paths::home_join(".cache/wt-revive/index.json")) else {
         return Vec::new();
     };
@@ -207,6 +207,39 @@ fn offered_from(here: &Path, tab: &[PathBuf], panes: &[PathBuf], wanted: Wanted)
     offered(here, tab, panes, &recent, &recent_session_dirs(), wanted)
 }
 
+/// Every tab's panes' own directories, in the sessions' and tabs' order
+/// and each tab's layout's, for the directory list a tab starts in (never a
+/// tab's `@tab_dir`, someone else's PR): M-t's, and the phone's New tab's
+/// (src/remote/serve.rs), so the two list them in the same order.
+pub(crate) fn pane_dirs(ctx: &dyn Ctx) -> Vec<PathBuf> {
+    ctx.sessions()
+        .iter()
+        .flat_map(|s| s.tabs.iter().flat_map(|t| ctx.tab_panes(*t)))
+        .filter(|p| {
+            ctx.panes().get(p).is_none_or(|s| {
+                s.opts
+                    .get("@sidebar")
+                    .is_none_or(|v| v.is_empty() || v == "0")
+            })
+        })
+        .filter_map(|p| ctx.pane_own_dir(p))
+        .collect()
+}
+
+/// M-t's list, for a front-end that asks where to open a tab as M-t does
+/// (the phone's New tab, src/remote/places.rs): pressed in `here`, the
+/// open panes in `panes`, the directories picked before in `recent`
+/// (`recent::dirs`) and the sessions' in `sessions`
+/// (`recent_session_dirs`). Files alone, no process.
+pub fn new_tab_dirs(
+    here: &Path,
+    panes: &[PathBuf],
+    recent: &[PathBuf],
+    sessions: &[PathBuf],
+) -> Vec<PathBuf> {
+    offered(here, &[], panes, recent, sessions, Wanted::Any)
+}
+
 /// pick-dir.zsh's list, each once: the directories picked before
 /// (`recent`, src/work/recent.rs), the most recent first, then
 /// pick-dir.zsh's order (the one you are in, every tab's, the sessions',
@@ -247,8 +280,9 @@ fn offered(
             continue;
         }
         // Never someone else's PR, checked out untrusted (src/trust.rs), for
-        // a new Claude tab; its main clone is yours.
-        if wanted == Wanted::Any && crate::trust::in_review_dir(&dir) {
+        // a new Claude tab, in the review folder or marked wherever it was
+        // moved, read from its files; its main clone is yours.
+        if wanted == Wanted::Any && crate::trust::is_untrusted_without_git(&dir) {
             continue;
         }
         let dir = match wanted {
@@ -259,6 +293,9 @@ fn offered(
             // Worktrees are left out: there are dozens, and a new tab
             // belongs in a repository, where wt or wtpr makes its worktree.
             // The one you are in stays, since that is where you asked from.
+            // The folder holding them never does: a pane in a worktree
+            // removed under it is read as that folder.
+            Wanted::Any if is_worktrees_folder(&dir) => continue,
             Wanted::Any if dir.to_string_lossy().contains("/.claude/worktrees/") && dir != here => {
                 continue;
             }
@@ -269,6 +306,11 @@ fn offered(
         }
     }
     out
+}
+
+/// Whether `dir` is the `.claude/worktrees` folder itself.
+fn is_worktrees_folder(dir: &Path) -> bool {
+    dir.ends_with(".claude/worktrees")
 }
 
 /// A directory typed in, `~` for your home.
@@ -432,7 +474,7 @@ impl StartWork {
         let here = pane
             .and_then(|p| ctx.pane_own_dir(p))
             .unwrap_or_else(paths::home);
-        let panes = self.pane_dirs(ctx);
+        let panes = pane_dirs(ctx);
         // M-W offers the tab's repository first from a pane outside one, as
         // `wt` alone does there.
         let tab = match pane.and_then(|p| ctx.pane_tab(p)) {
@@ -549,20 +591,6 @@ impl StartWork {
         );
     }
 
-    /// Every pane's own directory, for the directory list a tab starts in
-    /// (never a tab's `@tab_dir`, someone else's PR).
-    fn pane_dirs(&self, ctx: &dyn Ctx) -> Vec<PathBuf> {
-        ctx.panes()
-            .iter()
-            .filter(|(_, s)| {
-                s.opts
-                    .get("@sidebar")
-                    .is_none_or(|v| v.is_empty() || v == "0")
-            })
-            .filter_map(|(p, _)| ctx.pane_own_dir(*p))
-            .collect()
-    }
-
     /// Asks which directory, as M-t does, the client's current pane's
     /// first; `then` is given the one picked or typed. A note's new tab
     /// (src/notes/serve/tab.rs) asks this way, as new-tab.zsh did for it.
@@ -590,7 +618,7 @@ impl StartWork {
             .current_pane(client)
             .and_then(|p| ctx.pane_own_dir(p))
             .unwrap_or_else(paths::home);
-        let panes = self.pane_dirs(ctx);
+        let panes = pane_dirs(ctx);
         let title = title.to_string();
         ctx.off_task(
             client,
@@ -1523,7 +1551,7 @@ impl StartWork {
             .current_pane(client)
             .and_then(|p| ctx.pane_own_dir(p))
             .unwrap_or_else(paths::home);
-        let panes = self.pane_dirs(ctx);
+        let panes = pane_dirs(ctx);
         let file = crate::notes::store::notes_dir().join(&note);
         let name = note.clone();
         // The tabs linked to the note, never Notes' own, with what names
@@ -1843,7 +1871,7 @@ impl StartWork {
             .current_pane(client)
             .and_then(|p| ctx.pane_own_dir(p))
             .unwrap_or_else(paths::home);
-        let panes = self.pane_dirs(ctx);
+        let panes = pane_dirs(ctx);
         let file = crate::notes::store::notes_dir().join(&note);
         ctx.off_task(
             client,
