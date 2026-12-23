@@ -133,7 +133,10 @@ impl Server {
     }
 
     fn frontends_at(&self, tab: TabId) -> impl Iterator<Item = &Connection> {
-        let connections = self.part::<Frontends>().connections.values();
+        let connections = self.part::<Frontends>().connections.iter();
+        // The macOS app's window is a native client, looked at as one.
+        let connections = connections.filter(|(id, _)| !self.frontend_draws_natively(**id));
+        let connections = connections.map(|(_, c)| c);
         connections.filter(move |c| {
             let has_it = |l: &Looking| l.focused && l.tab.as_ref().is_some_and(|t| t.0 == tab.0);
             c.looking.as_ref().is_some_and(has_it) && self.sees_tab(c.audience(), tab)

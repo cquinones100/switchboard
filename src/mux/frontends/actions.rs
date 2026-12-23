@@ -435,7 +435,7 @@ impl Server {
             return Ok(Some(Reply::Offers { offers }));
         }
         // The places are read from Claude Code's sessions.
-        let known = self.places_known();
+        let known = self.places_known(to);
         self.frontend_reads(to, request, move || {
             let places = place_choices(&known);
             for offer in &mut offers {
@@ -448,10 +448,16 @@ impl Server {
         Ok(None)
     }
 
-    fn places_known(&self) -> Known {
+    /// What the places to start Claude in are listed from: the directory of
+    /// the tab in front of the one asking first, as M-t lists them.
+    fn places_known(&self, asking: ConnectionId) -> Known {
+        let connection = self.part::<Frontends>().connections.get(&asking);
+        let looking = connection.and_then(|c| c.looking.as_ref());
+        let tab = looking.and_then(|l| self.tabs.get(&TabId(l.tab.as_ref()?.0)));
+        let here = tab.and_then(|tab| self.pane_own_dir(tab.active));
         Known {
             home: crate::paths::home(),
-            here: crate::paths::home(),
+            here: here.unwrap_or_else(crate::paths::home),
             pane_dirs: crate::work::serve::pane_dirs(self),
         }
     }
@@ -754,7 +760,9 @@ impl Server {
     ) -> Result<Option<Outcome>, String> {
         let place = given.needed("place")?;
         let mut args: Vec<&str> = vec!["-s", audience.name(), "-c", place];
-        args.extend((audience == Audience::Full).then_some("-a"));
+        if audience == Audience::Full {
+            args.extend(["-a", "-k"]);
+        }
         args.extend(["--", given.one("words")]);
         let args: Vec<String> = args.into_iter().map(str::to_string).collect();
         let reply = self.frontend_finishes(to, run.request.clone(), |out| {

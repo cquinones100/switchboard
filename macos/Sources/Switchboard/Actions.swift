@@ -31,6 +31,8 @@ final class Actions {
     private let outside: Outside
     private var server: Server?
     private var client: CoreClient?
+    /// The jobs this app's actions started, from one connection to the next.
+    private var started: Set<Core.JobId> = []
     private var retry: DispatchWorkItem?
     private var delay = Actions.shortest
     private static let shortest = 0.5
@@ -77,9 +79,13 @@ final class Actions {
     }
 
     func stop() {
+        // Said over what the window shows in the workspace's place.
+        let isLost =
+            client?.isWaiting == true || said.line?.words == CoreClient.lost
+            || form?.model.wrong == CoreClient.lost
         retry?.cancel()
         client?.close()
-        (server, client, retry) = (nil, nil, nil)
+        (server, client, retry, started) = (nil, nil, nil, [])
         (inFront, commands) = (InFront(), [])
         closePalette()
         closeForm()
@@ -88,18 +94,20 @@ final class Actions {
         saidUntil?.cancel()
         said = Said()
         drawSaid()
+        if isLost { say(CoreClient.lost, isWrong: true) }
     }
 
     private func open() {
         guard let server else { return }
         client = CoreClient(
-            to: server, told: { [weak self] in self?.take($0) },
+            to: server, started: started, told: { [weak self] in self?.take($0) },
             end: { [weak self] in self?.ended($0) })
         if client == nil { return again() }
         look()
     }
 
     private func ended(_ why: Connection.End) {
+        started = client?.started ?? []
         client = nil
         // Its questions went with it.
         questions = []

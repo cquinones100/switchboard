@@ -862,6 +862,12 @@ fn a_tab_in_front_of_a_focused_frontend_is_seen() {
     stand_in(&server, &pane);
     let shown = format!("%{}", pane.0);
     let mut frontend = TestFrontend::connect(&server, Frontend::Terminal, &[Part::Tabs]);
+    // The app's own window says whether its tab is looked at.
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[]);
+    app.looks(&tab, &[]);
+    app.ask(Wanted::Offers {
+        on: Target::Nothing,
+    });
     server.ok(&["set", "-t", &shown, "@agent_state", "done"]);
     frontend.changed("the tab unseen", |c| {
         matches!(c, Change::Tab { tab: t } if t.id == tab && !t.seen).then_some(())
@@ -935,6 +941,26 @@ fn a_claude_starts_in_any_directory_for_a_frontend_on_the_computer() {
     std::fs::create_dir_all(&place).unwrap();
     let mut frontend = TestFrontend::connect(&server, Frontend::Mac, &[]);
     let place = place.to_string_lossy().into_owned();
+    // The directory of the tab in front of it is offered first.
+    server.ok(&["new-tab", "-d", "-n", "work", "-c", &place]);
+    let front = tabs_of(&server).pop().unwrap().0;
+    frontend.looks(&front, &[]);
+    let until = common::deadline(Duration::from_secs(10));
+    loop {
+        let offers = frontend.ask(Wanted::Offers {
+            on: Target::Nothing,
+        });
+        let Reply::Offers { offers } = offers else {
+            panic!("{offers:?}");
+        };
+        let new = offers.iter().find(|o| o.action == names::NEW_CLAUDE);
+        let first = new.and_then(|o| o.choices["place"].first()).cloned();
+        if first.as_ref().is_some_and(|c| c.value.ends_with("/work")) {
+            break;
+        }
+        assert!(Instant::now() < until, "{first:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let done = frontend.run(names::NEW_CLAUDE, Target::Nothing, &[("place", &place)]);
     let Outcome::Done(done) = done else {
         panic!("{done:?}");

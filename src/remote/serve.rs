@@ -84,11 +84,14 @@ struct ClaudeTab {
     pane: String,
     list: bool,
     anywhere: bool,
+    /// Whether the place is remembered as a pick, one from the list always
+    /// being.
+    keep: bool,
     prompt: String,
 }
 
 const CLAUDE_TAB_USAGE: &str =
-    "claude-tab -s <from> (-c <place> | -l) [-p <pane>] [-a] [--] [prompt]";
+    "claude-tab -s <from> (-c <place> | -l) [-p <pane>] [-a] [-k] [--] [prompt]";
 
 fn claude_tab_args(rest: &[String]) -> Result<ClaudeTab, String> {
     let mut asked = ClaudeTab {
@@ -97,6 +100,7 @@ fn claude_tab_args(rest: &[String]) -> Result<ClaudeTab, String> {
         pane: String::new(),
         list: false,
         anywhere: false,
+        keep: false,
         prompt: String::new(),
     };
     let mut words = rest.iter();
@@ -107,6 +111,7 @@ fn claude_tab_args(rest: &[String]) -> Result<ClaudeTab, String> {
             "-p" => asked.pane = words.next().cloned().unwrap_or_default(),
             "-l" => asked.list = true,
             "-a" => asked.anywhere = true,
+            "-k" => asked.keep = true,
             "--" => {
                 asked.prompt = words.cloned().collect::<Vec<_>>().join(" ");
                 break;
@@ -805,7 +810,7 @@ impl Remote {
                 found,
                 prompt: asked.prompt,
                 from: asked.from,
-                keep: !asked.anywhere,
+                keep: asked.keep || !asked.anywhere,
                 reply,
             }));
         });

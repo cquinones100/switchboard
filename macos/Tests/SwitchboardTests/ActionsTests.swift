@@ -178,6 +178,8 @@ final class ActionsTests: XCTestCase {
         try wait("the commands alone") { !hasActions() }
         XCTAssertFalse(palette.model.palette.rows.isEmpty)
         actions.stop()
+        XCTAssertNil(actions.said.line, "nothing was waiting")
+        actions.stop()
         connection?.close()
     }
 }

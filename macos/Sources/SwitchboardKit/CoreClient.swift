@@ -23,7 +23,7 @@ public final class CoreClient {
     private var tabs: [Core.TabId: Core.Tab] = [:]
     private var jobs: [Core.Job] = []
     /// The jobs this app's own actions started, until each has ended.
-    private var started: Set<Core.JobId> = []
+    public private(set) var started: Set<Core.JobId>
 
     private var socket: Socket<Core.ServerMessage>?
     private let told: (Told) -> Void
@@ -35,14 +35,20 @@ public final class CoreClient {
     private static let longestPicture = 20 * 1024 * 1024
     private var looked: Core.Looking?
 
-    /// Says hello. `told` and `end` run on the main queue, `end` once and
+    /// Said of an action the server went before answering.
+    public static let lost = "The server went before it answered, so this may not have run."
+    /// Whether an action, or a yes to one, isn't answered yet.
+    public var isWaiting: Bool { !ran.isEmpty }
+
+    /// Says hello. `started` is the jobs of the connection this one follows.
+    /// `told` and `end` run on the main queue, `end` once and
     /// last, and not after `close`. `nil` when no server answers.
     public init?(
-        to server: Server, patience: Double = Connection.patience,
+        to server: Server, patience: Double = Connection.patience, started: Set<Core.JobId> = [],
         told: @escaping (Told) -> Void, end: @escaping (Connection.End) -> Void
     ) {
         guard let descriptor = server.connection() else { return nil }
-        (self.told, self.end) = (told, end)
+        (self.told, self.end, self.started) = (told, end, started)
         let socket = Socket(
             descriptor, decode: { try Core.message(tag: $0, payload: $1) },
             receive: { [self] in take($0) }, gone: { [self] in finish(.gone) })
@@ -71,8 +77,9 @@ public final class CoreClient {
         let (unanswered, unfinished) = (asked, ran)
         close()
         for reply in unanswered.values { reply(.refused(why: "The server went before it answered.")) }
-        let lost = "The server went before it answered, so this may not have run."
-        for came in unfinished.values where !came(.refused(why: lost)) { told(.refused(lost)) }
+        for came in unfinished.values where !came(.refused(why: Self.lost)) {
+            told(.refused(Self.lost))
+        }
         end(why)
     }
 
@@ -111,7 +118,9 @@ public final class CoreClient {
     }
 
     public func answer(_ question: Core.QuestionId, _ answer: Core.Answer) {
-        send(.answer(request: next(), question: question, answer: answer))
+        let request = next()
+        if answer != .closed { ran[request] = { _ in false } }
+        send(.answer(request: request, question: question, answer: answer))
     }
 
     /// Gives a picture to be sent with an action; `kept` has its id, or why
