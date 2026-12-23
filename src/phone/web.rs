@@ -67,7 +67,6 @@ use super::tailnet::{Peer, Status, peer_from};
 use super::turns;
 use super::{images, looks};
 use crate::remote::notify::{self, Kind};
-use crate::remote::places;
 use crate::remote::protocol::{self, How, Refused, Remote, Server};
 use crate::{assets, platform, settings, util};
 
@@ -293,6 +292,7 @@ fn routes(app: Arc<App>) -> Router {
             post(|s, p| tab_view_again(s, p, "ticket")),
         )
         .route("/api/places", get(places_list).post(open_place))
+        .route("/api/places/{pane}", get(places_from))
         .route("/api/views/{view}/item", post(view_item))
         .route("/api/views/{view}/act", post(view_act))
         .route("/api/push/key", get(push_key))
@@ -1144,49 +1144,55 @@ async fn tab_view_read(app: &App, pane: &str, kind: &'static str, again: bool) -
     }
 }
 
-/// The places a tab can be opened in, as the relay's New tab form lists
-/// them (`remote::places`): `{"groups": [{"name", "places": [{"label",
-/// "value"}]}]}`.
+/// The places a tab can be opened in from the drawer, as M-t lists them
+/// pressed in the home (`remote::places`): `{"places": ["~/...", ...]}`.
 async fn places_list() -> Response {
-    let read = tokio::task::spawn_blocking(|| {
-        let windows = Server::current().windows()?;
-        let known = places::Known::of(&crate::paths::home(), &windows);
-        Some(places_json(&places::place_choices(&known)))
-    })
-    .await;
-    match read {
-        Ok(Some(groups)) => axum::Json(groups).into_response(),
-        _ => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            axum::Json(json!({"error": "Switchboard isn't running"})),
-        )
-            .into_response(),
+    places_read(String::new()).await
+}
+
+/// The places a tab can be opened in from a tab's menu, as M-t lists
+/// them pressed in that tab's pane, one the stream lists as a Claude tab.
+async fn places_from(State(app): State<Arc<App>>, Path(pane): Path<String>) -> Response {
+    let Some(tab) = claude_tab(&app, &pane) else {
+        return (StatusCode::NOT_FOUND, "no such Claude tab").into_response();
+    };
+    places_read(pane_of(&tab)).await
+}
+
+/// The places asked from `pane`, refused as `asked` refuses.
+async fn places_read(pane: String) -> Response {
+    match asked(move |s| Ok(s.places(&pane, FROM)?.join("\n"))).await {
+        Ok(listed) => {
+            let listed: Vec<String> = listed.lines().map(str::to_string).collect();
+            axum::Json(places_json(&listed)).into_response()
+        }
+        Err(refused) => *refused,
     }
 }
 
-/// The places' groups as the phone reads them.
-pub fn places_json(groups: &[(String, Vec<places::Choice>)]) -> Value {
-    json!({
-        "groups": groups
-            .iter()
-            .map(|(name, choices)| json!({
-                "name": name,
-                "places": choices
-                    .iter()
-                    .map(|c| json!({"label": c.label, "value": c.value}))
-                    .collect::<Vec<_>>(),
-            }))
-            .collect::<Vec<_>>(),
-    })
+/// The places as the phone reads them.
+pub fn places_json(choices: &[String]) -> Value {
+    json!({ "places": choices })
 }
 
 /// A tab opened in the background running Claude with `prompt` in
-/// `place`, one of the places listed, which the app asks about first: what
+/// `place`, one of the places listed from `pane` (the tab the sheet was
+/// opened from, none from the drawer), which the app asks about first: what
 /// the server said and the new tab's pane, for the app to open its channel.
-async fn open_place(axum::Json(body): axum::Json<Value>) -> Response {
+async fn open_place(State(app): State<Arc<App>>, axum::Json(body): axum::Json<Value>) -> Response {
     let (place, prompt) = (text_of(&body, "place"), text_of(&body, "prompt"));
+    let pane = text_of(&body, "pane");
+    // The tab it was opened from, one the stream lists as a Claude tab.
+    let pane = if pane.is_empty() {
+        pane
+    } else {
+        match claude_tab(&app, &pane) {
+            Some(tab) => pane_of(&tab),
+            None => return (StatusCode::NOT_FOUND, "no such Claude tab").into_response(),
+        }
+    };
     match asked(move |s| {
-        let opened = s.open_claude(&place, &prompt, FROM, false)?;
+        let opened = s.open_claude(&place, &pane, &prompt, FROM, false)?;
         Ok(format!("{}\t{}", opened.pane, opened.said))
     })
     .await

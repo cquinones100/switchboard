@@ -1059,7 +1059,7 @@ function menuChoices(tab) {
   choices.push([tab.pinned ? "Unpin it" : "Pin it", "", () => pin(n, !tab.pinned)]);
   if (state.reminders && tab.remind) choices.push(["Clear the reminder", "", () => clearReminder(n)]);
   if (state.reminders) choices.push(["Remind me", "", () => remindSheet(n)]);
-  if (state.open) choices.push(["New tab", "", () => newTabSheet(tab.repo || null)]);
+  if (state.open) choices.push(["New tab", "", () => newTabSheet(n)]);
   choices.push(["Close tab", " r", () => ask(n)]);
   return choices;
 }
@@ -1472,72 +1472,67 @@ function remindSheet(n) {
   layer(box);
 }
 
-// The sheet New tab opens at the screen's foot, as Remind me's: Where, the
-// places the computer lists (src/remote/places.rs), grouped by repository,
-// most recently used first, the repository of the tab it was opened from
-// leading; First prompt, optional. Start, at the right as the affirmative
-// choice is, asks first; the computer refuses a place it doesn't list.
-async function newTabSheet(lead) {
+// The sheet New tab opens at the screen's foot, as Remind me's, in two
+// screens. The first is Where: the directories M-t offers on the computer
+// (src/remote/places.rs), pressed in the tab it was opened from (`pane`,
+// its number) or, from the drawer (null), in the home, each its path, and
+// Cancel. Tapping one moves on to the second, which shows it at the top
+// (tapped, back to the list), First prompt, optional, and Cancel and Start,
+// at the right as the affirmative choice is, which asks first; the computer
+// refuses a place it doesn't list.
+async function newTabSheet(pane, typed, read) {
   if (state.menu) closeMenu();
   state.menu = { pane: null, asking: true };
   document.addEventListener("keydown", menuKeys);
-  const list = el("div", { class: "places", role: "radiogroup", "aria-label": "Where" }, el("div", { class: "dim" }, "Reading the places…"));
-  const prompt = el("input", { type: "text", class: "field", placeholder: "what Claude starts on", autocomplete: "off", "aria-label": "First prompt" });
+  const list = el("div", { class: "places", "aria-label": "Where" }, el("div", { class: "dim" }, "Reading the places…"));
   const refused = el("div", { class: "refused", role: "alert" });
-  let chosen = null; // { label, value }
-  const start = () => {
-    if (!chosen) return refused.replaceChildren(el("span", {}, "Choose a place."));
-    askStart(chosen, prompt.value || "");
-  };
-  prompt.addEventListener("keydown", (e) => { if (e.key === "Enter") start(); });
-  const box = el(
-    "div",
-    { class: "box sheet", role: "dialog", "aria-label": "New tab" },
-    boxHead("New tab"),
-    el("div", { class: "label d" }, "Where"),
-    list,
-    refused,
-    el("div", { class: "label d" }, el("span", {}, "First prompt"), el("span", { class: "faint" }, "optional")),
-    el("div", { class: "input" }, el("span", { class: "prompt" }, "›"), prompt),
-    el("div", { class: "answers" }, el("button", { class: "option", onclick: () => closeMenu() }, "Cancel"), el("button", { class: "option lit", onclick: start }, "Start")),
+  layer(
+    el(
+      "div",
+      { class: "box sheet", role: "dialog", "aria-label": "New tab" },
+      boxHead("New tab"),
+      el("div", { class: "label d" }, "Where"),
+      list,
+      refused,
+      el("div", { class: "answers" }, el("button", { class: "option", onclick: () => closeMenu() }, "Cancel")),
+    ),
   );
-  layer(box);
-  let groups;
+  let places = read;
   try {
-    groups = (await api("/api/places")).groups || [];
+    if (!places) places = (await api("/api/places" + (pane ? "/" + pane : ""))).places || [];
   } catch (e) {
     return betweenTouches(() => {
       list.replaceChildren();
       refused.replaceChildren(el("span", {}, String(e.message || e)));
     });
   }
-  if (lead) groups = [...groups.filter((g) => g.name === lead), ...groups.filter((g) => g.name !== lead)];
-  const options = [];
-  const light = (place) => {
-    chosen = place;
-    for (const [o, p] of options) {
-      const on = p === place;
-      o.className = "menu-option place" + (on ? " chosen" : "");
-      o.setAttribute("aria-checked", String(on));
-    }
-    refused.replaceChildren();
-  };
-  const sections = groups.map((g) =>
+  const options = places.map((place) =>
+    el("button", { class: "menu-option dir", onclick: () => newTabPrompt(pane, place, typed, places) }, el("span", { class: "path" }, LRM + place + LRM)),
+  );
+  betweenTouches(() => list.replaceChildren(...(options.length ? options : [el("div", { class: "dim" }, "No places yet: run Claude in a directory on the computer first.")])));
+}
+
+// New tab's second screen: the directory chosen, which goes back to the
+// list when tapped, the list as it was read and what was typed kept, then
+// First prompt and Start.
+function newTabPrompt(pane, place, typed, places) {
+  const prompt = el("input", { type: "text", class: "field", placeholder: "what Claude starts on", autocomplete: "off", "aria-label": "First prompt" });
+  prompt.value = typed || "";
+  const start = () => askStart(place, prompt.value || "", pane);
+  prompt.addEventListener("keydown", (e) => { if (e.key === "Enter") start(); });
+  layer(
     el(
       "div",
-      { class: "place-group" },
-      el("div", { class: "group-name" }, g.name),
-      g.places.map((p) => {
-        const o = el("button", { class: "menu-option place", role: "radio", "aria-checked": "false", onclick: () => light(p) }, el("span", {}, p.label), el("span", { class: "where" }, LRM + p.value + LRM));
-        options.push([o, p]);
-        return o;
-      }),
+      { class: "box sheet", role: "dialog", "aria-label": "New tab" },
+      boxHead("New tab"),
+      el("div", { class: "label d" }, "Where"),
+      el("button", { class: "menu-option dir chosen", "aria-label": "Where: " + place + ", choose another", onclick: () => newTabSheet(pane, prompt.value, places) }, el("span", { class: "path" }, LRM + place + LRM)),
+      el("div", { class: "label d" }, el("span", {}, "First prompt"), el("span", { class: "faint" }, "optional")),
+      el("div", { class: "input" }, el("span", { class: "prompt" }, "›"), prompt),
+      el("div", { class: "answers" }, el("button", { class: "option", onclick: () => closeMenu() }, "Cancel"), el("button", { class: "option lit", onclick: start }, "Start")),
     ),
   );
-  betweenTouches(() => {
-    list.replaceChildren(...(sections.length ? sections : [el("div", { class: "dim" }, "No places yet: run Claude in a repository on the computer first.")]));
-    if (options.length) light(options[0][1]);
-  });
+  if (prompt.focus) prompt.focus();
 }
 
 // Left-to-right marks around a path drawn right to left, so its `~/` or `/`
@@ -1546,13 +1541,13 @@ const LRM = "\u200e";
 
 // The question Start asks first (board 186): No at the left, Start lit at
 // the right; only Start opens the tab.
-function askStart(place, prompt) {
-  const yes = el("button", { class: "option lit", onclick: () => openPlace(place, prompt) }, "Start");
+function askStart(place, prompt, pane) {
+  const yes = el("button", { class: "option lit", onclick: () => openPlace(place, prompt, pane) }, "Start");
   const box = el(
     "div",
     { class: "box ask", role: "alertdialog", "aria-label": "Start Claude" },
     boxHead("New tab"),
-    el("div", { class: "question" }, el("b", {}, "Start Claude in " + place.value + "? "), el("span", { class: "dim" }, "[Y/n]")),
+    el("div", { class: "question" }, el("b", {}, "Start Claude in " + place + "? "), el("span", { class: "dim" }, "[Y/n]")),
     prompt.trim() ? el("div", { class: "dim" }, "With “" + prompt.trim() + "”") : null,
     el("div", { class: "answers" }, el("button", { class: "option", onclick: () => closeMenu() }, "No"), yes),
   );
@@ -1560,11 +1555,11 @@ function askStart(place, prompt) {
   if (yes.focus) yes.focus();
 }
 
-async function openPlace(place, prompt) {
+async function openPlace(place, prompt, pane) {
   closeMenu();
   const opened = state.tabsOpened;
   try {
-    const r = await api("/api/places", { place: place.value, prompt });
+    const r = await api("/api/places", { place, prompt, pane: pane || "" });
     buzz();
     toast(r.said || "Started.");
     // Its channel opens once the stream lists it as a Claude tab, unless

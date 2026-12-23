@@ -50,6 +50,9 @@ pub enum RemoteEvent {
         found: Result<(PathBuf, String), String>,
         prompt: String,
         from: String,
+        /// Kept as the directory picked last (`work::recent`): one the
+        /// list offered.
+        keep: bool,
         reply: oneshot::Sender<Answer>,
     },
 }
@@ -67,21 +70,27 @@ pub(crate) enum Replied {
     Declined,
 }
 
-/// `claude-tab`'s arguments: `-s <from>`, `-c <place>`, `-a` (any place,
-/// the relay's) and the prompt after them.
+/// `claude-tab`'s arguments: `-s <from>`, `-c <place>`, `-p <pane>` (the
+/// pane the list of places was asked from), `-l` (the list itself, no
+/// tab opened), `-a` (any place, the relay's) and the prompt after them.
 struct ClaudeTab {
     from: String,
     place: String,
+    pane: String,
+    list: bool,
     anywhere: bool,
     prompt: String,
 }
 
-const CLAUDE_TAB_USAGE: &str = "claude-tab -s <from> -c <place> [-a] [--] [prompt]";
+const CLAUDE_TAB_USAGE: &str =
+    "claude-tab -s <from> (-c <place> | -l) [-p <pane>] [-a] [--] [prompt]";
 
 fn claude_tab_args(rest: &[String]) -> Result<ClaudeTab, String> {
     let mut asked = ClaudeTab {
         from: String::new(),
         place: String::new(),
+        pane: String::new(),
+        list: false,
         anywhere: false,
         prompt: String::new(),
     };
@@ -90,6 +99,8 @@ fn claude_tab_args(rest: &[String]) -> Result<ClaudeTab, String> {
         match word.as_str() {
             "-s" => asked.from = words.next().cloned().unwrap_or_default(),
             "-c" => asked.place = words.next().cloned().unwrap_or_default(),
+            "-p" => asked.pane = words.next().cloned().unwrap_or_default(),
+            "-l" => asked.list = true,
             "-a" => asked.anywhere = true,
             "--" => {
                 asked.prompt = words.cloned().collect::<Vec<_>>().join(" ");
@@ -104,7 +115,7 @@ fn claude_tab_args(rest: &[String]) -> Result<ClaudeTab, String> {
             }
         }
     }
-    if asked.from.is_empty() || asked.place.trim().is_empty() {
+    if asked.from.is_empty() || (asked.place.trim().is_empty() && !asked.list) {
         return Err(format!("usage: switchboard {CLAUDE_TAB_USAGE}"));
     }
     Ok(asked)
@@ -615,7 +626,9 @@ impl Remote {
     /// the prompt in the place named, for a remote front-end (`-s`), its
     /// pane marked as the tab's Claude, answered `<tab>\t<pane>\t<where>`.
     /// Where is found off this task, since it runs git: one the list of
-    /// places offers (`places::listed`), or with `-a` a name or any
+    /// places asked from `-p`'s pane offers (`places::listed`), kept as
+    /// M-t keeps a pick, or with `-l` that list itself, a place a line, or
+    /// with `-a` a name or any
     /// directory, as the relay takes it (`places::resolve_place`); a
     /// worktree checked out untrusted is refused either way.
     pub(crate) fn claude_tab_asked(
@@ -631,16 +644,31 @@ impl Remote {
                 return;
             }
         };
+        let home = crate::paths::home();
+        // The list asked from the pane given, as M-t pressed there, from
+        // the same panes in the same order, the home without one.
+        let here = asked
+            .pane
+            .trim_start_matches('%')
+            .parse()
+            .ok()
+            .and_then(|n| ctx.pane_own_dir(PaneId(n)))
+            .unwrap_or_else(|| home.clone());
         let known = Known {
-            home: crate::paths::home(),
-            pane_dirs: ctx
-                .panes()
-                .keys()
-                .filter_map(|p| ctx.pane_dir(*p))
-                .collect(),
+            home,
+            here,
+            pane_dirs: crate::work::serve::pane_dirs(ctx),
         };
         let tx = ctx.queue();
         tokio::task::spawn_blocking(move || {
+            if asked.list {
+                let listed: String = places::place_choices(&known)
+                    .iter()
+                    .map(|p| format!("{p}\n"))
+                    .collect();
+                let _ = reply.send(Answer::Reply(Reply::ok(listed)));
+                return;
+            }
             let found = if asked.anywhere {
                 places::resolve_place(&known, asked.place.trim())
             } else {
@@ -650,6 +678,7 @@ impl Remote {
                 found,
                 prompt: asked.prompt,
                 from: asked.from,
+                keep: !asked.anywhere,
                 reply,
             }));
         });
@@ -661,10 +690,18 @@ impl Remote {
                 found,
                 prompt,
                 from,
+                keep,
                 reply,
             } => {
                 let answer = found.and_then(|(dir, said)| {
                     let (tab, pane) = self.open_claude(ctx, &dir, &prompt)?;
+                    // A pick from the list kept as M-t keeps one, so the
+                    // two lists stay the same.
+                    if keep {
+                        crate::work::recent::in_background(move || {
+                            crate::work::recent::pick_dir(&dir)
+                        });
+                    }
                     if let Ok(id) = tab.trim_start_matches('@').parse::<u32>() {
                         self.did(ctx, &from, TabId(id), &format!("opened it in {said}"));
                     }

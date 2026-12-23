@@ -14,17 +14,17 @@
 //! untrusted (src/trust.rs), is never a place: it is left out of the lists,
 //! and refused when named.
 //!
-//! The list of places (the relay's New tab form, the phone's New tab
-//! sheet) holds every repository checkout a Claude session has ever run
-//! in, or an open tab is in, at its top level, and every directory outside
-//! a repository, so long as it still exists: most recently used first,
-//! grouped by repository, directories outside any repository last. The
-//! phone may start a Claude only in one of them (`listed`).
+//! The list of places (the phone's New tab sheet) is M-t's, from the same
+//! code (`work::serve::new_tab_dirs`): the directories picked before, the
+//! one the sheet was opened from (its tab's, or the home), every tab's,
+//! the recent sessions', and the home, each once, with `.claude/worktrees/`
+//! (but the one you are in) and someone else's PR left out. A pick on the phone is kept as M-t
+//! keeps one (`work::recent::pick_dir`), so the two lists stay the same.
+//! The phone may start a Claude only in one of them (`listed`).
 //!
 //! Everything here runs git or reads files, so it runs off the server's
 //! task.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -33,10 +33,6 @@ use regex::Regex;
 use crate::util;
 
 pub const RECENT_DAYS: i64 = 14;
-/// The most a list of places holds (a Slack menu's most).
-pub const MAX_PLACES: usize = 100;
-/// Slack refuses an option whose value is longer.
-const MAX_VALUE: usize = 150;
 
 /// A path with the home shown as `~`, as places.js's `shortPath`: the
 /// home as given, or its real path, which a pane's directory may be read
@@ -125,24 +121,14 @@ fn tail(path: &Path, n: u64) -> String {
 }
 
 /// What places are found from: the home (for Claude's transcripts and
-/// `~`) and the directories the open tabs' panes are in.
+/// `~`), the directory the list is asked from, which M-t's list takes for
+/// the one you are in (the tab's, or the home), and the directories the
+/// open tabs' panes are in.
 #[derive(Clone, Debug)]
 pub struct Known {
     pub home: PathBuf,
+    pub here: PathBuf,
     pub pane_dirs: Vec<PathBuf>,
-}
-
-impl Known {
-    /// From the tabs a front-end reads (`Remote::windows`).
-    pub fn of(home: &Path, windows: &[super::protocol::Window]) -> Known {
-        Known {
-            home: home.to_path_buf(),
-            pane_dirs: windows
-                .iter()
-                .flat_map(|w| w.panes.iter().filter_map(|p| p.cwd.clone()))
-                .collect(),
-        }
-    }
 }
 
 /// A worktree of a repository in use.
@@ -300,115 +286,29 @@ pub fn resolve_place(known: &Known, spec: &str) -> Result<(PathBuf, String), Str
         }
     }
 }
-
-/// One place in the list.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Choice {
-    pub label: String,
-    pub value: String,
+/// The list of places, as M-t's picker lists them
+/// (`work::serve::new_tab_dirs`), each its path with the home as `~`.
+pub fn place_choices(known: &Known) -> Vec<String> {
+    offered(known).into_iter().map(|(_, value)| value).collect()
 }
 
-/// The list's groups: each repository by its main checkout's name, then
-/// "Other directories", the most recent `MAX_PLACES` places.
-pub fn place_choices(known: &Known) -> Vec<(String, Vec<Choice>)> {
-    choices_up_to(known, MAX_PLACES)
+/// The list's directories, each with its value.
+fn offered(known: &Known) -> Vec<(PathBuf, String)> {
+    offered_from(
+        known,
+        &crate::work::recent::dirs(),
+        &crate::work::serve::recent_session_dirs(),
+    )
 }
 
-/// `place_choices` up to `most` places.
-fn choices_up_to(known: &Known, most: usize) -> Vec<(String, Vec<Choice>)> {
-    let home = &known.home;
-    let now = util::now_ms();
-    let mut latest: HashMap<PathBuf, i64> = HashMap::new();
-    for dir in &known.pane_dirs {
-        latest.insert(dir.clone(), now);
-    }
-    for (dir, at) in session_dirs(home, 0) {
-        let known = latest.entry(dir).or_insert(at);
-        *known = (*known).max(at);
-    }
-    // Each directory counted for its checkout's top level.
-    let mut tops: HashMap<PathBuf, (Option<PathBuf>, i64)> = HashMap::new();
-    for (dir, at) in latest {
-        if !dir.is_dir() || crate::trust::in_review_dir_of(home, &dir) {
-            continue;
-        }
-        let shown = crate::worktree::git(
-            &dir,
-            &[
-                "rev-parse",
-                "--path-format=absolute",
-                "--show-toplevel",
-                "--git-common-dir",
-            ],
-        )
-        .unwrap_or_default();
-        let mut lines = shown.lines();
-        let (top, common) = (lines.next(), lines.next());
-        let repo = common
-            .map(PathBuf::from)
-            .filter(|c| c.file_name().and_then(|n| n.to_str()) == Some(".git"))
-            .and_then(|c| c.parent().map(Path::to_path_buf));
-        let place = match (&repo, top) {
-            (Some(_), Some(top)) => PathBuf::from(top),
-            _ => dir,
-        };
-        // Never someone else's PR, by its folder or by its worktree's mark,
-        // read at the checkout's top level, where its `.git` is, from its
-        // config file with no git run for each, as `listed` refuses one.
-        if crate::trust::in_review_dir_of(home, &place)
-            || crate::trust::is_untrusted_without_git(&place)
-        {
-            continue;
-        }
-        let entry = tops.entry(place).or_insert((repo.clone(), at));
-        if entry.1 < at {
-            *entry = (repo, at);
-        }
-    }
-    let mut sorted: Vec<(PathBuf, Option<PathBuf>, i64)> =
-        tops.into_iter().map(|(d, (r, a))| (d, r, a)).collect();
-    sorted.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
-    let name = |p: &Path| {
-        p.file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    };
-    let choices: Vec<(Option<String>, Choice)> = sorted
+/// `offered` with the directories picked before (`recent`) and the
+/// sessions' (`sessions`) given.
+fn offered_from(known: &Known, recent: &[PathBuf], sessions: &[PathBuf]) -> Vec<(PathBuf, String)> {
+    crate::work::serve::new_tab_dirs(&known.here, &known.pane_dirs, recent, sessions)
         .into_iter()
-        .take(most)
-        .map(|(dir, repo, _)| {
-            let label = match &repo {
-                None => short(home, &dir),
-                Some(r) if *r == dir => name(r),
-                Some(_) => format!("⎇ {}", name(&dir)),
-            };
-            (
-                repo.as_deref().map(name),
-                Choice {
-                    label,
-                    value: short(home, &dir),
-                },
-            )
-        })
-        .filter(|(_, c)| c.value.chars().count() <= MAX_VALUE)
-        .collect();
-    let mut order: Vec<Option<String>> = Vec::new();
-    for (group, _) in &choices {
-        if !order.contains(group) {
-            order.push(group.clone());
-        }
-    }
-    // Directories outside a repository last.
-    order.sort_by_key(|g| g.is_none());
-    order
-        .into_iter()
-        .map(|group| {
-            let members = choices
-                .iter()
-                .filter(|(g, _)| *g == group)
-                .map(|(_, c)| c.clone())
-                .collect();
-            (group.unwrap_or_else(|| "Other directories".into()), members)
+        .map(|dir| {
+            let value = short(&known.home, &dir);
+            (dir, value)
         })
         .collect()
 }
@@ -417,18 +317,23 @@ fn choices_up_to(known: &Known, most: usize) -> Vec<(String, Vec<Choice>)> {
 /// to say it, or why it can't be used: the phone's, which starts a Claude
 /// only where the list offers one.
 pub fn listed(known: &Known, value: &str) -> Result<(PathBuf, String), String> {
-    // Every place the list could hold, not only the most recent, which
-    // another session may have pushed past since the sheet was read.
-    let offered = choices_up_to(known, usize::MAX)
-        .into_iter()
-        .flat_map(|(_, choices)| choices)
-        .any(|c| c.value == value);
-    if !offered {
+    listed_from(known, &offered(known), value)
+}
+
+/// `listed` against the list `choices`: the directory as the list holds
+/// it, which a pick keeps, so a home reached through a link isn't kept
+/// by another path.
+fn listed_from(
+    known: &Known,
+    choices: &[(PathBuf, String)],
+    value: &str,
+) -> Result<(PathBuf, String), String> {
+    let Some((dir, _)) = choices.iter().find(|(_, c)| c == value) else {
         return Err(format!(
             "{value} isn't among the places to start a Claude in, so nothing started."
         ));
-    }
-    let dir = expand(&known.home, value);
+    };
+    let dir = dir.clone();
     // Never someone else's PR, wherever its worktree was moved.
     if crate::trust::is_untrusted_of(&known.home, &dir) {
         return Err(format!(
@@ -521,30 +426,65 @@ mod tests {
     }
 
     #[test]
-    fn the_list_groups_by_repository_and_offers_only_what_it_lists() {
+    fn the_list_is_m_ts_without_worktrees_and_offers_only_what_it_lists() {
         let root = temp("list");
         let home = root.join("home");
         let work = home.join("work");
         repo(&work);
+        let worktree = work.join(".claude/worktrees/orders");
+        std::fs::create_dir_all(&worktree).unwrap();
         let loose = home.join("loose");
         std::fs::create_dir_all(&loose).unwrap();
-        let review = home.join(".cache/switchboard/pr-review/o-r/12345");
-        repo(&review);
+        let panes = vec![
+            work.clone(),
+            worktree.clone(),
+            work.join(".claude/worktrees"),
+        ];
+        let (recent, sessions) = (vec![loose.clone()], vec![work.clone()]);
         let known = Known {
             home: home.clone(),
-            pane_dirs: vec![work.clone(), loose.clone(), review.clone()],
+            here: home.clone(),
+            pane_dirs: panes.clone(),
         };
-        let groups = place_choices(&known);
-        let names: Vec<&str> = groups.iter().map(|(g, _)| g.as_str()).collect();
-        assert_eq!(names, ["work", "Other directories"], "{groups:?}");
-        assert_eq!(groups[0].1[0].value, "~/work");
-        assert_eq!(groups[1].1[0].value, "~/loose");
+        let offered = offered_from(&known, &recent, &sessions);
+        let list: Vec<String> = offered.iter().map(|(_, c)| c.clone()).collect();
+        let m_t: Vec<String> = crate::work::serve::new_tab_dirs(&home, &panes, &recent, &sessions)
+            .iter()
+            .map(|d| short(&home, d))
+            .collect();
+        assert_eq!(list, m_t);
+        assert_eq!(list[..3], ["~/loose", "~", "~/work"], "{list:?}");
+        assert!(
+            !list.iter().any(|c| c.contains(".claude/worktrees")),
+            "{list:?}"
+        );
 
-        assert_eq!(listed(&known, "~/work").unwrap().0, work);
-        let elsewhere = listed(&known, "~/nowhere").unwrap_err();
-        assert!(elsewhere.contains("isn't among the places"), "{elsewhere}");
-        let untrusted = listed(&known, "~/.cache/switchboard/pr-review/o-r/12345").unwrap_err();
-        assert!(untrusted.contains("isn't among the places"), "{untrusted}");
+        // Asked from the worktree's tab, the worktree is the one you are in.
+        let from_worktree = Known {
+            here: worktree.clone(),
+            ..known.clone()
+        };
+        let list_there = offered_from(&from_worktree, &recent, &sessions);
+        assert_eq!(list_there[1].1, "~/work/.claude/worktrees/orders");
+        // Asked from a tab whose worktree was removed, read as the folder
+        // above it, which is never listed.
+        let from_removed = Known {
+            here: work.join(".claude/worktrees"),
+            ..known.clone()
+        };
+        let list_removed = offered_from(&from_removed, &recent, &sessions);
+        assert!(
+            !list_removed
+                .iter()
+                .any(|(_, c)| c.contains(".claude/worktrees")),
+            "{list_removed:?}"
+        );
+
+        assert_eq!(listed_from(&known, &offered, "~/work").unwrap().0, work);
+        for refused in ["~/nowhere", "~/work/.claude/worktrees/orders"] {
+            let why = listed_from(&known, &offered, refused).unwrap_err();
+            assert!(why.contains("isn't among the places"), "{why}");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -558,6 +498,7 @@ mod tests {
         std::fs::create_dir_all(&review).unwrap();
         let known = Known {
             home: home.clone(),
+            here: home.clone(),
             pane_dirs: vec![work.clone()],
         };
         let (dir, said) = resolve_place(&known, "work").unwrap();

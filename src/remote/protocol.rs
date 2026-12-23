@@ -231,11 +231,22 @@ pub trait Remote {
     /// A tab opened in the background running Claude with `prompt` in
     /// `place`, for `from` (the server's log), its pane marked as the
     /// tab's Claude. Without `anywhere`, `place` is one the list of places
-    /// offers (`places::listed`), as the phone's sheet does; with it, a
+    /// asked from `pane` (empty for none) offers (`places::listed`), as the
+    /// phone's sheet does; with it, a
     /// name or any directory, as the relay's `new <place>:` takes it
     /// (`places::resolve_place`). A worktree checked out untrusted is
     /// refused either way.
-    fn open_claude(&self, place: &str, prompt: &str, from: &str, anywhere: bool) -> Result<Opened>;
+    fn open_claude(
+        &self,
+        place: &str,
+        pane: &str,
+        prompt: &str,
+        from: &str,
+        anywhere: bool,
+    ) -> Result<Opened>;
+    /// The places `open_claude` takes asked from `pane` (empty for none),
+    /// for `from`: M-t's list pressed there (`places::place_choices`).
+    fn places(&self, pane: &str, from: &str) -> Result<Vec<String>>;
     /// Gives a tab a name of its own; empty for its own name again.
     fn rename_tab(&self, tab: &str, name: &str) -> Result<()>;
     fn select_tab(&self, tab: &str) -> Result<()>;
@@ -563,14 +574,32 @@ impl Remote for Server {
         self.ask(&["kill-tab", "-t", tab]).map(|_| ())
     }
 
-    fn open_claude(&self, place: &str, prompt: &str, from: &str, anywhere: bool) -> Result<Opened> {
+    fn open_claude(
+        &self,
+        place: &str,
+        pane: &str,
+        prompt: &str,
+        from: &str,
+        anywhere: bool,
+    ) -> Result<Opened> {
         let mut args = vec!["claude-tab", "-s", from, "-c", place];
+        if !pane.is_empty() {
+            args.extend(["-p", pane]);
+        }
         if anywhere {
             args.push("-a");
         }
         args.extend(["--", prompt]);
         let out = self.said(&args)?;
         opened_of(&out).ok_or_else(|| anyhow!("the server didn't say which tab it opened"))
+    }
+
+    fn places(&self, pane: &str, from: &str) -> Result<Vec<String>> {
+        let mut args = vec!["claude-tab", "-s", from, "-l"];
+        if !pane.is_empty() {
+            args.extend(["-p", pane]);
+        }
+        Ok(self.said(&args)?.lines().map(str::to_string).collect())
     }
 
     fn rename_tab(&self, tab: &str, name: &str) -> Result<()> {

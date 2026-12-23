@@ -18,7 +18,6 @@ use crate::items::{Item, State, ViewData};
 use crate::mission::views::{View, ViewId, header};
 use crate::mux::TabId;
 use crate::phone::views::{self, Kind};
-use crate::remote::places::Choice;
 use crate::sidebar::claude::{LoopRun, Scheduled, SessionRef};
 use crate::sidebar::model::{MergeState, Rules, TabLoop, TabModel, TabState};
 
@@ -698,30 +697,32 @@ pub fn tabs(now_ms: i64) -> Vec<Value> {
 }
 
 /// The made-up places a tab can be opened in, as `remote::places` lists
-/// them: each repository's checkouts, then the directories outside one.
-pub fn places() -> Vec<(String, Vec<Choice>)> {
-    let place = |label: &str, value: &str| Choice {
-        label: label.into(),
-        value: value.into(),
-    };
-    vec![
-        (
-            "api".into(),
-            vec![
-                place("api", "~/code/api"),
-                place(
-                    "⎇ orders-migration",
-                    "~/code/api/.claude/worktrees/orders-migration",
-                ),
-            ],
-        ),
-        ("web".into(), vec![place("web", "~/code/web")]),
-        ("docs".into(), vec![place("docs", "~/code/docs")]),
-        (
-            "Other directories".into(),
-            vec![place("~/scratch", "~/scratch")],
-        ),
-    ]
+/// them asked from `here` (a tab's directory, none from the drawer, which
+/// stands for the home): the one picked last, the one you are in, the
+/// tabs', the sessions' and the home, each once.
+pub fn places(here: Option<&str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for place in ["~/code/api"]
+        .into_iter()
+        .chain(Some(here.unwrap_or("~")))
+        .chain(["~/code/web", "~/code/docs", "~/scratch", "~"])
+    {
+        if !out.iter().any(|p| p == place) {
+            out.push(place.to_string());
+        }
+    }
+    out
+}
+
+/// The made-up repository a place is in, for a tab opened there: the
+/// folder under `~/code`, none elsewhere.
+pub fn repo_of(place: &str) -> Option<&str> {
+    place.strip_prefix("~/code/")?.split('/').next()
+}
+
+/// A made-up tab's directory, as `places` takes it.
+pub fn dir_of(tab: &Value) -> Option<String> {
+    tab["repo"].as_str().map(|repo| format!("~/code/{repo}"))
 }
 
 /// A made-up tab just opened in a place's repository (`repo`, none for a
