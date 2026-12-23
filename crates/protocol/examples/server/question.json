@@ -13,7 +13,9 @@
       },
       "takes": {
         "type": "words"
-      }
+      },
+      "yes": null,
+      "ends": false
     }
   }
 ]

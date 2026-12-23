@@ -39,6 +39,8 @@ pub struct NativeClient {
     history: Option<History>,
     keys: Option<Keys>,
     commands: Vec<Command>,
+    /// How many times it was told to open its palette.
+    pub palettes: usize,
     clipboard: Vec<String>,
     exit: Option<Option<String>>,
     /// The files it was asked to show in Quick Look.
@@ -102,6 +104,7 @@ impl NativeClient {
             history: None,
             keys: None,
             commands: Vec::new(),
+            palettes: 0,
             clipboard: Vec::new(),
             exit: None,
             previews: Vec::new(),
@@ -145,6 +148,7 @@ impl NativeClient {
             }
             ServerMsg::Native(ToNative::Keys(keys)) => self.keys = Some(keys),
             ServerMsg::Native(ToNative::Commands(list)) => self.commands = list,
+            ServerMsg::Native(ToNative::Palette {}) => self.palettes += 1,
             ServerMsg::Native(ToNative::Clipboard(text)) => self.clipboard.push(text),
             ServerMsg::Native(ToNative::Notice(notice)) => self.notices.push(notice),
             ServerMsg::Native(ToNative::Waiting(waiting)) => self.waiting = Some(waiting),
@@ -320,6 +324,53 @@ fn the_menu_bar_lists_the_palettes_commands_by_the_keys_they_are_pressed_with() 
 }
 
 #[test]
+fn a_command_says_which_core_action_it_is_and_whose() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 100, 24);
+    native.wait("the commands", |c| !c.commands.is_empty());
+    let one = |name: &str| native.commands.iter().find(|c| c.name == name).unwrap();
+    let claude = one("new-claude-tab");
+    assert_eq!(claude.actions, ["new-claude"]);
+    assert_eq!(one("toggle-pin").actions, ["flag", "unflag"]);
+    assert!(!claude.own && one("mission-control").own);
+    assert!(one("diff").actions.is_empty());
+    assert!(claude.tags.len() > 1 && claude.tags[0] == claude.menu);
+    assert!(!claude.detail.is_empty());
+}
+
+#[test]
+fn the_app_is_told_to_open_a_palette_of_its_own_by_whatever_opens_the_servers() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    let palette = native.keys.clone().unwrap().palette;
+    assert_eq!(
+        (palette.key, palette.written.as_str()),
+        (Key::parse("M-p"), "⌥P")
+    );
+    let pane = native.screen.panes[0].pane;
+    assert_eq!(native.screen.pane, Some(pane));
+    native.send(key("M-p"));
+    native.wait("its palette", |c| c.palettes == 1);
+    // Over mission control, and by a command.
+    native.send(FromNative::Run("mission-control".into()));
+    native.wait("mission control", |c| c.boxes.front == Window::Mission);
+    server.ok(&["press", "palette"]);
+    native.wait("it again", |c| c.palettes == 2);
+    assert!(native.boxes.shown.is_empty());
+    // Bound after the prefix, it has no one key.
+    std::fs::write(
+        server.home.join(".config/switchboard/keys.json"),
+        r#"{"root": {"M-p": null}, "prefix": {"y": "palette"}}"#,
+    )
+    .unwrap();
+    native.wait("the new keys", |c| {
+        let palette = &c.keys.as_ref().unwrap().palette;
+        palette.key.is_none() && palette.written == "⌥B Y"
+    });
+}
+
+#[test]
 fn the_keys_and_the_menu_bar_follow_the_m_key_as_its_setting_changes() {
     let server = TestServer::start();
     let mut native = NativeClient::attach(&server, 100, 24);
@@ -416,7 +467,11 @@ fn the_app_in_fronts_commands_are_listed_while_it_is_in_front() {
         .commands
         .iter()
         .find(|c| c.words == "Notes: New note");
-    assert_eq!(new.unwrap().menu, "notes");
+    let new = new.unwrap();
+    assert_eq!(new.menu, "notes");
+    // What `run-in-app` takes for it.
+    assert_eq!(new.in_app.as_deref(), Some("New note"));
+    assert!(!new.detail.is_empty() && !new.tags.is_empty());
     // One runs in the app.
     let find = native
         .commands
@@ -455,8 +510,8 @@ fn a_pane_that_takes_easy_modes_keys_is_said_and_gets_them_as_ghostty_sends_them
     native.send(key("M-s"));
     native.wait("the pane's keys", |c| c.screen.easy);
     // Nor under a box, which has its own Cmd-s.
-    native.send(key("M-p"));
-    native.wait("the palette's keys", |c| !c.screen.easy);
+    server.ok(&["press", "close-tab"]);
+    native.wait("the question's keys", |c| !c.screen.easy);
     native.send(key("Escape"));
     native.wait("the pane's keys again", |c| c.screen.easy);
     // A tip hands its keys on, so they are the pane's still.
@@ -681,9 +736,8 @@ fn the_servers_own_pictures_reach_a_native_client_and_change_at_once() {
     let notes = server.home.join("Notes");
     std::fs::create_dir_all(&notes).unwrap();
     std::fs::write(notes.join("Work.md"), "# Work\n\n- [ ] one\n").unwrap();
-    server.ok(&["press", "palette"]);
-    native.type_text("Autopilot: work a note");
-    native.send(FromNative::Key(Key::parse("Enter").unwrap()));
+    native.wait("the commands", |c| !c.commands.is_empty());
+    native.send(FromNative::Run("work-note-continuously".into()));
     // A switch is four cells by one, of the 10 by 20 pixels it said.
     let switch = |c: &NativeClient| {
         let shown = c.boxes.shown.iter().find_map(|b| match &b.what {

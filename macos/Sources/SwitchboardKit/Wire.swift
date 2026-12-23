@@ -5,7 +5,7 @@ import Foundation
 /// from 0 at the top left.
 public enum Wire {
     /// The version of the protocol the app speaks (`native::VERSION`).
-    public static let version = 5
+    public static let version = 6
 }
 
 public struct Mods: Codable, Hashable {
@@ -258,6 +258,8 @@ public enum FromServer: Equatable {
     case forget([UInt64])
     case keys(KeyTable)
     case commands([Command])
+    /// The palette was asked for: the app opens its own.
+    case palette
     /// Files to show together in Quick Look, by their paths.
     case preview(files: [String])
     /// Whether your notes and tabs are to be in Spotlight's index.
@@ -387,6 +389,8 @@ public struct Screen: Decodable, Equatable {
     public let cursor: Cursor?
     public let pictures: [Placed]
     public let tab: Int?
+    /// The tab's current pane, whether or not it has the keys.
+    public let pane: Int?
     public let panes: [PaneArea]
     /// The name of the tab in front; none from a server a version behind.
     public let title: String?

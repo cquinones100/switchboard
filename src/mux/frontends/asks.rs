@@ -14,7 +14,7 @@ use std::time::Duration;
 use switchboard_protocol::action::{
     Answer, Asked, Choice, Done, End, Job, Outcome, Question, Target, names,
 };
-use switchboard_protocol::frontend::Run;
+use switchboard_protocol::frontend::{Frontend, Run};
 use switchboard_protocol::{JobId, QuestionId, RequestId, ServerMessage};
 
 use pairing::{PAIRING, pair_answered, pair_ask};
@@ -22,6 +22,7 @@ use pairing::{PAIRING, pair_answered, pair_ask};
 use super::{ConnectionId, Frontends};
 use crate::mux::part::Ctx;
 use crate::mux::server::{Event, Server};
+use crate::mux::{PaneId, TabId};
 use crate::util;
 
 /// How long a job is listed once it has ended.
@@ -78,6 +79,32 @@ enum Then {
     Pair { job: JobId, device: String },
 }
 
+/// The value of the choice that is a yes.
+const YES: &str = "yes";
+
+/// What an action asks before it does anything.
+pub(super) struct YesOrNo {
+    pub words: String,
+    /// What a yes acts on, a line each.
+    pub list: Vec<String>,
+    pub no: &'static str,
+    pub yes: &'static str,
+    /// Whether a yes ends something.
+    pub ends: bool,
+}
+
+impl YesOrNo {
+    pub fn plain(words: String) -> YesOrNo {
+        YesOrNo {
+            words,
+            list: Vec::new(),
+            no: "No",
+            yes: "Yes",
+            ends: false,
+        }
+    }
+}
+
 fn closing(value: &str, words: &str) -> Choice {
     Choice {
         value: value.into(),
@@ -89,23 +116,19 @@ fn closing(value: &str, words: &str) -> Choice {
 
 impl Server {
     /// Holds an action back behind a question for the frontend that ran it.
-    pub(super) fn frontend_asks(
-        &mut self,
-        to: ConnectionId,
-        run: &Run,
-        words: String,
-        list: Vec<String>,
-    ) -> Outcome {
+    pub(super) fn frontend_asks(&mut self, to: ConnectionId, run: &Run, asked: YesOrNo) -> Outcome {
         let f = self.part_mut::<Frontends>();
         let id = f.number();
         let question = Question {
             id: QuestionId(id),
-            words,
-            list,
+            words: asked.words,
+            list: asked.list,
             about: run.on.clone(),
             takes: Asked::Choices {
-                choices: vec![closing("no", "No"), closing("yes", "Yes")],
+                choices: vec![closing("no", asked.no), closing(YES, asked.yes)],
             },
+            yes: Some(YES.into()),
+            ends: asked.ends,
         };
         let pending = Pending {
             to,
@@ -134,7 +157,7 @@ impl Server {
         };
         match pending.then {
             Then::Run(run) => {
-                let is_yes = matches!(answer, Answer::Choice { value } if value == "yes");
+                let is_yes = matches!(answer, Answer::Choice { value } if value == YES);
                 if !is_yes {
                     return Some(Outcome::Done(Done::default()));
                 }
@@ -174,6 +197,27 @@ impl Server {
         }
     }
 
+    /// Takes down the questions about a tab or a pane that has closed since,
+    /// as when its close was answered in a terminal.
+    pub(super) fn frontend_questions_settled(&mut self) {
+        let is_open = |on: &Target| match on {
+            Target::Tab { tab } => self.tabs.contains_key(&TabId(tab.0)),
+            Target::Pane { pane } => self.panes.contains_key(&PaneId(pane.0)),
+            _ => true,
+        };
+        let asked = self.part::<Frontends>().questions.iter();
+        let over: Vec<u64> = asked
+            .filter(|(_, pending)| !is_open(&pending.question.about))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in over {
+            if let Some(pending) = self.part_mut::<Frontends>().questions.remove(&id) {
+                let question = pending.question.id;
+                self.frontend_send(pending.to, ServerMessage::QuestionGone { question });
+            }
+        }
+    }
+
     // ── Pairing a phone ─────────────────────────────────────────────────────
 
     /// Asks for the code `device` shows: the job that goes on until it is
@@ -201,14 +245,7 @@ impl Server {
     }
 
     fn frontend_pair_asked(&mut self, job: &JobId, device: &str) -> Result<(), String> {
-        let f = self.part::<Frontends>();
-        let here = f.connections.iter().filter(|(_, c)| c.on_the_computer());
-        let used = here
-            .max_by_key(|(_, c)| c.used)
-            .map(|(id, c)| (*id, c.used));
-        let terminal = self.latest_client().map(|c| self.clients[&c].activity);
-        let to = used.filter(|(_, used)| terminal.is_none_or(|t| *used >= Some(t)));
-        let Some((to, _)) = to else {
+        let Some(to) = self.frontend_used_last_here() else {
             let job = job.clone();
             let ended = move |ctx: &mut dyn Ctx, came: Result<String, String>| {
                 ctx.frontend_job_over(job, came);
@@ -225,6 +262,8 @@ impl Server {
             list: Vec::new(),
             about: Target::Job { job: job.clone() },
             takes: Asked::Words,
+            yes: None,
+            ends: false,
         };
         let pending = Pending {
             to,
@@ -237,6 +276,27 @@ impl Server {
         f.questions.insert(id, pending);
         self.frontend_send(to, ServerMessage::Question { question });
         Ok(())
+    }
+
+    /// The frontend on the computer, when it was used after every terminal.
+    /// The macOS app's window is a native client too, so what was typed there
+    /// was typed in the app.
+    fn frontend_used_last_here(&self) -> Option<ConnectionId> {
+        let latest = self.latest_client().map(|c| &self.clients[&c]);
+        let is_in_the_app = latest.is_some_and(|c| c.native.is_some());
+        let connections = self.part::<Frontends>().connections.iter();
+        let here = connections.filter(|(_, c)| c.on_the_computer());
+        let used = |(id, c): (&ConnectionId, &super::Connection)| (c.used, *id);
+        if is_in_the_app {
+            let app = here.clone().filter(|(_, c)| c.frontend == Frontend::Mac);
+            if let Some((_, app)) = app.map(used).max() {
+                return Some(app);
+            }
+        }
+        let (at, last) = here.map(used).max()?;
+        latest
+            .is_none_or(|t| at >= Some(t.activity))
+            .then_some(last)
     }
 
     /// `frontend_job_ends`, for a part that reaches the server through `Ctx`.

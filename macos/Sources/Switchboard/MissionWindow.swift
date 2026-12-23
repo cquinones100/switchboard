@@ -13,6 +13,7 @@ final class MissionWindow: NSObject, NSWindowDelegate {
     private let typing: Typing
     private let content: KeyView
     private var boxes: BoxPresenter?
+    var resized: () -> Void = {}
 
     init(
         pictures: Pictures, typing: Typing, painter: @escaping () -> CellPainter,
@@ -62,6 +63,9 @@ final class MissionWindow: NSObject, NSWindowDelegate {
         window.orderOut(nil)
     }
 
+    /// The window while mission control is up in it.
+    var shown: NSWindow? { model.mission != nil && window.isVisible ? window : nil }
+
     func bringToFront() {
         guard model.mission != nil else { return }
         window.makeKeyAndOrderFront(nil)
@@ -69,7 +73,10 @@ final class MissionWindow: NSObject, NSWindowDelegate {
     }
 
     func windowDidBecomeKey(_ notification: Notification) { typing.send(.front(.mission)) }
-    func windowDidResize(_ notification: Notification) { boxes?.layOut() }
+    func windowDidResize(_ notification: Notification) {
+        boxes?.layOut()
+        resized()
+    }
 
     /// The server closes it, once told.
     func windowShouldClose(_ sender: NSWindow) -> Bool {

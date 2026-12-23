@@ -208,6 +208,11 @@ pub struct Question {
     pub list: Vec<String>,
     pub about: Target,
     pub takes: Asked,
+    /// The value of the choice that is a yes, none for one that isn't yes or
+    /// no.
+    pub yes: Option<String>,
+    /// Whether that yes ends something: a program, a tab.
+    pub ends: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

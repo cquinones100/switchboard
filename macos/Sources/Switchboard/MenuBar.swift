@@ -13,6 +13,8 @@ final class MenuBar: NSObject {
     let menu = NSMenu()
     /// Runs a command, by its name.
     var run: (String) -> Void = { _ in }
+    /// Opens the app's palette.
+    var openPalette: () -> Void = {}
     /// The bar is opening.
     var opening: () -> Void = {}
 
@@ -36,6 +38,7 @@ final class MenuBar: NSObject {
     private let close = MenuBar.item("Close", #selector(NSWindow.performClose(_:)), "w")
     private let closeWindow = MenuBar.item("Close Window", #selector(NSWindow.performClose(_:)), "w")
     private var closeTab: NSMenuItem?
+    private let palette = MenuBar.item("Command Palette…", #selector(choosePalette))
     private var bar: [NSMenuItem] = []
 
     override init() {
@@ -48,6 +51,7 @@ final class MenuBar: NSObject {
                 Self.item("Paste", #selector(NSText.paste(_:)), "v"),
             ]),
             Self.submenu("View", [
+                palette, .separator(),
                 Self.item("Font…", #selector(WorkspaceView.pickFont)),
                 Self.item("Larger Text", #selector(WorkspaceView.makeTextLarger), "+"),
                 Self.item("Smaller Text", #selector(WorkspaceView.makeTextSmaller), "-"),
@@ -60,6 +64,8 @@ final class MenuBar: NSObject {
             help,
         ]
         closeWindow.keyEquivalentModifierMask = [.command, .shift]
+        palette.target = self
+        palette.allowsAutomaticKeyEquivalentLocalization = false
         let hideOthers = Self.item(
             "Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h")
         hideOthers.keyEquivalentModifierMask = [.command, .option]
@@ -84,12 +90,23 @@ final class MenuBar: NSObject {
         if now == shown, keys == self.keys { return }
         (shown, self.keys) = (now, keys)
         closeTab = nil
+        showPaletteKey()
         if let menu = app.submenu { fill(menu, with: now.app, from: 2) }
         if let menu = help.submenu { fill(menu, with: now.help, from: 0) }
         bar = place(now.bar, in: menu, at: leading, over: bar)
         showMore(now.more)
         closeWindow.keyEquivalent = keys?.givesMenus("W") == false ? "" : "w"
         shareCloseKey()
+    }
+
+    /// The palette's key, as every command's is shown.
+    private func showPaletteKey() {
+        let its = keys?.palette
+        let (key, modifiers) = its?.key?.equivalent(keys?.meta ?? .option) ?? ("", [])
+        let written = its?.key == nil ? its?.written ?? "" : ""
+        palette.title = written.isEmpty ? "Command Palette…" : "Command Palette…  \(written)"
+        palette.keyEquivalent = key
+        palette.keyEquivalentModifierMask = modifiers
     }
 
     /// The table changed, which may change no command the server lists.
@@ -160,6 +177,8 @@ final class MenuBar: NSObject {
         if let name = sender.representedObject as? String { run(name) }
     }
 
+    @objc private func choosePalette() { openPalette() }
+
     private static func item(_ title: String, _ action: Selector, _ key: String = "") -> NSMenuItem {
         NSMenuItem(title: title, action: action, keyEquivalent: key)
     }
@@ -173,9 +192,10 @@ final class MenuBar: NSObject {
 }
 
 extension MenuBar: NSMenuItemValidation {
-    /// Asked of the commands in the app's menu alone, whose other items
-    /// macOS enables.
+    /// Asked of the commands in the app's menu, whose other items macOS
+    /// enables, and of the palette, which needs a server.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        shown.app.first { $0.name == item.representedObject as? String }?.hidden == false
+        if item === palette { return keys != nil }
+        return shown.app.first { $0.name == item.representedObject as? String }?.hidden == false
     }
 }

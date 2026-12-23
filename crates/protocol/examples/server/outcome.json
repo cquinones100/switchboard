@@ -52,18 +52,20 @@
           "choices": [
             {
               "value": "yes",
-              "words": "Yes",
+              "words": "Close Tab",
               "detail": "",
               "group": null
             },
             {
               "value": "no",
-              "words": "No",
+              "words": "Cancel",
               "detail": "",
               "group": null
             }
           ]
-        }
+        },
+        "yes": "yes",
+        "ends": true
       }
     }
   },

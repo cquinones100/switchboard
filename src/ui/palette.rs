@@ -324,6 +324,35 @@ pub struct FrontEntry {
     pub hidden: bool,
 }
 
+impl FrontPick {
+    /// What the core protocol's `run-in-app` runs it by, none for one the
+    /// app doesn't run itself.
+    pub fn in_app(&self) -> Option<String> {
+        match self {
+            FrontPick::WorkNote(_) => None,
+            FrontPick::Run(name) => Some(name.clone()),
+            FrontPick::Act(action) => crate::views::again::in_front_command(&action.name())
+                .map(|(_, offer)| offer.to_string()),
+        }
+    }
+}
+
+/// The keys bound to an action: those pressed alone, then those after the
+/// prefix.
+pub fn keys_of(bindings: &Bindings, action: &Action) -> Vec<String> {
+    let bound = |table: &std::collections::HashMap<crate::mux::input::Key, Action>| {
+        let keys = table.iter().filter(|(_, a)| *a == action);
+        let mut keys: Vec<String> = keys.map(|(k, _)| k.notation()).collect();
+        keys.sort();
+        keys
+    };
+    let prefix = bindings.prefix_key.notation();
+    let after = bound(&bindings.prefix).into_iter();
+    let mut keys = bound(&bindings.root);
+    keys.extend(after.map(|k| format!("{prefix} {k}")));
+    keys
+}
+
 /// What the app in front answered M-p on its socket, and the socket.
 pub type Answered = (Front, crate::notes::socket::InFront, std::path::PathBuf);
 

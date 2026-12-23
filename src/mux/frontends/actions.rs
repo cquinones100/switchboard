@@ -17,6 +17,7 @@ use switchboard_protocol::action::{
 use switchboard_protocol::frontend::Run;
 use switchboard_protocol::server::Reply;
 
+use super::asks::YesOrNo;
 use super::limits::{Audience, PHONES_ACTIONS};
 use super::state::{prompt_named, tab_id};
 use super::views::{choices_of, value_given, value_text};
@@ -50,6 +51,26 @@ fn need(name: &str, words: &str, takes: Takes, optional: bool) -> Need {
     }
 }
 
+/// What an action is about, the first its group. Those a palette's command is
+/// as well (`sides::core_actions`) are grouped as it is.
+fn tags_of(name: &str, on: Kind) -> &'static [&'static str] {
+    match (name, on) {
+        (names::READ_AGAIN, Kind::Pr) => &["github", "pr", "refresh"],
+        (names::READ_AGAIN, _) => &["ticket", "refresh"],
+        (names::REMIND | names::CLEAR_REMINDER, _) => &["tabs", "remind"],
+        (names::FLAG | names::UNFLAG, _) => &["tabs", "sidebar"],
+        (names::MARK_SEEN | names::CLOSE_TAB, _) => &["tabs"],
+        (names::NEW_CLAUDE, _) => &["tabs", "claude"],
+        (names::END_PANE, _) => &["panes"],
+        (names::RUN_IN_APP, _) => &["panes", "commands"],
+        (names::GO_TO_PAGE, _) => &["browser"],
+        (names::PAIR_PHONE, _) => &["phone"],
+        (names::PAUSE_AUTOPILOT | names::RESUME_AUTOPILOT, _) => &["autopilot"],
+        (names::SET, _) => &["settings"],
+        _ => &["claude"],
+    }
+}
+
 /// The actions the protocol names.
 fn own_actions() -> Vec<Action> {
     use Takes::{Choice, ChoiceOrWords, Choices, Pictures, Words};
@@ -57,7 +78,7 @@ fn own_actions() -> Vec<Action> {
         name: name.into(),
         words: words.into(),
         detail: detail.into(),
-        tags: Vec::new(),
+        tags: tags_of(name, on).iter().map(|t| t.to_string()).collect(),
         on,
         needs,
     };
@@ -81,7 +102,7 @@ fn own_actions() -> Vec<Action> {
         ),
         action(
             names::MESSAGE,
-            "Send its Claude a message",
+            "Send Claude a message",
             "",
             Kind::Pane,
             vec![
@@ -91,22 +112,16 @@ fn own_actions() -> Vec<Action> {
         ),
         action(
             names::DECLINE_AND_SAY,
-            "Decline what its Claude asks, and say why",
+            "Decline what Claude asks, and say why",
             "For a prompt that couldn't be read.",
             Kind::Pane,
             vec![need("words", "What to do instead", Words, false)],
         ),
-        action(
-            names::STOP,
-            "Stop its Claude's turn",
-            "",
-            Kind::Pane,
-            vec![],
-        ),
-        action(names::MARK_SEEN, "Mark it seen", "", Kind::Tab, vec![]),
+        action(names::STOP, "Stop Claude's turn", "", Kind::Pane, vec![]),
+        action(names::MARK_SEEN, "Mark the tab seen", "", Kind::Tab, vec![]),
         action(
             names::REMIND,
-            "Remind me of it",
+            "Remind me about the tab",
             "",
             Kind::Tab,
             vec![
@@ -116,24 +131,24 @@ fn own_actions() -> Vec<Action> {
         ),
         action(
             names::CLEAR_REMINDER,
-            "Clear its reminder",
+            "Clear the tab's reminder",
             "",
             Kind::Tab,
             vec![],
         ),
-        action(names::FLAG, "Flag it", "", Kind::Tab, vec![]),
-        action(names::UNFLAG, "Unflag it", "", Kind::Tab, vec![]),
+        action(names::FLAG, "Flag the tab", "", Kind::Tab, vec![]),
+        action(names::UNFLAG, "Unflag the tab", "", Kind::Tab, vec![]),
         action(
             names::CLOSE_TAB,
             "Close the tab",
-            "Asks first when a program runs in a pane another frontend shows.",
+            "Asks first when it ends a program someone may be looking at.",
             Kind::Tab,
             vec![],
         ),
         action(
             names::END_PANE,
             "End the pane",
-            "Asks first when a program runs in it and another frontend shows it.",
+            "Asks first when it ends a program someone may be looking at.",
             Kind::Pane,
             vec![],
         ),
@@ -147,8 +162,14 @@ fn own_actions() -> Vec<Action> {
                 need("words", "What to start it with", Words, true),
             ],
         ),
-        action(names::READ_AGAIN, "Read it again", "", Kind::Pr, vec![]),
-        action(names::READ_AGAIN, "Read it again", "", Kind::Ticket, vec![]),
+        action(names::READ_AGAIN, "Read the PR again", "", Kind::Pr, vec![]),
+        action(
+            names::READ_AGAIN,
+            "Read the ticket again",
+            "",
+            Kind::Ticket,
+            vec![],
+        ),
         action(
             names::PAUSE_AUTOPILOT,
             crate::remote::views::PAUSE,
@@ -179,7 +200,7 @@ fn own_actions() -> Vec<Action> {
         ),
         action(
             names::GO_TO_PAGE,
-            "Go to an address",
+            "Go to an address in the pane's page",
             "Or to a search for the words typed.",
             Kind::Pane,
             vec![need("address", "The address", Words, false)],
@@ -330,7 +351,7 @@ impl Server {
     fn may_run_on_tab(&self, name: &str, tab: TabId) -> Result<(), String> {
         let opts = self.tabs.get(&tab).map(|t| &t.opts);
         let has_reminder = opts.is_some_and(|o| o.contains_key("@remind_at"));
-        let is_flagged = opts.is_some_and(crate::tabs::pins::is_pinned);
+        let is_flagged = self.is_flagged(tab);
         match name {
             names::REMIND | names::CLEAR_REMINDER if !settings::is_on(Key::REMINDERS) => {
                 Err("Reminders are off in Settings.".into())
@@ -523,8 +544,8 @@ impl Server {
             });
         }
         self.may_run(audience, name, &run.on)?;
-        if !answered && let Some((words, list)) = self.would_end(to, name, &run.on) {
-            return Ok(Some(self.frontend_asks(to, run, words, list)));
+        if !answered && let Some(asked) = self.would_end(to, name, &run.on) {
+            return Ok(Some(self.frontend_asks(to, run, asked)));
         }
         let given = Given(&run.given);
         match &run.on {
@@ -746,20 +767,21 @@ impl Server {
 
     // ── Asking first ────────────────────────────────────────────────────────
 
-    /// What closing a tab or ending a pane would end that someone else is
-    /// looking at: the question, and a line for each program. `None` when it
-    /// ends nothing another frontend shows and this one doesn't.
-    fn would_end(
-        &self,
-        asking: ConnectionId,
-        name: &str,
-        on: &Target,
-    ) -> Option<(String, Vec<String>)> {
-        let (panes, words) = match (name, on) {
+    /// What closing a tab or ending a pane would end that is on a screen
+    /// `asking` hasn't said is its own: the question, and a line for each
+    /// program. `None` when it ends nothing there. The macOS app draws its
+    /// panes over the native connection, so its own window counts, and it is
+    /// asked about whatever runs, as the key asks.
+    fn would_end(&self, asking: ConnectionId, name: &str, on: &Target) -> Option<YesOrNo> {
+        let (panes, words, yes) = match (name, on) {
             (names::CLOSE_TAB, Target::Tab { tab }) => {
-                (self.tab_panes(TabId(tab.0)), "Close the tab?")
+                let words = "Close the tab? These are still running and will end:";
+                (self.tab_panes(TabId(tab.0)), words, "Close Tab")
             }
-            (names::END_PANE, Target::Pane { pane }) => (vec![PaneId(pane.0)], "End the pane?"),
+            (names::END_PANE, Target::Pane { pane }) => {
+                let words = "End the pane? This is still running and will end:";
+                (vec![PaneId(pane.0)], words, "End Pane")
+            }
             _ => return None,
         };
         let list: Vec<String> = panes
@@ -772,9 +794,12 @@ impl Server {
                 Some(format!("{program} in tab {} {name}", self.tab_number(tab)))
             })
             .collect();
-        (!list.is_empty()).then(|| {
-            let words = format!("{words} It ends what runs on another screen.");
-            (words, list)
+        (!list.is_empty()).then(|| YesOrNo {
+            words: words.into(),
+            list,
+            no: "Cancel",
+            yes,
+            ends: true,
         })
     }
 }

@@ -1,0 +1,506 @@
+import AppKit
+import SwiftUI
+import SwitchboardKit
+
+/// What the app does over the core protocol: its palette, the form an action
+/// that needs more is asked for in, the server's questions as sheets, and what
+/// comes of an action. The window under them is still drawn over the native
+/// connection, which also runs the commands that are no action of the core
+/// protocol's yet.
+final class Actions {
+    /// What the window has in front, as the server last drew it.
+    struct InFront: Equatable {
+        var tab: Core.TabId?
+        var pane: Core.PaneId?
+    }
+
+    /// What the app itself does for it.
+    struct Outside {
+        /// Sends the native connection something.
+        let send: (ToServer) -> Void
+        let openLink: (URL) -> Void
+        let show: ([String]) -> Void
+        /// The window what comes up belongs over.
+        let window: () -> NSWindow
+        /// The connection was let in.
+        let welcomed: () -> Void
+        /// The server speaks another version.
+        let end: (Connection.End) -> Void
+    }
+
+    private let outside: Outside
+    private var server: Server?
+    private var client: CoreClient?
+    private var retry: DispatchWorkItem?
+    private var delay = Actions.shortest
+    private static let shortest = 0.5
+    private static let longest = 30.0
+
+    var inFront = InFront() { didSet { if inFront != oldValue { look() } } }
+    var commands: [Command] = [] { didSet { updatePalette() } }
+
+    private(set) var palette: (panel: KeyPanel, model: PaletteModel)?
+    private var offers: [Core.Target: [Core.Offer]] = [:]
+    private var asked: Set<Core.Target> = []
+    private var paletteWatch: Any?
+
+    /// A form, or the question asked first of those waiting: one sheet shows
+    /// at a time.
+    private(set) var form: (panel: KeyPanel, model: FormModel)?
+    private(set) var question: (panel: KeyPanel, model: AskModel)?
+    private var questions: [Core.Question] = []
+
+    private(set) var said = Said()
+    private var saidPanel: (panel: NSPanel, view: NSHostingView<SaidView>)?
+    private var saidUntil: DispatchWorkItem?
+
+    init(_ outside: Outside) {
+        self.outside = outside
+        for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) {
+                [weak self] _ in self?.look()
+            }
+        }
+    }
+
+    // MARK: The connection
+
+    /// Connects, once the workspace shows, and again whenever the connection
+    /// is lost while it still does.
+    func connect(to server: Server) {
+        self.server = server
+        delay = Self.shortest
+        open()
+    }
+
+    func stop() {
+        retry?.cancel()
+        client?.close()
+        (server, client, retry) = (nil, nil, nil)
+        (inFront, commands) = (InFront(), [])
+        closePalette()
+        closeForm()
+        questions = []
+        showQuestion()
+        saidUntil?.cancel()
+        said = Said()
+        drawSaid()
+    }
+
+    private func open() {
+        guard let server else { return }
+        client = CoreClient(
+            to: server, told: { [weak self] in self?.take($0) },
+            end: { [weak self] in self?.ended($0) })
+        if client == nil { return again() }
+        look()
+    }
+
+    private func ended(_ why: Connection.End) {
+        client = nil
+        // Its questions went with it.
+        questions = []
+        showQuestion()
+        said.jobs = []
+        drawSaid()
+        switch why {
+        case .otherVersion, .serverTooOld: outside.end(why)
+        case .ended, .gone: again()
+        }
+    }
+
+    private func again() {
+        let work = DispatchWorkItem { [weak self] in self?.open() }
+        retry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        delay = min(delay * 2, Self.longest)
+    }
+
+    /// The panes are left out while the window is drawn over the native
+    /// connection, which gives them their sizes.
+    private func look() {
+        client?.look(at: Core.Looking(tab: inFront.tab, focused: NSApp.isActive))
+    }
+
+    private func take(_ told: CoreClient.Told) {
+        switch told {
+        case .changed:
+            if said.jobs != client?.underWay ?? [] {
+                said.jobs = client?.underWay ?? []
+                drawSaid()
+            }
+            if client?.welcome != nil { outside.welcomed() }
+            askOffers()
+            updatePalette()
+        case .ask(let question):
+            questions.append(question)
+            showQuestion()
+        case .takeDown(let id):
+            questions.removeAll { $0.id == id }
+            showQuestion()
+        case .done(let done): take(done)
+        case .refused(let why): say(why, isWrong: true)
+        case .show(let files): outside.show(files)
+        case .copy(let text): copy(text)
+        }
+    }
+
+    // MARK: What comes of an action
+
+    private func take(_ done: Core.Done) {
+        if let text = done.copy { copy(text) }
+        if let words = done.say ?? (done.copy == nil ? nil : "Copied") { say(words, isWrong: false) }
+        switch done.go {
+        case .tab(let tab): outside.send(.open(tab: tab))
+        case .pane(let pane):
+            if let tab = client?.tab(of: pane) { outside.send(.open(tab: tab)) }
+            outside.send(.pane(pane))
+        case nil: break
+        }
+        if let url = done.open.flatMap(URL.init(string:)) { outside.openLink(url) }
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    private func say(_ words: String, isWrong: Bool) {
+        let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        if words.isEmpty { return }
+        said.line = Said.Line(words: words, isWrong: isWrong)
+        drawSaid()
+        NSAccessibility.post(
+            element: NSApp as Any, notification: .announcementRequested,
+            userInfo: [
+                .announcement: words, .priority: NSAccessibilityPriorityLevel.high.rawValue,
+            ])
+        let over = DispatchWorkItem { [weak self] in self?.dismiss() }
+        saidUntil?.cancel()
+        saidUntil = over
+        // Longer for more to read, and for what went wrong.
+        let seconds = min((isWrong ? 6 : 3) + Double(words.count) / 25, 15)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: over)
+    }
+
+    private func dismiss() {
+        said.line = nil
+        drawSaid()
+    }
+
+    private func drawSaid() {
+        if said.isEmpty {
+            saidPanel.map { put(away: $0.panel) }
+            saidPanel = nil
+            return
+        }
+        let view = SaidView(said: said) { [weak self] in self?.dismiss() }
+        if saidPanel == nil {
+            let panel = NSPanel(
+                contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
+                defer: false)
+            panel.isReleasedWhenClosed = false
+            panel.appearanceSource = NSApp
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = true
+            let hosting = NSHostingView(rootView: view)
+            panel.contentView = hosting
+            saidPanel = (panel, hosting)
+        }
+        guard let (panel, hosting) = saidPanel else { return }
+        hosting.rootView = view
+        let size = hosting.fittingSize
+        let window = panel.parent ?? outside.window()
+        panel.setFrame(
+            NSRect(
+                x: window.frame.midX - size.width / 2, y: window.frame.minY + 28,
+                width: size.width, height: size.height), display: true)
+        if panel.parent == nil { window.addChildWindow(panel, ordered: .above) }
+    }
+
+    private func put(away panel: NSPanel) {
+        panel.parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+    }
+
+    /// A window changed size: what is up over it goes back to its place.
+    func layOut() {
+        if let palette { place(palette.panel) }
+        if saidPanel != nil { drawSaid() }
+    }
+
+    // MARK: The palette
+
+    /// Opens the palette over the window in front, on what is in front now; a
+    /// form or a question up keeps the keys.
+    func openPalette() {
+        if let palette { return palette.panel.makeKeyAndOrderFront(nil) }
+        guard server != nil, form == nil, question == nil else { return }
+        outside.send(.commands)
+        (offers, asked) = ([:], [])
+        let model = PaletteModel(Palette(at: place()))
+        let panel = KeyPanel(.floating, PaletteView(model: model) { [weak self] in self?.choose($0) })
+        panel.press = { [weak self] in self?.palettePress($0) ?? false }
+        palette = (panel, model)
+        askOffers()
+        updatePalette()
+        place(panel)
+        // Which puts it on the screen, its parent being there.
+        outside.window().addChildWindow(panel, ordered: .above)
+        panel.makeKey()
+        // A click elsewhere in the app closes it; going to another app
+        // leaves it.
+        paletteWatch = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification, object: panel, queue: .main
+        ) { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self, let up = self.palette?.panel, up === panel else { return }
+                if NSApp.isActive, !up.isKeyWindow { self.closePalette() }
+            }
+        }
+    }
+
+    private func place() -> Palette.Place {
+        Palette.Place(
+            tab: inFront.tab, pane: inFront.pane, holding: inFront.tab.flatMap { client?.tab($0) })
+    }
+
+    private func place(_ panel: NSPanel) {
+        let over = (panel.parent ?? outside.window()).frame
+        let top = max(12, min(96, (over.height - panel.frame.height) / 2))
+        panel.setFrameOrigin(
+            NSPoint(x: over.midX - panel.frame.width / 2, y: over.maxY - top - panel.frame.height))
+    }
+
+    private func closePalette() {
+        paletteWatch.map(NotificationCenter.default.removeObserver)
+        paletteWatch = nil
+        guard let (panel, _) = palette else { return }
+        palette = nil
+        let under = panel.parent
+        let hadKeys = panel.isKeyWindow
+        put(away: panel)
+        if hadKeys { under?.makeKeyAndOrderFront(nil) }
+    }
+
+    /// Asks what can be done to each thing where the palette was opened.
+    private func askOffers() {
+        guard let palette, let client, client.welcome != nil else { return }
+        for target in palette.model.palette.place.targets where asked.insert(target).inserted {
+            client.offers(on: target) { [weak self] offers in
+                guard let self, self.palette?.model === palette.model else { return }
+                self.offers[target] = offers
+                updatePalette()
+            }
+        }
+    }
+
+    private func updatePalette() {
+        guard let model = palette?.model else { return }
+        var now = model.palette
+        now.update(
+            commands: commands, keys: KeyTable.current, actions: client?.actions ?? [],
+            allowed: client?.welcome?.actions ?? [], offers: offers)
+        model.show(now)
+        if let waiting = model.waiting, let row = now.rows.first(where: { $0.id == waiting }),
+            now.isKnown(row)
+        {
+            model.waiting = nil
+            choose(row)
+        }
+    }
+
+    private func palettePress(_ event: NSEvent) -> Bool {
+        guard let model = palette?.model else { return false }
+        let keys = KeyTable.current
+        if keys?.opensPalette(KeyMap.press(for: event, keys: keys, isEasy: false)) == true {
+            closePalette()
+            return true
+        }
+        switch event.panelKey {
+        case .up: model.move(by: -1)
+        case .down: model.move(by: 1)
+        case .pageUp: model.move(by: -PaletteModel.page)
+        case .pageDown: model.move(by: PaletteModel.page)
+        case .enter: model.chosen.map(choose)
+        case .escape: closePalette()
+        // The field is all there is to go to.
+        case .tab, .backTab: break
+        case .commandEnter, .left, .right, .space, nil: return false
+        }
+        return true
+    }
+
+    private func choose(_ row: Palette.Row) {
+        guard let model = palette?.model else { return }
+        model.light(row)
+        // Its why is under the rows.
+        if row.whyNot != nil { return NSSound.beep() }
+        let now = model.palette
+        if !now.isKnown(row) {
+            model.waiting = row.id
+            return
+        }
+        let form = now.form(for: row)
+        closePalette()
+        if let form { return show(form) }
+        switch row.does {
+        case .action(let name, let on): client?.run(name, on: on)
+        case .inApp(let value, let pane, let command):
+            if now.runsInApp(pane), let client {
+                client.run(Palette.runInApp, on: .pane(pane), given: [Palette.commandNeed: [value]])
+            } else {
+                run(command, at: now.place)
+            }
+        case .command(let command): run(command, at: now.place)
+        }
+    }
+
+    /// Runs a command over the native connection, which acts on what is in
+    /// front: what the palette was opened on, when something else came since.
+    private func run(_ command: String, at place: Palette.Place) {
+        if let tab = place.tab, tab != inFront.tab { outside.send(.open(tab: tab)) }
+        if let pane = place.pane, pane != inFront.pane { outside.send(.pane(pane)) }
+        outside.send(.run(command))
+    }
+
+    // MARK: A form
+
+    private func show(_ form: ActionForm) {
+        let model = FormModel(form)
+        let panel = KeyPanel(
+            .sheet,
+            FormView(
+                model: model, addPictures: { [weak self] in self?.addPictures(to: $0) },
+                cancel: { [weak self] in self?.closeForm() }, run: { [weak self] in self?.runForm() }))
+        panel.press = { [weak self] in self?.formPress($0) ?? false }
+        self.form = (panel, model)
+        outside.window().beginSheet(panel)
+    }
+
+    private func closeForm() {
+        guard let (panel, _) = form else { return }
+        form = nil
+        panel.sheetParent?.endSheet(panel)
+        panel.orderOut(nil)
+        showQuestion()
+    }
+
+    private func runForm() {
+        guard let model = form?.model else { return }
+        if let missing = model.form.missing {
+            model.wrong = "\(missing.need.words) is needed."
+            if let at = model.form.fields.firstIndex(of: missing) { model.form.focus = .field(at) }
+            return NSSound.beep()
+        }
+        guard let client else {
+            model.wrong = "The server isn't answering. Try again in a moment."
+            return
+        }
+        let ready = model.form
+        closeForm()
+        client.run(ready.action, on: ready.on, given: ready.given)
+    }
+
+    private func formPress(_ event: NSEvent) -> Bool {
+        guard let model = form?.model else { return false }
+        var field: (at: Int, it: ActionForm.Field)?
+        if case .field(let at) = model.form.focus { field = (at, model.form.fields[at]) }
+        switch event.panelKey {
+        case .commandEnter: runForm()
+        case .escape: closeForm()
+        case .tab: model.form.tab()
+        case .backTab: model.form.tab(back: true)
+        case .up where field?.it.isList == true: model.form.move(by: -1)
+        case .down where field?.it.isList == true: model.form.move(by: 1)
+        case .enter:
+            switch model.form.focus {
+            case .cancel: closeForm()
+            case .run: runForm()
+            case .field(let at):
+                let field = model.form.fields[at]
+                if field.need.takes == .pictures {
+                    addPictures(to: at)
+                } else if field.isList, !field.shown.isEmpty {
+                    model.form.pick(field.chosen, in: at)
+                } else {
+                    model.form.tab()
+                }
+            }
+        case .space where field == nil: model.form.focus == .cancel ? closeForm() : runForm()
+        case .space where field?.it.need.takes == .pictures: addPictures(to: field?.at ?? 0)
+        case .left where field == nil, .right where field == nil:
+            model.form.focus = model.form.focus == .run ? .cancel : .run
+        default: return false
+        }
+        return true
+    }
+
+    private func addPictures(to at: Int) {
+        guard let (panel, model) = form else { return }
+        let picker = NSOpenPanel()
+        picker.allowedContentTypes = [.image]
+        picker.allowsMultipleSelection = true
+        picker.beginSheetModal(for: panel) { [weak self] answer in
+            guard answer == .OK else { return }
+            for file in picker.urls {
+                guard let data = try? Data(contentsOf: file) else {
+                    model.wrong = "\(file.lastPathComponent) can't be read."
+                    continue
+                }
+                self?.client?.give(picture: file.lastPathComponent, data) { kept in
+                    switch kept {
+                    case .success(let id):
+                        model.form.fields[at].add(picture: id, named: file.lastPathComponent)
+                    case .failure(let refusal): model.wrong = refusal.why
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: A question
+
+    /// Shows the first question waiting, once no form is up, and takes down
+    /// one that has gone.
+    private func showQuestion() {
+        if let (panel, model) = question, model.question != questions.first {
+            question = nil
+            panel.sheetParent?.endSheet(panel)
+            panel.orderOut(nil)
+        }
+        guard question == nil, form == nil, let next = questions.first else { return }
+        closePalette()
+        let model = AskModel(next)
+        let panel = KeyPanel(.sheet, AskView(model: model) { [weak self] in self?.answer($0) })
+        panel.press = { [weak self] in self?.questionPress($0) ?? false }
+        question = (panel, model)
+        outside.window().beginSheet(panel)
+        if !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
+    }
+
+    private func answer(_ answer: Core.Answer) {
+        guard let asked = question?.model.question else { return }
+        client?.answer(asked.id, answer)
+        questions.removeAll { $0.id == asked.id }
+        showQuestion()
+    }
+
+    private func questionPress(_ event: NSEvent) -> Bool {
+        guard let model = question?.model else { return false }
+        let isInField = model.takesWords && model.focus == 0
+        switch event.panelKey {
+        case .escape: answer(.closed)
+        case .tab: model.move(by: 1)
+        case .backTab: model.move(by: -1)
+        case .right where !isInField, .down where !isInField: model.move(by: 1)
+        case .left where !isInField, .up where !isInField: model.move(by: -1)
+        case .space where isInField: return false
+        case .enter, .space:
+            if let given = model.answer { answer(given) } else { NSSound.beep() }
+        default: return false
+        }
+        return true
+    }
+}

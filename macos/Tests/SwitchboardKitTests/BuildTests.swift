@@ -80,8 +80,13 @@ final class BuildTests: XCTestCase {
 
     func testOnlyAServerOfNoNewerProtocolIsTooOld() {
         XCTAssertTrue(Connection.End.serverTooOld.isServerTooOld)
-        XCTAssertTrue(Connection.End.otherVersion(Wire.version - 1).isServerTooOld)
-        XCTAssertFalse(Connection.End.otherVersion(Wire.version + 1).isServerTooOld)
+        XCTAssertTrue(Connection.End.otherVersion(Wire.version - 1, speaks: Wire.version).isServerTooOld)
+        XCTAssertFalse(Connection.End.otherVersion(Wire.version + 1, speaks: Wire.version).isServerTooOld)
+        // The core protocol's numbers are its own.
+        XCTAssertTrue(
+            Connection.End.otherVersion(Core.version - 1, speaks: Core.version).isServerTooOld)
+        XCTAssertFalse(
+            Connection.End.otherVersion(Core.version + 1, speaks: Core.version).isServerTooOld)
         XCTAssertFalse(Connection.End.gone.isServerTooOld)
     }
 

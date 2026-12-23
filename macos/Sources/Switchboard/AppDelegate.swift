@@ -18,6 +18,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         pictures: pictures, typing: workspace.typing,
         painter: { [unowned self] in workspace.cellPainter },
         open: { [weak self] in if WebLink.url($0.absoluteString) != nil { self?.server?.open($0, from: nil) } })
+    /// What goes over the core protocol.
+    private lazy var actions = Actions(
+        Actions.Outside(
+            send: { [weak self] in self?.connection?.send($0) },
+            openLink: { [weak self] in self?.server?.open($0, from: nil) },
+            show: { [weak self] in self?.preview($0) },
+            window: { [unowned self] in overWindow },
+            welcomed: { [weak self] in self?.welcomed() },
+            end: { [weak self] in self?.end($0) }))
     /// The boxes up, and mission control, as last said.
     private var boxes: Boxes?
     private var shownMission: Mission?
@@ -53,6 +62,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.mainMenu = menuBar.menu
         NSApp.helpMenu = menuBar.helpMenu
         menuBar.run = { [weak self] in self?.connection?.send(.run($0)) }
+        menuBar.openPalette = { [weak self] in self?.actions.openPalette() }
+        mission.resized = { [weak self] in self?.actions.layOut() }
         menuBar.opening = { [weak self] in self?.connection?.send(.commands) }
         window.title = "Switchboard"
         window.titlebarAppearsTransparent = true
@@ -174,6 +185,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if window.contentView === workspace { connection?.send(.front(.main)) }
     }
 
+    func windowDidResize(_ notification: Notification) { actions.layOut() }
+
+    /// The window what the app opens itself goes over.
+    private var overWindow: NSWindow {
+        guard let mission = mission.shown, !window.isKeyWindow else { return window }
+        return mission.isKeyWindow || boxes?.front == .mission ? mission : window
+    }
+
     func windowWillClose(_ notification: Notification) { NSApp.terminate(nil) }
 
     /// Any window's keys, a box's among them. Looked at once the one that
@@ -193,7 +212,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func show(_ said: Status) {
+        connection?.close()
         connection = nil
+        actions.stop()
         menuBar.show([], keys: nil)
         take(.off)
         (boxes, shownMission) = (nil, nil)
@@ -250,12 +271,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func receive(_ message: FromServer) {
         switch message {
         case .preview(let files):
-            return quickLook.show(files.map { URL(filePath: $0) }, over: window)
+            return preview(files)
+        case .palette: return actions.openPalette()
         case .spotlight(let on):
             if let server { spotlight.set(on: on, server: server) }
             return
         case .tabsChanged: return spotlight.tabsChanged()
         case .commands(let commands):
+            actions.commands = commands
             return menuBar.show(commands, keys: KeyTable.current)
         case .notice(let notice): return notifications.show(notice)
         case .waiting(let now): return take(now)
@@ -275,10 +298,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // What is up shows its keys as they are pressed now.
             if let boxes { workspace.take(.boxes(boxes)) }
             return showMission()
-        case .screen where window.contentView !== workspace: break
+        case .screen(let screen) where window.contentView !== workspace: look(at: screen)
+        case .screen(let screen):
+            look(at: screen)
+            return workspace.take(message)
         default: return workspace.take(message)
         }
-        (upgrades, wasAppUpdated) = (0, false)
         // In the window first, whose title and appearance the screen sets.
         window.contentView = workspace
         workspace.take(message)
@@ -286,6 +311,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         workspace.focusChanged()
         sendUnsent()
         openChosen()
+        if let server { actions.connect(to: server) }
+    }
+
+    /// The server speaks the app's version of both protocols.
+    private func welcomed() { (upgrades, wasAppUpdated) = (0, false) }
+
+    private func look(at screen: Screen) {
+        actions.inFront = Actions.InFront(tab: screen.tab, pane: screen.pane)
+    }
+
+    private func preview(_ files: [String]) {
+        quickLook.show(files.map { URL(filePath: $0) }, over: window)
     }
 
     private func showMission() {

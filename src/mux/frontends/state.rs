@@ -64,6 +64,11 @@ impl AppsRead {
         differs
     }
 
+    /// What the app in one pane offers, asked for the palette.
+    fn offered(&mut self, pane: PaneId, commands: Vec<Choice>) {
+        self.commands.insert(pane, commands);
+    }
+
     /// They as a new build takes them up.
     pub fn handed(&self) -> Vec<(PaneId, Vec<Choice>)> {
         let commands = self.commands.iter();
@@ -446,6 +451,17 @@ impl Server {
         in_place
             .is_some_and(|tool| tool == crate::diff::serve::TOOL)
             .then_some((palette::Front::Diff, socket))
+    }
+
+    /// What the app in a pane answered the palette it offers, which a frontend
+    /// that doesn't follow the panes runs it by.
+    pub(in crate::mux) fn frontend_app_offers(
+        &mut self,
+        pane: PaneId,
+        (app, front, _): &palette::Answered,
+    ) {
+        let commands = offered_by(*app, front);
+        self.part_mut::<Frontends>().apps.offered(pane, commands);
     }
 
     /// Asks the apps in the panes what they offer, off the server's task.

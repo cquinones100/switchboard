@@ -19,10 +19,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::wire::{Keys, Meta};
+use super::wire::{Keys, Meta, Shortcut};
 use crate::mux::input::{Key, KeyCode, Mods};
-use crate::mux::keys::Bindings;
+use crate::mux::keys::{Action, Bindings};
 use crate::settings::{self, Key as Setting};
+use crate::ui::palette;
 
 /// The Cmd keys left to macOS and what every Mac app does with them.
 const KEPT: [&str; 13] = [
@@ -108,13 +109,28 @@ impl Pressed {
 
     /// What the app needs to send the keys: the ones it leaves to macOS, and
     /// each bound key as it is pressed, with the key it is.
-    pub(super) fn table(&self) -> Keys {
+    pub(super) fn table(&self, bindings: &Bindings) -> Keys {
         let mut bound: Vec<(Key, Key)> = self.keys.iter().map(|(key, to)| (*to, *key)).collect();
         bound.sort_by_key(|(_, key)| key.notation());
         Keys {
             meta: self.meta,
             kept: self.meta.kept().collect(),
             bound,
+            palette: self.shortcut(&palette::keys_of(bindings, &Action::Palette)),
+        }
+    }
+
+    /// The first of the keys that can be pressed.
+    pub(super) fn shortcut(&self, keys: &[String]) -> Shortcut {
+        let pressed = keys.iter().find_map(|k| self.sequence(k));
+        let pressed = pressed.unwrap_or_default();
+        let marked = pressed.iter().map(|k| marks(k, self.meta));
+        Shortcut {
+            key: match pressed[..] {
+                [key] => Some(key),
+                _ => None,
+            },
+            written: marked.collect::<Vec<_>>().join(" "),
         }
     }
 
@@ -248,7 +264,7 @@ mod tests {
             let pressed = pressed_with(Meta::Option, &bindings, key);
             assert_eq!(pressed.as_deref(), Some(shown), "{key}");
         }
-        let table = Pressed::new(&bindings, Meta::Option).table();
+        let table = Pressed::new(&bindings, Meta::Option).table(&bindings);
         assert_eq!((table.meta, table.kept.len()), (Meta::Option, 0));
         assert!(!table.bound.is_empty());
         assert!(table.bound.iter().all(|(pressed, key)| pressed == key));
@@ -301,7 +317,8 @@ mod tests {
 
     #[test]
     fn the_table_undoes_the_rule_and_no_key_in_it_is_kept_or_twice() {
-        let table = Pressed::new(&Bindings::default(), Meta::Cmd).table();
+        let bindings = Bindings::default();
+        let table = Pressed::new(&bindings, Meta::Cmd).table(&bindings);
         let key = |k: &str| Key::parse(k).unwrap();
         assert!(table.bound.contains(&(key("C-M-c"), key("M-c"))));
         assert!(table.bound.contains(&(key("M-d"), key("M-d"))));

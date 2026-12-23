@@ -7,6 +7,7 @@ public enum Frames {
     private static let raw: UInt8 = 1
     private static let json: UInt8 = 2
     private static let data: UInt8 = 3
+    private static let tags = [raw, json, data, Core.tag]
     static let header = 5
     static let longest = 64 * 1024 * 1024
 
@@ -17,9 +18,12 @@ public enum Frames {
     }
 
     public static func encode(_ message: ToServer) throws -> Data {
-        let payload = try JSONEncoder().encode(message)
+        try framed(json, JSONEncoder().encode(message))
+    }
+
+    static func framed(_ tag: UInt8, _ payload: Data) throws -> Data {
         guard payload.count <= longest else { throw Broken.tooLong(payload.count) }
-        return Data([json]) + length(payload.count) + payload
+        return Data([tag]) + length(payload.count) + payload
     }
 
     private static func length(_ count: Int) -> Data {
@@ -29,7 +33,7 @@ public enum Frames {
     /// The tag and the payload's length of a header.
     static func parse(header: Data) throws -> (tag: UInt8, length: Int) {
         let tag = header[header.startIndex]
-        guard [raw, json, data].contains(tag) else { throw Broken.unknownTag(tag) }
+        guard tags.contains(tag) else { throw Broken.unknownTag(tag) }
         let length = number(header.dropFirst())
         guard length <= longest else { throw Broken.tooLong(length) }
         return (tag, length)
@@ -81,6 +85,7 @@ public enum Frames {
         if let keys = native.Forget { return .forget(keys) }
         if let keys = native.Keys { return .keys(keys) }
         if let commands = native.Commands { return .commands(commands) }
+        if native.Palette != nil { return .palette }
         if let notice = native.Notice { return .notice(notice) }
         if let waiting = native.Waiting { return .waiting(waiting) }
         if let preview = native.Preview { return .preview(files: preview.files) }
@@ -112,6 +117,7 @@ public enum Frames {
             let Forget: [UInt64]?
             let Keys: KeyTable?
             let Commands: [Command]?
+            let Palette: Empty?
             let Notice: SwitchboardKit.Notice?
             let Waiting: SwitchboardKit.Waiting?
             let Preview: Preview?

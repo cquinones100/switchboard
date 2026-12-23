@@ -117,7 +117,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
             keys = table
             KeyTable.current = table
             pageViews.values.forEach { $0.sayKeys() }
-        case .commands, .output, .exit, .hello, .mission, .notice, .waiting, .preview, .spotlight,
+        case .commands, .palette, .output, .exit, .hello, .mission, .notice, .waiting, .preview, .spotlight,
             .tabsChanged, .other:
             break
         }

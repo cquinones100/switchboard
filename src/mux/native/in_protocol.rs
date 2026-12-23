@@ -86,6 +86,10 @@ const NATIVE: &[(&str, Covered)] = &[
     ),
     ("ToNative.Keys", Instead("the frontend's own keys")),
     ("ToNative.Commands", At("Holds.Actions")),
+    (
+        "ToNative.Palette",
+        Instead("the frontend's own palette, which its own key opens"),
+    ),
     ("ToNative.Notice", At("Change.Notification")),
     ("ToNative.Waiting", At("Tab.claude")),
     ("Data.Picture", At("Reply.Picture")),

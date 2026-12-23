@@ -12,9 +12,16 @@ final class KeyMapTests: XCTestCase {
               [\(key(#"{"Char":" "}"#, "alt", "ctrl", "shift")),\(key(#"{"Char":" "}"#, "alt"))],
               [\(key(#"{"Char":"d"}"#, "alt")),\(key(#"{"Char":"d"}"#, "alt"))],
               [\(key(#"{"Char":"="}"#, "alt")),\(key(#"{"Char":"="}"#, "alt"))],
-              [\(key(#""BackTab""#, "alt", "ctrl")),\(key(#"{"F":10}"#, "ctrl"))]]}
+              [\(key(#""BackTab""#, "alt", "ctrl")),\(key(#"{"F":10}"#, "ctrl"))]],
+             "palette":{"key":\(key(#"{"Char":"c"}"#, "alt", "ctrl")),"written":"⌃⌘C"}}
             """
         return try JSONDecoder().decode(KeyTable.self, from: Data(json.utf8))
+    }
+
+    func testThePalettesKeyIsKnownAsItIsPressed() throws {
+        XCTAssertTrue(try table("cmd").opensPalette(press(8, "c", [.command, .control])))
+        XCTAssertFalse(try table("cmd").opensPalette(press(2, "d", .command)))
+        XCTAssertFalse(try table("cmd").opensPalette(.text))
     }
 
     private func key(_ code: String, _ held: String...) -> String {

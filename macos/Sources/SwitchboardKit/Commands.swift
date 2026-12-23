@@ -16,15 +16,33 @@ public struct KeyTable: Decodable, Equatable {
     public let kept: Set<Key>
     /// Each bound key by how it is pressed.
     public let bound: [Key: Key]
+    /// What opens the palette, which no command is.
+    public let palette: Shortcut
 
-    private enum Name: String, CodingKey { case meta, kept, bound }
+    /// The keys something is run by, as they are pressed.
+    public struct Shortcut: Decodable, Equatable {
+        /// The one key; none for keys pressed one after another, or with none
+        /// bound.
+        public let key: Key?
+        /// In the Mac's marks, empty with none.
+        public let written: String
+    }
+
+    private enum Name: String, CodingKey { case meta, kept, bound, palette }
 
     public init(from decoder: Decoder) throws {
         let table = try decoder.container(keyedBy: Name.self)
         meta = try table.decode(Meta.self, forKey: .meta)
+        palette = try table.decode(Shortcut.self, forKey: .palette)
         kept = Set(try table.decode([Key].self, forKey: .kept))
         let pairs = try table.decode([[Key]].self, forKey: .bound).filter { $0.count == 2 }
         bound = Dictionary(pairs.map { ($0[0], $0[1]) }) { first, _ in first }
+    }
+
+    /// Whether a key pressed is the palette's.
+    public func opensPalette(_ press: KeyMap.Press) -> Bool {
+        guard case .key(let pressed) = press, let its = palette.key?.normalized else { return false }
+        return pressed.normalized == bound[its] ?? its
     }
 
     /// Whether a Cmd key, Cmd written as `alt`, is macOS's or a menu's.
@@ -60,6 +78,22 @@ public struct Command: Decodable, Equatable {
     public let written: String
     /// It can't be used now.
     public let hidden: Bool
+    /// More on it.
+    public let detail: String
+    public let tags: [String]
+    /// The core protocol's actions it is, which the palette lists in its
+    /// place: two when it goes back and forth.
+    public let actions: [String]
+    /// Whether it is the app's own rather than the server's: it moves around
+    /// the window.
+    public let own: Bool
+    /// For a command of the app in front, what `run-in-app` takes for it.
+    public let inApp: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case name, words, menu, key, written, hidden, detail, tags, actions, own
+        case inApp = "in_app"
+    }
 
     public var title: String { key == nil ? titleWithKey : words }
 
@@ -84,12 +118,14 @@ public struct CommandMenus: Equatable {
         public let tag: String
         public let commands: [Command]
 
-        public var title: String {
-            let names = [
-                "aws": "AWS", "github": "GitHub", "mission": "Mission Control", "pr": "PR",
-            ]
-            return names[tag] ?? tag.prefix(1).uppercased() + tag.dropFirst()
-        }
+        public var title: String { CommandMenus.title(of: tag) }
+    }
+
+    static func title(of tag: String) -> String {
+        let names = [
+            "aws": "AWS", "github": "GitHub", "mission": "Mission Control", "pr": "PR",
+        ]
+        return names[tag] ?? tag.prefix(1).uppercased() + tag.dropFirst()
     }
 
     /// How many commands give a tag a menu in the bar.

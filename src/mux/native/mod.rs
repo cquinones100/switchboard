@@ -22,8 +22,9 @@
 //!   shows in the side panel, its PDFs whole;
 //! - the address of the page a tab's browser view shows, which the client
 //!   opens in a view of its own: it gets none of the browser view's frames;
-//! - how the workspace's keys are pressed on a Mac (`mac_keys`), and the
-//!   palette's commands for its menu bar (`commands`);
+//! - how the workspace's keys are pressed on a Mac (`mac_keys`), the
+//!   palette's commands for its menu bar and its own palette (`commands`), and
+//!   when to open that;
 //! - the paths of files to show in its Quick Look (`preview`);
 //! - when to index your notes and tabs in Spotlight (`spotlight`).
 //!
@@ -800,6 +801,7 @@ impl Server {
             pictures,
             tab,
             panes: areas,
+            pane: self.current_pane(id),
             title: tab.map(|t| self.tab_label(t)).unwrap_or_default(),
             light: crate::status::theme::light(),
             easy: self.takes_easy_keys(id),

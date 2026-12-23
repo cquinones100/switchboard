@@ -15,6 +15,7 @@ use switchboard_protocol::action::{Choice, Done, Go, Offer, Outcome, Target, nam
 use switchboard_protocol::frontend::Run;
 
 use super::ConnectionId;
+use super::asks::YesOrNo;
 use super::limits::Audience;
 use crate::autopilot::Act;
 use crate::mission::Ran;
@@ -343,7 +344,11 @@ impl Server {
         let Listed { offered, runs, .. } = options.swap_remove(at);
         let done = match &offered.kind {
             Kind::Run(Some(question)) if !answered => {
-                return Ok(Some(self.frontend_asks(to, run, question.clone(), vec![])));
+                return Ok(Some(self.frontend_asks(
+                    to,
+                    run,
+                    YesOrNo::plain(question.clone()),
+                )));
             }
             Kind::Run(_) => None,
             Kind::Open(url) => Some(Done {
