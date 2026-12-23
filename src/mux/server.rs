@@ -3373,6 +3373,10 @@ impl Server {
                 self.terminal_answered(id, sixel);
                 return;
             }
+            if let Some(version) = super::graphics::version_answer(&parsed.raw) {
+                self.terminal_version(id, version);
+                return;
+            }
             let colour = self.terminal_reply(&parsed.raw);
             if self.status_reply(&parsed.raw) || colour {
                 self.mission_changed();

@@ -270,6 +270,59 @@ fn is_ghostty(term: &str) -> bool {
     term.to_lowercase().contains("ghostty")
 }
 
+/// The word for a terminal program's version in what a client attaches as
+/// (`ghostty=1.4.0`); `None` where either isn't said, or isn't one word.
+pub fn version_word(program: &str, version: &str) -> Option<String> {
+    let one_word = |w: &str| !w.is_empty() && !w.contains(char::is_whitespace);
+    (one_word(program) && one_word(version)).then(|| format!("{program}={version}"))
+}
+
+/// Ghostty's version in what a client attached as, where it says one.
+fn ghostty_version(term: &str) -> Option<&str> {
+    term.split_whitespace().find_map(|w| {
+        let (program, version) = w.split_once('=')?;
+        program.eq_ignore_ascii_case("ghostty").then_some(version)
+    })
+}
+
+/// Whether a terminal is asked its version as it attaches: a Ghostty whose
+/// client didn't say it, since its frames go by it (`takes_updates`).
+pub fn asks_version(term: &str) -> bool {
+    is_ghostty(term) && ghostty_version(term).is_none()
+}
+
+/// What asks a terminal its name and version (XTVERSION, `CSI > 0 q`).
+pub const VERSION_QUERY: &[u8] = b"\x1b[>0q";
+
+/// A terminal's answer to `VERSION_QUERY`, `DCS > | <text> ST`: its text,
+/// `ghostty 1.4.0`.
+pub fn version_answer(raw: &[u8]) -> Option<&str> {
+    let body = raw.strip_prefix(b"\x1bP>|")?;
+    let body = body
+        .strip_suffix(b"\x1b\\")
+        .or_else(|| body.strip_suffix(b"\x07"))?;
+    std::str::from_utf8(body).ok()
+}
+
+/// Whether a terminal takes kitty's frame updates (`a=f`): kitty, and
+/// Ghostty from 1.4 on, a build on the way to 1.4.0 (`1.4.0-main+…`), which
+/// may not, and one whose version isn't known counting as older.
+fn takes_updates(term: &str) -> bool {
+    if !is_ghostty(term) {
+        return speaks_kitty(term);
+    }
+    let Some(version) = ghostty_version(term) else {
+        return false;
+    };
+    let numbers = version.split(['-', '+']).next().unwrap_or_default();
+    let mut parts = numbers.split('.').map(|n| n.parse::<u32>().ok());
+    let (Some(Some(major)), Some(Some(minor))) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    let said = (major, minor, parts.next().flatten().unwrap_or(0));
+    said > (1, 4, 0) || (said == (1, 4, 0) && !version.contains('-'))
+}
+
 /// Whether a terminal gets sixel or may once it answers DA1: one that does,
 /// or, with `auto`, Windows Terminal (`guessed_way`), whose answer comes a
 /// moment after it attaches, by when a view may already have given a
@@ -520,6 +573,21 @@ impl Server {
         }
     }
 
+    /// A client's terminal said its name and version (`ghostty 1.4.0`),
+    /// asked as it attached (`asks_version`): kept with what it attached as,
+    /// so its next frames go the way that version takes them.
+    pub(super) fn terminal_version(&mut self, id: super::server::ClientId, said: &str) {
+        let Some(c) = self.clients.get_mut(&id).filter(|c| asks_version(&c.term)) else {
+            return;
+        };
+        let word = said
+            .split_once(' ')
+            .and_then(|(program, version)| version_word(program, version));
+        if let Some(word) = word {
+            c.term = format!("{} {word}", c.term);
+        }
+    }
+
     /// How the server's images reach a client, and the cell they are
     /// rastered at: for kitty the cell the terminal's window makes (or the
     /// panes' stand-in), for sixel the cell its sixel works in
@@ -591,25 +659,29 @@ pub fn delete_placed(id: u32) -> Vec<u8> {
 pub enum FramesWay {
     /// Each whole frame's pixels in a shared-memory object the server
     /// makes, named in the command (`t=s`), which the terminal reads and
-    /// removes; the changed rectangles inline. kitty on this computer.
+    /// removes; the changed rectangles inline. kitty, and Ghostty from 1.4
+    /// on (`takes_updates`), on this computer.
     Shared,
-    /// Every frame's pixels inline (`t=d`): kitty reached over SSH, or
-    /// whose client doesn't say it is local.
+    /// Every frame's pixels inline (`t=d`), the changed rectangles alone
+    /// where the terminal holds the frame before: the same two reached over
+    /// SSH, or whose client doesn't say it is local.
     Inline,
     /// Each whole frame as a new image, with no frame updates (`a=f`), to
     /// the one of the view's two images its cells don't show
     /// (`frames::SWAP`), its pixels in shared memory as `Shared`'s where
     /// `shared`, else inline and compressed: Ghostty on this computer,
-    /// `shared`, which before 1.4 refuses kitty's animation commands and so
-    /// would keep its first picture; and any other terminal kitty's protocol
-    /// is chosen for, which may not take them either, never `shared`.
+    /// `shared`, from before 1.4, which refuses kitty's animation commands and
+    /// so would keep its first picture, or of a version not known; and any
+    /// other terminal kitty's protocol is chosen for, which may not take
+    /// them either, never `shared`.
     Whole { shared: bool },
     /// Each whole frame as a new image, inline and compressed, in place of
-    /// the one its cells show: Ghostty over SSH, or whose client doesn't say
-    /// it is local. Ghostty puts a new image in the old one's place only
-    /// once all of it has come, so the picture doesn't blank, and a frame
-    /// passed over (`frames::Backlog`) leaves the last one showing, where
-    /// `Whole` would switch the cells to an image it was never sent.
+    /// the one its cells show: such a Ghostty over SSH, or whose client
+    /// doesn't say it is local. Ghostty puts a new image in the old one's
+    /// place only once all of it has come, so the picture doesn't blank,
+    /// and a frame passed over (`frames::Backlog`) leaves the last one
+    /// showing, where `Whole` would switch the cells to an image it was
+    /// never sent.
     InPlace,
     /// Each whole frame as the JPEG Chrome sent, inline, with no frame
     /// updates: `switchboard headless`, which shows a picture's bytes as a
@@ -634,12 +706,12 @@ impl FramesWay {
 
 /// Whether a view switches its cells between two images on every frame
 /// (`frames::SWAP`), by the ways of the terminals showing its pane, which
-/// all show the same cells. A Ghostty on this computer has them switched only
-/// where no terminal is sent its frames inline (Ghostty or kitty over SSH),
-/// which would be switched to an image it was never sent whenever a frame
-/// passes it over; with one there, each frame replaces the image shown, in
-/// both. A terminal that is neither, which may blank as an image is replaced,
-/// always has them switched.
+/// all show the same cells. A Ghostty from before 1.4 on this computer has
+/// them switched only where no terminal is sent its frames inline (Ghostty
+/// or kitty over SSH), which would be switched to an image it was never
+/// sent whenever a frame passes it over; with one there, each frame
+/// replaces the image shown, in both. A terminal that is neither, which may
+/// blank as an image is replaced, always has them switched.
 pub fn cells_switch(ways: &[FramesWay]) -> bool {
     let has = |way| ways.contains(&way);
     let any_inline = has(FramesWay::Inline) || has(FramesWay::InPlace);
@@ -665,7 +737,7 @@ pub fn frames_way(term: &str) -> Option<FramesWay> {
     }
     Some(if says(term, HEADLESS) {
         FramesWay::Jpeg
-    } else if is_ghostty(term) {
+    } else if is_ghostty(term) && !takes_updates(term) {
         if says(term, LOCAL) {
             FramesWay::Whole { shared: true }
         } else {
@@ -1120,7 +1192,7 @@ mod tests {
     }
 
     #[test]
-    fn frames_go_by_shared_memory_only_to_kitty_s_terminals_here_and_whole_to_ghostty() {
+    fn frames_go_by_shared_memory_only_here_and_whole_to_a_ghostty_before_1_4() {
         assert_eq!(
             frames_way("xterm-kitty truecolor local"),
             Some(FramesWay::Shared)
@@ -1130,7 +1202,14 @@ mod tests {
             Some(FramesWay::Inline),
             "over SSH, or a client too old to say"
         );
-        for ghostty in ["xterm-ghostty ghostty", "xterm-256color ghostty"] {
+        // No version said, one before 1.4, and a build on the way to it.
+        for ghostty in [
+            "xterm-ghostty ghostty",
+            "xterm-256color ghostty",
+            "xterm-ghostty ghostty ghostty=1.3.1",
+            "xterm-ghostty ghostty ghostty=1.4.0-main+abc1234",
+            "xterm-ghostty ghostty ghostty=tip",
+        ] {
             assert_eq!(
                 frames_way(&format!("{ghostty} truecolor local")),
                 Some(FramesWay::Whole { shared: true })
@@ -1141,11 +1220,40 @@ mod tests {
                 "over SSH, or a client too old to say"
             );
         }
+        for ghostty in [
+            "xterm-ghostty ghostty ghostty=1.4.0",
+            "xterm-256color ghostty Ghostty=1.4.1",
+            "xterm-ghostty ghostty=1.5.0-main+abc1234",
+            "xterm-ghostty ghostty=1.10",
+            "xterm-ghostty ghostty=2.0.0",
+        ] {
+            assert_eq!(
+                frames_way(&format!("{ghostty} truecolor local")),
+                Some(FramesWay::Shared),
+                "{ghostty}"
+            );
+            assert_eq!(
+                frames_way(&format!("{ghostty} truecolor")),
+                Some(FramesWay::Inline),
+                "{ghostty} over SSH"
+            );
+        }
         assert_eq!(
             frames_way("xterm-ghostty ghostty truecolor headless"),
             Some(FramesWay::Jpeg)
         );
         assert_eq!(frames_way("xterm-256color"), None);
+    }
+
+    #[test]
+    fn a_terminal_s_version_is_read_from_its_answer() {
+        let mut parser = crate::mux::input::Parser::new();
+        let read = parser.feed(b"\x1bP>|ghostty 1.4.0\x1b\\");
+        assert_eq!(read.len(), 1);
+        assert_eq!(read[0].input, crate::mux::input::Input::Unknown);
+        assert_eq!(version_answer(&read[0].raw), Some("ghostty 1.4.0"));
+        assert_eq!(version_answer(b"\x1bP1$r0m\x1b\\"), None);
+        assert_eq!(version_answer(b"\x1b[?62;22c"), None);
     }
 
     #[test]

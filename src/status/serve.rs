@@ -52,6 +52,13 @@ impl Server {
         // And "what are you" (DA1), whose answer says whether it draws
         // sixel (src/mux/graphics.rs, `Server::terminal_answered`).
         let _ = tx.send(ServerMsg::Output(b"\x1b[c".to_vec()));
+        // And its version, where how it is sent frames goes by it and its
+        // client didn't say it: one over SSH, or attached by an older build.
+        if crate::mux::graphics::asks_version(term) {
+            let _ = tx.send(ServerMsg::Output(
+                crate::mux::graphics::VERSION_QUERY.to_vec(),
+            ));
+        }
         if crate::mux::graphics::for_panes(term) == crate::mux::graphics::Protocol::Sixel {
             let _ = tx.send(ServerMsg::Output(crate::mux::sixel::CELL_QUERY.to_vec()));
         }

@@ -53,9 +53,9 @@ pub enum ClientMsg {
         cols: u16,
         rows: u16,
         /// `TERM`, `TERM_PROGRAM` and `COLORTERM`, and `WindowsTerminal`
-        /// where `WT_SESSION` is set, a space between each
-        /// (`client::attaching_as`; `TERM` alone, or without the later
-        /// ones, from an older client).
+        /// where `WT_SESSION` is set, the program's version and `local`, a
+        /// space between each (`client::attaching_as`; `TERM` alone, or
+        /// without the later ones, from an older client).
         term: String,
         #[serde(default)]
         xpixel: u16,

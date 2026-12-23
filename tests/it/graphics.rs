@@ -787,6 +787,42 @@ fn the_apps_ask_what_the_session_s_terminals_get_and_one_that_gets_neither_shows
 }
 
 #[test]
+fn a_ghostty_that_answers_it_is_1_4_gets_the_changed_parts_of_a_browser_frame() {
+    let server = TestServer::start_with_settings(r#"{"notifications": false, "tips": false}"#);
+    // Its client said no version, as one attached by an older build.
+    let mut ghostty = server.attach_as("xterm-ghostty", 100, 30);
+    ghostty.wait_sent("asked its version", b"\x1b[>0q");
+    ghostty.wait_text("$");
+    let pane = first_pane_of(&server);
+    server.ok(&["set", "-t", &pane, "@allow_passthrough", "1"]);
+    let mut frames = common::open_frames(&server, &pane);
+    let dot_at = |at: u32| {
+        common::jpeg_of(64, move |x, y| {
+            if (at..at + 8).contains(&x) && (32..40).contains(&y) {
+                [0, 0, 0]
+            } else {
+                [255, 255, 255]
+            }
+        })
+    };
+    // Until it answers, each frame whole.
+    common::send_frame(&mut frames, 7, 8, 4, &dot_at(0));
+    ghostty.wait_sent("a whole frame", b"a=T,U=1,f=24,s=64,v=64,q=2,i=7,");
+    assert!(!common::sent(&ghostty.raw, b"a=f,"));
+    ghostty.send(b"\x1bP>|ghostty 1.4.0\x1b\\");
+    // The answer comes on the terminal's own connection, so a frame may
+    // still overtake it.
+    let end = common::deadline(std::time::Duration::from_secs(10));
+    let mut at = 0;
+    while !common::sent(&ghostty.raw, b"a=f,r=1,") {
+        assert!(std::time::Instant::now() < end, "no frame update");
+        at = (at + 16) % 64;
+        common::send_frame(&mut frames, 7, 8, 4, &dot_at(at));
+        ghostty.screen();
+    }
+}
+
+#[test]
 fn ghostty_and_with_kitty_chosen_another_terminal_get_each_browser_frame_as_a_new_image() {
     let server = TestServer::start_with_settings(
         r#"{"image_protocol": "kitty", "notifications": false, "tips": false}"#,
