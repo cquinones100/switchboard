@@ -716,6 +716,16 @@ impl Server {
         self.frames.encode(jobs, Some((done, swap)));
     }
 
+    /// Whether a client has a pane's tab in front.
+    fn has_in_front(&self, client: ClientId, pane: PaneId) -> bool {
+        let front = self
+            .clients
+            .get(&client)
+            .and_then(|c| self.session(&c.session))
+            .map(|s| s.current);
+        front.is_some() && front == self.panes.get(&pane).map(|slot| slot.tab)
+    }
+
     /// One client's share of a frame, by the way its terminal takes them:
     /// none where another tab is in front, it takes no frames, or it is
     /// too far behind (`Backlog`).
@@ -726,11 +736,10 @@ impl Server {
         frame: &Frame,
         patches: Option<&Arc<Patches>>,
     ) -> Option<Job> {
-        let tab = self.panes.get(&key.0)?.tab;
-        let c = self.clients.get(&client)?;
-        if self.session(&c.session)?.current != tab {
+        if !self.has_in_front(client, key.0) {
             return None;
         }
+        let c = self.clients.get(&client)?;
         let way = graphics::frames_way(&c.term)?;
         if !c.backlog.takes_one() {
             return None;
@@ -790,6 +799,7 @@ impl Server {
             .frames
             .latest
             .iter()
+            .filter(|(k, _)| self.has_in_front(client, k.0))
             .filter(|(k, f)| held.and_then(|h| h.get(k)).is_none_or(|h| h.seq != f.seq))
             .filter(|(k, f)| {
                 let shown_held = held.is_some_and(|h| h.contains_key(k));
