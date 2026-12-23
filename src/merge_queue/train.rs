@@ -693,7 +693,8 @@ async fn start(
         super::change(&at.common, |q| {
             q.push_failures += 1;
             if q.push_failures >= super::TRIES {
-                q.held = Some(format!("couldn't push {branch}: {e}"));
+                let why = format!("couldn't push {branch}: {e}");
+                super::full::stop(q, why, broken.is_some());
                 q.push_failures = 0;
             }
         })?;
@@ -784,13 +785,8 @@ async fn ride(
         delete(&at.common, &train.branch);
         super::change(&at.common, |q| {
             q.train = None;
-            if held.is_some() {
-                if train.full.is_some()
-                    && let Some(broken) = q.full.broken.as_mut()
-                {
-                    broken.stopped = held.clone();
-                }
-                q.held = held;
+            if let Some(why) = held {
+                super::full::stop(q, why, train.full.is_some());
             }
         })?;
         Ok(())

@@ -34,6 +34,8 @@ pub struct Full {
     /// The failed run whose failed jobs run once more.
     pub again: Option<Again>,
     pub broken: Option<Broken>,
+    /// How many times in a row a failed job's log couldn't be read.
+    pub unread: u32,
     /// When the last fix landed (ms): a run from before it tested a
     /// default branch without it.
     pub since: i64,
@@ -116,6 +118,15 @@ pub fn go_on(queue: &mut Queue) -> bool {
         broken.went_on = true;
     }
     true
+}
+
+/// Stops the whole queue, `why` kept with the break when the fix's own
+/// train did (`of_the_fix`), so it goes with the hold.
+pub fn stop(queue: &mut Queue, why: String, of_the_fix: bool) {
+    if let Some(broken) = queue.full.broken.as_mut().filter(|_| of_the_fix) {
+        broken.stopped = Some(why.clone());
+    }
+    queue.held = Some(why);
 }
 
 /// The break over: nothing is held for it.

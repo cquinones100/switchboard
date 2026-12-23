@@ -21,6 +21,8 @@ struct Fake {
     issues: RefCell<Vec<(String, String, Option<String>)>>,
     comments: RefCell<Vec<(u64, String)>>,
     fixes: RefCell<Fixes>,
+    /// No log can be read.
+    unread: Cell<bool>,
     /// The issue was deleted.
     deleted: Cell<bool>,
 }
@@ -56,8 +58,11 @@ impl Main for Fake {
         Ok(vec![job(1, "Tests", tests), job(2, "Clippy", last)])
     }
 
-    async fn failed_tests(&self, _job: u64) -> Vec<String> {
-        self.failing.borrow().clone()
+    async fn failed_tests(&self, _job: u64) -> Result<Vec<String>> {
+        if self.unread.get() {
+            return Err(anyhow::anyhow!("GitHub answered 502"));
+        }
+        Ok(self.failing.borrow().clone())
     }
 
     async fn run_again(&self, run: u64) -> Result<()> {
@@ -352,6 +357,26 @@ fn gone_on_past_a_flaky_failure_beside_the_known_one_holds_nothing() {
     w.run(3, 2, "failure");
     assert_eq!(w.look(), None);
     assert!(w.full().holds().is_none() && w.full().again.is_none());
+}
+
+#[test]
+fn a_log_that_can_t_be_read_is_read_again_and_names_its_job_only_after_three() {
+    let w = World::new("unread");
+    w.run(2, 1, "failure");
+    w.look();
+    w.run(2, 2, "failure");
+    w.fake.unread.set(true);
+    assert!(util_step(&w).is_err());
+    w.fake.unread.set(false);
+    assert!(w.look().is_some());
+    assert_eq!(w.full().broken.unwrap().names, ["phone::stops"]);
+    let w = World::new("neverread");
+    w.fake.unread.set(true);
+    w.run(2, 1, "failure");
+    assert!(util_step(&w).is_err());
+    assert!(util_step(&w).is_err());
+    assert_eq!(w.look(), None);
+    assert_eq!(w.full().again.unwrap().names, ["Tests"]);
 }
 
 #[test]

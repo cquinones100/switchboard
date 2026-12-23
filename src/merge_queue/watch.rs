@@ -107,8 +107,9 @@ pub trait Main {
     async fn runs(&self, workflow: &str, branch: &str) -> Result<Vec<Run>>;
     async fn run(&self, id: u64) -> Result<Run>;
     async fn jobs(&self, run: u64) -> Result<Vec<Job>>;
-    /// The tests a failed job's log names; none when it can't say.
-    async fn failed_tests(&self, job: u64) -> Vec<String>;
+    /// The tests a failed job's log names; none when there is no log, or
+    /// it names none.
+    async fn failed_tests(&self, job: u64) -> Result<Vec<String>>;
     async fn run_again(&self, run: u64) -> Result<()>;
     /// What landed after `from` up to `to`, a Markdown link each.
     async fn landed(&self, from: &str, to: &str) -> Result<Vec<String>>;
@@ -207,7 +208,7 @@ async fn second_try(at: &Repo, main: &impl Main, now: i64) -> Result<()> {
     match ended {
         Some(true) => passed(at, &run, again.names),
         Some(false) => {
-            let names = failures(main, &run).await?;
+            let names = names_of(at, main, &main.jobs(run.id).await?).await?;
             if gone_on_past(full.broken.as_ref(), &names) {
                 super::change(&at.common, |q| q.full.again = None)?;
                 return Ok(());
@@ -290,7 +291,7 @@ async fn judge(at: &Repo, workflow: &str, main: &impl Main, now: i64) -> Result<
         if ok {
             return passed(at, &run, Vec::new());
         }
-        let names = names_of(main, &jobs).await;
+        let names = names_of(at, main, &jobs).await?;
         let known = full.holds().is_some() || gone_on_past(full.broken.as_ref(), &names);
         judged(at, run.id)?;
         if known {
@@ -476,19 +477,29 @@ fn body(branch: &str, broken: &Broken, names: &[String], landed: &[String]) -> S
     )
 }
 
-async fn failures(main: &impl Main, run: &Run) -> Result<Vec<String>> {
-    Ok(names_of(main, &main.jobs(run.id).await?).await)
-}
-
 /// What failed in a run's jobs: each failed job's tests by its log, or the
-/// job where its log names none.
-async fn names_of(main: &impl Main, jobs: &[Job]) -> Vec<String> {
+/// job where its log names none. A break is known by these, so a log that
+/// can't be read now is read again on the next step, the job named in its
+/// place only after `TRIES`, since the hold can't wait on it for good.
+async fn names_of(at: &Repo, main: &impl Main, jobs: &[Job]) -> Result<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
     let failed = jobs
         .iter()
         .filter(|j| matches!(j.conclusion.as_str(), "failure" | "timed_out"));
     for job in failed {
-        let mut names = main.failed_tests(job.id).await;
+        let mut names = match main.failed_tests(job.id).await {
+            Ok(names) => names,
+            Err(e) => {
+                let unread = super::change(&at.common, |q| {
+                    q.full.unread += 1;
+                    q.full.unread
+                })?;
+                if unread < super::TRIES {
+                    return Err(e);
+                }
+                Vec::new()
+            }
+        };
         if names.is_empty() {
             names.push(job.name.clone());
         }
@@ -498,7 +509,8 @@ async fn names_of(main: &impl Main, jobs: &[Job]) -> Vec<String> {
             }
         }
     }
-    out
+    super::change(&at.common, |q| q.full.unread = 0)?;
+    Ok(out)
 }
 
 /// A name from a log with nothing in it but what a test's or a job's has,
@@ -645,14 +657,15 @@ impl Main for GitHub {
             .collect())
     }
 
-    async fn failed_tests(&self, job: u64) -> Vec<String> {
+    async fn failed_tests(&self, job: u64) -> Result<Vec<String>> {
         let path = format!("repos/{}/actions/jobs/{job}/logs", self.repo);
         match github::rest("GET", &path, None, SOURCE).await {
-            Ok(Value::String(log)) => crate::cmd::wait_ci::failing_tests(&log)
+            Ok(Value::String(log)) => Ok(crate::cmd::wait_ci::failing_tests(&log)
                 .unwrap_or_default()
                 .into_iter()
-                .collect(),
-            _ => Vec::new(),
+                .collect()),
+            Err(e) if crate::net::kind_of(&e) != Some(&crate::net::ErrorKind::NotFound) => Err(e),
+            _ => Ok(Vec::new()),
         }
     }
 

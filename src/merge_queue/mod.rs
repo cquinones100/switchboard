@@ -271,18 +271,21 @@ impl Queue {
         if let Some(line) = self.line(number) {
             let place = format!("queued {line} of {}", self.prs.len());
             // Not "held", which a landing's watch ends on: this one goes by
-            // itself, the PR still in line.
+            // itself, the PR still in line, and so does a stop the fix's own
+            // train made.
             let waits = self
                 .full
                 .holds()
                 .filter(|b| !b.fixes.contains(&number))
+                .filter(|b| self.held.is_none() || self.held == b.stopped)
                 .map(|b| match b.issue {
                     Some(issue) => format!("{place} · waiting for #{issue} to fix the full tests"),
                     None => format!("{place} · waiting for the full tests to be fixed"),
                 });
-            return match &self.held {
-                Some(held) => format!("held {held} · {place}"),
-                None => waits.unwrap_or(place),
+            return match (waits, &self.held) {
+                (Some(waits), _) => waits,
+                (None, Some(held)) => format!("held {held} · {place}"),
+                (None, None) => place,
             };
         }
         if self.merged.iter().any(|m| m.number == number) {

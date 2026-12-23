@@ -437,7 +437,41 @@ fn a_fix_whose_full_tests_skipped_a_job_holds_the_queue() {
     *w.fake.full.lock().unwrap() = (Seen::Passed, false);
     w.step();
     assert!(w.merged().is_empty());
-    assert!(w.queue().held.unwrap().contains("skipped jobs"));
+    let queue = w.queue();
+    assert!(queue.held.as_ref().unwrap().contains("skipped jobs"));
+    assert!(queue.status(3).starts_with("held "), "the fix's own");
+    // Another PR's landing keeps watching, since that stop goes by itself.
+    merge_queue::change(&w.repo.common, |q| {
+        q.prs.push(Queued {
+            number: 4,
+            ..Queued::default()
+        });
+    })
+    .unwrap();
+    assert!(w.queue().status(4).contains("waiting for #31"));
+    merge_queue::change(&w.repo.common, merge_queue::full::go_on).unwrap();
+    assert_eq!(w.queue().held, None);
+}
+
+#[test]
+fn a_fix_s_train_that_can_t_be_pushed_stops_the_queue_only_while_main_is_held() {
+    let Some(w) = World::new("nopush") else {
+        return;
+    };
+    w.pr(3, "three.txt", "3\n");
+    break_main(&w, &[3]);
+    // Origin refuses every push.
+    let hook = w.fake.origin.join("hooks/pre-receive");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    for _ in 0..merge_queue::TRIES {
+        let _ = util::block_on(step(&w.repo, &w.fake, 1_000));
+    }
+    assert!(w.queue().held.unwrap().contains("couldn't push"));
+    merge_queue::change(&w.repo.common, merge_queue::full::mended).unwrap();
+    assert_eq!(w.queue().held, None);
 }
 
 /// What a step told the tabs of PRs it dropped.
