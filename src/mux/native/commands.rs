@@ -17,6 +17,7 @@ use std::time::Duration;
 use super::mac_keys::{Pressed, marks};
 use super::wire::{Command, Keys, Meta, ToNative};
 use crate::mux::input::{Key, KeyCode};
+use crate::mux::keys::Action;
 use crate::mux::part::CtxExt;
 use crate::mux::proto::ServerMsg;
 use crate::mux::server::{ClientId, Server};
@@ -189,9 +190,32 @@ impl Server {
             .entries
             .iter()
             .find(|e| e.action.name() == name && !e.hidden);
-        if let Some(entry) = entry.cloned() {
+        let entry = entry.cloned();
+        if let Some(entry) = entry.filter(|e| !has_macs_key(&e.action) || !self.box_waits(id)) {
             self.run_entry(id, &entry);
         }
+    }
+
+    /// Whether a box in the window with the keys keeps them until it is
+    /// answered or closed, as a message, a tip or a picture doesn't.
+    fn box_waits(&self, id: ClientId) -> bool {
+        let layers = self.clients.get(&id).map(|c| &c.overlays.layers);
+        layers.into_iter().flatten().any(|l| {
+            let stands_aside = ["mission", "message", "picture", "pictures"];
+            !stands_aside.contains(&l.overlay.kind()) && !l.overlay.passes_chords_on()
+        })
+    }
+}
+
+/// Whether every Mac app has a key for the command, by which the app runs it
+/// (macos/Sources/SwitchboardKit/Commands.swift, `Command.macs`). A box that
+/// waits keeps it from running, as it takes a key of the bindings': pressed
+/// twice, `⌘W` would ask twice.
+fn has_macs_key(action: &Action) -> bool {
+    match action {
+        Action::CloseTab | Action::NewClaudeTab | Action::Settings => true,
+        Action::Part(name) => name == crate::views::commands::SEARCH_EVERYTHING,
+        _ => false,
     }
 }
 

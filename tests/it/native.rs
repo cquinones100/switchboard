@@ -17,6 +17,7 @@ use switchboard::mux::native::wire::{
     ToNative, Waiting, What, Window,
 };
 use switchboard::mux::proto::{self, ClientMsg, ServerMsg};
+use switchboard_ui::describe::Described;
 
 pub struct NativeClient {
     stream: UnixStream,
@@ -350,6 +351,40 @@ fn a_command_chosen_in_the_menu_bar_runs_and_a_hidden_one_doesnt() {
     native.send(key("%"));
     native.wait("three panes", |c| c.screen.panes.len() == 3);
     assert!(!native.lines().concat().contains("Search Linear"));
+}
+
+#[test]
+fn a_command_with_a_macs_key_waits_for_the_box_that_is_up() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 100, 24);
+    native.wait_text("$");
+    native.wait("the commands", |c| !c.commands.is_empty());
+    let asks = |c: &NativeClient| {
+        let shown = c.boxes.shown.iter();
+        shown
+            .filter(|b| matches!(&b.what, What::Described(Described::Question(_))))
+            .count()
+    };
+    // The search is drawn in the workspace's own cells.
+    native.send(FromNative::Run("search-everything".into()));
+    native.wait_text("Search");
+    native.type_text("typed");
+    native.wait_text("typed");
+    for name in ["close-tab", "search-everything", "new-claude-tab"] {
+        native.send(FromNative::Run(name.into()));
+    }
+    native.type_text("more");
+    native.wait_text("typedmore");
+    native.send(key("Escape"));
+    native.wait("the search closed", |c| {
+        !c.lines().concat().contains("typed")
+    });
+    for _ in 0..2 {
+        native.send(FromNative::Run("close-tab".into()));
+    }
+    native.wait("the question", |c| asks(c) > 0);
+    native.settle();
+    assert_eq!(asks(&native), 1);
 }
 
 #[test]

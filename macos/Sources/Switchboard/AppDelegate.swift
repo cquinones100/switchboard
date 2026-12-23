@@ -45,7 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         UserDefaults.standard.register(defaults: ["ApplePressAndHoldEnabled": false])
         NSApp.mainMenu = menuBar.menu
         NSApp.helpMenu = menuBar.helpMenu
-        menuBar.run = { [weak self] in self?.run($0) }
+        menuBar.run = { [weak self] in self?.connection?.send(.run($0)) }
         menuBar.opening = { [weak self] in self?.connection?.send(.commands) }
         window.title = "Switchboard"
         window.titlebarAppearsTransparent = true
@@ -68,12 +68,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) { notifications.look() }
-
-    private func run(_ command: String) {
-        // The box up first: ⌘W again would ask to close the tab twice.
-        if command == Command.closeTab, boxes?.isWorkspaceAsking == true { return NSSound.beep() }
-        connection?.send(.run(command))
-    }
 
     private func tell(mayNotify may: Bool) {
         if mayNotify != may { connection?.send(.notices(may)) }

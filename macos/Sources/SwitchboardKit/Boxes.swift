@@ -10,17 +10,6 @@ public struct Boxes: Decodable, Equatable {
     public let front: WindowName
     /// Bottom first, the last in each window taking its keys.
     public let shown: [Box]
-
-    /// Whether a box in the workspace's window waits to be answered or
-    /// closed, as a message doesn't.
-    public var isWorkspaceAsking: Bool {
-        shown.contains { box in
-            switch box.what {
-            case .menu, .question, .list, .cells: box.window == .main
-            case .message, .looks, .other: false
-            }
-        }
-    }
 }
 
 public struct Box: Decodable, Equatable, Identifiable {

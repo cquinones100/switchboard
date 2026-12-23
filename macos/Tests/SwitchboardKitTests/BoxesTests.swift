@@ -36,8 +36,6 @@ final class BoxesTests: XCTestCase {
         XCTAssertEqual(looks.under, [[70, 5, 20, 6]])
         XCTAssertEqual(looks.subtitle, "1 picture · 1 PDF · planning")
         XCTAssertEqual(boxes.shown[2].what, .other)
-        XCTAssertTrue(boxes.isWorkspaceAsking)
-        XCTAssertFalse(Boxes(front: .main, shown: Array(boxes.shown.dropFirst())).isWorkspaceAsking)
     }
 
     func testMissionControlClosingIsToldFromAnotherMessage() throws {
