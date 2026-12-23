@@ -113,7 +113,7 @@
 //!   (`demo::services`).
 //!
 //! The server answers the core protocol (crates/protocol) in
-//! `mux::frontends`, for the frontends to come.
+//! `mux::frontends`, which the macOS app speaks beside the native one.
 //!
 //! And for the unit tests alone, the integration tests' strict stand-ins
 //! for the programs Switchboard runs (tests/common), so each kind is

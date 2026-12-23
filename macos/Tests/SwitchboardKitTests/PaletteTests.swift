@@ -121,6 +121,11 @@ final class PaletteTests: XCTestCase {
         XCTAssertEqual(form.fields[0].typed, "~/b")
         form.fields[0].typed = "~/new"
         XCTAssertEqual(form.given, ["place": ["~/new"]], "words do as well")
+        // Taken, it stays the one lit.
+        form.pick(form.fields[0].chosen, in: 0)
+        form.pick(form.fields[0].chosen, in: 0)
+        XCTAssertEqual(form.given, ["place": ["~/new"]])
+        form.focus = .run
         form.tab()
         XCTAssertEqual(form.focus, .field(0))
         form.tab(back: true)

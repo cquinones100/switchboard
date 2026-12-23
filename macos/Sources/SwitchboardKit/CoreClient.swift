@@ -61,7 +61,8 @@ public final class CoreClient {
         socket.start()
         DispatchQueue.main.asyncAfter(deadline: .now() + patience) { [weak self] in
             guard let self, welcome == nil else { return }
-            finish(.serverTooOld)
+            // The native connection told its version, so it is only slow.
+            finish(.gone)
         }
     }
 

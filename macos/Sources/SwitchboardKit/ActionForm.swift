@@ -29,7 +29,10 @@ public struct ActionForm: Equatable {
         /// The choices that have every word typed, and, where words do as
         /// well, the words typed as they are.
         public var shown: [Core.Choice] {
-            if !picked.isEmpty, need.takes != .choices { return choices }
+            if let own = picked.first, need.takes != .choices {
+                let isListed = choices.contains { $0.value == own }
+                return choices + (isListed ? [] : [Self.asTyped(own)])
+            }
             let terms = typed.lowercased().split(whereSeparator: \.isWhitespace)
             let found = choices.filter { choice in
                 let text = "\(choice.words) \(choice.detail) \(choice.group ?? "")".lowercased()
@@ -38,8 +41,11 @@ public struct ActionForm: Equatable {
             let words = typed.trimmingCharacters(in: .whitespacesAndNewlines)
             let isOne = choices.contains { $0.words == words }
             guard need.takes == .choiceOrWords, !words.isEmpty, !isOne else { return found }
-            let typed = Core.Choice(value: words, words: "“\(words)”", detail: "As typed", group: nil)
-            return found + [typed]
+            return found + [Self.asTyped(words)]
+        }
+
+        private static func asTyped(_ words: String) -> Core.Choice {
+            Core.Choice(value: words, words: "“\(words)”", detail: "As typed", group: nil)
         }
 
         /// What the action is given for it.

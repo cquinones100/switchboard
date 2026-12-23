@@ -16,7 +16,8 @@
 //! - `layout`: a tab's panes as a tree of splits.
 //! - `keys`: which key does what.
 //! - `sides`: which commands are the server's and which a frontend's own,
-//!   once a frontend speaks the core protocol (crates/protocol).
+//!   in the core protocol (crates/protocol), and which of its actions a
+//!   command is.
 //! - `compose`: drawing a client's screen, sending only what changed.
 //! - `server`: the server task, owning all of it.
 //! - `commands`: what shells, hooks and skills ask of the server.

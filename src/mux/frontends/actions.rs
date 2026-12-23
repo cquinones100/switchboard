@@ -141,21 +141,21 @@ fn own_actions() -> Vec<Action> {
         action(
             names::CLOSE_TAB,
             "Close the tab",
-            "Asks first when it ends a program someone may be looking at.",
+            "Asks first when it ends a program someone may be looking at, and in the macOS app whenever one runs in it, or its worktree can go with it.",
             Kind::Tab,
             vec![],
         ),
         action(
             names::END_PANE,
             "End the pane",
-            "Asks first when it ends a program someone may be looking at.",
+            "Asks first when it ends a program someone may be looking at, in the macOS app while Settings' confirm_close is on.",
             Kind::Pane,
             vec![],
         ),
         action(
             names::NEW_CLAUDE,
             "Open a tab running Claude",
-            "",
+            "The directories picked before come first, then the one you're in. Claude starts from your shell, which stays in the tab when it exits.",
             Kind::Nothing,
             vec![
                 need("place", "Where", ChoiceOrWords, false),

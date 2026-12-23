@@ -2,7 +2,8 @@
 //!
 //! A tab in front of a frontend whose window has the focus is being looked
 //! at: seen a moment later, as a terminal's is (`Server::agent_seen`), its
-//! notifications held back. A pane on two screens is one program with one
+//! notifications held back. The macOS app's window is looked at and used as
+//! the native client it is while it names no panes. A pane on two screens is one program with one
 //! size, so it takes the one of the screen used last, and goes back to its
 //! tab's once a terminal showing it is used, or no frontend shows it.
 
@@ -80,7 +81,10 @@ impl Server {
         };
         c.used = Some(now);
         let looking = c.looking.clone();
-        if c.on_the_computer() {
+        let is_here = c.on_the_computer();
+        // The keys of the app's window come as a native client's; that its
+        // tab in front changed isn't someone there.
+        if is_here && !self.frontend_draws_natively(id) {
             let watch = self.part_mut::<crate::presence::Watch>();
             (watch.last_input, watch.typed) = (now, true);
         }

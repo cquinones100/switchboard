@@ -148,8 +148,8 @@ final class Actions {
                 delay = Self.shortest
                 outside.welcomed()
             }
-            askOffers()
             updatePalette()
+            askOffers()
         case .ask(let question):
             questions.append(question)
             showQuestion()
@@ -332,6 +332,7 @@ final class Actions {
     private func updatePalette() {
         guard let model = palette?.model else { return }
         var now = model.palette
+        now.place.tab.flatMap { client?.tab($0) }.map { now.hold($0) }
         now.update(
             commands: commands, keys: KeyTable.current, actions: client?.actions ?? [],
             allowed: client?.welcome?.actions ?? [], offers: offers)
@@ -394,6 +395,14 @@ final class Actions {
     /// Runs a command over the native connection, which acts on what is in
     /// front: what the palette was opened on, when something else came since.
     private func run(_ command: String, at place: Palette.Place) {
+        // One no longer there would leave it to act on what is in front.
+        if place.tab != inFront.tab || place.pane != inFront.pane {
+            let tab = place.tab.flatMap { client?.tab($0) }
+            guard let tab, place.pane.map(tab.panes.contains) ?? true else {
+                let why = client?.welcome == nil ? Self.notAnswering : "Where the palette was opened has closed."
+                return say(why, isWrong: true)
+            }
+        }
         if let tab = place.tab, tab != inFront.tab { outside.send(.open(tab: tab)) }
         if let pane = place.pane, pane != inFront.pane { outside.send(.pane(pane)) }
         outside.send(.run(command))

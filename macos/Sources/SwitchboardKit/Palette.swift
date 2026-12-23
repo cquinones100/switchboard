@@ -9,13 +9,21 @@ public struct Palette {
     public struct Place: Equatable {
         public let tab: Core.TabId?
         public let pane: Core.PaneId?
-        let pr: Core.PrId?
-        let ticket: Core.TicketId?
-        let note: Core.NoteId?
+        private(set) var pr: Core.PrId?
+        private(set) var ticket: Core.TicketId?
+        private(set) var note: Core.NoteId?
+        /// What the tab's reminder is for, which a new one starts with.
+        private(set) var remindedOf: String?
 
         public init(tab: Core.TabId?, pane: Core.PaneId?, holding: Core.Tab?) {
             (self.tab, self.pane) = (tab, pane)
-            (pr, ticket, note) = (holding?.pr, holding?.ticket, holding?.note)
+            holding.map { hold($0) }
+        }
+
+        /// The tab as it is now, which may be known only since.
+        mutating func hold(_ tab: Core.Tab) {
+            (pr, ticket, note) = (tab.pr, tab.ticket, tab.note)
+            remindedOf = tab.reminder?.note
         }
 
         /// The things there, one of a kind at most.
@@ -62,8 +70,9 @@ public struct Palette {
     /// What `run-in-app` is and needs (crates/protocol, `names::RUN_IN_APP`).
     public static let runInApp = "run-in-app"
     public static let commandNeed = "command"
+    static let remind = "remind"
 
-    public let place: Place
+    public private(set) var place: Place
     /// In the server's order: the front app's, then the rest, and the ones not
     /// allowed there last.
     public private(set) var rows: [Row] = []
@@ -71,6 +80,8 @@ public struct Palette {
     private var offers: [Core.Target: [Core.Offer]] = [:]
 
     public init(at place: Place) { self.place = place }
+
+    public mutating func hold(_ tab: Core.Tab) { place.hold(tab) }
 
     public mutating func update(
         commands: [Command], keys: KeyTable?, actions: [Core.Action], allowed: [String],
@@ -143,7 +154,13 @@ public struct Palette {
             let action = actions.first(where: { $0.name == name && $0.on == on.kind }),
             !action.needs.isEmpty
         else { return nil }
-        return ActionForm(action, on: on, choices: offer(name, on: on)?.choices ?? [:])
+        var form = ActionForm(action, on: on, choices: offer(name, on: on)?.choices ?? [:])
+        if name == Self.remind, let words = place.remindedOf {
+            for at in form.fields.indices where form.fields[at].need.takes == .words {
+                form.fields[at].typed = words
+            }
+        }
+        return form
     }
 
     /// Whether the server runs a command of the app in front as the core
