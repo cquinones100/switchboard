@@ -176,7 +176,7 @@ impl Ask {
 
 impl Overlay for Ask {
     fn unsaved(&self) -> bool {
-        self.typed() != self.was
+        self.failed.is_some() || self.typed() != self.was
     }
 
     fn drawn(&self) -> Option<&crate::ui::draw::Drawn> {

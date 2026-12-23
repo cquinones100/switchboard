@@ -26,6 +26,7 @@ enum Button {
 
 pub struct Confirm {
     kind: &'static str,
+    unsaved: bool,
     text: String,
     list: Vec<String>,
     /// What Enter takes now.
@@ -47,6 +48,7 @@ impl Confirm {
     pub fn new(text: impl Into<String>) -> Confirm {
         Confirm {
             kind: "confirm",
+            unsaved: false,
             text: text.into(),
             list: Vec::new(),
             chosen: Button::Yes,
@@ -63,6 +65,13 @@ impl Confirm {
     /// program tells apart from the rest.
     pub fn named(mut self, kind: &'static str) -> Confirm {
         self.kind = kind;
+        self
+    }
+
+    /// It stands between you and something typed, which closing it from
+    /// outside would lose (`Overlay::unsaved`).
+    pub fn holding_text(mut self) -> Confirm {
+        self.unsaved = true;
         self
     }
 
@@ -103,6 +112,10 @@ impl Confirm {
 }
 
 impl Overlay for Confirm {
+    fn unsaved(&self) -> bool {
+        self.unsaved
+    }
+
     fn drawn(&self) -> Option<&crate::draw::Drawn> {
         self.drawn.as_ref()
     }

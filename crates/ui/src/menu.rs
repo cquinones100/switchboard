@@ -293,6 +293,7 @@ enum Row {
 
 pub struct Menu {
     kind: &'static str,
+    unsaved: bool,
     title: String,
     /// The heading over an option, by the option's index.
     headings: Vec<(usize, String)>,
@@ -332,9 +333,17 @@ pub struct Menu {
 }
 
 impl Menu {
+    /// It stands between you and something typed, which closing it from
+    /// outside would lose (`Overlay::unsaved`).
+    pub fn holding_text(mut self) -> Menu {
+        self.unsaved = true;
+        self
+    }
+
     pub fn new(title: impl Into<String>, options: Vec<MenuOption>) -> Menu {
         Menu {
             kind: "menu",
+            unsaved: false,
             title: title.into(),
             headings: Vec::new(),
             keys_first: false,
@@ -610,6 +619,10 @@ pub fn wrap_step(at: usize, n: usize, down: bool) -> usize {
 }
 
 impl Overlay for Menu {
+    fn unsaved(&self) -> bool {
+        self.unsaved
+    }
+
     fn kept(&self) -> Option<crate::overlay::Kept> {
         Some(crate::overlay::Kept {
             typed: self.filter.typed().to_string(),

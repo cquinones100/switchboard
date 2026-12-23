@@ -554,7 +554,6 @@ impl Server {
         let Some(at) = kinds.iter().position(|k| *k == "mission") else {
             return;
         };
-        let above: Vec<u64> = c.overlays.layers[at + 1..].iter().map(|l| l.id).collect();
         let leaving = c.overlays.find::<Mission>().map(left).unwrap_or_default();
         let shown = c
             .overlays
@@ -562,7 +561,15 @@ impl Server {
             .filter(|m| m.walk_unsettled())
             .map(Mission::view_shown);
         self.settle_view_left(client, shown);
-        for id in above.into_iter().rev() {
+        // One that closing opens in its place (a reply's box behind its
+        // question) goes too, rather than staying up over the pane.
+        for _ in at..at + 9 {
+            let layers = self.clients.get(&client).map(|c| &c.overlays.layers);
+            let top = layers.and_then(|l| l.last());
+            let Some(over) = top.filter(|l| l.overlay.kind() != "mission") else {
+                break;
+            };
+            let id = over.id;
             self.close_layers(client, |l| l.id == id);
         }
         self.close_overlays(client, "mission");

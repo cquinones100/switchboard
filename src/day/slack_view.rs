@@ -939,7 +939,9 @@ impl Server {
                 }
                 let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
                 let quoted = format!("\"{}\"", crate::ui::draw::cut(first, 60));
-                let question = Confirm::new(reply.question()).list(vec![reply.readers(), quoted]);
+                let question = Confirm::new(reply.question())
+                    .list(vec![reply.readers(), quoted])
+                    .holding_text();
                 server.ask(client, question, move |server, client, yes| {
                     if !yes {
                         // Kept: a reply Slack may have taken still says so.
@@ -1102,7 +1104,7 @@ impl Server {
         if there.is_some() {
             options.push(MenuOption::new("Take me to it"));
         }
-        let menu = Menu::new("No draft made", options).body(why);
+        let menu = Menu::new("No draft made", options).body(why).holding_text();
         self.choose(client, menu, move |server, client, chose| {
             server.slack_reply_box_with(client, reply, &text, mentions, None);
             if let (Some(1), Some(link)) = (chose, there) {

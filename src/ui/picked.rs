@@ -3,6 +3,7 @@
 //! way.
 
 use super::palette::{self, Entry};
+use crate::mux::keys::Action;
 use crate::mux::server::{ClientId, Server};
 
 impl Server {
@@ -35,7 +36,7 @@ impl Server {
         // Over mission control, a pick that isn't one of its views runs
         // in the pane it was opened over, once it has closed; one that
         // reads the view in front keeps it while a view is.
-        let reads_the_view = matches!(&entry.action, crate::mux::keys::Action::Part(c) if crate::mux::part::command(c).is_some_and(|(_, c)| c.reads_view))
+        let reads_the_view = matches!(&entry.action, Action::Part(c) if crate::mux::part::command(c).is_some_and(|(_, c)| c.reads_view))
             && crate::views::Views::shown_in_mission(self, client);
         let action = entry.action.clone();
         let run = move |server: &mut Server, client| {
@@ -46,9 +47,19 @@ impl Server {
             );
             server.act(client, action);
         };
-        if self.mission_in_front(client) && !entry.action.in_mission() && !reads_the_view {
-            return self.leave_mission(client, |server, client| {
-                server.mission_close(client);
+        let closes = !entry.action.in_mission() && !reads_the_view;
+        // A step along the trail, or a tab the view names, may close it.
+        let may_close = closes
+            || reads_the_view
+            || matches!(
+                entry.action,
+                Action::TabBack | Action::TabForward | Action::LastTab
+            );
+        if self.mission_in_front(client) && may_close {
+            return self.leave_mission(client, move |server, client| {
+                if closes {
+                    server.mission_close(client);
+                }
                 run(server, client);
             });
         }

@@ -540,6 +540,23 @@ fn a_wait_in_each_window_ends_in_its_own() {
     });
     assert_eq!(native.boxes.front, Window::Main);
     assert!(top(&native, Window::Main).is_none());
+    // The reply's text is behind that, asked about before it is lost, and
+    // gone with the window rather than up over the workspace.
+    native.send(FromNative::Mission(Act::Close));
+    native.wait("the question", |c| {
+        top(c, Window::Mission)
+            .is_some_and(|b| matches!(b.what, What::Described(Described::Question(_))))
+    });
+    act(&mut native, Window::Mission, describe::Act::Yes);
+    native.wait("the window closed", |c| c.mission.is_none());
+    native.settle();
+    // What the link opened before says of itself may still be up.
+    let only_said = |b: &Shown| matches!(b.what, What::Described(Described::Message(_)));
+    assert!(
+        native.boxes.shown.iter().all(only_said),
+        "{:?}",
+        native.boxes
+    );
 }
 
 /// "Ask Claude where to send this" on the Slack message, asked in mission
@@ -1061,6 +1078,7 @@ fn a_click_outside_a_box_drawn_as_cells_is_the_boxs_own() {
     for closes in [
         FromNative::Mission(Act::Close),
         FromNative::Run("new-tab".into()),
+        FromNative::Run("tab-back".into()),
     ] {
         native.send(closes);
         native.wait("the question", asks);
