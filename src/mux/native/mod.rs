@@ -757,10 +757,6 @@ impl Server {
         })
     }
 
-    /// Sends a native client its screen, once everything is drawn into
-    /// `frame`: `panes`, each drawn and where, `under` the frame before
-    /// anything was drawn over them, and `drawn` the cells of the panes'
-    /// pictures as they were then.
     /// Has a native client open its palette, on what it is about to show.
     pub(crate) fn open_native_palette(&mut self, id: ClientId) {
         if let Some(c) = self.clients.get_mut(&id)
@@ -771,6 +767,10 @@ impl Server {
         }
     }
 
+    /// Sends a native client its screen, once everything is drawn into
+    /// `frame`: `panes`, each drawn and where, `under` the frame before
+    /// anything was drawn over them, and `drawn` the cells of the panes'
+    /// pictures as they were then.
     pub(super) fn draw_native(
         &mut self,
         id: ClientId,
