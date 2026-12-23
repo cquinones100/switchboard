@@ -2789,14 +2789,16 @@ switchboard claude-screen [-t pane]      a Claude pane's screen as JSON, as
                                          terminal's text and background;
                                          refused for a pane not running
                                          Claude and while phone_screen is off
-switchboard claude-keys [-t pane] [-s from] [-l] key
+switchboard claude-keys [-t pane] [-s from] [-u until] [-l] key
                                          press one key by its name (Escape,
                                          BTab, Up, C-c) in a pane running
                                          Claude, or with -l type the words as
                                          they are, with no Enter and no
                                          control character; refused as
                                          claude-screen is and typed in a pane
-                                         (as answer is), -s names who asked
+                                         (as answer is) and past -u, when the
+                                         asker gave up (milliseconds since
+                                         the epoch); -s names who asked
                                          (phone), written in the server's log
                                          without what was typed
 switchboard watch                        every Claude tab's state, last turn

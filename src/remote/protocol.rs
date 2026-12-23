@@ -216,7 +216,16 @@ pub trait Remote {
     fn screen(&self, pane: &str) -> Result<String>;
     /// Keys pressed in the pane by name, or with `text` the words typed as
     /// they are, for `from` (the server's log, which leaves out what).
-    fn keys(&self, pane: &str, words: &[String], text: bool, from: Option<&str>) -> Result<()>;
+    /// `until`, a time in milliseconds since the epoch, past which the
+    /// server presses nothing, the asker having given up by then.
+    fn keys(
+        &self,
+        pane: &str,
+        words: &[String],
+        text: bool,
+        from: Option<&str>,
+        until: Option<i64>,
+    ) -> Result<()>;
     /// `tab_view`, its PR or ticket read again at once ("Read it again").
     fn tab_view_again(&self, pane: &str, kind: &str) -> Result<String>;
     /// The option labeled `label` of mission control's menu for the item
@@ -534,9 +543,20 @@ impl Remote for Server {
         self.said(&["claude-screen", "-t", pane])
     }
 
-    fn keys(&self, pane: &str, words: &[String], text: bool, from: Option<&str>) -> Result<()> {
+    fn keys(
+        &self,
+        pane: &str,
+        words: &[String],
+        text: bool,
+        from: Option<&str>,
+        until: Option<i64>,
+    ) -> Result<()> {
+        let until = until.map(|ms| ms.to_string());
         let mut args = vec!["claude-keys", "-t", pane];
         args.extend(from_args(from));
+        if let Some(ms) = &until {
+            args.extend(["-u", ms.as_str()]);
+        }
         if text {
             args.push("-l");
         }

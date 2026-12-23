@@ -987,6 +987,13 @@ async fn message(
                 "its Claude is showing a prompt: answer that first",
             ));
         }
+        // The form only its screen shows, refused as the server refuses it.
+        if tab["unread"] == true {
+            return Err((
+                StatusCode::CONFLICT,
+                "its Claude is showing a prompt the phone can't read: answer it at the computer or on the tab's screen",
+            ));
+        }
         if text.trim().is_empty() && names.is_empty() {
             return Err((StatusCode::BAD_REQUEST, "nothing to send"));
         }

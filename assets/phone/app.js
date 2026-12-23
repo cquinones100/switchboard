@@ -3038,6 +3038,7 @@ function openScreen(n) {
     const text = field.value;
     if (!text) return;
     field.value = "";
+    lightCtrl(false);
     // Given back to the tab's field when it doesn't land (`givenBack`).
     sendKeys({ text }, (p) => p.lost.push(text));
   };
@@ -3407,7 +3408,7 @@ function channel(stick) {
     for (const when of shown.messages.querySelectorAll(".when")) when.textContent = ago(when.at);
   }
   const newCard = card(tab);
-  const cardKey = tab.prompt ? "prompt:" + tab.prompt.id : newCard ? "answered" : "";
+  const cardKey = tab.prompt ? "prompt:" + tab.prompt.id : newCard && tab.unread ? "unread" : newCard ? "answered" : "";
   const oldCard = shown.now.querySelector(".card");
   const wasTall = oldCard ? oldCard.getBoundingClientRect().height : 0;
   shown.now.replaceChildren(...[newCard, working ? workingLine(tab) : null].filter(Boolean));

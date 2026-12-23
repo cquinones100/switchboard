@@ -514,7 +514,11 @@ impl Remote {
         words: &[String],
         text: bool,
         from: Option<&str>,
+        until: Option<i64>,
     ) -> Result<Reply, String> {
+        if until.is_some_and(|ms| crate::util::now_ms() > ms) {
+            return Err("too late to press: the one who asked gave up on it".into());
+        }
         self.screen_refused(ctx, pane)?;
         let presses = super::screen::keys_of(words, text)?;
         // As keys sent to a pane do, a view scrolled back (copy mode) ends

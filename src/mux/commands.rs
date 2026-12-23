@@ -98,7 +98,7 @@
 //!                                        pins it, or unpinned (src/remote)
 //! claude-screen [-t pane]                a Claude pane's screen as JSON, as
 //!                                        it is drawn (src/remote/screen.rs)
-//! claude-keys [-t pane] [-s from] [-l] key  one key pressed in a Claude
+//! claude-keys [-t pane] [-s from] [-u until] [-l] key  one key pressed in a Claude
 //!                                        pane, or -l text typed (src/remote)
 //! watch                                  every Claude tab's state and last
 //!                                        turn, a JSON line each time they
@@ -356,7 +356,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "claude-keys",
-        "claude-keys [-t pane] [-s from] [-l] key: a key pressed in a pane running Claude by its name (Escape, BTab, Up, C-c), one an ask, refusing a word that names none, or with -l the words typed as they are, with no Enter and no control character; refused for a pane not running Claude, while phone_screen is off and typed in a pane; -s names who asked (phone), written in the server's log without what was typed",
+        "claude-keys [-t pane] [-s from] [-u until] [-l] key: a key pressed in a pane running Claude by its name (Escape, BTab, Up, C-c), one an ask, refusing a word that names none, or with -l the words typed as they are, with no Enter and no control character; refused for a pane not running Claude, while phone_screen is off, typed in a pane and past -u (milliseconds since the epoch, when the asker gave up); -s names who asked (phone), written in the server's log without what was typed",
     ),
     (
         "watch",
@@ -802,10 +802,14 @@ impl Server {
                     self.part::<crate::remote::serve::Remote>()
                         .screen(self, pane)
                 }),
-            "claude-keys" => Args::parse(rest, "ts").and_then(|a| {
+            "claude-keys" => Args::parse(rest, "tsu").and_then(|a| {
                 let pane = self.pane_from(&a, caller)?;
+                let until = match a.value('u') {
+                    Some(ms) => Some(ms.parse::<i64>().map_err(|_| "-u takes milliseconds")?),
+                    None => None,
+                };
                 self.with(|this: &mut crate::remote::serve::Remote, ctx| {
-                    this.keys(ctx, pane, &a.rest, a.has('l'), a.value('s'))
+                    this.keys(ctx, pane, &a.rest, a.has('l'), a.value('s'), until)
                 })
             }),
             // Asked alone, it is answered by `Server::handle` keeping its

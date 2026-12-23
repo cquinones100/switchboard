@@ -6112,6 +6112,10 @@ fn the_phone_reads_a_claude_panes_screen_and_presses_keys_in_it() {
     let (code, _, err) = server.run(&["claude-keys", "-t", &pane, "--", "Upp"]);
     assert_eq!(code, 1);
     assert!(err.contains("isn't a key's name"), "{err}");
+    // A press handed over after its asker gave up is refused.
+    let (code, _, err) = server.run(&["claude-keys", "-t", &pane, "-u", "1", "--", "Up"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("too late to press"), "{err}");
     let log = server.log();
     assert!(log.contains("): Pressed keys on its screen"), "{log}");
     assert!(

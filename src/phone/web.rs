@@ -1160,8 +1160,12 @@ async fn keys(
     } else {
         (vec![text], true)
     };
+    // The app gives a press up after five seconds (its SCREEN_WAIT_MS), so
+    // the server presses nothing it is handed later, which would land on
+    // whatever the pane shows by then once tapped again.
+    let until = crate::util::now_ms() + 5_000;
     ask(move |s| {
-        s.keys(&pane, &words, typed, Some(FROM))
+        s.keys(&pane, &words, typed, Some(FROM), Some(until))
             .map(|()| String::new())
     })
     .await
