@@ -45,7 +45,7 @@ pub fn manifest() -> switchboard_plugin_api::Manifest {
         .palette(
             PHONE_APP,
             "Open the phone app in its own tab",
-            "Serves the phone app on your tailnet alone, for answering, messaging, reminding you of, pinning, stopping, closing and opening your Claude tabs from the phones phone.json lists; needs Tailscale and Settings' Phone app on.",
+            "Serves the phone app on your tailnet alone, for answering, messaging, reminding you of, pinning, stopping, closing and opening your Claude tabs, and pressing keys in a tab's screen, from the phones phone.json lists; needs Tailscale and Settings' Phone app on.",
             &["phone", "remote", "tailscale"],
             None,
         )

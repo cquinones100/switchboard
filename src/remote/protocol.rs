@@ -3,7 +3,9 @@
 //! both ask over its socket. List the tabs (`list`), read a tab's screen
 //! (`capture-pane`), answer its prompt or a dialog before its session
 //! starts (`answer`), send its Claude a message (`answer -m`), clear a
-//! draft left in its prompt box (`clear-draft`), stop a turn (`stop`),
+//! draft left in its prompt box (`clear-draft`), read a Claude pane's
+//! screen and press keys in it (`claude-screen`, `claude-keys`), stop a
+//! turn (`stop`),
 //! mark it seen (`seen`), set its reminder (`remind`), pin it (`pin`),
 //! close it (`kill-tab`), read its PR, ticket or note (`phone-tab`), run a
 //! mission control view's menu option (`phone-item`, `phone-view`), open

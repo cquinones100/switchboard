@@ -570,7 +570,7 @@ body { position: fixed; inset: 0; height: auto; }
   place-items: center;
   padding: env(safe-area-inset-top) 0 var(--inset-bottom);
   overflow: hidden;
-  /* Its pinch and drag are app.js's own, the one zoom in the app. */
+  /* Its pinch and drag are app.js's own, as the screen view's are. */
   touch-action: none;
 }
 .full img {

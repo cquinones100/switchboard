@@ -324,10 +324,10 @@ impl Remote {
                 );
             }
             (true, None) if self.unread_prompt(ctx, pane) => {
-                return Err(
-                    "its Claude is showing a prompt the phone can't read: answer it at the computer"
-                        .into(),
-                );
+                return Err(format!(
+                    "its Claude is showing a prompt the phone can't read: answer it at the computer{}",
+                    on_its_screen()
+                ));
             }
             (true, _) if reply.trim().is_empty() => return Err("nothing to send".into()),
             // A picker of a dialog's shape in a running session, which Enter
@@ -335,7 +335,10 @@ impl Remote {
             // would go with the words, are left for the computer, as mission
             // control's answer box leaves them.
             (true, _) if self.dialog(ctx, pane).is_some() => {
-                return Err("its Claude is showing a dialog: answer it at the computer".into());
+                return Err(format!(
+                    "its Claude is showing a dialog: answer it at the computer{}",
+                    on_its_screen()
+                ));
             }
             (true, _) if !how.after_draft && self.draft(ctx, pane).is_some() => {
                 return Err(
@@ -843,6 +846,16 @@ impl Remote {
             .map(|t| t.display_name().to_string())
             .unwrap_or_default();
         eprintln!("switchboard server: from your {from}: tab {n} ({name}): {what}");
+    }
+}
+
+/// Where else a prompt the phone can't read is answered: its screen,
+/// while Settings' `phone_screen` is on.
+fn on_its_screen() -> &'static str {
+    if settings::is_on(settings::Key::PHONE_SCREEN) {
+        " or on the tab's screen"
+    } else {
+        ""
     }
 }
 

@@ -96,6 +96,10 @@
 //!                                        it) or cleared (src/remote)
 //! pin [-t pane] [-s from] [-u]           a Claude pane's tab pinned as M-f
 //!                                        pins it, or unpinned (src/remote)
+//! claude-screen [-t pane]                a Claude pane's screen as JSON, as
+//!                                        it is drawn (src/remote/screen.rs)
+//! claude-keys [-t pane] [-s from] [-l] key  one key pressed in a Claude
+//!                                        pane, or -l text typed (src/remote)
 //! watch                                  every Claude tab's state and last
 //!                                        turn, a JSON line each time they
 //!                                        change, until it hangs up
@@ -1365,8 +1369,10 @@ impl Server {
             // `answer` presses a prompt's option for whoever asks, so it
             // isn't one more way for a Claude to approve what it asked
             // permission for; send-keys typed in a pane still reaches any
-            // pane. The other two change marks a pane may not.
-            "answer" | "move-in-place" | "clear-worktree" => Err(format!(
+            // pane. `claude-keys` presses any key in a Claude pane, a prompt's
+            // answer among them, so it is refused the same way. `move-in-place`
+            // and `clear-worktree` change marks a pane may not.
+            "answer" | "claude-keys" | "move-in-place" | "clear-worktree" => Err(format!(
                 "switchboard {name} is asked by Switchboard's own programs, not typed in a pane"
             )),
             "set" => {

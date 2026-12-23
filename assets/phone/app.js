@@ -309,8 +309,24 @@ function api(path, body) {
   return body === undefined ? request(path) : whileSending(() => request(path, body));
 }
 
-async function request(path, body) {
+// A request given up after `ms`, so one stalled on a network gone quiet
+// fails rather than waiting for good.
+async function requestWithin(path, body, ms) {
+  const stop = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = setTimeout(() => stop && stop.abort(), ms);
+  try {
+    return await request(path, body, stop && stop.signal);
+  } catch (e) {
+    if (stop && stop.signal.aborted) throw new Error("the computer didn't answer");
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function request(path, body, signal) {
   const res = await fetch(path, {
+    signal,
     method: body === undefined ? "GET" : "POST",
     headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...buildHeader() },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -2372,7 +2388,7 @@ function message(m, i, all) {
 const imageUrl = (name) => "/api/images/" + encodeURIComponent(name);
 
 // An image shown whole, over the channel, until its × or a tap while it is
-// at its fitted size. It zooms and pans, the one thing in the app that does:
+// at its fitted size. It zooms and pans, as a tab's screen does (`pinchable`):
 // two fingers pinch it about the point between them (a trackpad's pinch in
 // Chrome, a wheel with Ctrl, in the preview), one finger (or the mouse) drags it while
 // zoomed, and a double tap zooms to 2.5× there or back to fitted. The zoom is
@@ -2955,6 +2971,9 @@ function composer() {
 // types what is given into the pane as it is, without Enter. The server
 // refuses both once Claude has left the pane, and the view says why.
 
+// How long a read or a press of the screen may take before it is given up,
+// a press given up dropping the ones after it.
+const SCREEN_WAIT_MS = 5000;
 const SCREEN_MS = 500; // how often the open screen is read again
 const SCREEN_ZOOM_MOST = 4;
 let screenShown = null; // { n, index, box, pan, term, error, ctrl, ctrlLit, field, timer, reading, again, said, zoom, data, pinch }
@@ -3029,8 +3048,11 @@ function openScreen(n) {
   // With Ctrl lit, the next letter typed goes as Ctrl and that letter, alone.
   field.addEventListener("input", (e) => {
     if (!screenShown || !screenShown.ctrlLit || !e.data) return;
+    // The letter just typed, before the caret, taken back out.
     const ch = [...e.data].pop();
-    field.value = field.value.slice(0, field.value.length - ch.length);
+    const at = field.selectionStart == null ? field.value.length : field.selectionStart;
+    field.value = field.value.slice(0, at - ch.length) + field.value.slice(at);
+    if (field.setSelectionRange) field.setSelectionRange(at - ch.length, at - ch.length);
     pressKey(ch.toLowerCase());
   });
   const head = el(
@@ -3110,7 +3132,7 @@ function sendKeys(body, failed) {
       return givenBack(shownNow.n);
     }
     try {
-      await api("/api/tabs/" + shownNow.n + "/keys", body);
+      await whileSending(() => requestWithin("/api/tabs/" + shownNow.n + "/keys", body, SCREEN_WAIT_MS));
       // A view opened again while this was waiting gets its kept text now.
       givenBack(shownNow.n);
       if (screenShown === shownNow) readScreen();
@@ -3151,7 +3173,7 @@ async function readScreen() {
   clearTimeout(shownNow.timer);
   shownNow.reading = true;
   try {
-    const data = await request("/api/tabs/" + shownNow.n + "/screen");
+    const data = await requestWithin("/api/tabs/" + shownNow.n + "/screen", undefined, SCREEN_WAIT_MS);
     if (screenShown !== shownNow) return;
     shownNow.data = data;
     screenSays("");
