@@ -3072,8 +3072,9 @@ function sendKeys(body, failed) {
   const shownNow = screenShown;
   if (!shownNow) return;
   shownNow.said = "";
+  // Presses already made still go once the view closes; a failure then is
+  // said in a toast, the view's line gone with it.
   const send = async () => {
-    if (screenShown !== shownNow) return;
     if (shownNow.dropped !== dropped) return failed && failed(shownNow);
     try {
       await api("/api/tabs/" + shownNow.n + "/keys", body);
@@ -3082,8 +3083,9 @@ function sendKeys(body, failed) {
       shownNow.dropped++;
       shownNow.back = 0;
       if (failed) failed(shownNow);
-      if (screenShown !== shownNow) return;
-      shownNow.said = String(e.message || e);
+      const words = String(e.message || e);
+      if (screenShown !== shownNow) return toast(words, true);
+      shownNow.said = words;
       screenSays("");
     }
   };

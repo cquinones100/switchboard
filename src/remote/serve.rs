@@ -506,13 +506,9 @@ impl Remote {
     ) -> Result<Reply, String> {
         self.screen_refused(ctx, pane)?;
         let presses = super::screen::keys_of(words, text)?;
-        // As a key typed at the computer does, the pane's view comes back
-        // down to what the keys reach.
-        if let Some(slot) = ctx.pane_mut(pane)
-            && slot.pane.scrolled() > 0
-        {
-            slot.pane.scroll_to_bottom();
-        }
+        // As keys sent to a pane do, a view scrolled back (copy mode) ends
+        // and comes back down to what the keys reach.
+        ctx.leave_copy(pane);
         ctx.press(pane, presses);
         if let Some(from) = from
             && let Some(tab) = ctx.pane(pane).map(|slot| slot.tab)
