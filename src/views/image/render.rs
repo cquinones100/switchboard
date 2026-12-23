@@ -37,7 +37,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use image::{GenericImageView, ImageFormat, Rgba, RgbaImage, imageops};
@@ -112,10 +112,9 @@ pub fn reaches_bottom(img: &RgbaImage) -> bool {
 }
 
 /// The process groups of the Chromes this process has running, each led
-/// by its Chrome, so a view closing can stop them (`stop_all`): slots of
-/// atomics rather than a locked set, since a signal handler reads them as
-/// the workspace hangs a view's pane up (`stop_on_hangup`). A Chrome past
-/// the slots, which no view starts, isn't tracked.
+/// by its Chrome, so a view closing can stop them (`stop_for_good`),
+/// however it closes: a hangup doesn't reach them. A Chrome past the slots,
+/// which no view starts, isn't tracked.
 static RUNNING: [AtomicI32; 8] = [const { AtomicI32::new(0) }; 8];
 
 pub(crate) fn track(pid: i32) {
@@ -131,10 +130,18 @@ pub(crate) fn untrack(pid: i32) {
     }
 }
 
+/// Set as the view closes: no Chrome is started from then on.
+static CLOSING: AtomicBool = AtomicBool::new(false);
+
 /// Every Chrome this process still has running stopped, with what it
-/// started, as a view closes, so none goes on drawing for a view that is
-/// gone. Safe in a signal handler: atomics and `kill` alone.
-pub fn stop_all() {
+/// started, as a view closes, and none started after, so none goes on
+/// drawing for a view that is gone.
+pub fn stop_for_good() {
+    CLOSING.store(true, Ordering::SeqCst);
+    stop_all();
+}
+
+fn stop_all() {
     for slot in &RUNNING {
         let pid = slot.swap(0, Ordering::SeqCst);
         if pid > 0 {
@@ -142,29 +149,6 @@ pub fn stop_all() {
             unsafe {
                 libc::kill(-pid, libc::SIGKILL);
             }
-        }
-    }
-}
-
-extern "C" fn on_hangup(signal: libc::c_int) {
-    stop_all();
-    // SAFETY: the signal's own action put back and the signal sent again,
-    // so the process ends as it would have; both are async-signal-safe.
-    unsafe {
-        libc::signal(signal, libc::SIG_DFL);
-        libc::raise(signal);
-    }
-}
-
-/// Stops this process's Chromes when the workspace hangs its pane up or
-/// ends it (SIGHUP, SIGTERM), as closing a view with its key does, before
-/// the process ends as the signal says; Chrome runs in a group of its own,
-/// which the hangup doesn't reach.
-pub fn stop_on_hangup() {
-    for signal in [libc::SIGHUP, libc::SIGTERM] {
-        // SAFETY: a handler that only reads atomics and sends signals.
-        unsafe {
-            libc::signal(signal, on_hangup as *const () as libc::sighandler_t);
         }
     }
 }
@@ -446,6 +430,9 @@ impl Renderer {
         cdn: usize,
     ) -> Result<String, String> {
         let program = self.chrome.as_ref().ok_or(NEEDS_CHROME)?;
+        if CLOSING.load(Ordering::SeqCst) {
+            return Err("the view is closing".into());
+        }
         if cdn > 0 {
             crate::requests::count_n("cdn.jsdelivr.net", "HTTPS", SOURCE, cdn);
         }
@@ -473,6 +460,10 @@ impl Renderer {
             .map_err(|e| format!("couldn't start Chrome ({}): {e}", program.display()))?;
         let pid = child.id() as i32;
         track(pid);
+        // Started as the view began to close, and maybe tracked too late.
+        if CLOSING.load(Ordering::SeqCst) {
+            stop_all();
+        }
         let mut stdout = child.stdout.take();
         let reader = std::thread::spawn(move || {
             let mut text = String::new();

@@ -61,7 +61,6 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -85,6 +84,7 @@ use super::text::Text;
 use super::{easy, finder::finder, squash};
 use crate::host::settings;
 use crate::util;
+use switchboard_ui::events;
 use switchboard_ui::input::{Input, Key, KeyCode, Mods, Mouse, MouseButton, MouseKind, Parser};
 use switchboard_ui::screen::Screen;
 use switchboard_ui::{
@@ -5284,13 +5284,6 @@ impl Drop for Term {
     }
 }
 
-/// Set by SIGHUP or SIGTERM: the app saves and ends at the next turn.
-static ENDED: AtomicBool = AtomicBool::new(false);
-
-extern "C" fn on_signal(_: libc::c_int) {
-    ENDED.store(true, Ordering::Relaxed);
-}
-
 /// How often UX 2.0's background look asks the server for its tabs.
 const TABS_EVERY: Duration = Duration::from_secs(3);
 
@@ -5466,12 +5459,7 @@ pub fn run(program: &str, store: Store) -> ExitCode {
     let opts = Options::read();
     let mut store = store;
     store.server = opts.server;
-    for signal in [libc::SIGHUP, libc::SIGTERM] {
-        // SAFETY: a handler that only stores to an atomic.
-        unsafe {
-            libc::signal(signal, on_signal as *const () as libc::sighandler_t);
-        }
-    }
+    events::end_on_signals();
     let term = match Term::enter() {
         Ok(t) => t,
         Err(e) => {
@@ -5548,7 +5536,7 @@ pub fn run(program: &str, store: Store) -> ExitCode {
     let mut screen = Screen::default();
     let mut size = (cols, rows);
     let mut dirty = true;
-    while !app.quit && !ENDED.load(Ordering::Relaxed) {
+    while !app.quit && !events::ended() {
         match rx.recv_timeout(Duration::from_millis(50)) {
             Ok(msg) => {
                 app.handle(msg);

@@ -48,6 +48,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::terminal;
 use serde_json::{Value, json};
+use switchboard_ui::events::{self, Next};
 
 use crate::diff::in_place::IN_PLACE;
 use crate::integrations::{github, linear};
@@ -734,6 +735,13 @@ pub fn main(args: Vec<String>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Asked on its socket as the PR view is: `reread` alone says how it
+    // went, the lookups' word (never sent to it) quiet.
+    let (asks_tx, asks) = channel();
+    let _listening = crate::views::follow::listen_here(asks_tx, None);
+    // Caught only now: a view replaced before then ends at once, rather than
+    // go on to take a socket that is the next one's.
+    events::end_on_signals();
     let (cols, rows) = terminal::size().unwrap_or((80, 24));
     let (tx, rx): (Sender<Msg>, Receiver<Msg>) = channel();
     let cell = cell();
@@ -799,10 +807,6 @@ pub fn main(args: Vec<String>) -> ExitCode {
         }
         app.read_again(false);
     }
-    // Asked on its socket as the PR view is: `reread` alone says how it
-    // went, the lookups' word (never sent to it) quiet.
-    let (asks_tx, asks) = channel();
-    let _listening = crate::views::follow::listen_here(asks_tx, None);
     loop {
         while let Ok(ask) = asks.try_recv() {
             use crate::views::follow::Ask;
@@ -815,38 +819,34 @@ pub fn main(args: Vec<String>) -> ExitCode {
             }
         }
         app.settle();
-        match event::poll(Duration::from_millis(100)) {
-            Ok(true) => match event::read() {
-                Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => {
-                    if !app.key(k.code, k.modifiers) {
-                        break;
+        match events::next(Duration::from_millis(100)) {
+            Next::Event(Event::Key(k)) if k.kind != KeyEventKind::Release => {
+                if !app.key(k.code, k.modifiers) {
+                    break;
+                }
+            }
+            Next::Event(Event::Resize(c, r)) => app.resized = Some((Instant::now(), c, r)),
+            // The wheel pages three a step, as the workspace's three keys
+            // a step did while the view took no mouse.
+            Next::Event(Event::Mouse(m)) => match m.kind {
+                event::MouseEventKind::Down(event::MouseButton::Left) => app.click(m.column, m.row),
+                event::MouseEventKind::ScrollDown | event::MouseEventKind::ScrollUp => {
+                    let down = m.kind == event::MouseEventKind::ScrollDown;
+                    let key = KeyCode::Char(if down { 'j' } else { 'k' });
+                    for _ in 0..3 {
+                        app.key(key, KeyModifiers::NONE);
                     }
                 }
-                Ok(Event::Resize(c, r)) => app.resized = Some((Instant::now(), c, r)),
-                // The wheel pages three a step, as the workspace's three keys
-                // a step did while the view took no mouse.
-                Ok(Event::Mouse(m)) => match m.kind {
-                    event::MouseEventKind::Down(event::MouseButton::Left) => {
-                        app.click(m.column, m.row)
-                    }
-                    event::MouseEventKind::ScrollDown | event::MouseEventKind::ScrollUp => {
-                        let down = m.kind == event::MouseEventKind::ScrollDown;
-                        let key = KeyCode::Char(if down { 'j' } else { 'k' });
-                        for _ in 0..3 {
-                            app.key(key, KeyModifiers::NONE);
-                        }
-                    }
-                    event::MouseEventKind::Moved => app.moved(m.column, m.row),
-                    _ => {}
-                },
-                Ok(_) => {}
-                Err(_) => break,
+                event::MouseEventKind::Moved => app.moved(m.column, m.row),
+                _ => {}
             },
-            Ok(false) => {}
-            Err(_) => break,
+            Next::Event(_) | Next::Quiet => {}
+            Next::Gone => break,
         }
     }
     drop(screen);
+    // Before its folder goes, which a Chrome still drawing would fill again.
+    render::stop_for_good();
     drop(work);
     ExitCode::SUCCESS
 }

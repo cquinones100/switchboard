@@ -18,6 +18,7 @@ use switchboard::mux::proto::{self, ClientMsg, ServerMsg};
 use switchboard::ui::headless::Screen;
 
 pub mod http;
+pub mod reap;
 pub mod stand_in;
 
 pub const BIN: &str = env!("CARGO_BIN_EXE_switchboard");
@@ -120,11 +121,13 @@ pub fn write_settings_to(file: &Path, settings: serde_json::Value) {
     switchboard::util::write_atomic(file, serde_json::Value::Object(all).to_string()).unwrap();
 }
 
-/// A temporary directory, removed when dropped.
+/// A temporary directory, removed when dropped, with whatever a test left
+/// running at home in it ended first.
 pub struct TempDir(pub PathBuf);
 
 impl TempDir {
     pub fn new(prefix: &str) -> TempDir {
+        reap::watch_this_run();
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let dir = PathBuf::from("/tmp").join(format!("{prefix}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -139,6 +142,7 @@ impl TempDir {
 
 impl Drop for TempDir {
     fn drop(&mut self) {
+        reap::end_homed_in(&self.0);
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
@@ -161,6 +165,9 @@ pub struct TestServer {
     /// Whether it has been launched, so what marks a first start is written
     /// once.
     started_once: bool,
+    /// What each server of the test's started, ended with the test: a
+    /// restart leaves it running, as a routine's run outlives the server.
+    families: Vec<reap::Family>,
 }
 
 impl TestServer {
@@ -221,6 +228,7 @@ impl TestServer {
             bin: PathBuf::from(BIN),
             starters,
             started_once: false,
+            families: Vec::new(),
         };
         server.launch();
         server
@@ -259,6 +267,7 @@ impl TestServer {
             bin: bin.clone(),
             starters: false,
             started_once: false,
+            families: Vec::new(),
         };
         server.launch();
         (server, bin)
@@ -281,6 +290,7 @@ impl TestServer {
             bin: PathBuf::from(BIN),
             starters: false,
             started_once: false,
+            families: Vec::new(),
         };
         server.launch();
         server
@@ -385,6 +395,7 @@ impl TestServer {
     /// Asks the server to end, then makes sure it has.
     fn stop(&mut self) {
         if let Some(mut child) = self.child.take() {
+            let mut family = reap::Family::of(child.id());
             let _ = UnixStream::connect(self.socket()).map(|mut s| {
                 s.write_all(&proto::encode_client(&ClientMsg::Command {
                     args: vec!["kill-server".into()],
@@ -401,8 +412,11 @@ impl TestServer {
             while Instant::now() < deadline && child.try_wait().ok().flatten().is_none() {
                 std::thread::sleep(Duration::from_millis(20));
             }
+            // What it started as it ended, while it can still be told.
+            family.look();
             let _ = child.kill();
             let _ = child.wait();
+            self.families.push(family);
         }
     }
 
@@ -591,11 +605,14 @@ impl TestServer {
 }
 
 impl Drop for TestServer {
-    /// Ends the server, then fails the test if a stand-in on its PATH
-    /// refused a call: the code made one the real program would refuse,
-    /// however quietly it took the failure.
+    /// Ends the server and everything it started, then fails the test if a
+    /// stand-in on its PATH refused a call: the code made one the real
+    /// program would refuse, however quietly it took the failure.
     fn drop(&mut self) {
         self.stop();
+        for family in &mut self.families {
+            family.end();
+        }
         if !std::thread::panicking() {
             stand_in::assert_none_refused(&self.home.join("bin"));
         }

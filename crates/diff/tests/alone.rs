@@ -7,7 +7,8 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
@@ -17,6 +18,10 @@ const BINARY: &str = env!("CARGO_BIN_EXE_switchboard-diff");
 
 /// How long anything is waited for, on a computer however busy.
 const PATIENCE: Duration = Duration::from_secs(60);
+
+/// How long the diff may take to end: a second, and what a busy computer
+/// adds to it.
+const ENDS_WITHIN: Duration = Duration::from_secs(5);
 
 /// A folder for the test under `/tmp`, removed when it ends.
 struct Tmp(PathBuf);
@@ -161,6 +166,38 @@ fn it_shows_a_branch_s_changes_in_a_terminal_with_no_server() {
     }
 }
 
+/// What ends the diff under a test.
+type End = fn(&mut Running);
+
+#[test]
+fn it_ends_within_a_second_of_its_terminal_closing_or_of_sigterm() {
+    let tmp = Tmp::new("ends");
+    let home = tmp.home();
+    let repo = repository(&tmp);
+    let ends: [(&str, End); 3] = [
+        ("its terminal closed", Running::close_terminal),
+        // Closed in the middle of a key's bytes, which crossterm waits for
+        // the rest of.
+        ("its terminal closed mid-key", |diff| {
+            diff.send(b"\x1b[<35;4");
+            std::thread::sleep(Duration::from_millis(200));
+            diff.close_terminal();
+        }),
+        ("SIGTERM", |diff| {
+            let pid = diff.child.process_id().unwrap();
+            // SAFETY: a signal to this test's own child.
+            unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+        }),
+    ];
+    for (what, end) in ends {
+        let mut diff = Running::start(&repo, &home, &[]);
+        diff.wait_drawn("listed the branch's files", &["alpha.txt", "beta.txt"]);
+        end(&mut diff);
+        let took = diff.wait_gone();
+        assert!(took < ENDS_WITHIN, "{what}: it took {took:?}");
+    }
+}
+
 #[test]
 fn it_names_itself_and_its_usage() {
     let tmp = Tmp::new("usage");
@@ -218,7 +255,23 @@ struct Running {
     writer: Box<dyn Write + Send>,
     rx: mpsc::Receiver<Vec<u8>>,
     drawn: String,
-    _master: Box<dyn portable_pty::MasterPty + Send>,
+    master: Option<Box<dyn portable_pty::MasterPty + Send>>,
+    /// Set for the thread that reads the terminal to let it go.
+    let_go: Arc<AtomicBool>,
+}
+
+impl Drop for Running {
+    /// Ends the diff when a test failed before it could.
+    fn drop(&mut self) {
+        if let Ok(None) = self.child.try_wait() {
+            if let Some(pid) = self.child.process_id() {
+                // SAFETY: a signal to the group of a child not yet reaped,
+                // which leads it.
+                unsafe { libc::killpg(pid as libc::pid_t, libc::SIGKILL) };
+            }
+            let _ = self.child.wait();
+        }
+    }
 }
 
 impl Running {
@@ -245,11 +298,33 @@ impl Running {
         let child = pty.slave.spawn_command(command).expect("it starts");
         drop(pty.slave);
         let mut reader = pty.master.try_clone_reader().unwrap();
+        let fd = pty.master.as_raw_fd().expect("a PTY's descriptor");
+        let let_go = Arc::new(AtomicBool::new(false));
+        let is_let_go = let_go.clone();
         let writer = pty.master.take_writer().unwrap();
         let (tx, rx) = mpsc::channel::<Vec<u8>>();
         std::thread::spawn(move || {
             let mut buf = [0u8; 8192];
-            while let Ok(n) = reader.read(&mut buf) {
+            loop {
+                // The terminal is held open until this thread ends, so it
+                // looks at whether to between short waits.
+                let mut poll = libc::pollfd {
+                    fd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                // SAFETY: one pollfd, owned here; the descriptor is open for
+                // as long as this thread isn't let go.
+                let ready = unsafe { libc::poll(&raw mut poll, 1, 20) };
+                if is_let_go.load(Ordering::SeqCst) {
+                    break;
+                }
+                if ready == 0 {
+                    continue;
+                }
+                let Ok(n) = reader.read(&mut buf) else {
+                    break;
+                };
                 if n == 0 || tx.send(buf[..n].to_vec()).is_err() {
                     break;
                 }
@@ -260,7 +335,8 @@ impl Running {
             writer,
             rx,
             drawn: String::new(),
-            _master: pty.master,
+            master: Some(pty.master),
+            let_go,
         }
     }
 
@@ -275,6 +351,27 @@ impl Running {
             }
         }
         self.drawn.clear();
+    }
+
+    /// Closes the terminal under the diff, every descriptor of it this
+    /// process holds.
+    fn close_terminal(&mut self) {
+        self.let_go.store(true, Ordering::SeqCst);
+        while let Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) =
+            self.rx.recv_timeout(Duration::from_millis(20))
+        {}
+        self.writer = Box::new(std::io::sink());
+        self.master = None;
+    }
+
+    /// How long the diff took to end.
+    fn wait_gone(&mut self) -> Duration {
+        let start = Instant::now();
+        while self.child.try_wait().unwrap().is_none() {
+            assert!(start.elapsed() < PATIENCE, "the diff still runs");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        start.elapsed()
     }
 
     fn send(&mut self, keys: &[u8]) {

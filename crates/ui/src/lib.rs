@@ -22,6 +22,7 @@
 //! - `theme`: dark and light, the palettes, and which is in use.
 //! - `look`: the settings a box follows (`Look`).
 //! - `input`: the bytes a terminal sends, as keys, mouse and paste.
+//! - `events`: the wait for what a terminal sends, over once it is gone.
 //! - `terminal`: a terminal asked for the colours it draws in.
 //! - `screen`: a frame sent to a terminal as what changed since the last.
 //! - `overlay`: a box over what a program draws, and what comes of a key
@@ -40,6 +41,7 @@
 pub mod confirm;
 pub mod describe;
 pub mod draw;
+pub mod events;
 pub mod field;
 pub mod form;
 pub mod input;

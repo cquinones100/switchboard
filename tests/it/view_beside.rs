@@ -5,7 +5,10 @@
 
 use serde_json::Value;
 
-use crate::common::TestServer;
+use std::time::{Duration, Instant};
+
+use crate::common::{self, TestServer};
+use switchboard::mux::procinfo;
 
 fn panes(list: &Value) -> Vec<Value> {
     list["sessions"][0]["tabs"][0]["panes"]
@@ -68,4 +71,41 @@ fn the_view_opens_beside_the_pane_once_and_follows_its_file() {
     assert_eq!(after.len(), 2, "{list}");
     let view = after.iter().find(|p| p["id"] == view_id).unwrap();
     assert!(view.to_string().contains("ticket.md"), "{list}");
+}
+
+#[test]
+fn a_view_replaced_in_its_pane_leaves_the_next_one_its_mark_to_draw_pictures() {
+    let server = TestServer::start_with_settings(r#"{"lone_pane_width": "80"}"#);
+    let mut client = server.attach_as("xterm-kitty", 240, 40);
+    client.wait_text("SIDE PANEL");
+    let pane = panes(&server.list())[0]["id"].as_str().unwrap().to_string();
+    let beside = || {
+        panes(&server.list())
+            .into_iter()
+            .find(|p| p["id"] != pane.as_str())
+            .expect("the view's pane")
+    };
+    let is_marked = || beside().to_string().contains("@allow_passthrough");
+    let mut before = None;
+    for n in 0..4 {
+        let name = format!("page-{n}.md");
+        let words = format!("The words of page {n}.");
+        std::fs::write(
+            server.dir.path().join(&name),
+            format!("# Page {n}\n\n{words}\n"),
+        )
+        .unwrap();
+        let (code, _, err) = server.typed_in(&pane, &["view-beside", &name]);
+        assert_eq!(code, 0, "{err}");
+        client.wait_text(&words);
+        let pid = beside()["pid"].as_u64().unwrap() as u32;
+        // The one before has ended, with whatever it does as it ends.
+        let deadline = common::deadline(Duration::from_secs(5));
+        while before.is_some_and(|old| procinfo::started_at(old).is_some()) {
+            assert!(Instant::now() < deadline, "the view before still runs");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        before = Some(pid);
+        assert!(is_marked(), "page {n}: {}", beside());
+    }
 }

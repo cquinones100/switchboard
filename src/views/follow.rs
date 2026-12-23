@@ -172,12 +172,16 @@ impl Follow {
     }
 }
 
-/// The view's socket, removed as the view ends.
+/// The view's socket, removed as the view ends, but for one hung up: its
+/// path is the pane's, where another view may listen already, and one left
+/// behind is taken over by the next.
 pub struct Listening(PathBuf);
 
 impl Drop for Listening {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        if !switchboard_ui::events::hung_up() {
+            let _ = std::fs::remove_file(&self.0);
+        }
     }
 }
 

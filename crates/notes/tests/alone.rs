@@ -71,6 +71,22 @@ fn run(home: &Path, args: &[&str]) -> std::process::Output {
         .expect("it runs")
 }
 
+/// Notes as a test runs it, ended when the test failed before it could.
+struct Ended(Box<dyn portable_pty::Child + Send + Sync>);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        if let Ok(None) = self.0.try_wait() {
+            if let Some(pid) = self.0.process_id() {
+                // SAFETY: a signal to the group of a child not yet reaped,
+                // which leads it.
+                unsafe { libc::killpg(pid as libc::pid_t, libc::SIGKILL) };
+            }
+            let _ = self.0.wait();
+        }
+    }
+}
+
 #[test]
 fn it_opens_a_note_in_a_terminal_with_no_server() {
     let tmp = Tmp::new("alone");
@@ -105,7 +121,7 @@ fn it_opens_a_note_in_a_terminal_with_no_server() {
     for (key, value) in env(&home) {
         command.env(key, value);
     }
-    let mut child = pty.slave.spawn_command(command).expect("it starts");
+    let mut child = Ended(pty.slave.spawn_command(command).expect("it starts"));
     drop(pty.slave);
     let mut reader = pty.master.try_clone_reader().unwrap();
     let mut writer = pty.master.take_writer().unwrap();
@@ -155,12 +171,9 @@ fn it_opens_a_note_in_a_terminal_with_no_server() {
     writer.flush().unwrap();
     let deadline = Instant::now() + PATIENCE;
     let status = loop {
-        match child.try_wait().unwrap() {
+        match child.0.try_wait().unwrap() {
             Some(status) => break status,
-            None if Instant::now() >= deadline => {
-                let _ = child.kill();
-                panic!(":q didn't end Notes");
-            }
+            None if Instant::now() >= deadline => panic!(":q didn't end Notes"),
             None => std::thread::sleep(Duration::from_millis(20)),
         }
     };

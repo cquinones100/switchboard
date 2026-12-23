@@ -48,10 +48,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{
-    self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
-    MouseEventKind,
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use crossterm::terminal;
+use switchboard_ui::events::{self, Next};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::cdp::{self, Ask, KeyPress, Size, Update, Vim};
@@ -144,66 +144,6 @@ fn show(viewer: &mut Viewer, id: u32) {
     let _ = out.flush();
 }
 
-/// Where the hangup handler writes, to wake the view.
-static WAKE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
-
-/// Whether the workspace hung the pane up or ended it, for the screens
-/// that wait for a key rather than on the view's channel.
-static HUNG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-extern "C" fn on_hangup(_signal: libc::c_int) {
-    HUNG.store(true, std::sync::atomic::Ordering::SeqCst);
-    let fd = WAKE.load(std::sync::atomic::Ordering::SeqCst);
-    if fd >= 0 {
-        // SAFETY: write is async-signal-safe, the byte a static.
-        unsafe {
-            libc::write(fd, b"h".as_ptr().cast(), 1);
-        }
-    }
-}
-
-/// The workspace hanging the pane up or ending it caught, rather than
-/// ending the view at once, so it closes its page in the views' Chrome
-/// (and Chrome, with the last) as M-Esc does: the end of a pipe that says
-/// so, read once the view waits.
-fn catch_hangup() -> Option<i32> {
-    catch_signals();
-    let mut fds = [0; 2];
-    // SAFETY: a pipe of two descriptors, which the handler writes to.
-    unsafe {
-        if libc::pipe(fds.as_mut_ptr()) != 0 {
-            return None;
-        }
-    }
-    WAKE.store(fds[1], std::sync::atomic::Ordering::SeqCst);
-    Some(fds[0])
-}
-
-/// SIGHUP and SIGTERM caught as `HUNG` (and a byte on the pipe, once
-/// `catch_hangup` has made one), so the view ends as it chooses, with the
-/// terminal given back.
-fn catch_signals() {
-    // SAFETY: a handler that only stores to atomics and writes a byte.
-    unsafe {
-        for signal in [libc::SIGHUP, libc::SIGTERM] {
-            libc::signal(signal, on_hangup as *const () as libc::sighandler_t);
-        }
-    }
-}
-
-/// Whether the terminal on `fd` is gone: its other end closed, as when
-/// the pane closes, where a read neither waits nor brings an event.
-fn terminal_gone(fd: i32) -> bool {
-    let mut poll = libc::pollfd {
-        fd,
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    // SAFETY: one pollfd, on the stack, and no wait.
-    let ready = unsafe { libc::poll(&raw mut poll, 1, 0) };
-    ready > 0 && poll.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
-}
-
 /// How a screen that waits for a key ended.
 #[derive(Debug, PartialEq)]
 enum Closed {
@@ -215,54 +155,28 @@ enum Closed {
     Ready,
 }
 
-/// How often a waiting screen looks for a hangup and for what it waits for.
+/// How long a waiting screen waits before it looks for what it waits for.
 const LOOK: Duration = Duration::from_millis(250);
 
-/// Waits on the terminal `tty` until a key or a click, a hangup, or
-/// `ready`, taking events from `next` (an event, or none within the
-/// time given), so it never spins once the terminal is gone.
+/// Waits until a key or a click, the end of the terminal, or `ready`,
+/// taking what comes from `next` (`events::next`).
 fn wait_to_close(
-    tty: i32,
     mut ready: impl FnMut() -> bool,
-    mut next: impl FnMut(Duration) -> io::Result<Option<Event>>,
+    mut next: impl FnMut(Duration) -> Next,
 ) -> Closed {
     loop {
-        if HUNG.load(std::sync::atomic::Ordering::SeqCst) || terminal_gone(tty) {
-            return Closed::Hangup;
-        }
         if ready() {
             return Closed::Ready;
         }
         match next(LOOK) {
-            Ok(Some(Event::Key(k))) if k.kind != KeyEventKind::Release => return Closed::ByYou,
-            Ok(Some(Event::Mouse(m))) if matches!(m.kind, MouseEventKind::Down(_)) => {
+            Next::Event(Event::Key(k)) if k.kind != KeyEventKind::Release => return Closed::ByYou,
+            Next::Event(Event::Mouse(m)) if matches!(m.kind, MouseEventKind::Down(_)) => {
                 return Closed::ByYou;
             }
-            Ok(_) => {}
-            Err(_) => return Closed::Hangup,
+            Next::Event(_) | Next::Quiet => {}
+            Next::Gone => return Closed::Hangup,
         }
     }
-}
-
-/// The pane's next event within `within`, from crossterm.
-fn term_event(within: Duration) -> io::Result<Option<Event>> {
-    if event::poll(within)? {
-        event::read().map(Some)
-    } else {
-        Ok(None)
-    }
-}
-
-/// The hangup told to the view as it comes.
-fn start_hangup(fd: i32, tx: Sender<In>) {
-    std::thread::spawn(move || {
-        let mut byte = 0u8;
-        // SAFETY: a read of one byte into a local.
-        let read = unsafe { libc::read(fd, (&raw mut byte).cast(), 1) };
-        if read == 1 {
-            let _ = tx.send(In::Hangup);
-        }
-    });
 }
 
 /// What came of a key or the mouse.
@@ -921,8 +835,8 @@ fn say_and_wait(words: &str) -> ExitCode {
         "\x1b[2J\x1b[2;3H\x1b[38;5;203m{words}\x1b[0m\x1b[4;3H\x1b[38;5;244mA key or a click closes this\x1b[0m"
     );
     let _ = out.flush();
-    catch_signals();
-    wait_to_close(libc::STDIN_FILENO, || false, term_event);
+    events::end_on_signals();
+    wait_to_close(|| false, events::next);
     ExitCode::FAILURE
 }
 
@@ -940,7 +854,7 @@ fn wait_for_graphics(mut resting: impl FnMut() -> bool) -> bool {
         "\x1b[2J\x1b[2;3H\x1b[38;5;203mThe browser view draws the page as a picture, which this terminal doesn't show (kitty's graphics or sixel are needed)\x1b[0m\x1b[4;3H\x1b[38;5;244mIt opens once one attaches; a key or a click closes this\x1b[0m"
     );
     let _ = out.flush();
-    catch_signals();
+    events::end_on_signals();
     // The workspace asked once a second, as it answers over its socket.
     let mut asked = Instant::now();
     let attached = || {
@@ -953,7 +867,7 @@ fn wait_for_graphics(mut resting: impl FnMut() -> bool) -> bool {
         asked = Instant::now();
         graphics::apps_draw()
     };
-    wait_to_close(libc::STDIN_FILENO, attached, term_event) == Closed::Ready
+    wait_to_close(attached, events::next) == Closed::Ready
 }
 
 /// What the view says once Chrome's connection has closed.
@@ -1028,7 +942,9 @@ pub fn run() -> ExitCode {
     }
     let (cols, rows, cell) = pane_size();
     viewer.resize(cols, rows, cell);
-    let hangup = catch_hangup();
+    // Hung up or ended by the workspace, the view closes its page in the
+    // views' Chrome (and Chrome, with the last) as M-Esc does.
+    events::end_on_signals();
     // The terminal taken first, so Ctrl-C while Chrome starts is a key
     // rather than a signal that would leave Chrome holding the profile.
     let screen = match Screen::enter() {
@@ -1057,9 +973,6 @@ pub fn run() -> ExitCode {
         page.start(address, viewer.size());
     }
     crate::notes::app::mark_pane("@allow_passthrough", true);
-    if let Some(fd) = hangup {
-        start_hangup(fd, tx.clone());
-    }
     start_input(tx);
     let mut hung = false;
     let draw_all = |v: &Viewer, id: u32| {
@@ -1485,11 +1398,17 @@ impl Chrome {
     }
 }
 
-/// The terminal's input read on a thread of its own.
+/// The terminal's input, and its end, told to the view as they come.
 fn start_input(tx: Sender<In>) {
     std::thread::spawn(move || {
-        while let Ok(e) = event::read() {
-            if tx.send(In::Term(e)).is_err() {
+        loop {
+            let said = match events::next(Duration::from_secs(3600)) {
+                Next::Event(e) => In::Term(e),
+                Next::Quiet => continue,
+                Next::Gone => In::Hangup,
+            };
+            let is_over = matches!(said, In::Hangup);
+            if tx.send(said).is_err() || is_over {
                 return;
             }
         }
@@ -1501,79 +1420,24 @@ mod tests {
     use super::*;
     use crate::browser::header::Button;
 
-    /// A pseudo-terminal's two ends: the one the view reads, and the other.
-    fn pty() -> (i32, i32) {
-        let (mut main, mut other) = (-1, -1);
-        // SAFETY: openpty fills the two descriptors, no name, termios or size.
-        let made = unsafe {
-            libc::openpty(
-                &raw mut main,
-                &raw mut other,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            )
-        };
-        assert_eq!(made, 0, "openpty");
-        // Not held open by a Chrome another test starts meanwhile.
-        for fd in [main, other] {
-            // SAFETY: a flag set on a descriptor just made.
-            unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
-        }
-        (other, main)
-    }
-
     #[test]
-    fn the_wait_ends_once_the_terminal_closes() {
-        let (tty, other) = pty();
-        let start = Instant::now();
-        let closer = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(100));
-            // SAFETY: the descriptor openpty made, closed once.
-            unsafe { libc::close(other) };
-        });
-        let mut reads = 0;
-        // A closed terminal's read: no event, and no wait.
-        let said = wait_to_close(
-            tty,
-            || false,
-            |_| {
-                reads += 1;
-                std::thread::sleep(Duration::from_millis(5));
-                Ok(None)
-            },
-        );
-        closer.join().unwrap();
-        // SAFETY: the descriptor openpty made, closed once.
-        unsafe { libc::close(tty) };
-        assert_eq!(said, Closed::Hangup);
-        assert!(
-            start.elapsed() < Duration::from_secs(1),
-            "{:?}",
-            start.elapsed()
-        );
-        assert!(reads > 0);
-    }
-
-    #[test]
-    fn a_key_or_a_click_still_closes_the_wait() {
-        let (tty, other) = pty();
-        let events = [
-            Event::Key(key(KeyCode::Char('q'), KeyModifiers::NONE)),
-            Event::Mouse(click(3, 3)),
+    fn a_waiting_screen_closes_on_a_key_a_click_and_the_terminal_s_end() {
+        let ends = [
+            (
+                Next::Event(Event::Key(key(KeyCode::Char('q'), KeyModifiers::NONE))),
+                Closed::ByYou,
+            ),
+            (Next::Event(Event::Mouse(click(3, 3))), Closed::ByYou),
+            (Next::Gone, Closed::Hangup),
         ];
-        for e in events {
-            let mut e = Some(e);
-            let said = wait_to_close(tty, || false, |_| Ok(e.take()));
-            assert_eq!(said, Closed::ByYou);
+        for (end, closed) in ends {
+            // Nothing, then what is no reason to close, then what is.
+            let mut coming = vec![end, Next::Event(Event::FocusLost), Next::Quiet];
+            let said = wait_to_close(|| false, |_| coming.pop().unwrap());
+            assert_eq!(said, closed);
+            assert!(coming.is_empty());
         }
-        let said = wait_to_close(tty, || true, |_| Ok(None));
-        assert_eq!(said, Closed::Ready);
-        // SAFETY: the descriptors openpty made, each closed once.
-        unsafe {
-            libc::close(tty);
-            libc::close(other);
-        }
+        assert_eq!(wait_to_close(|| true, |_| Next::Quiet), Closed::Ready);
     }
 
     fn key(code: KeyCode, m: KeyModifiers) -> KeyEvent {

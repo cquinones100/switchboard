@@ -23,7 +23,6 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -31,6 +30,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use switchboard_highlight::Hl;
+use switchboard_ui::events;
 use switchboard_ui::input::{
     ESC_TIMEOUT, Input, Key, KeyCode, Mouse, MouseButton, MouseKind, Parser,
 };
@@ -727,13 +727,6 @@ impl Drop for Term {
     }
 }
 
-/// Set by SIGHUP or SIGTERM: the viewer ends at the next turn of its loop.
-static ENDED: AtomicBool = AtomicBool::new(false);
-
-extern "C" fn on_signal(_: libc::c_int) {
-    ENDED.store(true, Ordering::Relaxed);
-}
-
 /// `<file>[:<line>]`: the file and the line to open at.
 pub fn parse_arg(arg: &str) -> (PathBuf, Option<usize>) {
     if let Some((file, line)) = arg.rsplit_once(':')
@@ -763,12 +756,7 @@ pub fn run(path: PathBuf, line: Option<usize>) -> ExitCode {
     if let Some(line) = line {
         viewer.open_at(line);
     }
-    for signal in [libc::SIGHUP, libc::SIGTERM] {
-        // SAFETY: a handler that only stores to an atomic.
-        unsafe {
-            libc::signal(signal, on_signal as *const () as libc::sighandler_t);
-        }
-    }
+    events::end_on_signals();
     let term = match Term::enter() {
         Ok(t) => t,
         Err(e) => {
@@ -800,7 +788,7 @@ pub fn run(path: PathBuf, line: Option<usize>) -> ExitCode {
     let mut screen = Screen::default();
     let mut size = (cols, rows);
     let mut dirty = true;
-    while !viewer.quit && !ENDED.load(Ordering::Relaxed) {
+    while !viewer.quit && !events::ended() {
         let mut inputs = Vec::new();
         match rx.recv_timeout(Duration::from_millis(50)) {
             Ok(msg) => {
