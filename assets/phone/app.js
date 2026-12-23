@@ -41,6 +41,7 @@ const state = {
   opening: null, // { pane, until }: a tab opened from the phone, its channel opened once the stream lists it, given up at `until`
   menu: null, // { pane, asking, sheet, remind }: the tab whose menu or sheet shows, whether Close tab's question or the reminder's sheet does, and the sheet's { messages } (null until read)
   reminders: true, // whether Remind me is offered (Settings' reminders), from the stream
+  screen: true, // whether Show the screen is offered (Settings' phone_screen), from the stream
   remindTimes: [], // { label, clock }: the reminder box's times, with the clock time each means now, from the stream
   views: null, // mission control's views for the panel, from the stream; null while Settings' phone_views is off
   panel: null, // { view, shown }: the panel showing, on a view's items (its key, `tab:<kind>` for the tab's own) or the list (null), and the tab's view shown last
@@ -1060,6 +1061,7 @@ function menuChoices(tab) {
   if (state.reminders && tab.remind) choices.push(["Clear the reminder", "", () => clearReminder(n)]);
   if (state.reminders) choices.push(["Remind me", "", () => remindSheet(n)]);
   if (state.open) choices.push(["New tab", "", () => newTabSheet(n)]);
+  if (state.open && state.screen) choices.push(["Show the screen", "", () => (closeMenu(), openScreen(n))]);
   choices.push(["Close tab", " r", () => ask(n)]);
   return choices;
 }
@@ -2539,6 +2541,15 @@ async function upload(n, file) {
 function card(tab) {
   const p = tab.prompt;
   if (!p) {
+    if (tab.state === "waiting" && state.screen) {
+      return el(
+        "div",
+        { class: "card" },
+        el("div", { class: "top" }, el("span", {}, "● Waiting on you")),
+        el("div", { class: "question" }, "Claude shows something the phone can't read here"),
+        screenButton(tab),
+      );
+    }
     if (state.answered) return el("div", { class: "card" }, el("div", { class: "answered" }, state.answered));
     return null;
   }
@@ -2565,7 +2576,7 @@ function card(tab) {
       ...options.map((o, i) => choice(p, o, i, waiting)),
       p.multi ? el("button", { class: "option lit", onclick: () => answer("submit", p), disabled: waiting }, "Submit") : null,
     ],
-    state.error ? el("div", { class: "error" }, state.error) : null,
+    state.error ? el("div", { class: "error" }, state.error, screenButton(tab)) : null,
   );
   return c;
 }
@@ -2907,12 +2918,278 @@ function composer() {
     trayShown = new Set(state.chosen.map((c) => c.url));
     tray.replaceWith(newTray);
     tray = newTray;
-    const newError = state.error && !p ? el("div", { class: "error" }, state.error) : el("div");
+    const newError = state.error && !p ? el("div", { class: "error" }, state.error, screenButton(tab)) : el("div");
     error.replaceWith(newError);
     error = newError;
     light();
   };
   return box;
+}
+
+// ── A tab's screen (Settings' phone_screen) ──
+// The tab's Claude pane as it is drawn at the computer, full screen over the
+// channel with ‹ back to it, for what the channel can't show (a new kind of
+// prompt, a dialog, an MCP server's form): read from `claude-screen` every
+// half second while it is open and never while it is closed, its width fitted
+// to the phone in a monospaced font, a pinch zooming it and a drag panning it,
+// the pane itself never resized. Over the keyboard, the keys a phone's lacks:
+// Esc, Ctrl, ↑ and ↓ always in sight, then Tab, Shift-Tab, ← , → and Enter,
+// which scroll sideways. Ctrl lights on a tap and goes with the next key
+// alone, a button or a letter typed, and a second tap puts it out. The field
+// types what is given into the pane as it is, without Enter. The server
+// refuses both once Claude has left the pane, and the view says why.
+
+const SCREEN_MS = 500; // how often the open screen is read again
+const SCREEN_ZOOM_MOST = 4;
+let screenShown = null; // { n, box, pan, term, error, ctrl, ctrlLit, field, timer, zoom, data, pinch }
+
+// "Show the screen", a button of the channel's, while Settings offers it.
+function screenButton(tab) {
+  if (!state.screen || !tab) return null;
+  return el("button", { class: "option screen-open", onclick: () => openScreen(number(tab)) }, "Show the screen");
+}
+
+// What a character takes on a terminal's screen: two columns for the wide
+// ones (East Asian, emoji), one for the rest.
+function columns(text) {
+  let n = 0;
+  for (const ch of text) {
+    const c = ch.codePointAt(0);
+    const wide =
+      (c >= 0x1100 && c <= 0x115f) ||
+      (c >= 0x2e80 && c <= 0xa4cf) ||
+      (c >= 0xac00 && c <= 0xd7a3) ||
+      (c >= 0xf900 && c <= 0xfaff) ||
+      (c >= 0xfe30 && c <= 0xfe4f) ||
+      (c >= 0xff00 && c <= 0xff60) ||
+      (c >= 0xffe0 && c <= 0xffe6) ||
+      (c >= 0x1f300 && c <= 0x1faff) ||
+      (c >= 0x20000 && c <= 0x3fffd);
+    n += wide ? 2 : 1;
+  }
+  return n;
+}
+
+function openScreen(n) {
+  closeScreen();
+  const tab = state.tabs.find((t) => number(t) === n);
+  if (!tab) return;
+  const term = el("div", { class: "term", role: "img", "aria-label": "Tab " + tab.index + "'s screen" });
+  const pan = el("div", { class: "term-pan" }, term);
+  const error = el("div", { class: "error", hidden: true });
+  const key = (label, name, words) => el("button", { class: "key", "aria-label": words || label, onclick: () => pressKey(name) }, label);
+  const ctrl = el("button", { class: "key ctrl", "aria-pressed": "false", onclick: () => lightCtrl(!screenShown.ctrlLit) }, "Ctrl");
+  const keys = el(
+    "div",
+    { class: "keys" },
+    el("div", { class: "kept" }, key("Esc", "Escape", "Escape"), ctrl, key("↑", "Up", "Up"), key("↓", "Down", "Down")),
+    el("div", { class: "more" }, key("Tab", "Tab"), key("⇧Tab", "BTab", "Shift-Tab"), key("←", "Left", "Left"), key("→", "Right", "Right"), key("Enter", "Enter")),
+  );
+  const field = el("input", {
+    type: "text",
+    name: "typed",
+    autocomplete: "off",
+    autocorrect: "off",
+    autocapitalize: "off",
+    spellcheck: "false",
+    enterkeyhint: "send",
+    placeholder: "Type into the screen",
+  });
+  const typeIt = el("button", { class: "icon send", "aria-label": "Type it" }, "➤");
+  const typeNow = () => {
+    const text = field.value;
+    if (!text) return;
+    field.value = "";
+    sendKeys({ text });
+  };
+  typeIt.addEventListener("click", typeNow);
+  field.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      typeNow();
+    }
+  });
+  // With Ctrl lit, the next letter typed goes as Ctrl and that letter, alone.
+  field.addEventListener("input", (e) => {
+    if (!screenShown || !screenShown.ctrlLit || !e.data) return;
+    const ch = [...e.data].pop();
+    field.value = field.value.slice(0, field.value.length - ch.length);
+    pressKey(ch.toLowerCase());
+  });
+  const head = el(
+    "div",
+    { class: "head" },
+    el("button", { class: "icon", "aria-label": "Back to the channel", onclick: () => closeScreen() }, "‹"),
+    el("span", { class: "title" }, "Tab " + tab.index + " · " + (tab.name || "")),
+    el("span", { class: "chip" }, "screen"),
+  );
+  const box = el("div", { class: "screen term-screen" }, head, pan, error, el("div", { class: "term-keys" }, keys, el("div", { class: "composer" }, field, typeIt)));
+  screenShown = { n, box, pan, term, error, ctrl, ctrlLit: false, field, timer: null, zoom: 1, data: null, pinch: null };
+  pinchable(pan);
+  document.body.append(box);
+  readScreen();
+}
+
+function closeScreen() {
+  if (!screenShown) return;
+  clearTimeout(screenShown.timer);
+  screenShown.box.remove();
+  screenShown = null;
+}
+
+function lightCtrl(on) {
+  if (!screenShown) return;
+  screenShown.ctrlLit = on;
+  screenShown.ctrl.classList.toggle("lit", on);
+  screenShown.ctrl.setAttribute("aria-pressed", on ? "true" : "false");
+}
+
+// A key by its name as the computer names it, Ctrl going with it if lit.
+function pressKey(name) {
+  if (!screenShown) return;
+  const lit = screenShown.ctrlLit;
+  lightCtrl(false);
+  sendKeys({ keys: [lit ? "C-" + name : name] });
+}
+
+async function sendKeys(body) {
+  const shownNow = screenShown;
+  if (!shownNow) return;
+  try {
+    await api("/api/tabs/" + shownNow.n + "/keys", body);
+    if (screenShown === shownNow) {
+      clearTimeout(shownNow.timer);
+      readScreen();
+    }
+  } catch (e) {
+    if (screenShown === shownNow) screenSays(String(e.message || e));
+  }
+}
+
+function screenSays(words) {
+  if (!screenShown) return;
+  screenShown.error.textContent = words;
+  screenShown.error.hidden = !words;
+}
+
+// The screen read now, and again in a moment while the view is open.
+async function readScreen() {
+  const shownNow = screenShown;
+  if (!shownNow) return;
+  try {
+    const data = await request("/api/tabs/" + shownNow.n + "/screen");
+    if (screenShown !== shownNow) return;
+    shownNow.data = data;
+    screenSays("");
+    drawScreen();
+  } catch (e) {
+    if (screenShown !== shownNow) return;
+    screenSays(String(e.message || e));
+  }
+  if (screenShown === shownNow) shownNow.timer = setTimeout(readScreen, SCREEN_MS);
+}
+
+// The width of a character of the screen's font at 1px, measured once.
+let cellRatio = 0;
+function ratio(term) {
+  if (cellRatio) return cellRatio;
+  const probe = el("span", { class: "probe" }, "M".repeat(100));
+  term.append(probe);
+  const wide = probe.getBoundingClientRect ? probe.getBoundingClientRect().width : 0;
+  probe.remove();
+  const size = (typeof getComputedStyle === "function" && parseFloat(getComputedStyle(term).fontSize)) || 10;
+  if (wide) cellRatio = wide / 100 / size;
+  return cellRatio || 0.6;
+}
+
+// The screen's size fitted to the phone's width, times the zoom.
+function fitScreen() {
+  const s = screenShown;
+  if (!s || !s.data) return;
+  const width = s.pan.clientWidth || 360;
+  const fitted = width / ((s.data.cols || 80) * ratio(s.term));
+  s.term.style.fontSize = fitted * s.zoom + "px";
+}
+
+function drawScreen() {
+  const s = screenShown;
+  const d = s && s.data;
+  if (!d) return;
+  fitScreen();
+  const [cx, cy] = d.cursor || [-1, -1];
+  const rows = [];
+  for (let y = 0; y < (d.rows || d.lines.length); y++) {
+    const runs = d.lines[y] || [];
+    const row = el("div", { class: "term-row" });
+    let col = 0;
+    for (const [text, fg, bg, look] of runs) {
+      const wide = columns(text);
+      if (y === cy && cx >= col && cx < col + wide) {
+        // The cursor's cell drawn apart, reversed.
+        const chars = [...text];
+        let at = col;
+        let i = 0;
+        while (i < chars.length && at + columns(chars[i]) <= cx) at += columns(chars[i++]);
+        row.append(...[run(chars.slice(0, i).join(""), fg, bg, look), run(chars[i] || " ", fg, bg, look, true), run(chars.slice(i + 1).join(""), fg, bg, look)].filter(Boolean));
+      } else if (text) row.append(run(text, fg, bg, look));
+      col += wide;
+    }
+    if (y === cy && cx >= col) row.append(...[run(" ".repeat(cx - col), null, null, 0), run(" ", null, null, 0, true)].filter(Boolean));
+    rows.push(row);
+  }
+  s.term.replaceChildren(...rows);
+}
+
+// A run of the screen's text in its colors and look (bold 1, italic 2,
+// underlined 4, reversed 8, dim 16).
+function run(text, fg, bg, look, cursor) {
+  if (!text) return null;
+  const reversed = !!(look & 8) !== !!cursor;
+  const ink = reversed ? bg || "var(--term-bg)" : fg;
+  const paper = reversed ? fg || "var(--term-fg)" : bg;
+  const cls = [look & 1 ? "t-b" : "", look & 2 ? "t-i" : "", look & 4 ? "t-u" : "", look & 16 ? "t-d" : ""].filter(Boolean).join(" ");
+  const node = el("span", { class: cls || null }, text);
+  // Through the style's properties, which the page's CSP allows, never a
+  // style attribute, which it doesn't.
+  if (ink) node.style.color = ink;
+  if (paper) node.style.background = paper;
+  return node;
+}
+
+// Two fingers zoom the screen, from its fitted width up to four times it,
+// about where they are; one drags it, as the box scrolls.
+function pinchable(pan) {
+  const apart = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  pan.addEventListener(
+    "touchstart",
+    (e) => {
+      if (e.touches.length === 2 && screenShown) screenShown.pinch = { from: apart(e.touches), zoom: screenShown.zoom };
+    },
+    { passive: true },
+  );
+  pan.addEventListener(
+    "touchmove",
+    (e) => {
+      const s = screenShown;
+      if (!s || !s.pinch || e.touches.length !== 2) return;
+      e.preventDefault();
+      const r = pan.getBoundingClientRect();
+      const mx = (e.touches[0].clientX + e.touches[1].clientX) / 2 - r.left;
+      const my = (e.touches[0].clientY + e.touches[1].clientY) / 2 - r.top;
+      const was = s.zoom;
+      s.zoom = Math.min(SCREEN_ZOOM_MOST, Math.max(1, (s.pinch.zoom * apart(e.touches)) / s.pinch.from));
+      const k = s.zoom / was;
+      fitScreen();
+      pan.scrollLeft = (pan.scrollLeft + mx) * k - mx;
+      pan.scrollTop = (pan.scrollTop + my) * k - my;
+    },
+    { passive: false },
+  );
+  const end = (e) => {
+    if (screenShown && e.touches.length < 2) screenShown.pinch = null;
+  };
+  pan.addEventListener("touchend", end, { passive: true });
+  pan.addEventListener("touchcancel", end, { passive: true });
 }
 
 function toDrawer() {
@@ -4090,6 +4367,8 @@ function takeStreamed() {
   const turned = before && after && said(before) !== said(after);
   if (after && after.prompt) state.answered = null;
   state.reminders = data.reminders !== false;
+  state.screen = data.screen !== false;
+  if (!state.screen) closeScreen();
   state.remindTimes = data.remind_times || state.remindTimes;
   state.views = data.views || null;
   const readAgain = (data.tab_view_reads || 0) !== state.tabViewReads;

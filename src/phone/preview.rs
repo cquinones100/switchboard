@@ -108,6 +108,11 @@ struct Data {
     /// The two-question tab's step shown and the option chosen for each
     /// question so far (`made_up::theme_prompt`).
     theme: (usize, [Option<u64>; 2]),
+    /// The form's place chosen and its note typed, on the tab whose screen
+    /// shows a form the app can't read (`made_up::form_screen`), and what
+    /// is typed in every other tab's prompt box, by pane.
+    form: (usize, String),
+    typed: HashMap<String, String>,
     /// How many new builds the frame's tap with one made wait: the build
     /// the app is told of and stamped with is the clone's with `+new<n>`
     /// after it, a newer one each time.
@@ -128,6 +133,8 @@ impl Data {
             made: 0,
             resets: 0,
             theme: (0, [None, None]),
+            form: (0, String::new()),
+            typed: HashMap::new(),
             newer: 0,
             taps: Vec::new(),
         }
@@ -148,6 +155,58 @@ impl Data {
         }
         let label = if paused { RESUME } else { PAUSE };
         v["acts"] = json!([option_json(label, &pause_kind(!paused))]);
+    }
+
+    /// Keys pressed in tab `n`'s made-up screen (`keys`): whether they
+    /// answered it, so a reply follows.
+    fn screen_keys(
+        &mut self,
+        n: &str,
+        names: &[String],
+        text: &str,
+    ) -> Result<bool, (StatusCode, &'static str)> {
+        if !self.live {
+            return Err(OFFLINE);
+        }
+        let Some(tab) = self.tab(n) else {
+            return Err(NO_TAB);
+        };
+        let on_form = n == made_up::FORM.to_string() && tab["state"] == "waiting";
+        if !on_form {
+            self.typed.entry(n.to_string()).or_default().push_str(text);
+            return Ok(false);
+        }
+        self.form.1.push_str(text);
+        let last = made_up::FORM_PLACES.len() - 1;
+        for key in names {
+            match key.as_str() {
+                "Up" => self.form.0 = self.form.0.saturating_sub(1),
+                "Down" => self.form.0 = (self.form.0 + 1).min(last),
+                "Enter" => {
+                    let place = made_up::FORM_PLACES[self.form.0];
+                    let note = std::mem::take(&mut self.form.1);
+                    let words = format!(
+                        "Chose {place}{}",
+                        if note.is_empty() {
+                            String::new()
+                        } else {
+                            format!(": {note}")
+                        }
+                    );
+                    self.add_turn(n, "you", &words, Vec::new());
+                    self.set_state(n, "working", Some("Deploying the preview build"));
+                    return Ok(true);
+                }
+                "Escape" | "C-c" => {
+                    self.form = (0, String::new());
+                    self.add_turn(n, "you", "Canceled the form", Vec::new());
+                    self.set_state(n, "idle", None);
+                    return Ok(false);
+                }
+                _ => {}
+            }
+        }
+        Ok(false)
     }
 
     /// The tab whose pane's number is `n`.
@@ -272,6 +331,7 @@ impl Data {
             "views": self.views,
             "live": self.live,
             "reminders": true,
+            "screen": true,
             "remind_times": super::serve::remind_times(&crate::util::local_now()),
         })
     }
@@ -431,6 +491,8 @@ fn routes(preview: Arc<Preview>) -> Router {
         .route("/api/tabs/{pane}/remind", post(remind))
         .route("/api/tabs/{pane}/pin", post(pin))
         .route("/api/tabs/{pane}/stop", post(stop))
+        .route("/api/tabs/{pane}/screen", get(screen))
+        .route("/api/tabs/{pane}/keys", post(keys))
         .route("/api/tabs/{pane}/pr", get(|s, p| tab_view(s, p, "pr")))
         .route(
             "/api/tabs/{pane}/ticket",
@@ -1045,6 +1107,57 @@ async fn stop(State(preview): State<Arc<Preview>>, UrlPath(n): UrlPath<String>) 
     })
 }
 
+/// A made-up tab's screen as `claude-screen` draws one: the form the app
+/// can't read on the tab waiting on it, else Claude Code's prompt box.
+async fn screen(State(preview): State<Arc<Preview>>, UrlPath(n): UrlPath<String>) -> Response {
+    let mut data = preview.data();
+    if !data.live {
+        return offline();
+    }
+    let Some(tab) = data.tab(&n) else {
+        return no_tab();
+    };
+    let (waiting, name) = (
+        tab["state"] == "waiting",
+        tab["name"].as_str().unwrap_or("").to_string(),
+    );
+    let on_form = n == made_up::FORM.to_string() && waiting;
+    axum::Json(match on_form {
+        true => made_up::form_screen(data.form.0, &data.form.1),
+        false => made_up::box_screen(&name, data.typed.get(&n).map_or("", String::as_str)),
+    })
+    .into_response()
+}
+
+/// Keys pressed in a made-up tab's screen: on the form, ↑ and ↓ move
+/// between its places, what is typed goes in its note, Enter sends it and
+/// Esc or Ctrl-C cancels it, each a turn of yours; elsewhere what is typed
+/// goes in the prompt box. Any other key does nothing, as a key the form
+/// has no use for does nothing there.
+async fn keys(
+    State(preview): State<Arc<Preview>>,
+    UrlPath(n): UrlPath<String>,
+    axum::Json(body): axum::Json<Value>,
+) -> Response {
+    let text = text_of(&body, "text");
+    let names: Vec<String> = body["keys"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect();
+    let answered = preview.change(|d| d.screen_keys(&n, &names, &text));
+    match answered {
+        Ok(true) => {
+            preview.reply_later(n);
+            said("")
+        }
+        Ok(false) => said(""),
+        Err((status, why)) => refused(status, why),
+    }
+}
+
 /// The made-up places, as the real app's sheet lists them from the
 /// drawer.
 async fn places_list(State(preview): State<Arc<Preview>>) -> Response {
@@ -1392,5 +1505,25 @@ mod tests {
         assert_eq!(tab["needs"], true);
         assert_eq!(tab["turn"]["reply"], made_up::REPLY);
         assert!(!reply(&mut data, n), "a finished tab replies no more");
+    }
+    #[test]
+    fn the_forms_screen_is_answered_with_its_keys() {
+        let mut data = Data::new();
+        let n = made_up::FORM.to_string();
+        let keys = |k: &[&str]| k.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let tab = data.tab(&n).unwrap();
+        assert_eq!(tab["state"], "waiting");
+        assert!(tab["prompt"].is_null(), "a form the app can't read");
+        assert_eq!(
+            data.screen_keys(&n, &keys(&["Down", "Down", "Down"]), ""),
+            Ok(false)
+        );
+        assert_eq!(data.form.0, 2, "held at the last place");
+        data.screen_keys(&n, &keys(&["Up"]), "").unwrap();
+        data.screen_keys(&n, &[], "soon").unwrap();
+        assert_eq!(data.screen_keys(&n, &keys(&["Enter"]), ""), Ok(true));
+        let tab = data.tab(&n).unwrap();
+        assert_eq!(tab["state"], "working");
+        assert_eq!(tab["turn"]["prompt"], "Chose production: soon");
     }
 }

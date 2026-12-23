@@ -210,6 +210,11 @@ pub trait Remote {
     fn close(&self, pane: &str, from: &str) -> Result<String>;
     /// The pane's tab's PR, ticket or note (`kind`) as JSON, read only.
     fn tab_view(&self, pane: &str, kind: &str) -> Result<String>;
+    /// The pane's screen as it is drawn, as JSON (`remote::screen`).
+    fn screen(&self, pane: &str) -> Result<String>;
+    /// Keys pressed in the pane by name, or with `text` the words typed as
+    /// they are, for `from` (the server's log, which leaves out what).
+    fn keys(&self, pane: &str, words: &[String], text: bool, from: Option<&str>) -> Result<()>;
     /// `tab_view`, its PR or ticket read again at once ("Read it again").
     fn tab_view_again(&self, pane: &str, kind: &str) -> Result<String>;
     /// The option labeled `label` of mission control's menu for the item
@@ -521,6 +526,21 @@ impl Remote for Server {
 
     fn tab_view(&self, pane: &str, kind: &str) -> Result<String> {
         self.said_once_done(&["phone-tab", "-t", pane, kind])
+    }
+
+    fn screen(&self, pane: &str) -> Result<String> {
+        self.said(&["claude-screen", "-t", pane])
+    }
+
+    fn keys(&self, pane: &str, words: &[String], text: bool, from: Option<&str>) -> Result<()> {
+        let mut args = vec!["claude-keys", "-t", pane];
+        args.extend(from_args(from));
+        if text {
+            args.push("-l");
+        }
+        args.push("--");
+        args.extend(words.iter().map(String::as_str));
+        self.said(&args).map(|_| ())
     }
 
     fn tab_view_again(&self, pane: &str, kind: &str) -> Result<String> {

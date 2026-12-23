@@ -174,6 +174,8 @@ pub const NAMES: &[&str] = &[
     "remind",
     "pin",
     "stop",
+    "claude-screen",
+    "claude-keys",
     "watch",
     "phone-pair",
     "phone-item",
@@ -343,6 +345,14 @@ pub const USAGE: &[(&str, &str)] = &[
     (
         "stop",
         "stop [-t pane] [-s from] [-f]: Esc pressed in a pane's Claude, stopping its turn as Esc at the computer does; refused for a pane not running Claude, for one whose Claude isn't working and for one showing a permission prompt or dialog; with -f taken for one working or waiting whatever it shows, where Esc answers no to a prompt, and refused only for one neither working nor waiting; -s names who asked (phone), written in the server's log",
+    ),
+    (
+        "claude-screen",
+        "claude-screen [-t pane]: the screen of a pane running Claude as it is drawn, as JSON (its size, the cursor, and each row's runs of text with their colors and look), at the pane's own size; refused for a pane not running Claude and while phone_screen is off",
+    ),
+    (
+        "claude-keys",
+        "claude-keys [-t pane] [-s from] [-l] key...: keys pressed in a pane running Claude by name (Escape, BTab, Up, C-c), refusing a word that names none, or with -l the words typed as they are, with no Enter; refused for a pane not running Claude and while phone_screen is off; -s names who asked (phone), written in the server's log without what was typed",
     ),
     (
         "watch",
@@ -780,6 +790,18 @@ impl Server {
                 let pane = self.pane_from(&a, caller)?;
                 self.with(|this: &mut crate::remote::serve::Remote, ctx| {
                     this.stop(ctx, pane, a.value('s'), a.has('f'))
+                })
+            }),
+            "claude-screen" => Args::parse(rest, "t")
+                .and_then(|a| self.pane_from(&a, caller))
+                .and_then(|pane| {
+                    self.part::<crate::remote::serve::Remote>()
+                        .screen(self, pane)
+                }),
+            "claude-keys" => Args::parse(rest, "ts").and_then(|a| {
+                let pane = self.pane_from(&a, caller)?;
+                self.with(|this: &mut crate::remote::serve::Remote, ctx| {
+                    this.keys(ctx, pane, &a.rest, a.has('l'), a.value('s'))
                 })
             }),
             // Asked alone, it is answered by `Server::handle` keeping its

@@ -7,7 +7,9 @@
 //! `kill-tab -s` (a Claude tab closed, which the phone asks about first),
 //! `remind` (a Claude tab's reminder set or cleared, as the workspace's
 //! reminder box does), `pin` (a Claude tab pinned or unpinned, as M-f
-//! does), `stop` (a working Claude's turn stopped with Esc) and
+//! does), `stop` (a working Claude's turn stopped with Esc),
+//! `claude-screen` and `claude-keys` (a Claude pane's screen as drawn,
+//! and keys pressed in it, src/remote/screen.rs) and
 //! `claude-tab` (a tab opened in the background running Claude in a place,
 //! src/remote/places.rs, worked out off the task), and the
 //! server's log's line for what was done from elsewhere, with no
@@ -442,6 +444,59 @@ impl Remote {
             .is_some_and(|slot| screen::shows_prompt_box(&slot.pane.text(0)))
             && !self.unread_prompt(ctx, pane)
             && self.dialog(ctx, pane).is_none()
+    }
+
+    /// Why a pane's screen and keys are refused: Settings' `phone_screen`
+    /// off, or a pane not running Claude, asked each time, so a key that
+    /// ended Claude leaves no shell to type in.
+    fn screen_refused(&self, ctx: &dyn Ctx, pane: PaneId) -> Result<(), String> {
+        if !settings::is_on(settings::Key::PHONE_SCREEN) {
+            return Err("a tab's screen on the phone is off in Settings".into());
+        }
+        self.claude_pane(ctx, pane)
+            .map_err(|_| "its Claude isn't running in the pane any more".to_string())
+    }
+
+    /// `claude-screen`: a Claude pane's screen as it is drawn at the
+    /// computer, in its colors with the cursor, as JSON
+    /// (`remote::screen::json_of`), at the pane's own size.
+    pub(crate) fn screen(&self, ctx: &dyn Ctx, pane: PaneId) -> Result<Reply, String> {
+        self.screen_refused(ctx, pane)?;
+        let slot = ctx.pane(pane).ok_or("the pane is gone")?;
+        let (cols, rows) = slot.pane.size();
+        let area = ratatui::layout::Rect::new(0, 0, cols, rows);
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        let view = crate::mux::pane::PaneView {
+            focused: true,
+            dim: false,
+        };
+        let cursor = slot.pane.render(&mut buf, area, &view);
+        Ok(Reply::ok(format!(
+            "{}\n",
+            super::screen::json_of(&buf, cursor)
+        )))
+    }
+
+    /// `claude-keys`: keys pressed in a Claude pane by name, or with `text`
+    /// the words typed as they are, with no Enter; written in the server's
+    /// log as pressed from `from`, never with what was typed.
+    pub(crate) fn keys(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        pane: PaneId,
+        words: &[String],
+        text: bool,
+        from: Option<&str>,
+    ) -> Result<Reply, String> {
+        self.screen_refused(ctx, pane)?;
+        let presses = super::screen::keys_of(words, text)?;
+        ctx.press(pane, presses);
+        if let Some(from) = from
+            && let Some(tab) = ctx.pane(pane).map(|slot| slot.tab)
+        {
+            self.did(ctx, from, tab, "Pressed keys on its screen");
+        }
+        Ok(Reply::ok(""))
     }
 
     /// `kill-tab -s from`: the tab of a pane running Claude closed for

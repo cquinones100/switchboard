@@ -484,7 +484,95 @@ const TABS: &[Tab] = &[
             ),
         ],
     },
+    Tab {
+        pane: FORM,
+        name: "Deploy the preview build",
+        repo: "web",
+        branch: "abc-201-preview-deploy",
+        state: "waiting",
+        wait: Some("deploy-tools: a form"),
+        minutes_ago: 1,
+        // A form of an MCP server's the app can't read, which only its
+        // screen shows (`form_screen`).
+        prompt: None,
+        shape: plain,
+        turns: &[
+            ("you", "Deploy this branch's preview build.", &[], 5),
+            (
+                "claude",
+                "The build is ready. deploy-tools asks where it should go.",
+                &[],
+                1,
+            ),
+        ],
+    },
 ];
+
+/// The pane of the tab showing a form the app can't read, whose screen the
+/// preview draws (`form_screen`).
+pub const FORM: u32 = 33;
+
+/// The places `form_screen`'s form offers.
+pub const FORM_PLACES: [&str; 3] = ["staging", "production", "preview"];
+
+/// The screen of the tab at `FORM` as `claude-screen` gives one: an MCP
+/// server's form drawn as Claude Code draws it, in its colors, the cursor
+/// on `chosen` of `FORM_PLACES` and `typed` in its note, 80 columns
+/// across.
+pub fn form_screen(chosen: usize, typed: &str) -> Value {
+    const DIM: &str = "#8d93a8";
+    const ACCENT: &str = "#d97757";
+    let run = |text: &str, fg: Option<&str>, look: u8| json!([text, fg, null, look]);
+    let mut lines = vec![
+        json!([run(" ✻ Claude Code", Some(ACCENT), 1)]),
+        json!([]),
+        json!([run(
+            " The build is ready. deploy-tools asks where it should go.",
+            None,
+            0
+        )]),
+        json!([]),
+        json!([
+            run(" ╭─ deploy-tools ", Some(DIM), 0),
+            run("Where should the preview build go?", None, 1)
+        ]),
+        json!([]),
+    ];
+    for (i, place) in FORM_PLACES.iter().enumerate() {
+        let mark = if i == chosen { " ❯ " } else { "   " };
+        let fg = (i == chosen).then_some("#5fd7ff");
+        lines.push(json!([run(&format!("{mark}{}. {place}", i + 1), fg, 0)]));
+    }
+    lines.push(json!([]));
+    let note = format!("   Note: {typed}");
+    let cursor = json!([crate::ui::draw::width(&note), lines.len()]);
+    lines.push(json!([run(&note, None, 0)]));
+    lines.push(json!([]));
+    lines.push(json!([run(
+        " Enter to submit · ↑/↓ to choose · Esc to cancel",
+        Some(DIM),
+        16
+    )]));
+    json!({ "cols": 80, "rows": lines.len(), "cursor": cursor, "lines": lines })
+}
+
+/// The screen of a made-up tab with nothing on it but Claude Code's prompt
+/// box, `typed` in it.
+pub fn box_screen(name: &str, typed: &str) -> Value {
+    let line = format!(" > {typed}");
+    json!({
+        "cols": 80,
+        "rows": 5,
+        "cursor": [crate::ui::draw::width(&line), 2],
+        "lines": [
+            [[" ✻ Claude Code", "#d97757", null, 1], [format!(" · {name}"), "#8d93a8", null, 0]],
+            [],
+            [[line, null, null, 0]],
+            [],
+            [[" ? for shortcuts", "#8d93a8", null, 16]],
+        ],
+    })
+}
 
 /// The pane of the tab asking two questions at once, which the preview
 /// steps over (`theme_prompt`).
@@ -1432,6 +1520,14 @@ mod tests {
         assert!(tabs.iter().any(|t| t["words"] == "in merge queue at 2"));
         assert!(tabs.iter().any(|t| t["prompt"]["multi"] == false));
         assert!(tabs.iter().any(|t| t["prompt"]["multi"] == true));
+        assert!(
+            tabs.iter()
+                .any(|t| t["state"] == "waiting" && t["prompt"].is_null()),
+            "one waits on what the app can't read"
+        );
+        let form = form_screen(1, "hi");
+        assert_eq!(form["lines"][7][0][0], " ❯ 2. production");
+        assert_eq!(form["cursor"], json!([11, 10]), "after the note typed");
         assert!(
             turns(1_000_000_000).iter().flat_map(|(_, m)| m).any(
                 |m| m["who"] == "look" && m["titles"] == json!(["tab-5 Before", "tab-5 After"])

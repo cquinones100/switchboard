@@ -542,6 +542,8 @@ impl Phone {
             "tabs": tabs,
             "views": views,
             "reminders": r.reminders,
+            // Whether the screen view is offered (Settings' phone_screen).
+            "screen": settings::is_on(Key::PHONE_SCREEN),
             "remind_times": remind_times(&util::local_now()),
             "tab_view_reads": self.reads.lock().map_or(0, |r| r.answered),
         })
