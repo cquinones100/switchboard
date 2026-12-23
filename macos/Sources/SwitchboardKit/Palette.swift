@@ -39,6 +39,8 @@ public struct Palette {
         }
 
         public let does: Does
+        /// The server's command it is or stands for, by its name.
+        public let command: String?
         public let words: String
         public let detail: String
         public let tags: [String]
@@ -86,7 +88,7 @@ public struct Palette {
             let by = commands.first { $0.actions.contains(action.name) && !$0.hidden }
             let isKeys = by?.actions.count == 1 || offer?.allowed == true
             return Row(
-                does: .action(action.name, on: on), words: offer?.words ?? action.words,
+                does: .action(action.name, on: on), command: by?.name, words: offer?.words ?? action.words,
                 detail: action.detail.isEmpty ? by?.detail ?? "" : action.detail,
                 tags: action.tags + (by?.tags ?? []).filter { !action.tags.contains($0) },
                 key: isKeys ? by?.pressed(keys) ?? "" : "",
@@ -118,7 +120,7 @@ public struct Palette {
                 .command(command.name)
             }
         return Row(
-            does: does, words: command.words, detail: command.detail, tags: command.tags,
+            does: does, command: command.name, words: command.words, detail: command.detail, tags: command.tags,
             key: command.pressed(keys), whyNot: nil, needsMore: false)
     }
 

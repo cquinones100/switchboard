@@ -5,6 +5,8 @@ final class FormModel: ObservableObject {
     @Published var form: ActionForm
     /// Why it didn't run, or a picture wasn't taken.
     @Published var wrong: String?
+    /// Whether it was sent and isn't answered yet.
+    @Published var isRunning = false
 
     init(_ form: ActionForm) { self.form = form }
 }
@@ -33,7 +35,7 @@ struct FormView: View {
                     words: "Cancel", key: "esc", isMain: false,
                     hasKeys: model.form.focus == .cancel, act: cancel)
                 PanelButton(
-                    words: "Run", key: "⌘↩", isMain: true, hasKeys: model.form.focus == .run,
+                    words: model.isRunning ? "Running…" : "Run", key: "⌘↩", isMain: true, hasKeys: model.form.focus == .run,
                     act: run)
             }
             .padding(.top, 14)

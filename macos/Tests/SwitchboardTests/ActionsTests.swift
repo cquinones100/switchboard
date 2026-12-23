@@ -131,7 +131,7 @@ final class ActionsTests: XCTestCase {
             XCTAssertNotNil(form.model.wrong, "its name is needed")
             form.model.form.fields[0].typed = "iPhone"
             XCTAssertTrue(form.panel.press(finish))
-            XCTAssertNil(actions.form)
+            try wait("the form gone") { actions.form == nil }
         }
         try wait("the question and the job") {
             actions.question != nil && actions.said.jobs.count == 1
@@ -142,6 +142,22 @@ final class ActionsTests: XCTestCase {
         XCTAssertNil(actions.question)
         try wait("the job's end") { actions.said.jobs.isEmpty && actions.said.line?.isWrong == true }
 
+        // One refused as it runs keeps its form, with what was typed.
+        actions.openPalette()
+        palette = try XCTUnwrap(actions.palette)
+        palette.model.typed = "open a tab running claude"
+        XCTAssertEqual(palette.model.chosen?.title, "Open a tab running Claude…")
+        _ = palette.panel.press(try key(enter))
+        try wait("its form") { actions.form != nil }
+        let refused = try XCTUnwrap(actions.form)
+        refused.model.form.fields[0].typed = "/no/such/directory"
+        _ = refused.panel.press(try key(enter, .command))
+        try wait("why") { refused.model.wrong != nil }
+        XCTAssertNotNil(actions.form)
+        XCTAssertFalse(refused.model.isRunning)
+        XCTAssertEqual(refused.model.form.fields[0].typed, "/no/such/directory")
+        _ = refused.panel.press(try key(escape))
+
         // A command that is no action yet goes over the native connection.
         actions.openPalette()
         palette = try XCTUnwrap(actions.palette)
@@ -149,7 +165,7 @@ final class ActionsTests: XCTestCase {
         let row = try XCTUnwrap(palette.model.chosen)
         guard case .command(let name) = row.does else { return XCTFail("\(row)") }
         _ = palette.panel.press(try key(enter))
-        XCTAssertEqual(sent.last, .run(name))
+        XCTAssertEqual(sent.suffix(2), [.picked(name), .run(name)])
         actions.stop()
         connection?.close()
     }

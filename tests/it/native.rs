@@ -358,6 +358,15 @@ fn the_app_is_told_to_open_a_palette_of_its_own_by_whatever_opens_the_servers() 
     server.ok(&["press", "palette"]);
     native.wait("it again", |c| c.palettes == 2);
     assert!(native.boxes.shown.is_empty());
+    // For another tab, it comes once that tab is the one shown.
+    server.ok(&["new-tab", "-d"]);
+    let other = server.list()["sessions"][0]["tabs"][1]["id"].clone();
+    let other = TabId(other.as_str().unwrap()[1..].parse().unwrap());
+    assert_ne!(native.screen.tab, Some(other));
+    native.send(FromNative::Open(other));
+    native.send(key("M-p"));
+    native.wait("it for the other tab", |c| c.palettes == 3);
+    assert_eq!(native.screen.tab, Some(other));
     // Bound after the prefix, it has no one key.
     std::fs::write(
         server.home.join(".config/switchboard/keys.json"),

@@ -103,6 +103,10 @@ final class Actions {
         showQuestion()
         said.jobs = []
         drawSaid()
+        if let model = form?.model, model.isRunning {
+            model.isRunning = false
+            model.wrong = "The server went before it answered, so this may not have run."
+        }
         switch why {
         case .otherVersion, .serverTooOld: outside.end(why)
         case .ended, .gone: again()
@@ -342,6 +346,7 @@ final class Actions {
             model.waiting = row.id
             return
         }
+        if let command = row.command { outside.send(.picked(command)) }
         let form = now.form(for: row)
         closePalette()
         if let form { return show(form) }
@@ -398,9 +403,20 @@ final class Actions {
             model.wrong = "The server isn't answering. Try again in a moment."
             return
         }
+        if model.isRunning { return }
+        (model.isRunning, model.wrong) = (true, nil)
         let ready = model.form
-        closeForm()
-        client.run(ready.action, on: ready.on, given: ready.given)
+        // It stays up until it has run, so a refusal loses nothing typed.
+        client.run(ready.action, on: ready.on, given: ready.given) { [weak self] outcome in
+            guard let self, form?.model === model else { return false }
+            model.isRunning = false
+            if case .refused(let why) = outcome {
+                model.wrong = why
+                return true
+            }
+            closeForm()
+            return false
+        }
     }
 
     private func formPress(_ event: NSEvent) -> Bool {

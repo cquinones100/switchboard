@@ -56,6 +56,9 @@ pub enum FromNative {
     Commands,
     /// A command chosen in the menu bar, by its name.
     Run(String),
+    /// The command its own palette ran something of, by its name, which the
+    /// habits count as a pick of the palette's.
+    Picked(String),
     /// Whether the client can show notifications, as macOS allows it: said
     /// once it knows and as it changes. Until then none is sent to it.
     Notices(bool),

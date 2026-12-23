@@ -4,9 +4,7 @@
 
 use super::palette::{self, Entry};
 use crate::mux::keys::Action;
-use crate::mux::native::wire::ToNative;
 use crate::mux::part::CtxExt as _;
-use crate::mux::proto::ServerMsg;
 use crate::mux::server::{ClientId, Server};
 
 impl Server {
@@ -20,10 +18,7 @@ impl Server {
     /// client is told to open its own.
     pub fn open_palette(&mut self, client: ClientId) {
         if self.is_native(client) {
-            if let Some(c) = self.clients.get(&client) {
-                let _ = c.tx.send(ServerMsg::Native(ToNative::Palette {}));
-            }
-            return;
+            return self.open_native_palette(client);
         }
         let in_front = self
             .app_in_front(client)

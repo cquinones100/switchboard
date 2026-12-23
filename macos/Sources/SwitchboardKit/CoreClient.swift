@@ -30,6 +30,7 @@ public final class CoreClient {
     private let end: (Connection.End) -> Void
     private var requests: Core.RequestId = 0
     private var asked: [Core.RequestId: (Core.Reply) -> Void] = [:]
+    private var ran: [Core.RequestId: (Core.Outcome) -> Bool] = [:]
     private var looked: Core.Looking?
 
     /// Says hello. `told` and `end` run on the main queue, `end` once and
@@ -60,7 +61,7 @@ public final class CoreClient {
     public func close() {
         socket?.end()
         socket = nil
-        asked = [:]
+        (asked, ran) = ([:], [:])
     }
 
     private func finish(_ why: Connection.End) {
@@ -92,9 +93,15 @@ public final class CoreClient {
         send(.ask(request: request, wanted: .offers(on: target)))
     }
 
-    /// Runs an action; what comes of it is `told`.
-    public func run(_ action: String, on: Core.Target, given: [String: [String]] = [:]) {
-        send(.run(Core.Run(request: next(), action: action, on: on, given: given)))
+    /// Runs an action; what comes of it is `told`, unless `came`, given it
+    /// first, says it has dealt with it.
+    public func run(
+        _ action: String, on: Core.Target, given: [String: [String]] = [:],
+        came: ((Core.Outcome) -> Bool)? = nil
+    ) {
+        let request = next()
+        ran[request] = came
+        send(.run(Core.Run(request: request, action: action, on: on, given: given)))
     }
 
     public func answer(_ question: Core.QuestionId, _ answer: Core.Answer) {
@@ -148,7 +155,8 @@ public final class CoreClient {
             take(change)
             changed()
         case .reply(let request, let reply): asked.removeValue(forKey: request)?(reply)
-        case .outcome(_, let outcome): take(outcome)
+        case .outcome(let request, let outcome):
+            if ran.removeValue(forKey: request)?(outcome) != true { take(outcome) }
         case .question(let question): told(.ask(question))
         case .questionGone(let question): told(.takeDown(question))
         case .clipboard(let text): told(.copy(text))

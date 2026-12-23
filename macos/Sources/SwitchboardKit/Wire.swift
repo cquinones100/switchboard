@@ -115,6 +115,8 @@ public enum ToServer: Encodable, Equatable {
     case commands
     /// A command chosen in the menu bar, by its name.
     case run(String)
+    /// The command the app's palette ran something of.
+    case picked(String)
     /// Whether macOS lets the app show notifications.
     case notices(Bool)
     /// A tab to bring to the front.
@@ -140,7 +142,7 @@ public enum ToServer: Encodable, Equatable {
 
     private enum Outer: String, CodingKey { case Attach, Resize, Native }
     private enum Inner: String, CodingKey {
-        case Key, Program, Mouse, Paste, Focus, Scroll, Run, Notices, Open, Answer, Reply
+        case Key, Program, Mouse, Paste, Focus, Scroll, Run, Picked, Notices, Open, Answer, Reply
         case Page, Go, Shut, Pane, Front, Act, Over, Mission
     }
 
@@ -217,6 +219,7 @@ public enum ToServer: Encodable, Equatable {
         case .key(let key): try inner.encode(key, forKey: .Key)
         case .program(let key): try inner.encode(key, forKey: .Program)
         case .run(let name): try inner.encode(name, forKey: .Run)
+        case .picked(let name): try inner.encode(name, forKey: .Picked)
         case .mouse(let mouse): try inner.encode(mouse, forKey: .Mouse)
         case .paste(let text): try inner.encode(text, forKey: .Paste)
         case .focus(let has): try inner.encode(has, forKey: .Focus)

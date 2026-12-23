@@ -163,6 +163,16 @@ impl Server {
             .filter(move |c| Some(&c.session) == session.as_ref())
     }
 
+    /// Whether a connection is the macOS app's while its panes are drawn over
+    /// the native connection, so it names none.
+    pub(super) fn frontend_draws_natively(&self, id: ConnectionId) -> bool {
+        let connection = self.part::<Frontends>().connections.get(&id);
+        connection.is_some_and(|c| {
+            let names_panes = c.looking.as_ref().is_some_and(|l| !l.panes.is_empty());
+            c.frontend == switchboard_protocol::frontend::Frontend::Mac && !names_panes
+        })
+    }
+
     /// Whether a pane is on the screen of a frontend other than `asking`,
     /// which doesn't show it itself.
     pub(super) fn shown_elsewhere(&self, asking: ConnectionId, pane: PaneId) -> bool {

@@ -33,6 +33,10 @@ const NATIVE: &[(&str, Covered)] = &[
     ),
     ("FromNative.Commands", At("Wanted.Offers")),
     ("FromNative.Run", At("FrontendMessage.Run")),
+    (
+        "FromNative.Picked",
+        Instead("nothing: the server counts the actions a frontend runs"),
+    ),
     ("FromNative.Notices", At("FrontendMessage.Notifications")),
     (
         "FromNative.Open",

@@ -171,6 +171,9 @@ pub struct Native {
     /// What it was last sent of the boxes and mission control, and where
     /// each box sent as cells was cut from.
     boxes: boxes::Told,
+    /// Whether it is to open its palette once it has the next screen, whose
+    /// tab and pane the palette is for.
+    opens_palette: bool,
 }
 
 /// A native client as an upgrade hands it on.
@@ -636,6 +639,7 @@ impl Server {
             FromNative::Copy => return self.native_copy(id),
             FromNative::Commands => return self.ask_native_commands(id, 0),
             FromNative::Run(name) => return self.run_native_command(id, &name),
+            FromNative::Picked(name) => return self.native_picked(id, &name),
             FromNative::Notices(can) => {
                 if let Some(n) = self.clients.get_mut(&id).and_then(|c| c.native.as_mut()) {
                     n.notices = can;
@@ -757,6 +761,16 @@ impl Server {
     /// `frame`: `panes`, each drawn and where, `under` the frame before
     /// anything was drawn over them, and `drawn` the cells of the panes'
     /// pictures as they were then.
+    /// Has a native client open its palette, on what it is about to show.
+    pub(crate) fn open_native_palette(&mut self, id: ClientId) {
+        if let Some(c) = self.clients.get_mut(&id)
+            && let Some(n) = c.native.as_mut()
+        {
+            n.opens_palette = true;
+            c.dirty = true;
+        }
+    }
+
     pub(super) fn draw_native(
         &mut self,
         id: ClientId,
@@ -829,6 +843,9 @@ impl Server {
         }
         if let Some(screen) = n.show(&frame.buf, &frame.links, screen) {
             let _ = c.tx.send(ServerMsg::Native(ToNative::Frame(screen)));
+        }
+        if std::mem::take(&mut n.opens_palette) {
+            let _ = c.tx.send(ServerMsg::Native(ToNative::Palette {}));
         }
         if let Some(tab) = tab
             && n.pages.get(&tab) != page.as_ref()

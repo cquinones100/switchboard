@@ -200,6 +200,15 @@ impl Server {
         }
     }
 
+    /// Its palette ran something of this command, over either connection.
+    pub(super) fn native_picked(&mut self, id: ClientId, name: &str) {
+        let native = self.clients.get(&id).and_then(|c| c.native.as_ref());
+        let mut entries = native.into_iter().flat_map(|n| &n.menu.entries);
+        if let Some(entry) = entries.find(|e| e.action.name() == name).cloned() {
+            self.part_mut::<crate::usage::Usage>().count_pick(&entry);
+        }
+    }
+
     /// Whether a box in either window keeps the keys until it is answered or
     /// closed, as a message, a tip or a picture doesn't. One run from
     /// mission control may open its box over the workspace's.

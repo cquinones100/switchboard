@@ -544,6 +544,9 @@ impl Server {
             });
         }
         self.may_run(audience, name, &run.on)?;
+        if !answered && self.frontend_offers_removal(to, audience, run) {
+            return Ok(None);
+        }
         if !answered && let Some(asked) = self.would_end(to, name, &run.on) {
             return Ok(Some(self.frontend_asks(to, run, asked)));
         }
@@ -697,6 +700,8 @@ impl Server {
             }
             names::STOP => self.with(|r: &mut Remote, ctx| r.stop(ctx, pane, Some(from), false))?,
             names::END_PANE => {
+                // A tab's Notes has its note remembered first.
+                self.with(|notes: &mut crate::notes::serve::Notes, ctx| notes.close(ctx, pane));
                 self.kill_pane(pane);
                 return Ok(said(""));
             }
@@ -770,13 +775,29 @@ impl Server {
     /// What closing a tab or ending a pane would end that is on a screen
     /// `asking` hasn't said is its own: the question, and a line for each
     /// program. `None` when it ends nothing there. The macOS app draws its
-    /// panes over the native connection, so its own window counts, and it is
-    /// asked about whatever runs, as the key asks.
-    fn would_end(&self, asking: ConnectionId, name: &str, on: &Target) -> Option<YesOrNo> {
+    /// panes over the native connection and names none, so it is asked about
+    /// whatever the tab runs, hidden or parked too, and about a pane while
+    /// "Ask before closing a pane" is on, as the keys ask.
+    pub(super) fn would_end(
+        &self,
+        asking: ConnectionId,
+        name: &str,
+        on: &Target,
+    ) -> Option<YesOrNo> {
+        let is_the_app = self.frontend_draws_natively(asking);
+        if is_the_app && name == names::END_PANE && !settings::is_on(Key::CONFIRM_CLOSE) {
+            return None;
+        }
         let (panes, words, yes) = match (name, on) {
             (names::CLOSE_TAB, Target::Tab { tab }) => {
                 let words = "Close the tab? These are still running and will end:";
-                (self.tab_panes(TabId(tab.0)), words, "Close Tab")
+                let tab = TabId(tab.0);
+                let panes = if is_the_app {
+                    self.panes_with_parked(tab)
+                } else {
+                    self.tab_panes(tab)
+                };
+                (panes, words, "Close Tab")
             }
             (names::END_PANE, Target::Pane { pane }) => {
                 let words = "End the pane? This is still running and will end:";
@@ -786,7 +807,7 @@ impl Server {
         };
         let list: Vec<String> = panes
             .into_iter()
-            .filter(|pane| self.shown_elsewhere(asking, *pane))
+            .filter(|pane| is_the_app || self.shown_elsewhere(asking, *pane))
             .filter_map(|pane| {
                 let program = self.running(pane)?;
                 let tab = self.panes.get(&pane)?.tab;

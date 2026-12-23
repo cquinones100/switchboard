@@ -771,6 +771,91 @@ fn closing_a_tab_whose_program_is_on_another_screen_asks_first() {
 }
 
 #[test]
+fn the_app_is_asked_about_what_a_zoomed_tab_hides() {
+    let server = TestServer::start();
+    let mut terminal = server.attach(100, 30);
+    terminal.wait_text("$");
+    let (tab, pane) = tabs_of(&server).remove(0);
+    let shown = format!("%{}", pane.0);
+    server.ok(&["send-keys", "-t", &shown, "-l", "sleep 600"]);
+    server.ok(&["send-keys", "-t", &shown, "Enter"]);
+    server.ok(&["press", "split-right"]);
+    server.ok(&["press", "zoom"]);
+    wait_until(&server, "the new pane zoomed", || {
+        let tab = server.list()["sessions"][0]["tabs"][0].clone();
+        tab["zoomed"] == true && tab["panes"].as_array().unwrap().len() == 2
+    });
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[]);
+    let on = Target::Tab { tab: tab.clone() };
+    let until = common::deadline(Duration::from_secs(10));
+    let is_asked = |app: &mut TestFrontend| match app.ask(Wanted::Offers { on: on.clone() }) {
+        Reply::Offers { offers } => offers.iter().any(|o| o.asks),
+        other => panic!("{other:?}"),
+    };
+    while !is_asked(&mut app) {
+        assert!(Instant::now() < until, "the program never ran");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let Outcome::Asks { question } = app.run(names::CLOSE_TAB, on.clone(), &[]) else {
+        panic!("it closed with no question");
+    };
+    assert!(question.list[0].contains("sleep 600"), "{question:?}");
+}
+
+#[test]
+fn the_app_ends_a_pane_unasked_with_asking_before_closing_one_off() {
+    for asks in [true, false] {
+        let settings = format!(r#"{{ "confirm_close": {asks} }}"#);
+        let server = TestServer::start_with_settings(&settings);
+        server.attach(100, 30).wait_text("$");
+        let (_, pane) = new_tab(&server, "build");
+        let shown = format!("%{}", pane.0);
+        server.ok(&["send-keys", "-t", &shown, "-l", "sleep 600"]);
+        server.ok(&["send-keys", "-t", &shown, "Enter"]);
+        wait_until(&server, "the program", || {
+            server.list().to_string().contains("sleep")
+        });
+        let mut app = TestFrontend::connect(&server, Frontend::Mac, &[]);
+        let came = app.run(names::END_PANE, Target::Pane { pane }, &[]);
+        assert_eq!(matches!(came, Outcome::Asks { .. }), asks, "{came:?}");
+    }
+}
+
+#[test]
+fn the_app_closing_a_tab_in_an_unlanded_worktree_can_remove_it_too() {
+    let server = started();
+    let (repo, tree) = crate::worktree_sweep::unlanded_worktree(&server);
+    server.ok(&["new-tab", "-d", "-n", "work", "-c", tree.to_str().unwrap()]);
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[]);
+    let opened = tabs_of(&server).pop().unwrap().0;
+    let on = Target::Tab {
+        tab: opened.clone(),
+    };
+    let Outcome::Asks { question } = app.run(names::CLOSE_TAB, on, &[]) else {
+        panic!("it closed with no question");
+    };
+    assert!(!question.ends, "{question:?}");
+    let has = |line: &str| question.list.iter().any(|l| l.contains(line));
+    assert!(has("Removing it loses 1 untracked file"), "{question:?}");
+    assert!(has("Its branch keeps 1 commit"), "{question:?}");
+    app.asked += 1;
+    app.say(FrontendMessage::Answer {
+        request: RequestId(app.asked),
+        question: question.id,
+        answer: Answer::Choice {
+            value: "remove".into(),
+        },
+    });
+    let done = app.outcome();
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    wait_until(&server, "the tab closed", || {
+        tabs_of(&server).iter().all(|(tab, _)| *tab != opened)
+    });
+    wait_until(&server, "the worktree removed", || !tree.exists());
+    assert!(repo.exists());
+}
+
+#[test]
 fn a_tab_in_front_of_a_focused_frontend_is_seen() {
     let server = started();
     let (tab, pane) = new_tab(&server, "claude");
