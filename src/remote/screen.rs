@@ -97,14 +97,20 @@ pub fn json_of(buf: &Buffer, cursor: Option<(u16, u16)>) -> Value {
 }
 
 /// What `claude-keys` presses: keys by name, or with `-l` text typed as it
-/// is. A word that names no key is refused rather than typed, as
-/// `send-keys` would type it, so a mistyped name never lands as text.
+/// is, refused when it holds a control character. A word that names no key
+/// is refused rather than typed, as `send-keys` would type it, so a
+/// mistyped name never lands as text.
 pub fn keys_of(words: &[String], text: bool) -> Result<Vec<crate::agent::screen::Press>, String> {
     use crate::agent::screen::Press;
     if text {
         let typed = words.join(" ");
         if typed.is_empty() {
             return Err("nothing to type".into());
+        }
+        // Text is only text: a control character (Enter, Ctrl-C) is a key,
+        // pressed by name, one at a time.
+        if typed.chars().any(char::is_control) {
+            return Err("text to type can't hold a control character: press it as a key".into());
         }
         return Ok(vec![Press::Text(typed)]);
     }
@@ -168,5 +174,10 @@ mod tests {
             [crate::agent::screen::Press::Text(t)] if t == "2"
         ));
         assert!(keys_of(&[], true).is_err());
+        assert!(
+            keys_of(&words(&["ls\r"]), true).is_err(),
+            "Enter is a key, not text"
+        );
+        assert!(keys_of(&words(&["\u{3}"]), true).is_err());
     }
 }
