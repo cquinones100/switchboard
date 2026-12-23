@@ -141,7 +141,7 @@ pub fn png(bytes: &[u8], name: &str) -> Vec<u8> {
 }
 
 /// A push's title: the computer's name, then the tab's number and name.
-pub fn push_title(name: &str, index: &Value, tab_name: &str) -> String {
+pub fn push_title(name: &str, index: u32, tab_name: &str) -> String {
     format!("{name} · Tab {index} · {tab_name}")
 }
 

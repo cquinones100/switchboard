@@ -100,16 +100,9 @@
 //!                                        it is drawn (src/remote/screen.rs)
 //! claude-keys [-t pane] [-s from] [-u until] [-l] key  one key pressed in a Claude
 //!                                        pane, or -l text typed (src/remote)
-//! watch                                  every Claude tab's state and last
-//!                                        turn, a JSON line each time they
-//!                                        change, until it hangs up
-//! phone-tab [-a] [-t pane] pr|ticket|note  a tab's PR, ticket or note as
-//!                                        JSON, -a read again (src/phone)
 //! claude-tab -s from (-c place | -l) [-p pane] [-a] [-k] [--] [prompt]
 //!                                        a tab in the background running
 //!                                        Claude in a place (src/remote)
-//! phone-pair <device>                    a box asking for the code the
-//!                                        phone shows, which pairs it
 //! tip <name> | tip seen <name> | tip reset
 //!                                        a tip, once; marked shown; all again
 //! hook <event> [--parked pids]           from `switchboard hook`, its JSON on
@@ -180,11 +173,6 @@ pub const NAMES: &[&str] = &[
     "stop",
     "claude-screen",
     "claude-keys",
-    "watch",
-    "phone-pair",
-    "phone-item",
-    "phone-view",
-    "phone-tab",
     "claude-tab",
     "ready",
     "tip",
@@ -239,7 +227,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ("kill-pane", "kill-pane [-t pane]"),
     (
         "kill-tab",
-        "kill-tab [-t tab] [-s from]: -s names who asked (phone), closing only a tab whose pane runs Claude, logged",
+        "kill-tab [-t tab] [-s from]: -s names who asked, closing only a tab whose pane runs Claude, logged",
     ),
     (
         "rename-tab",
@@ -320,7 +308,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "seen",
-        "seen [-t tab] [-s from]: the tab seen, as if looked at: its finished Claude, one waiting (off the macOS app's badge) and a reminder come due; -s names who asked (phone), written in the server's log",
+        "seen [-t tab] [-s from]: the tab seen, as if looked at: its finished Claude, one waiting (off the macOS app's badge) and a reminder come due; -s names who asked, written in the server's log",
     ),
     (
         "prompt",
@@ -328,7 +316,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "answer",
-        "answer [-t pane] [-m] [-g step] [-h id] [-s from] [-d] [-a] <reply>: the prompt the pane's Claude shows answered as mission control's answer box answers it (an option's number or label, submit, or your own words), with -d a dialog before its session starts too, refused with -h when it isn't the prompt that id names (prompt's id), or with -m a message typed to it while it shows none and has no draft in its prompt box, -a typing it after the draft; with -g and no reply, a prompt of several questions stepped back, forward or to a step by its name (back, forward or the name), pressing ← or → as many times as it takes; -s names who asked (phone), written in the server's log; refused for a pane not running Claude, and typed in a pane",
+        "answer [-t pane] [-m] [-g step] [-h id] [-s from] [-d] [-a] <reply>: the prompt the pane's Claude shows answered as mission control's answer box answers it (an option's number or label, submit, or your own words), with -d a dialog before its session starts too, refused with -h when it isn't the prompt that id names (prompt's id), or with -m a message typed to it while it shows none and has no draft in its prompt box, -a typing it after the draft; with -g and no reply, a prompt of several questions stepped back, forward or to a step by its name (back, forward or the name), pressing ← or → as many times as it takes; -s names who asked, written in the server's log; refused for a pane not running Claude, and typed in a pane",
     ),
     (
         "clear-draft",
@@ -340,15 +328,15 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "remind",
-        "remind [-t pane] [-s from] [-n note] (-c | <when>): the reminder of the tab of a pane running Claude set for <when> (one of the reminder box's times, or one typed: 45m, 3pm, tue 9am, nov 20) with -n's note, or cleared with -c, as the box sets it; refused with Settings' Reminders off, for a pane not running Claude, and for a time it can't read; -s names who asked (phone), written in the server's log",
+        "remind [-t pane] [-s from] [-n note] (-c | <when>): the reminder of the tab of a pane running Claude set for <when> (one of the reminder box's times, or one typed: 45m, 3pm, tue 9am, nov 20) with -n's note, or cleared with -c, as the box sets it; refused with Settings' Reminders off, for a pane not running Claude, and for a time it can't read; -s names who asked, written in the server's log",
     ),
     (
         "pin",
-        "pin [-t pane] [-s from] [-u]: the tab of a pane running Claude flagged, filed under Flagged as M-f files it, or unpinned with -u; refused for a pane not running Claude; -s names who asked (phone), written in the server's log",
+        "pin [-t pane] [-s from] [-u]: the tab of a pane running Claude flagged, filed under Flagged as M-f files it, or unpinned with -u; refused for a pane not running Claude; -s names who asked, written in the server's log",
     ),
     (
         "stop",
-        "stop [-t pane] [-s from] [-f]: Esc pressed in a pane's Claude, stopping its turn as Esc at the computer does; refused for a pane not running Claude, for one whose Claude isn't working and for one showing a permission prompt or dialog; with -f taken for one working or waiting whatever it shows, where Esc answers no to a prompt, and refused only for one neither working nor waiting; -s names who asked (phone), written in the server's log",
+        "stop [-t pane] [-s from] [-f]: Esc pressed in a pane's Claude, stopping its turn as Esc at the computer does; refused for a pane not running Claude, for one whose Claude isn't working and for one showing a permission prompt or dialog; with -f taken for one working or waiting whatever it shows, where Esc answers no to a prompt, and refused only for one neither working nor waiting; -s names who asked, written in the server's log",
     ),
     (
         "claude-screen",
@@ -356,31 +344,11 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "claude-keys",
-        "claude-keys [-t pane] [-s from] [-u until] [-l] key: a key pressed in a pane running Claude by its name (Escape, BTab, Up, C-c), one an ask, refusing a word that names none, or with -l the words typed as they are, with no Enter and no control character; refused for a pane not running Claude, while phone_screen is off, typed in a pane and past -u (milliseconds since the epoch, when the asker gave up); -s names who asked (phone), written in the server's log without what was typed",
-    ),
-    (
-        "watch",
-        "watch: every Claude tab's state, last turn and waiting prompt, a line of JSON now and each time they change, until the reader hangs up",
-    ),
-    (
-        "phone-item",
-        "phone-item <view> <id> <label>: from switchboard phone, the option of mission control's menu for the item <id> of <view> (landing, autopilot, prs, ci, notifications) labeled <label>, run with no client and answered with what it says once done; refused for one the phone leaves out (it needs the computer's screen) or no longer offered, and while phone_views is off",
-    ),
-    (
-        "phone-view",
-        "phone-view <view> <label>: from switchboard phone, the option of <view>'s own menu (m) labeled <label>, run as phone-item runs an item's",
-    ),
-    (
-        "phone-tab",
-        "phone-tab [-a] [-t pane] <pr|ticket|note>: from switchboard phone, the PR, ticket or note of the tab of a pane running Claude as JSON, read only, from what the workspace holds and the copy its view last read, a PR or ticket read again in the background as its view on the computer reads it, at most once a minute, or at once with -a; refused for a pane not running Claude, for one the tab hasn't, while phone_views or phone_tab_views is off, and for the note while phone_tab_note is off",
+        "claude-keys [-t pane] [-s from] [-u until] [-l] key: a key pressed in a pane running Claude by its name (Escape, BTab, Up, C-c), one an ask, refusing a word that names none, or with -l the words typed as they are, with no Enter and no control character; refused for a pane not running Claude, while phone_screen is off, typed in a pane and past -u (milliseconds since the epoch, when the asker gave up); -s names who asked, written in the server's log without what was typed",
     ),
     (
         "claude-tab",
-        "claude-tab -s <from> (-c <place> | -l) [-p <pane>] [-a] [-k] [--] [prompt]: from switchboard phone, a tab opened in the background running claude with [prompt] in <place>, answered <tab>, <pane> and where, tab-separated, or with -l the list of places asked from <pane>, a place a line; <place> is one the list of places asked from <pane> offers (the phone's New tab sheet, M-t's list, the pick kept as M-t keeps one), or with -a a repository's or worktree's name or any directory, remembered as a pick with -k; refused for a place not listed, a worktree of someone else's PR checked out untrusted",
-    ),
-    (
-        "phone-pair",
-        "phone-pair <device>: from switchboard phone, a box asking you to type the code the phone app shows on <device>, which pairs it; Esc refuses it",
+        "claude-tab -s <from> (-c <place> | -l) [-p <pane>] [-a] [-k] [--] [prompt]: a tab opened in the background running claude with [prompt] in <place>, answered <tab>, <pane> and where, tab-separated, or with -l the list of places asked from <pane>, a place a line; <place> is one the list of places asked from <pane> offers (M-t's list, the pick kept as M-t keeps one), or with -a a repository's or worktree's name or any directory, remembered as a pick with -k; refused for a place not listed, a worktree of someone else's PR checked out untrusted",
     ),
     (
         "ready",
@@ -812,17 +780,10 @@ impl Server {
                     this.keys(ctx, pane, &a.rest, a.has('l'), a.value('s'), until)
                 })
             }),
-            // Asked alone, it is answered by `Server::handle` keeping its
-            // connection.
-            "watch" => Err("watch takes nothing".into()),
-            // Answered by `Server::handle`, once the option has run.
-            "phone-item" | "phone-view" | "phone-tab" | "claude-tab" | "preview"
-            | "notes-index" => Err(format!("{name} is answered as it runs")),
-            #[cfg(feature = "phone")]
-            "phone-pair" => match rest.first() {
-                Some(device) => crate::phone::serve::pair_ask(self, device, |_, _| {}),
-                None => Err("phone-pair takes the device asking".into()),
-            },
+            // Answered by `Server::handle`, once it has run.
+            "claude-tab" | "preview" | "notes-index" => {
+                Err(format!("{name} is answered as it runs"))
+            }
             "ready" => Args::parse(rest, "t").and_then(|a| {
                 let tab = self.tab_from(&a, caller)?;
                 let what = a.rest.join(" ");
@@ -973,24 +934,6 @@ impl Server {
         return self.part::<crate::coordinator::Coordinator>().json(self);
         #[cfg(not(feature = "coordinator"))]
         serde_json::Value::Null
-    }
-
-    #[cfg(feature = "phone")]
-    /// `phone-tab`'s kind, pane and `-a`, from its arguments and the pane
-    /// that asked, which `Server::handle` answers off its task.
-    pub(crate) fn phone_tab_args(
-        &self,
-        rest: &[String],
-        pane: Option<&str>,
-    ) -> Result<(String, PaneId, bool), String> {
-        let caller = pane
-            .and_then(|p| p.parse::<PaneId>().ok())
-            .filter(|p| self.panes.contains_key(p));
-        let a = Args::parse(rest, "t")?;
-        let [kind] = a.rest.as_slice() else {
-            return Err("phone-tab takes pr, ticket or note".into());
-        };
-        Ok((kind.clone(), self.pane_from(&a, caller)?, a.has('a')))
     }
 
     fn target_pane(&self, rest: &[String], caller: Option<PaneId>) -> Result<PaneId, String> {

@@ -469,9 +469,6 @@ pub trait Ctx {
     /// Whether a Claude pane shows something asked the phone can't read.
     fn remote_unread(&self, pane: PaneId) -> bool;
 
-    /// Mission control's views as the phone shows them (src/phone/mission.rs).
-    #[cfg(feature = "phone")]
-    fn phone_views_now(&mut self) -> Option<serde_json::Value>;
     /// An option run with no client, finished on the server and answered.
     fn option_finished(&mut self, done: crate::remote::options::Finished);
     fn frontends_event(&mut self, event: crate::mux::frontends::FrontendsEvent);

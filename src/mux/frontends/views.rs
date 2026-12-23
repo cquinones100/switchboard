@@ -5,7 +5,7 @@
 
 use serde_json::Value;
 use switchboard_protocol as wire;
-use switchboard_protocol::action::Choice;
+use switchboard_protocol::action::{Choice, Offer};
 use switchboard_protocol::state as is;
 use switchboard_protocol::state::{Holds, Part as Followed};
 
@@ -86,7 +86,7 @@ fn limit_of(limit: &Limit) -> is::Limit {
     }
 }
 
-fn usage_of(view: &View) -> Option<is::Usage> {
+pub(crate) fn usage_of(view: &View) -> Option<is::Usage> {
     let model = charts::model_of(&view.data.items)?;
     let spenders = model.today.tabs.iter().filter(|t| t.spent > 0.0);
     Some(is::Usage {
@@ -104,9 +104,19 @@ fn usage_of(view: &View) -> Option<is::Usage> {
     })
 }
 
+/// The Usage view's line: the fullest limit and what was spent today.
+fn usage_line(usage: &is::Usage) -> String {
+    let spent = format!("${:.2} today", usage.spent_today);
+    let fullest = usage.limits.iter().max_by(|a, b| a.used.total_cmp(&b.used));
+    match fullest {
+        Some(l) => format!("{} {}% · {spent}", l.name, l.used.round() as i64),
+        None => spent,
+    }
+}
+
 /// Autopilot's run, from its board's JSON (`Autopilot::board`): none while
 /// it is off.
-fn run_of(board: &Value) -> Option<is::AutopilotRun> {
+pub(crate) fn run_of(board: &Value) -> Option<is::AutopilotRun> {
     if board["on"] != Value::Bool(true) {
         return None;
     }
@@ -206,6 +216,68 @@ fn setting_of(setting: &Setting) -> is::Setting {
     }
 }
 
+/// A view with what can be done to it and to each of its items.
+pub(crate) fn view_of(
+    view: &View,
+    holds: Option<is::ViewHolds>,
+    offers: Vec<Offer>,
+    item_offers: &dyn Fn(&Item) -> Vec<Offer>,
+) -> is::View {
+    let is_usage = view.id == crate::usage::usage_view::ID;
+    let groups = if is_usage {
+        Vec::new()
+    } else {
+        views::groups(view)
+    };
+    let needing = Server::needing_you(view);
+    let limits_near = match &holds {
+        Some(is::ViewHolds::Usage(usage)) => {
+            let near = |l: &&is::Limit| l.state != is::LimitState::Fine;
+            Some(usage.limits.iter().filter(near).count())
+        }
+        _ => None,
+    };
+    let needs_you = limits_near.unwrap_or(needing.len());
+    let first = needing.first().copied();
+    let first = first.or_else(|| groups.first().and_then(|g| g.items.first().copied()));
+    is::View {
+        id: wire::ViewId(view.key()),
+        title: mission_views::bar_title(view).to_string(),
+        line: match &holds {
+            Some(is::ViewHolds::Usage(usage)) => usage_line(usage),
+            _ if is_usage && !view.loaded => "Loading…".into(),
+            _ => views::line(view),
+        },
+        needs_you: u32::try_from(needs_you).unwrap_or(u32::MAX),
+        state: match first {
+            _ if is_usage && needs_you > 0 => is::ItemState::NeedsYou,
+            Some(item) if !is_usage => state_of(view.id, item),
+            _ => is::ItemState::Idle,
+        },
+        groups: groups
+            .into_iter()
+            .map(|group| is::ItemGroup {
+                title: group.title,
+                items: group
+                    .items
+                    .into_iter()
+                    .map(|item| is::Item {
+                        id: wire::ItemId(item.id.clone()),
+                        title: item.title.clone(),
+                        detail: item.detail.clone(),
+                        time: item.time,
+                        state: state_of(view.id, item),
+                        offers: item_offers(item),
+                    })
+                    .collect(),
+            })
+            .collect(),
+        offers,
+        standing: standing_of(view),
+        holds,
+    }
+}
+
 impl Server {
     pub(super) fn views_part(&mut self, audience: Audience, _now: &mut Now) -> Vec<is::View> {
         // The phone's own look keeps Usage too, the one of them it lists.
@@ -254,55 +326,9 @@ impl Server {
         } else {
             None
         };
-        let is_usage = view.id == crate::usage::usage_view::ID;
-        let groups = if is_usage {
-            Vec::new()
-        } else {
-            views::groups(view)
-        };
-        let needing = Self::needing_you(view);
-        let limits_near = match &holds {
-            Some(is::ViewHolds::Usage(usage)) => {
-                let near = |l: &&is::Limit| l.state != is::LimitState::Fine;
-                Some(usage.limits.iter().filter(near).count())
-            }
-            _ => None,
-        };
-        let needs_you = limits_near.unwrap_or(needing.len());
-        let first = needing.first().copied();
-        let first = first.or_else(|| groups.first().and_then(|g| g.items.first().copied()));
-        is::View {
-            id: wire::ViewId(view.key()),
-            title: mission_views::bar_title(view).to_string(),
-            line: views::line(view),
-            needs_you: u32::try_from(needs_you).unwrap_or(u32::MAX),
-            state: match first {
-                _ if is_usage && needs_you > 0 => is::ItemState::NeedsYou,
-                Some(item) if !is_usage => state_of(view.id, item),
-                _ => is::ItemState::Idle,
-            },
-            groups: groups
-                .into_iter()
-                .map(|group| is::ItemGroup {
-                    title: group.title,
-                    items: group
-                        .items
-                        .into_iter()
-                        .map(|item| is::Item {
-                            id: wire::ItemId(item.id.clone()),
-                            title: item.title.clone(),
-                            detail: item.detail.clone(),
-                            time: item.time,
-                            state: state_of(view.id, item),
-                            offers: self.item_offers(view, item, goes_to),
-                        })
-                        .collect(),
-                })
-                .collect(),
-            offers: self.view_offers(view),
-            standing: standing_of(view),
-            holds,
-        }
+        view_of(view, holds, self.view_offers(view), &|item| {
+            self.item_offers(view, item, goes_to)
+        })
     }
 
     // ── Notifications ───────────────────────────────────────────────────────

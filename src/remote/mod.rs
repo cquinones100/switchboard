@@ -1,18 +1,16 @@
-//! How a remote front-end, the phone app (src/phone), reaches the tabs: one
-//! protocol of the server's commands (`protocol`, answered in `serve`),
-//! reading what a Claude tab's screen shows through `agent::screen`, the
+//! What the core protocol's frontends (src/mux/frontends), the phone app
+//! among them, the server's commands on a Claude pane and the macOS app's
+//! notifications read of the tabs and do to them, so none depends on another
+//! nor on the phone app being built in: reading what a Claude tab's screen
+//! asks through `agent::screen` and answering it (`serve`, `protocol`), the
 //! places a Claude can be started in (`places`), a Claude pane's screen as
-//! it is drawn and the keys pressed there (`screen`), and the policy for what
-//! the phone pushes by itself (`notify`). The front-end keeps who it
-//! answers to (the phone's `guard`) and what it shows.
-//!
-//! And what the phone app and the core protocol's frontends
-//! (src/mux/frontends) both read of the tabs and do, so neither depends on
-//! the other nor on the phone being built in: mission control's views and
-//! the options of its menus that need no screen of the computer's
+//! it is drawn and the keys pressed there (`screen`), mission control's
+//! views and the options of its menus that need no screen of the computer's
 //! (`views`, `options`), a Claude's messages (`turns`), the pictures it
-//! showed and the ones sent to it (`looks`, `images`, `shown`), and a tab's
-//! row, its PR, ticket and note (`drawer`, `tab_views`, `tab_reads`).
+//! showed and the ones sent to it (`looks`, `images`, `shown`), the tabs'
+//! order (`drawer`), a tab's PR, ticket and note (`tab_views`,
+//! `tab_reads`), and the policy for what the phone pushes by itself
+//! (`notify`).
 
 pub mod drawer;
 pub mod images;

@@ -25,7 +25,7 @@ const state = {
   answered: null, // what was answered last, for the folded card
   search: "", // what is typed in the drawer's search, kept while a tab is open
   turnsLoaded: false, // the open tab's turns were read, so a message drawn since arrived while it was open
-  from: 0, // the transcript's byte offset the open tab's earliest turns loaded start at, which the next earlier ones end at
+  from: 0, // the place in its conversation the open tab's earliest turns loaded start at, which the next earlier ones end at
   earlier: false, // whether the open tab's conversation has turns before those loaded
   conversation: "", // which conversation the open tab's turns are of, a new one in its pane having none of the last's
   loadingEarlier: false, // the turns before the earliest shown are being read
@@ -38,16 +38,17 @@ const state = {
   turnKeys: [], // the keys of the open tab's turns last drawn, oldest first (`turns`)
   unfolded: new Set(), // the open tab's messages opened with Show all (`messageKey`), and turns' steps opened (`turns`), kept across redraws
   tabsOpened: 0, // how many times a tab's channel was opened, so Start's answer knows whether you went elsewhere meanwhile
-  opening: null, // { pane, until }: a tab opened from the phone, its channel opened once the stream lists it, given up at `until`
-  menu: null, // { pane, asking, sheet, remind }: the tab whose menu or sheet shows, whether Close tab's question or the reminder's sheet does, and the sheet's { messages } (null until read)
-  reminders: true, // whether Remind me is offered (Settings' reminders), from the stream
+  opening: null, // { tab, until }: a tab opened from the phone, by its id, its channel opened once the stream lists it, given up at `until`
+  menu: null, // { pane, asking, sheet, remind }: the tab whose menu or sheet shows, whether Close tab's question or the reminder's sheet does, and the tab's sheet when it does
+  reminders: true, // whether Remind me is offered (Settings' reminders)
   screen: true, // whether Show the screen is offered (Settings' phone_screen), from the stream
-  remindTimes: [], // { label, clock }: the reminder box's times, with the clock time each means now, from the stream
+  remindTimes: [], // { label, clock }: the reminder box's times, with the clock time each meant when last asked
   views: null, // mission control's views for the panel, from the stream; null while Settings' phone_views is off
   panel: null, // { view, shown }: the panel showing, on a view's items (its key, `tab:<kind>` for the tab's own) or the list (null), and the tab's view shown last
   tabView: null, // { key, data, error }: the tab's view read for the panel, its key the pane's number and its kind
   refreshed: {}, // when PRs and CI were last asked again from the panel, by view
-  tabViewReads: 0, // how many reads of a tab's PR or ticket again the computer has answered, from the stream
+  tabViewOf: "", // the PR or ticket the tab's view is of as it was listed when last read, read again once it differs
+  taken: null, // the open tab's conversation as it was last drawn from
 };
 
 function el(tag, attrs, ...kids) {
@@ -357,6 +358,601 @@ async function request(path, body, signal) {
 
 const number = (tab) => String(tab.pane || "").replace(/^%/, "");
 
+// ── What the computer sends (crates/protocol) ──
+// The app speaks the core protocol as a phone: the parts it follows come
+// whole and then as what changes in them, folded into `holding` as they
+// arrive; what it draws from them (`state`) is made of them only as they
+// are drawn (`takeStreamed`). The computer says what a state is by name, and
+// the marks and tones for each are the app's own, the sidebar's and mission
+// control's.
+
+// What is followed whatever shows; the conversations of the tabs shown beside.
+const FOLLOWED = ["tabs", "panes", "prompts", "prs", "tickets", "notes", "views", "actions"];
+
+const holdingNothing = () => ({
+  run: null, // the server's run its changes are numbered in
+  change: 0, // the newest change held
+  views: [], // the views' ids, in mission control's order
+  parts: {}, // each part's things by the part's name, once sent
+  groups: [], // the tabs' groups
+  conversations: {}, // by pane
+});
+let holding = holdingNothing();
+
+const partKey = (part) => (part.type === "conversation" ? "conversation:" + part.pane : part.type);
+
+// The parts held whole, for a stream opened again to be sent only what it missed.
+const partsHeld = () => [
+  ...FOLLOWED.filter((name) => holding.parts[name]).map((type) => ({ type })),
+  ...Object.keys(holding.conversations).map((pane) => ({ type: "conversation", pane: Number(pane) })),
+];
+
+function holdWhole(part) {
+  if (part.type === "conversation") holding.conversations[part.conversation.pane] = part.conversation;
+  else if (FOLLOWED.includes(part.type)) holding.parts[part.type] = part[part.type];
+  if (part.type === "tabs") holding.groups = part.groups;
+}
+
+// A thing in the place of the one with its id, or after the rest.
+function putIn(name, thing) {
+  const all = holding.parts[name] || [];
+  const at = all.findIndex((t) => t.id === thing.id);
+  holding.parts[name] = at < 0 ? [...all, thing] : all.map((t, i) => (i === at ? thing : t));
+}
+
+const THINGS = { tab: "tabs", pane: "panes", prompt: "prompts", pr: "prs", ticket: "tickets", note: "notes", view: "views" };
+
+function holdChange(to) {
+  if (to.type === "whole") return holdWhole(to.part);
+  if (to.type === "groups") holding.groups = to.groups;
+  else if (to.type === "actions") holding.parts.actions = to.actions;
+  else if (to.type === "said") {
+    const c = holding.conversations[to.pane];
+    if (!c) return;
+    // One sent again (a stream opened again after it was taken) is there already.
+    const last = c.messages.length ? c.messages[c.messages.length - 1].place : -1;
+    holding.conversations[to.pane] = { ...c, messages: c.messages.concat(to.messages.filter((m) => m.place > last)) };
+  } else if (THINGS[to.type]) putIn(THINGS[to.type], to[to.type]);
+  else {
+    const gone = to.type.replace(/_gone$/, "");
+    const name = THINGS[gone];
+    if (name && holding.parts[name]) holding.parts[name] = holding.parts[name].filter((t) => t.id !== to[gone]);
+  }
+}
+
+// ── A tab, from its states ──
+
+// Each badge's mark and tone, and whether it turns, as the sidebar draws it (`Mark::of_badge`).
+const BADGES = {
+  waiting: ["●", "needs"],
+  done: ["✓", "passed"],
+  working: ["⠋", "working", true],
+  background: ["⠋", "working", true],
+  review: ["◐", "working", true],
+  ci: ["⠋", "working", true],
+  queue: ["△", "landing", true],
+  deploy: ["⠋", "working", true],
+  scheduled: ["⠋", "working", true],
+  monitor: ["⠋", "working", true],
+  idle: ["○", "idle"],
+  queued: ["▲", "landing"],
+  merged: ["✓", "passed"],
+  landing: ["▲", "landing"],
+  failing: ["✕", "failed"],
+  flagged: ["⚑", "needs"],
+  later: ["◷", "idle"],
+  reminder: ["◷", "needs"],
+  slot: ["◌", "working"],
+};
+
+// Each group's tone, its heading's in the sidebar.
+const TONE_OF_STAGE = {
+  needs: "needs",
+  waiting: "landing",
+  flagged: "needs",
+  failing: "failed",
+  working: "working",
+  monitoring: "working",
+  review: "working",
+  ci: "working",
+  queue: "landing",
+  scheduled: "working",
+  queued: "landing",
+  landing: "landing",
+  deploy: "working",
+  merged: "passed",
+  later: "idle",
+  "reminders-elsewhere": "needs",
+};
+
+function promptFrom(p) {
+  return {
+    id: p.id,
+    question: p.question,
+    options: p.options.map((o) => ({ n: o.number, label: o.words, detail: o.detail, checked: o.ticked })),
+    multi: p.several,
+    free: p.words,
+    cursor: !p.on ? null : p.on.type === "option" ? p.on.number : "submit",
+    steps: p.steps.map((s) => ({ name: s.name, answered: s.answered, submit: s.submits })),
+    shown: p.showing,
+    review: p.answers,
+  };
+}
+
+function tabFrom(t, now) {
+  const pane = now.panes.find((p) => p.tab === t.id);
+  if (!pane) return null;
+  const [mark, tone, spins] = BADGES[t.badge] || BADGES.idle;
+  const group = holding.groups.find((g) => g.key === t.group);
+  const prompt = now.prompts.find((p) => p.id === pane.prompt);
+  return {
+    id: t.id,
+    pane: "%" + pane.id,
+    index: t.number,
+    name: t.name,
+    repo: t.repository,
+    branch: t.branch,
+    state: t.claude,
+    wait: t.waits_on,
+    doing: t.doing && { tool: t.doing.tool, arg: t.doing.argument },
+    turn: t.last_turn,
+    prompt: prompt ? promptFrom(prompt) : null,
+    stoppable: pane.can_stop,
+    unread: pane.asks_unread,
+    needs: t.group === "needs" || t.group === "flagged",
+    pinned: t.flagged,
+    since: t.since && t.since / 1000,
+    stage: t.group,
+    group: group ? group.name : t.group,
+    group_tone: TONE_OF_STAGE[t.group] || "idle",
+    mark,
+    tone,
+    spins: !!spins,
+    words: t.says,
+    remind: t.reminder && { at: t.reminder.at / 1000, note: t.reminder.note, due: t.reminder.due },
+    pr: t.pr,
+    ticket: t.ticket,
+    note: t.note,
+    tab_views: runs("read-again") ? tabViewsFrom(t, now) : null,
+  };
+}
+
+// Whether the computer lets this phone run an action now, which its
+// settings there may take away.
+const runs = (action) => (holding.parts.actions || []).some((a) => a.name === action);
+
+function tabsFrom() {
+  const now = { tabs: [], panes: [], prompts: [], prs: [], tickets: [], notes: [], ...holding.parts };
+  const groupAt = (t) => holding.groups.findIndex((g) => g.key === t.group);
+  const placed = [...now.tabs].sort((a, b) => groupAt(a) - groupAt(b) || a.place - b.place);
+  return placed.map((t) => tabFrom(t, now)).filter(Boolean);
+}
+
+// ── A tab's own views, and one read whole ──
+
+const TICKET_LOOKS = { open: ["◇", "working"], working: ["⠋", "working"], done: ["✓", "passed"], dropped: ["✕", "failed"] };
+const CHECK_LOOKS = { failed: ["✕", "failed"], running: ["⠋", "working"], passed: ["✓", "passed"] };
+const PR_CHIPS = { merged: "landing", closed: "failed", draft: "idle", open: "passed" };
+const REVIEW_CHIPS = { changes_asked: ["changes asked", "failed"], approved: ["approved", "passed"], needed: ["review needed", "needs"] };
+
+function prLook(pr) {
+  if (!pr || !pr.state || pr.state === "closed") return ["○", "idle"];
+  if (pr.state === "merged") return CHECK_LOOKS.passed;
+  const { passed, failed, running } = pr.checks;
+  if (failed > 0 || pr.review === "changes_asked") return CHECK_LOOKS.failed;
+  if (pr.in_merge_queue) return ["▲", "landing"];
+  if (running > 0) return CHECK_LOOKS.running;
+  return passed > 0 ? CHECK_LOOKS.passed : ["○", "idle"];
+}
+
+const afterHash = (id) => id.slice(id.lastIndexOf("#") + 1);
+const isIssue = (ticket) => ticket.includes("#");
+
+// The tab's PR, ticket and note, in that order, only those it has, each with its mark.
+function tabViewsFrom(t, now) {
+  const rows = [];
+  if (t.pr) {
+    const pr = now.prs.find((p) => p.id === t.pr);
+    const [mark, tone] = prLook(pr);
+    rows.push({ kind: "pr", title: "PR #" + afterHash(t.pr), line: pr ? pr.line : "", mark, tone });
+  }
+  if (t.ticket) {
+    const ticket = now.tickets.find((k) => k.id === t.ticket);
+    const [mark, tone] = TICKET_LOOKS[ticket && ticket.state] || TICKET_LOOKS.open;
+    const short = isIssue(t.ticket) ? "#" + afterHash(t.ticket) : t.ticket.replace(/^project:/, "");
+    rows.push({ kind: "ticket", title: "Ticket " + short, line: ticket ? ticket.line : "", mark, tone });
+  }
+  if (t.note) {
+    const note = now.notes.find((k) => k.id === t.note);
+    rows.push({ kind: "note", title: "Note", line: note ? note.title : "", mark: "✎", tone: "landing" });
+  }
+  return rows;
+}
+
+const againOf = (thing) => ({ failed: thing.read.failed, read_at: thing.read.at, reading: thing.read.reading, held: thing.state !== null });
+
+function checksSaid({ passed, failed, running }) {
+  const all = passed + failed + running;
+  if (!all) return null;
+  if (failed) return [failed + " of " + all + " failing", "failed"];
+  return running ? [running + " of " + all + " running", "working"] : [all + " passed", "passed"];
+}
+
+// By name the failing and running checks, the passed ones on one line.
+function checkRows(checks) {
+  const rowOf = (state, name) => ({ mark: CHECK_LOOKS[state][0], tone: CHECK_LOOKS[state][1], name });
+  const passed = checks.filter((c) => c.state === "passed");
+  const rows = checks.filter((c) => c.state !== "passed").map((c) => rowOf(c.state, c.name));
+  if (passed.length) rows.push(rowOf("passed", passed[0].name + (passed.length > 1 ? " and " + (passed.length - 1) + " more" : "")));
+  return rows;
+}
+
+function prView({ pr, checks, text }) {
+  const said = checksSaid(pr.checks);
+  const review = REVIEW_CHIPS[pr.review];
+  const chips = [
+    pr.state && { text: pr.state, tone: PR_CHIPS[pr.state] },
+    pr.in_merge_queue && { text: "in the merge queue", tone: "landing" },
+    review && { text: review[0], tone: review[1] },
+  ];
+  return {
+    heading: "PR #" + afterHash(pr.id),
+    title: pr.title,
+    url: pr.url,
+    chips: chips.filter(Boolean),
+    checks: said && { said: said[0], tone: said[1], rows: checkRows(checks) },
+    body: text,
+    again: againOf(pr),
+  };
+}
+
+function ticketView({ ticket, text }) {
+  const look = TICKET_LOOKS[ticket.state];
+  return {
+    heading: isIssue(ticket.id) ? "Issue #" + afterHash(ticket.id) : ticket.id.replace(/^project:/, ""),
+    title: ticket.title,
+    url: ticket.url,
+    chips: look ? [{ text: ticket.line, tone: look[1] }] : [],
+    body: text,
+    read: ticket.read.at !== null || ticket.state !== null,
+    again: againOf(ticket),
+  };
+}
+
+// Its checklists' boxes drawn as Notes draws them.
+function noteView({ note, text }) {
+  const body = text.replace(/^(\s*)- \[ \] /gm, "$1- ☐ ").replace(/^(\s*)- \[[xX]\] /gm, "$1- ☑ ");
+  return { heading: note.title, title: note.title, body };
+}
+
+const WHOLE_VIEWS = { pr: prView, ticket: ticketView, note: noteView };
+
+// ── Mission control's views ──
+
+const ITEM_LOOKS = {
+  needs_you: ["●", "needs"],
+  working: ["●", "working"],
+  landing: ["▲", "landing"],
+  passed: ["✓", "passed"],
+  failed: ["✕", "failed"],
+  idle: ["○", "idle"],
+};
+
+const itemLook = (view, itemState) => (view === "ci" && itemState === "working" ? ["⠹", "working"] : ITEM_LOOKS[itemState] || ITEM_LOOKS.idle);
+
+const firstChoice = (offer, need) => ((offer.choices[need] || [])[0] || {}).value;
+
+// An option as its menu shows it, … after one asked first, with what runs
+// it: its action's name and the choice that tells it from another of that
+// name. A tab, a link and a text to copy are the phone's own to act on.
+function optionFrom(offer) {
+  const given = {};
+  for (const need of Object.keys(offer.choices)) given[need] = [firstChoice(offer, need)];
+  const option = { label: offer.words, shown: offer.words + (offer.asks && !offer.words.endsWith("…") ? "…" : ""), action: offer.action, given };
+  if (offer.asks) option.asks = true;
+  if (offer.action === "pause-autopilot") option.pilot = "pause";
+  if (offer.action === "resume-autopilot") option.pilot = "resume";
+  if (offer.action === "go-to-tab") option.go = firstChoice(offer, "tab");
+  if (offer.action === "open-link") option.open = firstChoice(offer, "link");
+  if (offer.action === "copy") option.copy = firstChoice(offer, "text");
+  return option;
+}
+
+const optionsFrom = (offers) => offers.filter((o) => o.allowed).map(optionFrom);
+
+// When a limit starts again: in so long today, else its weekday and time.
+function resetsIn(at) {
+  if (!at) return "resets now";
+  const s = Math.floor((at - Date.now()) / 1000);
+  if (s <= 0) return "resets now";
+  const h = Math.floor(s / 3600);
+  if (h < 24) return "resets in " + (h ? h + "h " : "") + Math.floor((s % 3600) / 60) + "m";
+  const when = new Date(at);
+  const clock = when.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  // Some engines write a narrow space before AM and PM.
+  return "resets " + when.toLocaleDateString("en-US", { weekday: "short" }) + " " + clock.replace("\u202f", " ");
+}
+
+const LIMIT_TONES = { fine: "passed", near: "needs", reached: "failed" };
+const TOP_TABS = 5; // the day's tabs by spend that Usage lists
+
+function usageFrom(u) {
+  return {
+    limits: u.limits.map((l) => ({
+      key: l.key,
+      name: l.name,
+      used: Math.round(l.used),
+      resets: resetsIn(l.resets_at),
+      pace: l.pace === null ? null : Math.round(l.pace),
+      over: l.pace !== null && l.pace > 100,
+      tone: LIMIT_TONES[l.state],
+    })),
+    today: u.spent_today,
+    week: u.spent_this_week,
+    tabs: u.tabs.slice(0, TOP_TABS).map((t) => {
+      const pane = t.tab === null ? null : (holding.parts.panes || []).find((p) => p.tab === t.tab);
+      return { pane: pane ? "%" + pane.id : null, index: t.number, name: t.name, spent: t.spent };
+    }),
+  };
+}
+
+function runFrom(run) {
+  if (!run) return { on: false };
+  const limit = run.spend_limit || 0;
+  return {
+    on: true,
+    paused: run.paused,
+    pausedAt: run.paused_at && run.paused_at / 1000,
+    away: run.away,
+    held: run.held,
+    limited: limit > 0 && run.spent >= limit,
+    weekly: run.weekly,
+    slots: run.tabs_at_once,
+    spent: run.spent,
+    limit,
+    eta: run.done_by,
+    said: run.said,
+  };
+}
+
+function viewFrom(v) {
+  const holds = v.holds || {};
+  const standing = v.standing;
+  const words = (type) => (standing.type === type ? standing.words : null);
+  const [mark, tone] = itemLook(v.id, v.state);
+  const view = {
+    key: v.id,
+    title: v.title,
+    line: v.line,
+    needs: v.needs_you,
+    mark,
+    tone,
+    groups: v.groups.map((g) => ({
+      title: g.title,
+      items: g.items.map((item) => {
+        const [itemMark, itemTone] = itemLook(v.id, item.state);
+        return { id: item.id, title: item.title, detail: item.detail, time: item.time, mark: itemMark, tone: itemTone, options: optionsFrom(item.offers) };
+      }),
+    })),
+    acts: optionsFrom(v.offers),
+    setup: words("needs_setup"),
+    error: words("failed"),
+    empty: words("empty"),
+    loaded: standing.type !== "loading",
+  };
+  if (holds.type === "usage") view.usage = usageFrom(holds);
+  if (holds.type === "autopilot") view.run = runFrom(holds.run);
+  return view;
+}
+
+// In mission control's order; null while Settings' phone_views is off.
+function viewsFrom() {
+  if (!runs("pause-autopilot")) return null;
+  const at = (v) => holding.views.indexOf(v.id);
+  return [...(holding.parts.views || [])].sort((a, b) => at(a) - at(b)).map(viewFrom);
+}
+
+// ── A conversation's messages ──
+
+const SPEAKERS = { showed: "look", report: "turn" };
+
+// Another tab's name starts with its number, the tab's while it is open.
+function messageFrom(m) {
+  const who = SPEAKERS[m.who.type] || m.who.type;
+  const numbered = m.who.type === "tab" && m.who.tab !== null && /^\d+/.exec(m.who.name);
+  return {
+    who,
+    from: m.who.name || "",
+    tab: numbered ? Number(numbered[0]) : null,
+    text: m.text,
+    images: m.pictures.map((p) => p.id),
+    titles: m.pictures.map((p) => p.title),
+    at: m.at,
+    queued: m.queued,
+    offset: m.place,
+  };
+}
+
+const conversationOf = (pane) => holding.conversations[pane] || null;
+
+// ── The stream it comes on, and what the app asks on it ──
+
+// The event stream open now and what waits for an answer on it: { stream,
+// name, waiting, retired }. Its name, the first thing it is sent, goes with
+// each thing the app says.
+let line = null;
+let asked = 0; // numbers what is asked, each its own
+const ANSWER_MS = 60000; // how long an answer is waited for
+
+const PLAIN = { type: "nothing" };
+const onPane = (n) => ({ type: "pane", pane: Number(n) });
+function onTab(n) {
+  const tab = state.tabs.find((t) => number(t) === n);
+  if (!tab) throw new Error("That tab has closed.");
+  return { type: "tab", tab: tab.id };
+}
+
+// The tabs whose conversations show: the open one's and the sheet's.
+function follows() {
+  const panes = new Set([state.open, state.menu && state.menu.sheet && state.menu.pane].filter(Boolean).map(Number));
+  return [...FOLLOWED.map((type) => ({ type })), ...[...panes].map((pane) => ({ type: "conversation", pane }))];
+}
+
+let followed = ""; // the parts asked for last
+
+// Follows what shows now, and lets go of the conversations it no longer
+// does, whose changes stop coming.
+function followShown() {
+  const parts = follows();
+  const wanted = JSON.stringify(parts);
+  if (wanted === followed) return;
+  followed = wanted;
+  const kept = parts.map(partKey);
+  for (const pane of Object.keys(holding.conversations)) if (!kept.includes("conversation:" + pane)) delete holding.conversations[pane];
+  if (line && line.name) post(line, { type: "follow", request: ++asked, parts }).catch(() => {});
+}
+
+// What the app says goes one after another, in the order it was said.
+let posting = Promise.resolve();
+function post(on, message) {
+  const sent = posting.then(() => request("/api/say", { stream: on.name, message }));
+  posting = sent.catch(() => {});
+  return sent;
+}
+
+// The stream once it can be spoken on.
+async function streamNamed() {
+  const until = Date.now() + RECONNECTING_MS;
+  while (!(line && line.name)) {
+    if (Date.now() > until) throw new Error("Can't reach the computer.");
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return line;
+}
+
+// Says something and waits for the answer that carries its number.
+async function say(message, again) {
+  const on = await streamNamed();
+  const number = ++asked;
+  const answered = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => lost(on, number), ANSWER_MS);
+    on.waiting.set(number, { resolve, reject, timer });
+  });
+  answered.catch(() => {});
+  try {
+    await post(on, { ...message, request: number });
+  } catch (e) {
+    forget(on, number);
+    // Its stream had ended, so nothing was asked: once more on a new one.
+    if (e.status !== 410 || again) throw e;
+    if (line === on) listen();
+    return say(message, true);
+  }
+  return answered;
+}
+
+function forget(on, number) {
+  const one = on.waiting.get(number);
+  if (one) clearTimeout(one.timer);
+  on.waiting.delete(number);
+  // A stream another took the place of stays only for the answers it owes.
+  if (on.retired && !on.waiting.size) on.stream.close();
+  return one;
+}
+
+// No answer comes, though what was asked may have been done.
+function lost(on, number) {
+  const one = forget(on, number);
+  if (one) one.reject(Object.assign(new Error("Lost the computer before it answered."), { unsure: true }));
+}
+
+function answeredOn(on, message) {
+  const one = forget(on, message.request);
+  if (!one) return;
+  const answer = message.reply || message.outcome;
+  if (answer.type === "refused") one.reject(Object.assign(new Error(answer.why), { refused: true }));
+  else one.resolve(answer);
+}
+
+// Reads something, holding no reload, and runs something, which does.
+const askFor = (wanted) => say({ type: "ask", wanted });
+const answerQuestion = (question, value) => whileSending(() => say({ type: "answer", question, answer: { type: "choice", value } }));
+const runAction = (action, on, given) => whileSending(() => say({ type: "run", action, on, given: given || {} }));
+
+// Runs what the person has said yes to on the phone already, so a question
+// of the computer's own before it is answered yes.
+async function runAgreed(action, on, given) {
+  const outcome = await runAction(action, on, given);
+  return outcome.type === "asks" ? answerQuestion(outcome.question.id, "yes") : outcome;
+}
+
+const offersOn = async (on) => (await askFor({ type: "offers", on })).offers;
+const choicesOf = (offers, action, need) => ((offers.find((o) => o.action === action) || { choices: {} }).choices[need] || []);
+
+// ── Pictures ──
+// A picture is asked for by its id as it is first drawn, and kept while its
+// tab is open, so a channel drawn again asks for none twice.
+const pictures = new Map(); // id → { url, wait }
+
+function pictureUrl(id) {
+  const kept = pictures.get(id);
+  if (kept) return kept.wait;
+  const one = { url: null, wait: null };
+  one.wait = askFor({ type: "picture", picture: id }).then(
+    ({ media, data }) => {
+      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+      one.url = URL.createObjectURL(new Blob([bytes], { type: media }));
+      if (pictures.get(id) !== one) URL.revokeObjectURL(one.url);
+      return one.url;
+    },
+    (e) => {
+      // Asked for again when drawn again, but for one that is gone.
+      if (!e.refused) pictures.delete(id);
+      return null;
+    },
+  );
+  pictures.set(id, one);
+  return one.wait;
+}
+
+// One sent from here, shown from what was chosen.
+function keepPicture(id, url) {
+  pictures.set(id, { url, wait: Promise.resolve(url) });
+}
+
+function letPicturesGo() {
+  for (const { url } of pictures.values()) if (url) URL.revokeObjectURL(url);
+  pictures.clear();
+}
+
+// An image element showing a picture, asked for once it comes near the
+// screen where the browser can tell.
+const nearing =
+  typeof IntersectionObserver === "function"
+    ? new IntersectionObserver((entries) => {
+        for (const { isIntersecting, target } of entries) {
+          if (!isIntersecting) continue;
+          nearing.unobserve(target);
+          showIn(target);
+        }
+      }, { rootMargin: "400px" })
+    : null;
+
+async function showIn(img) {
+  const url = await pictureUrl(img.pictureId);
+  if (url) img.setAttribute("src", url);
+}
+
+function picture(id, attrs) {
+  const kept = pictures.get(id);
+  const img = el("img", { ...attrs, src: kept && kept.url });
+  img.pictureId = id;
+  if (kept && kept.url) return img;
+  if (nearing) nearing.observe(img);
+  else showIn(img);
+  return img;
+}
+
 // The computer's name (phone.json's `name`, else its host name) in its own
 // color, which tells this computer's app from another's on the phone.
 const computerName = () => el("span", { class: "where computer" }, (state.me && state.me.computer) || "");
@@ -391,15 +987,7 @@ if (moves) {
 
 // A tab's mark as the sidebar draws it, in its tone, turning where the
 // sidebar's does (`kit::spins`): the server sends its badge's.
-// A server older than the page sends no badge: then the mark its state gives.
 function markOf(tab) {
-  if (tab.mark === undefined) {
-    if (tab.pinned) return ["⚑", "pinned"];
-    if (tab.state === "waiting") return ["●", "needs"];
-    if (tab.state === "done") return ["✓", "passed"];
-    if (tab.state === "working" || tab.state === "background") return [spinFrame(), "working spin"];
-    return ["○", "idle"];
-  }
   if (tab.spins) return [spinFrame(), tab.tone + " spin"];
   return [tab.mark, tab.tone];
 }
@@ -425,18 +1013,7 @@ function reminded(tab) {
 // the sidebar's words for it.
 function sayingOf(tab) {
   if (tab.state === "waiting" && tab.prompt) return "asks: " + tab.prompt.question;
-  return tab.words === undefined ? doing(tab) : tab.words;
-}
-
-function doing(tab) {
-  if (tab.state === "waiting") return tab.prompt ? "asks: " + tab.prompt.question : tab.wait || "waiting on you";
-  if (tab.state === "done") return "finished " + ago(tab.since ? tab.since * 1000 : 0);
-  if (tab.state === "working" || tab.state === "background") {
-    if (tab.wait) return tab.wait;
-    const [step, worked] = stepOf(tab);
-    return worked ? step + " · " + worked : step;
-  }
-  return "idle " + ago(tab.since ? tab.since * 1000 : 0).replace(" ago", "");
+  return tab.words;
 }
 
 // A working tab's step, its tool and argument as the server's `Doing` holds
@@ -706,26 +1283,16 @@ const holds = (text, words) => words.every((w) => String(text || "").toLowerCase
 const matches = (tab, typed) => holds([tab.index, tab.name, tab.repo, tab.branch, sayingOf(tab), reminded(tab) || ""].join(" "), typed);
 
 // The sidebar's groups holding a tab that matches, in its order: the server
-// sends the tabs in it, each with its group. A server older than the page
-// sends none, so its tabs go under Needs you, Working and Idle by their state.
-const OLD_GROUPS = { needs: "Needs you", working: "Working", idle: "Idle" };
-function groupOf(t) {
-  if (t.stage !== undefined) return [t.stage, t.group, t.group_tone];
-  const stage = t.needs ? "needs" : t.state === "working" || t.state === "background" ? "working" : "idle";
-  return [stage, OLD_GROUPS[stage], stage];
-}
-
+// gives each tab its group.
 function groups(typed, keep) {
   const all = [];
   for (const t of state.tabs) {
     if (!matches(t, typed || []) || (keep && !keep(t))) continue;
-    const [stage, name, tone] = groupOf(t);
+    const { stage, group: name, group_tone: tone } = t;
     const group = all.find((g) => g.stage === stage);
     if (group) group.tabs.push(t);
     else all.push({ stage, name, tone, tabs: [t] });
   }
-  const old = Object.keys(OLD_GROUPS);
-  if (state.tabs.some((t) => t.stage === undefined)) all.sort((a, b) => old.indexOf(a.stage) - old.indexOf(b.stage));
   return all;
 }
 
@@ -1053,7 +1620,10 @@ function held(row, tab) {
 let menuLayer = null;
 
 function closeMenu() {
+  const question = state.menu && state.menu.question;
+  if (question) answerQuestion(question, "no").catch(() => {});
   state.menu = null;
+  followShown();
   sheetShown = null;
   if (menuLayer) leave(menuLayer);
   menuLayer = null;
@@ -1075,6 +1645,7 @@ function openMenu(pane) {
   if (!state.open) drawer();
   document.addEventListener("keydown", menuKeys);
   showMenu(tab);
+  readRemindTimes(pane).catch(() => {});
 }
 
 // The veil fades in with the box rising into it; a box that takes the place
@@ -1130,7 +1701,7 @@ function showMenu(tab) {
 // It rises from the screen's foot to three quarters of its height over the
 // dimmed drawer: a grabber and a head (the tab's mark, number and name, what
 // it is doing as a chip, ×), the tab's last turn as the channel draws it,
-// read from the channel's own route and read again as the tab's turn
+// from its conversation as the channel's is and drawn again as that
 // changes, a question it asks ending it, and menuChoices' options fixed at
 // its foot. A tap on the turn, or Enter or Space on it, opens the channel; a
 // drag down on its grabber or head, a tap above it, × or Escape closes it.
@@ -1144,7 +1715,8 @@ const sheetTab = () => (state.menu && state.menu.sheet ? state.tabs.find((t) => 
 function openSheet(pane) {
   const tab = state.tabs.find((t) => number(t) === pane);
   if (!tab) return;
-  state.menu = { pane, asking: false, sheet: { messages: null } };
+  state.menu = { pane, asking: false, sheet: true };
+  followShown();
   if (!state.open) drawer();
   document.addEventListener("keydown", menuKeys);
   // × is made once, so it keeps its focus and its tap as the stream redraws the rest.
@@ -1173,7 +1745,7 @@ function openSheet(pane) {
   drawSheet();
   const first = options.children[0];
   if (first && first.focus) first.focus();
-  loadSheet();
+  readRemindTimes(pane).catch(() => {});
 }
 
 // A drag down on the sheet's top follows the finger, and past
@@ -1212,28 +1784,6 @@ function dragDown(top) {
   top.addEventListener("pointercancel", (e) => end(Object.assign({}, e, { clientY: from })));
 }
 
-// The sheet's tab's turns, from the route the channel opens with; the sheet
-// shows the last of them.
-async function loadSheet() {
-  const m = state.menu;
-  if (!m || !m.sheet) return;
-  // An answer older than the one shown is dropped, whichever answers last;
-  // a newer read still under way leaves this one shown meanwhile.
-  const read = (m.sheet.reads = (m.sheet.reads || 0) + 1);
-  try {
-    const r = await api("/api/tabs/" + m.pane + "/turns");
-    if (state.menu !== m || read < (m.sheet.shown || 0)) return;
-    m.sheet.shown = read;
-    m.sheet.messages = r.messages || [];
-    m.sheet.failed = false;
-  } catch (_) {
-    if (state.menu !== m || read < (m.sheet.shown || 0)) return;
-    // Said under what it shows, and read again with the stream's next message.
-    m.sheet.failed = true;
-  }
-  betweenTouches(drawSheet);
-}
-
 function drawSheet() {
   const m = state.menu;
   if (!m || !m.sheet || m.asking || !sheetShown) return;
@@ -1244,11 +1794,11 @@ function drawSheet() {
   const atEnd = !s.drawn || list.scrollTop + list.clientHeight >= list.scrollHeight - 40;
   s.info.replaceChildren(...sheetInfo(tab));
   const card = tab.prompt ? askedCard(tab.prompt) : null;
-  const turn = m.sheet.messages === null
-    ? [el("div", { class: "empty" }, m.sheet.failed ? "Couldn't read its last turn. Tap to open the channel." : "Reading its last turn…")]
-    : m.sheet.messages.length ? lastTurn(tab, m.sheet.messages) : [el("div", { class: "empty" }, "No turn yet.")];
-  const failed = m.sheet.failed && m.sheet.messages !== null ? el("div", { class: "empty" }, "Couldn't read its newest turn.") : null;
-  list.replaceChildren(...turn, ...[card, failed].filter(Boolean));
+  const read = conversationOf(m.pane);
+  const messages = read && read.messages.map(messageFrom);
+  const unread = state.live || reconnecting() ? "Reading its last turn…" : "Couldn't read its last turn. Tap to open the channel.";
+  const turn = !messages ? [el("div", { class: "empty" }, unread)] : messages.length ? lastTurn(tab, messages) : [el("div", { class: "empty" }, "No turn yet.")];
+  list.replaceChildren(...turn, ...[card].filter(Boolean));
   // The options drawn again only when they change, so the one focused keeps it.
   const choices = menuChoices(tab);
   const words = choices.map(([w]) => w).join("\n");
@@ -1256,7 +1806,7 @@ function drawSheet() {
     s.options.replaceChildren(...choices.map(([w, tone, act]) => el("button", { class: "menu-option" + tone, role: "menuitem", onclick: act }, w)));
     s.words = words;
   }
-  if (m.sheet.messages !== null) s.drawn = true;
+  if (messages) s.drawn = true;
   if (atEnd) list.scrollTop = list.scrollHeight;
 }
 
@@ -1451,8 +2001,7 @@ function askStop(n) {
 async function stopTab(n) {
   closeMenu();
   try {
-    const r = await api("/api/tabs/" + n + "/stop", {});
-    toast(r.said);
+    toast((await runAgreed("stop", onPane(n))).say);
   } catch (e) {
     toast(String(e.message || e), true);
   }
@@ -1476,10 +2025,17 @@ function remindSheet(n) {
   note.value = change ? tab.remind.note || "" : "";
   const refused = el("div", { class: "refused", role: "alert" });
   // The chosen time lit, a yellow › before it, as a menu's chosen option.
-  const offered = state.remindTimes;
-  const times = offered.map((t) =>
-    el("button", { class: "menu-option time", role: "radio", "aria-checked": "false", onclick: () => choose(t.label) }, el("span", {}, t.label), el("span", { class: "clock-time" }, t.clock)),
-  );
+  let offered = [];
+  let times = [];
+  const list = el("div", { class: "times", role: "radiogroup", "aria-label": "When" });
+  const offer = (all) => {
+    offered = all;
+    times = offered.map((t) =>
+      el("button", { class: "menu-option time", role: "radio", "aria-checked": "false", onclick: () => choose(t.label) }, el("span", {}, t.label), el("span", { class: "clock-time" }, t.clock)),
+    );
+    list.replaceChildren(...times);
+    light(chosen);
+  };
   function choose(label) {
     light(label);
     typed.value = "";
@@ -1504,14 +2060,27 @@ function remindSheet(n) {
     el("div", { class: "question" }, el("b", {}, (change ? "for tab " : "about tab ") + tab.index + " " + (tab.name || ""))),
     change ? el("div", { class: "dim" }, "⏰ " + reminded(tab)) : null,
     el("div", { class: "label d" }, "When"),
-    el("div", { class: "times", role: "radiogroup", "aria-label": "When" }, times),
+    list,
     el("div", { class: "input" }, el("span", { class: "prompt" }, "›"), typed),
     refused,
     el("div", { class: "label d" }, el("span", {}, "What for"), el("span", { class: "faint" }, "optional")),
     el("div", { class: "input" }, el("span", { class: "prompt" }, "›"), note),
     el("div", { class: "answers" }, el("button", { class: "option", onclick: () => closeMenu() }, "Cancel"), set),
   );
+  offer(state.remindTimes);
   layer(box);
+  // The clock times as they are now, in place of those last asked.
+  const wereOffered = JSON.stringify(offered);
+  readRemindTimes(n).then(
+    () => JSON.stringify(state.remindTimes) !== wereOffered && betweenTouches(() => offer(state.remindTimes)),
+    () => {},
+  );
+}
+
+async function readRemindTimes(n) {
+  if (!state.reminders) return;
+  const times = choicesOf(await offersOn(onTab(n)), "remind", "when");
+  state.remindTimes = times.map((c) => ({ label: c.value, clock: c.detail }));
 }
 
 // The sheet New tab opens at the screen's foot, as Remind me's, in two
@@ -1541,7 +2110,7 @@ async function newTabSheet(pane, typed, read) {
   );
   let places = read;
   try {
-    if (!places) places = (await api("/api/places" + (pane ? "/" + pane : ""))).places || [];
+    if (!places) places = choicesOf(await offersOn(pane ? onTab(pane) : PLAIN), "new-claude", "place").map((c) => c.value);
   } catch (e) {
     return betweenTouches(() => {
       list.replaceChildren();
@@ -1601,13 +2170,14 @@ async function openPlace(place, prompt, pane) {
   closeMenu();
   const opened = state.tabsOpened;
   try {
-    const r = await api("/api/places", { place, prompt, pane: pane || "" });
+    const words = prompt.trim();
+    const done = await runAgreed("new-claude", pane ? onTab(pane) : PLAIN, { place: [place], ...(words ? { words: [words] } : {}) });
     buzz();
-    toast(r.said || "Started.");
+    toast("Started Claude in " + place);
     // Its channel opens once the stream lists it as a Claude tab, unless
     // you went to another tab while it was started.
-    if (state.tabsOpened !== opened) return;
-    state.opening = { pane: String(r.pane || ""), until: Date.now() + OPENING_MS };
+    if (state.tabsOpened !== opened || !done.go) return;
+    state.opening = { tab: done.go.tab, until: Date.now() + OPENING_MS };
     betweenTouches(openOpened);
   } catch (e) {
     toast(String(e.message || e), true);
@@ -1630,8 +2200,9 @@ function openOpened() {
   }
   const field = app.querySelector(".composer textarea");
   const drafting = (!!field && field.value.trim() !== "") || state.chosen.length > 0;
-  if (drafting || state.menu || screenShown || !state.tabs.some((t) => number(t) === o.pane)) return false;
-  openTab(o.pane);
+  const tab = state.tabs.find((t) => t.id === o.tab);
+  if (drafting || state.menu || screenShown || !tab) return false;
+  openTab(number(tab));
   return true;
 }
 
@@ -1641,9 +2212,10 @@ async function setReminder(n, when, note, refused) {
     return;
   }
   try {
-    const r = await api("/api/tabs/" + n + "/remind", { when, note });
+    const words = note.trim();
+    const done = await runAction("remind", onTab(n), { when: [when], ...(words ? { words: [words] } : {}) });
     betweenTouches(closeMenu);
-    toast(r.said);
+    toast(done.say);
   } catch (e) {
     betweenTouches(() => refused.replaceChildren(el("span", {}, String(e.message || e))));
   }
@@ -1652,8 +2224,7 @@ async function setReminder(n, when, note, refused) {
 async function clearReminder(n) {
   closeMenu();
   try {
-    const r = await api("/api/tabs/" + n + "/remind", { clear: true });
-    toast(r.said);
+    toast((await runAction("clear-reminder", onTab(n))).say);
   } catch (e) {
     toast(String(e.message || e), true);
   }
@@ -1662,7 +2233,7 @@ async function clearReminder(n) {
 async function markSeen(n) {
   closeMenu();
   try {
-    await api("/api/tabs/" + n + "/seen", {});
+    await runAction("mark-seen", onTab(n));
   } catch (e) {
     toast(String(e.message || e), true);
   }
@@ -1671,7 +2242,7 @@ async function markSeen(n) {
 async function pin(n, on) {
   closeMenu();
   try {
-    await api("/api/tabs/" + n + "/pin", { pin: on });
+    await runAction(on ? "flag" : "unflag", onTab(n));
   } catch (e) {
     toast(String(e.message || e), true);
   }
@@ -1680,12 +2251,12 @@ async function pin(n, on) {
 async function closeTab(n) {
   closeMenu();
   try {
-    const r = await api("/api/tabs/" + n + "/close", {});
+    const done = await runAgreed("close-tab", onTab(n));
     betweenTouches(() => {
       state.tabs = state.tabs.filter((t) => number(t) !== n);
       render();
     });
-    toast(r.said);
+    toast(done.say);
   } catch (e) {
     toast(String(e.message || e), true);
   }
@@ -1806,7 +2377,7 @@ function drop(i) {
   setTimeout(reloadIfFree, 0);
 }
 
-async function openTab(n) {
+function openTab(n) {
   // Gone to a tab, by the user or as one opened from the phone is listed:
   // nothing to go to after.
   state.opening = null;
@@ -1825,53 +2396,72 @@ async function openTab(n) {
   state.from = 0;
   state.earlier = false;
   state.conversation = "";
+  state.taken = null;
   state.loadingEarlier = false;
   state.answered = null;
   state.error = "";
   state.unfolded = new Set();
   state.turnKeys = [];
   while (state.chosen.length) drop(0);
+  letPicturesGo();
   state.full = null;
   state.whole = false;
   setAddress(n);
+  followShown();
   slide(false, () => render());
-  await loadTurns();
-  const tab = current();
-  if (tab && tab.state === "done") api("/api/tabs/" + n + "/seen", {}).catch(() => {});
+  takeTurns();
 }
 
 const renderAtEnd = () => render(true);
 
-async function loadTurns() {
+// The open tab's conversation as it is held now, drawn when it differs
+// from the one drawn last: its turns' first is what marks a finished tab
+// seen.
+function takeTurns() {
   const n = state.open;
-  if (!n) return;
-  let startsAgain = false;
-  try {
-    const r = await api("/api/tabs/" + n + "/turns");
-    if (state.open !== n) return;
-    const messages = r.messages || [];
-    // The turns loaded by scrolling up stay, the ones since read again
-    // from where this read starts; a new conversation in the pane starts
-    // the channel again.
-    // Only while what is held reaches where this read starts: after more
-    // turns than a read holds (the phone asleep a while), the channel starts again.
-    const reaches = state.messages.some((m) => m.offset !== undefined && m.offset >= r.from);
-    const keeps = state.turnsLoaded && r.conversation === state.conversation && r.from > state.from && reaches;
-    // Read again, a channel scrolled up to read stays where it is.
-    startsAgain = !state.turnsLoaded || r.conversation !== state.conversation || (r.from > state.from && !reaches);
-    if (keeps) state.messages = state.messages.filter((m) => m.offset !== undefined && m.offset < r.from).concat(messages);
-    else {
-      state.messages = messages;
-      state.from = r.from || 0;
-      state.earlier = !!r.earlier;
-      state.conversation = r.conversation;
-    }
-    state.turnsLoaded = true;
-  } catch (_) {
-    return;
+  const read = n && conversationOf(n);
+  if (!read || read === state.taken) return;
+  state.taken = read;
+  const messages = read.messages.map(messageFrom);
+  // The turns loaded by scrolling up stay, the ones since taken from where
+  // the computer's start; a new conversation in the pane starts the channel
+  // again.
+  // Only while what is held reaches where they start: after more turns than
+  // the computer sends whole (the phone asleep a while), the channel starts again.
+  const reaches = state.messages.some((m) => m.offset !== undefined && m.offset >= read.from);
+  const isSame = state.turnsLoaded && read.id === state.conversation;
+  const keeps = isSame && read.from > state.from && reaches;
+  // Taken again, a channel scrolled up to read stays where it is.
+  const startsAgain = !isSame || (read.from > state.from && !reaches);
+  const sent = isSame ? stillSending(messages) : [];
+  if (keeps) state.messages = state.messages.filter((m) => m.offset !== undefined && m.offset < read.from).concat(messages, sent);
+  else {
+    state.messages = messages.concat(sent);
+    // More of it may be loaded than the computer sends whole.
+    state.from = read.from;
+    state.earlier = read.earlier;
+    state.conversation = read.id;
   }
+  const isFirst = !state.turnsLoaded;
+  state.turnsLoaded = true;
   betweenTouches(startsAgain ? renderAtEnd : render);
   betweenTouches(wantEarlier);
+  const tab = current();
+  if (isFirst && tab && tab.state === "done") runAction("mark-seen", onTab(n)).catch(() => {});
+}
+
+// The phone's own copies of what it just sent that the computer's messages
+// don't hold yet: each is let go of once one of yours follows where the
+// conversation was as it was sent, or after a while.
+const SENT_COPY_MS = 60000;
+function stillSending(messages) {
+  const taken = new Set();
+  return state.messages.filter((m) => {
+    if (!m.sent) return false;
+    const its = messages.find((x) => x.who === "you" && x.offset > m.after && !taken.has(x.offset));
+    if (its) taken.add(its.offset);
+    return !its && Date.now() - m.at < SENT_COPY_MS;
+  });
 }
 
 // The turns before the earliest shown (issue 356), asked for as the channel
@@ -1881,8 +2471,6 @@ async function loadEarlier() {
   const n = state.open;
   if (!n || !state.turnsLoaded || !state.earlier || state.loadingEarlier) return;
   const { from, conversation } = state;
-  // The looks shown from the earliest time shown on are already shown.
-  const shownAt = state.messages.find((m) => m.at && m.offset !== undefined);
   state.loadingEarlier = true;
   // The line alone, since the finger may still be on the turns.
   drawAbove();
@@ -1891,11 +2479,11 @@ async function loadEarlier() {
   // never at once, so a computer out of reach isn't asked over and over.
   let took = false;
   try {
-    const r = await api("/api/tabs/" + n + "/turns?before=" + from + (shownAt ? "&until=" + shownAt.at : ""));
-    if (state.open === n && state.from === from && state.conversation === conversation && r.conversation === conversation) {
-      state.messages = (r.messages || []).concat(state.messages);
-      state.from = r.from || 0;
-      state.earlier = !!r.earlier;
+    const r = await askFor({ type: "earlier", pane: Number(n), before: from });
+    if (state.open === n && state.from === from && state.conversation === conversation) {
+      state.messages = r.messages.map(messageFrom).concat(state.messages);
+      state.from = r.from;
+      state.earlier = r.earlier;
       if (shown) shown.grew = true;
       took = true;
     }
@@ -2217,7 +2805,7 @@ function drawMermaid(source) {
 // an image is, until its × or a tap at its fitted size.
 let wholeShown = null; // the diagram shown whole, put away as another tab opens
 function wholeDiagram(url) {
-  const box = zoomable(url, "The diagram, whole", () => box.remove(), () => box.isConnected);
+  const box = zoomable(el("img", { src: url, alt: "The diagram, whole", draggable: "false" }), () => box.remove(), () => box.isConnected);
   box.classList.add("diagram-whole");
   document.body.append(box);
   wholeShown = box;
@@ -2358,7 +2946,7 @@ function message(m, i, all) {
           const shot = el(
             "button",
             { class: "shot", "aria-label": "Show " + (title ? title : "the image") + " whole", onclick: () => { state.full = name; render(); } },
-            el("img", { src: imageUrl(name), alt: m.who === "you" ? "An image you sent" : "A picture Claude showed", loading: "lazy" }),
+            picture(name, { alt: m.who === "you" ? "An image you sent" : "A picture Claude showed" }),
           );
           return title ? el("figure", { class: "titled" }, shot, el("figcaption", {}, title)) : shot;
         }),
@@ -2394,8 +2982,6 @@ function message(m, i, all) {
   );
 }
 
-const imageUrl = (name) => "/api/images/" + encodeURIComponent(name);
-
 // An image shown whole, over the channel, until its × or a tap while it is
 // at its fitted size. It zooms and pans, as a tab's screen does (`pinchable`):
 // two fingers pinch it about the point between them (a trackpad's pinch in
@@ -2411,20 +2997,20 @@ const TAP_SLOP = 10; // px a tap may move and still be a tap
 function full() {
   if (!state.full) return null;
   const name = state.full;
-  return zoomable(imageUrl(name), "The image, whole", () => {
+  const closed = () => {
     state.full = null;
     render();
-  }, () => state.full === name);
+  };
+  return zoomable(picture(name, { alt: "The image, whole", draggable: "false" }), closed, () => state.full === name);
 }
 
-// The box an image (or a diagram) is shown whole in, from its address, with
+// The box an image (or a diagram) is shown whole in, from its element, with
 // what closes it and whether it is still the one shown.
-function zoomable(src, alt, closed, showing) {
+function zoomable(img, closed, showing) {
   const close = () => {
     if (tapped) clearTimeout(tapped.timer);
     closed();
   };
-  const img = el("img", { src, alt, draggable: "false" });
   const box = el(
     "div",
     { class: "full" },
@@ -2752,7 +3338,28 @@ function waitOn(pane, p) {
 // Each button answers the prompt it was drawn for (`p`), whichever has taken
 // its place since, so the computer refuses a tap on one no longer showing;
 // the composer's words answer the one showing.
-const answer = (reply, p) => whileSending(() => answerNow(reply, p));
+const answer = (reply, p) => whileSending(() => answerNow({ choice: [reply] }, p));
+const answerTyped = (text, p) => whileSending(() => answerNow(typedAnswer(text, p), p));
+
+// Your own answer, unless what you typed is one of the choices: its number
+// or the start of its words, or, where several may be ticked, their numbers
+// or a word for Submit.
+function typedAnswer(text, p) {
+  const chosen = (typed) => {
+    const isNumber = /^\d{1,2}$/.test(typed);
+    const starts = (o) => typed.length > 1 && o.label.toLowerCase().startsWith(typed.toLowerCase());
+    return p.options.find((o) => o.n !== p.free && (isNumber ? o.n === Number(typed) : starts(o)));
+  };
+  if (p.multi && /^(submit|done|next)$/i.test(text)) return { choice: ["submit"] };
+  if (p.multi && /^\d{1,2}([\s,]+\d{1,2})+$/.test(text)) {
+    const all = [...new Set(text.split(/[\s,]+/))].map(chosen);
+    if (all.every(Boolean)) return { choice: all.map((o) => String(o.n)) };
+  }
+  const one = chosen(text);
+  return one ? { choice: [String(one.n)] } : { words: [text] };
+}
+
+const onPrompt = (p) => ({ type: "prompt", prompt: p.id });
 
 // A step over a prompt's questions: `back`, `forward` or a step's name,
 // pressed as ← or → at the computer. Its buttons wait for the step to change.
@@ -2765,7 +3372,7 @@ async function stepNow(to, p) {
   waitOn(tab.pane, p);
   render();
   try {
-    await api("/api/tabs/" + state.open + "/answer", { step: to, prompt: p.id });
+    await runAction("step", onPrompt(p), { step: [to] });
   } catch (e) {
     state.error = String(e.message || e);
     state.sent = null;
@@ -2773,20 +3380,21 @@ async function stepNow(to, p) {
   betweenTouches(render);
 }
 
-async function answerNow(reply, drawn) {
+async function answerNow(given, drawn) {
   state.error = "";
   const tab = current();
   if (!tab || !tab.prompt) return;
   const p = drawn || tab.prompt;
   // Ticking an option of a question that takes several answers buzzes nothing; its Submit does.
-  const isTick = p.multi && p.options.some((o) => String(o.n) === reply);
+  const isTick = p.multi && !!given.choice && given.choice[0] !== "submit";
   if (!isTick) buzz();
   // One answer for the prompt shown: its buttons wait for the next one.
   waitOn(tab.pane, p);
   render();
   try {
-    const r = await api("/api/tabs/" + state.open + "/answer", { reply, prompt: p.id });
-    state.answered = r.said + " · from your phone";
+    const done = await runAction("answer", onPrompt(p), given);
+    const said = done.say || (given.words ? "Answered \"" + given.words[0] + "\"" : "Answered");
+    state.answered = said + " · from your phone";
   } catch (e) {
     state.error = String(e.message || e);
     state.sent = null;
@@ -2894,14 +3502,19 @@ function composer() {
     if (!answering) state.chosen = [];
     const n = state.open;
     try {
-      if (answering) await answer(text);
+      if (answering) await answerTyped(text, current().prompt);
       else {
         buzz();
         const images = [];
         for (const c of chosen) images.push(await upload(n, c.file));
-        await api("/api/tabs/" + n + "/message", { text, images });
-        for (const c of chosen) URL.revokeObjectURL(c.url);
-        state.messages.push({ who: "you", text, images, at: Date.now(), sent: true });
+        const given = { ...(text ? { words: [text] } : {}), ...(images.length ? { pictures: images } : {}) };
+        await runAction("message", onPane(n), given);
+        chosen.forEach((c, i) => keepPicture(images[i], c.url));
+        // Only while its channel is still the one open.
+        if (state.open === n) {
+          const places = state.messages.map((m) => (m.offset === undefined ? -1 : m.offset));
+          state.messages.push({ who: "you", text, images, at: Date.now(), sent: true, after: Math.max(-1, ...places) });
+        }
         betweenTouches(renderAtEnd);
       }
     } catch (e) {
@@ -3336,6 +3949,8 @@ function toDrawer() {
   if (overAView) return closePanel(() => toDrawer());
   state.open = null;
   setAddress("");
+  followShown();
+  letPicturesGo();
   render();
 }
 
@@ -3583,7 +4198,7 @@ function render(stick) {
 // ── Mission control's panel (boards 185 to 187) ──
 // A panel swiped in from the right edge, on a channel or the drawer, or
 // opened from a channel's ⋯: mission control's Landing, Autopilot, PRs, CI
-// Notifications and Usage views as the computer sends them (src/phone/mission.rs),
+// Notifications and Usage views as the computer sends them (`viewFrom`),
 // each a 56 row with what needs you counted; a tap on one slides its items
 // in full screen, over the panel, under mission control's groups, with ‹
 // (or the phone's back) back to the panel's list, and a swipe right from
@@ -3599,7 +4214,7 @@ function render(stick) {
 // panel is full screen, with no strip, and the swipe opens it on its list,
 // the tab's section (its PR, its ticket and its note, only those it has)
 // above mission control's views, a tab with none saying so. A tap on a row
-// opens its view, read only, as `phone-tab` answers it; ‹ (or the phone's
+// opens its view, read only, asked for whole; ‹ (or the phone's
 // back) goes to the list, and a swipe right on the list, or on a view from
 // its left edge, puts the whole panel away, the view and the list sliding
 // out together as one.
@@ -3885,11 +4500,11 @@ function openView(key) {
   // PRs and CI read again as they open, at most once a minute, so they are
   // current while the computer's lookups pause with you away.
   const v = viewOf(key);
-  const again = v && (v.acts || []).find((a) => /^Read .* again now$/.test(a.label) && !a.ask);
+  const again = v && (v.acts || []).find((a) => /^Read .* again now$/.test(a.label) && !a.asks);
   const last = state.refreshed[key] || 0;
   if (again && Date.now() - last > REFRESH_MS) {
     state.refreshed[key] = Date.now();
-    api("/api/views/" + encodeURIComponent(key) + "/act", { label: again.label }).catch(() => {});
+    runIt(key, null, again).catch(() => {});
   }
 }
 
@@ -3901,14 +4516,24 @@ async function loadTabView(key) {
   const kind = key.replace(/^tab:/, "");
   const at = n + ":" + kind;
   if (!(state.tabView && state.tabView.key === at && state.tabView.data)) state.tabView = { key: at, data: null, error: "" };
+  state.tabViewOf = listedAs(kind);
   drawPanel();
   try {
-    const data = await api("/api/tabs/" + n + "/" + kind);
+    const id = (openTabNow() || {})[kind];
+    if (!id) throw new Error("This tab hasn't one.");
+    const data = WHOLE_VIEWS[kind]((await askFor({ type: kind, [kind]: id }))[kind]);
     if (state.tabView && state.tabView.key === at) state.tabView = { key: at, data, error: "" };
   } catch (e) {
     if (state.tabView && state.tabView.key === at) state.tabView.error = String(e.message || e);
   }
   if (state.panel && state.panel.view === key) betweenTouches(drawPanel);
+}
+
+// The open tab's PR or ticket as the computer lists it, which changes as it
+// is read again there.
+function listedAs(kind) {
+  const id = (openTabNow() || {})[kind];
+  return JSON.stringify((holding.parts[THINGS[kind]] || []).find((t) => t.id === id) || null);
 }
 
 // A tab's view's head: ‹ to the list, its name, and its tab as a chip.
@@ -3938,18 +4563,15 @@ function tabViewMenu(row) {
 }
 
 // "Read it again": the computer reads the PR or ticket at once, whatever
-// the minute, and the view redraws in place once it answers (`reloadTabView`).
+// the minute, and the view redraws in place once it has (`reloadTabView`).
 async function readTabViewAgain(key) {
   closeMenu();
-  const n = state.open;
   const kind = key.replace(/^tab:/, "");
-  const at = n + ":" + kind;
+  const id = (openTabNow() || {})[kind];
+  if (!id) return;
   try {
-    const data = await api("/api/tabs/" + n + "/" + kind + "/again", {});
-    const again = data.again || {};
-    if (again.failed) toast(again.failed, true);
-    else toast("Reading it again…", false, true);
-    if (state.tabView && state.tabView.key === at) state.tabView = { key: at, data, error: "" };
+    await runAction("read-again", { type: kind, [kind]: id });
+    toast("Reading it again…", false, true);
   } catch (e) {
     toast(String(e.message || e), true);
   }
@@ -3960,7 +4582,9 @@ async function readTabViewAgain(key) {
 // again, kept as it is drawn until the answer comes.
 function reloadTabView() {
   const key = state.panel && state.panel.view;
-  if (isTabView(key) && READ_AGAIN_KINDS.includes(key.replace(/^tab:/, ""))) loadTabView(key);
+  if (!isTabView(key)) return;
+  const kind = key.replace(/^tab:/, "");
+  if (READ_AGAIN_KINDS.includes(kind) && listedAs(kind) !== state.tabViewOf) loadTabView(key);
 }
 
 // Under the header, dim: why the copy shown wasn't read again (it failed,
@@ -4035,7 +4659,7 @@ const TONE_OF_COLUMN = {
 };
 
 // Autopilot's run as a card over its items (board 200), from what
-// `autopilot-board` answers (src/remote/views.rs's autopilot_json): on,
+// `runFrom` makes of it: on,
 // paused, held for failed full tests or at its limit as a chip, its tabs at once, its spend against its
 // limit as a meter, when it should be done, and Pause, or Resume lit, which
 // asks first; at its limit, red with no button; off, saying so with nothing
@@ -4119,7 +4743,7 @@ function viewItems(view) {
 
 const dollars = (n) => "$" + Number(n || 0).toFixed(2);
 
-// The Usage view (src/remote/views.rs's usage_json), drawn from its numbers:
+// The Usage view, drawn from its numbers:
 // each limit a meter of the kit (board 184) in its tone, with its percent,
 // when it resets and, when its pace runs over, where that pace ends up;
 // today's and the week's spend; today's top tabs by spend, a tap on an
@@ -4227,17 +4851,18 @@ function showOptions(title, options, pick) {
 // notification away after it and records what it led to, as mission
 // control does after any pick; nothing is said of it.
 function told(key, id, o) {
-  if (id === null) return;
-  api("/api/views/" + encodeURIComponent(key) + "/item", { id, label: o.label }).catch(() => {});
+  if (id !== null) runIt(key, id, o).catch(() => {});
 }
+
+const runIt = (key, id, o) => runAction(o.action, id === null ? { type: "view", view: key } : { type: "item", view: key, item: id }, o.given);
 
 function runOption(key, id, o) {
   if (o.go || o.open || o.copy) told(key, id, o);
   if (o.go) {
     closeMenu();
-    const n = String(o.go).replace(/^%/, "");
     closePanel(() => {
-      if (state.tabs.some((t) => number(t) === n)) openTab(n);
+      const tab = state.tabs.find((t) => String(t.id) === o.go);
+      if (tab) openTab(number(tab));
       else toast("That tab isn't running Claude.", true);
     });
     return;
@@ -4252,8 +4877,9 @@ function runOption(key, id, o) {
     copy(o.copy);
     return;
   }
-  if (o.ask) return askFirst(key, id, o);
-  send(key, id, o);
+  if (o.asks) return askFirst(key, id, o);
+  closeMenu();
+  finish(runIt(key, id, o));
 }
 
 async function copy(text) {
@@ -4267,29 +4893,53 @@ async function copy(text) {
 
 // The kit's question (board 186): [Y/n], No at the left and Yes lit at the
 // right, Yes the default.
-function askFirst(key, id, o) {
-  state.menu.asking = true;
-  const title = (o.shown || o.label).replace(/…$/, "");
-  const yes = el("button", { class: "option lit", onclick: () => send(key, id, o) }, "Yes");
+async function askFirst(key, id, o) {
+  const m = state.menu;
+  if (m.asking) return;
+  m.asking = true;
+  let outcome;
+  try {
+    outcome = await runIt(key, id, o);
+  } catch (e) {
+    if (state.menu === m) betweenTouches(closeMenu);
+    return toast(String(e.message || e), true);
+  }
+  // No longer one it asks about: done already.
+  if (outcome.type !== "asks") {
+    if (state.menu === m) betweenTouches(closeMenu);
+    return finish(outcome);
+  }
+  const { id: question, words } = outcome.question;
+  // Its menu closed meanwhile, which is no yes.
+  if (state.menu !== m) return answerQuestion(question, "no").catch(() => {});
+  m.question = question;
+  const agree = () => {
+    m.question = null;
+    closeMenu();
+    finish(answerQuestion(question, "yes"));
+  };
+  const title = o.shown.replace(/…$/, "");
+  const yes = el("button", { class: "option lit", onclick: agree }, "Yes");
   const box = el(
     "div",
     { class: "box ask", role: "alertdialog", "aria-label": title },
     boxHead(title),
-    el("div", { class: "question" }, el("b", {}, o.ask + " "), el("span", { class: "dim" }, "[Y/n]")),
+    el("div", { class: "question" }, el("b", {}, words + " "), el("span", { class: "dim" }, "[Y/n]")),
     el("div", { class: "answers" }, el("button", { class: "option", onclick: () => closeMenu() }, "No"), yes),
   );
-  layer(box);
-  if (yes.focus) yes.focus();
+  betweenTouches(() => {
+    if (state.menu !== m) return;
+    layer(box);
+    if (yes.focus) yes.focus();
+  });
 }
 
-async function send(key, id, o) {
-  closeMenu();
-  const path = "/api/views/" + encodeURIComponent(key) + (id === null ? "/act" : "/item");
-  const body = id === null ? { label: o.label } : { id, label: o.label };
+// What an option came to, said once it is done.
+async function finish(outcome) {
   try {
-    const r = await api(path, body);
+    const done = await outcome;
     buzz();
-    toast(r.said || "Done.");
+    toast(done.say || "Done.");
   } catch (e) {
     toast(String(e.message || e), true);
   }
@@ -4424,158 +5074,202 @@ function hintPanel() {
 
 // ── The stream and Web Push ──
 
-let source = null;
-let streamed = null; // the stream's newest message, until it is taken
-let heard = 0; // how many messages the streams have brought
-let dropped = 0; // how many times they failed
+let streamed = null; // what the stream brought, until it is drawn: { live, fresh }
+let hasHeard = false; // whether the stream open now has brought anything
 const LISTEN_AGAIN_MS = 3000; // doubled with each try that fails
 const LISTEN_AGAIN_MOST_MS = 60000;
 let listenAgainIn = LISTEN_AGAIN_MS;
+const REOPEN_MS = 1000; // before a stream that dropped is opened again
 
 function stopListening() {
-  if (source) source.close();
-  source = null;
+  if (line) {
+    // Kept only for the answers it still owes, which may yet come.
+    line.retired = true;
+    if (!line.waiting.size) line.stream.close();
+  }
+  line = null;
   streamed = null;
 }
 
+const encoded = (value) => {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+};
+
+// Opens the stream, with what is held already, so what the computer sends
+// starts with only what changed since when it still knows.
 function listen() {
   stopListening();
-  const stream = (source = new EventSource("/api/events"));
+  hasHeard = false;
+  const parts = follows();
+  followed = JSON.stringify(parts);
+  const last = holding.run ? { run: holding.run, change: holding.change, parts: partsHeld() } : null;
+  const stream = new EventSource("/api/connect?hello=" + encoded({ parts, last }));
+  const mine = (line = { stream, name: null, waiting: new Map(), retired: false });
   stream.onmessage = (event) => {
+    let data = null;
     try {
-      streamed = JSON.parse(event.data);
+      data = JSON.parse(event.data);
     } catch (_) {
       return;
     }
-    heard++;
-    listenAgainIn = LISTEN_AGAIN_MS;
-    betweenTouches(takeStreamed);
+    hear(mine, data);
   };
   stream.onerror = () => {
-    // A stream that dropped is opened again by the browser, said as
-    // reconnecting before offline; one it gave up on is opened again here.
+    // A stream is opened again here, never by the browser, which would say
+    // it holds what it held as this one opened.
+    const isGivenUp = stream.readyState === 2;
+    stream.close();
+    for (const number of [...mine.waiting.keys()]) lost(mine, number);
+    if (line !== mine) return;
+    // Said as reconnecting before offline.
     if (state.live) {
       state.reconnectingUntil = Date.now() + RECONNECTING_MS;
       setTimeout(() => betweenTouches(render), RECONNECTING_MS + 100);
     }
     state.live = false;
-    dropped++;
     // What it brought before is still the newest, but no longer live.
     if (streamed) streamed.live = false;
+    mine.name = null;
     betweenTouches(render);
-    const isGivenUp = stream.readyState === 2;
-    if (isGivenUp) listenAgain(stream);
+    if (isGivenUp) return listenAgain(mine);
+    setTimeout(() => line === mine && listen(), hasHeard ? REOPEN_MS : LISTEN_AGAIN_MS);
   };
+}
+
+// What a stream brings: an answer goes to what asked at once, and the rest
+// is held at once and drawn between touches.
+function hear(on, data) {
+  const messages = data.messages || [];
+  for (const m of messages) if (m.type === "reply" || m.type === "outcome") answeredOn(on, m);
+  if (line !== on) return;
+  const news = messages.filter((m) => m.type !== "reply" && m.type !== "outcome");
+  if (messages.length && !news.length) return;
+  if (data.stream) {
+    on.name = data.stream;
+    // What shows changed as it opened.
+    if (JSON.stringify(follows()) !== followed) followShown();
+  }
+  hasHeard = true;
+  listenAgainIn = LISTEN_AGAIN_MS;
+  const now = streamed || {};
+  if (data.live !== undefined) now.live = data.live;
+  if (data.build) now.build = data.build;
+  if (data.screen !== undefined) now.screen = data.screen;
+  for (const m of news) {
+    now.live = true;
+    if (m.type === "welcome") {
+      // Another run numbers its changes afresh, and sends every part whole.
+      if (m.run !== holding.run) holding = holdingNothing();
+      holding.run = m.run;
+      holding.views = m.views;
+      now.fresh = true;
+    } else if (m.type === "state") {
+      m.parts.forEach(holdWhole);
+      holding.change = Math.max(holding.change, m.change);
+    } else if (m.type === "changed") {
+      holdChange(m.to);
+      holding.change = Math.max(holding.change, m.change);
+    } else if (m.type === "version") {
+      // The computer's server speaks another version until it takes up the
+      // build serving this page.
+      now.live = false;
+    }
+  }
+  streamed = now;
+  betweenTouches(takeStreamed);
 }
 
 // A stream the browser gave up on, which it does when the computer refuses
 // it: opened again once the computer answers this phone, and the page
 // started over, which says why, when it no longer does (unpaired, or taken
 // off its list).
-function listenAgain(stream) {
+function listenAgain(gone) {
   setTimeout(async () => {
-    if (source !== stream) return;
+    if (line !== gone) return;
     const res = await fetch("/api/me", { credentials: "same-origin", headers: buildHeader() }).catch(() => null);
     const me = res && res.ok ? await res.json().catch(() => null) : null;
-    if (source !== stream) return;
+    if (line !== gone) return;
     const isTurnedAway = (res && res.status === 403) || (me && !me.paired);
     if (isTurnedAway) start();
     else if (me) listen();
-    else listenAgain(stream);
+    else listenAgain(gone);
   }, listenAgainIn);
   listenAgainIn = Math.min(listenAgainIn * 2, LISTEN_AGAIN_MOST_MS);
 }
+
+let isFresh = false; // the stream open now has said what is new, drawn once the tabs are held
 
 function takeStreamed() {
   const data = streamed;
   streamed = null;
   if (!data) return;
-  const before = current();
-  const sheetBefore = sheetTab();
-  state.tabs = data.tabs || [];
-  state.live = !!data.live;
+  if (data.live !== undefined) state.live = data.live;
   if (state.live) state.lastHeard = Date.now();
+  if (data.screen !== undefined) state.screen = data.screen;
+  if (!state.screen) closeScreen();
+  if (data.build && state.me && data.build !== state.me.build) serverBuildIs(data.build);
+  if (data.fresh) isFresh = true;
+  const isHeld = !!(holding.parts.tabs && holding.parts.panes);
+  if (isHeld) drawHeld();
+  if (starting) return isHeld || data.live === false ? starting(isHeld) : undefined;
+  if (state.menu && state.menu.panel) staleMenu();
+  else if (state.menu && state.menu.pane !== null && !state.tabs.some((t) => number(t) === state.menu.pane)) closeMenu();
+  if (!state.views) closePanel();
+  if (openOpened()) return readFresh(isHeld);
+  render();
+  drawPanel();
+  reloadTabView();
+  takeTurns();
+  // The sheet follows its tab: its head, turn, card and options drawn again.
+  drawSheet();
+  readFresh(isHeld);
+}
+
+function readFresh(isHeld) {
+  if (!isFresh || !isHeld || !state.live) return;
+  isFresh = false;
+  tabsRead();
+}
+
+// What is drawn, from what is held.
+function drawHeld() {
+  state.tabs = tabsFrom();
+  state.views = viewsFrom();
+  state.reminders = runs("remind");
   const after = current();
   // The prompt answered gone, or another in its place: its buttons are live again.
   if (state.sent) {
     const answered = state.tabs.find((t) => t.pane === state.sent.pane);
     if (!answered || !answered.prompt || promptKey(answered.prompt) !== state.sent.key) state.sent = null;
   }
-  // A new turn, or pictures Claude showed with `look`, which come apart from its words.
-  const said = (t) => JSON.stringify([t.turn, t.looks || []]);
-  const turned = before && after && said(before) !== said(after);
   if (after && after.prompt) state.answered = null;
-  state.reminders = data.reminders !== false;
-  state.screen = data.screen !== false;
-  if (!state.screen) closeScreen();
-  state.remindTimes = data.remind_times || state.remindTimes;
-  state.views = data.views || null;
-  const readAgain = (data.tab_view_reads || 0) !== state.tabViewReads;
-  state.tabViewReads = data.tab_view_reads || 0;
-  if (data.build && state.me && data.build !== state.me.build) serverBuildIs(data.build);
-  if (state.menu && state.menu.panel) staleMenu();
-  else if (state.menu && state.menu.pane !== null && !state.tabs.some((t) => number(t) === state.menu.pane)) closeMenu();
-  if (!state.views) closePanel();
-  if (openOpened()) return tabsRead();
-  render();
-  drawPanel();
-  if (readAgain) reloadTabView();
-  if (turned) loadTurns();
-  // The sheet follows its tab: its head, card and options drawn again, its
-  // turn read again as the channel's is.
-  const sheetAfter = sheetTab();
-  drawSheet();
-  // Its step too, which changes with each tool call while the turn's own words stay.
-  const stepped = (t) => said(t) + JSON.stringify(t.doing || null);
-  const sheetFailed = state.menu && state.menu.sheet && state.menu.sheet.failed;
-  if (sheetAfter && (sheetFailed || (sheetBefore && stepped(sheetBefore) !== stepped(sheetAfter)))) loadSheet();
-  tabsRead();
 }
 
 // iOS doesn't reopen the stream of a page that slept, so coming back to the
-// app (or back online) closes it and opens it again at once, and reads the
-// tabs again, saying "Reconnecting" meanwhile rather than "offline".
+// app (or back online) closes it and opens it again at once, which brings
+// what changed since, saying "Reconnecting" meanwhile rather than "offline".
 const RECONNECTING_MS = 5000;
 
 // `posted` is the tap a push's message named ({ tab, at }), for when the
 // worker keeps none.
-async function reconnect(posted) {
+function reconnect(posted) {
   tabsFresh = false;
   wantTapped(posted);
   state.reconnectingUntil = Date.now() + RECONNECTING_MS;
+  // What it last said is from before the page slept.
+  state.live = false;
   render();
   setTimeout(() => betweenTouches(render), RECONNECTING_MS + 100);
   listen();
   askWorkerBuild().catch(() => {});
   readServerBuild();
-  const heardBefore = heard;
-  try {
-    const r = await api("/api/tabs");
-    const droppedBefore = dropped;
-    // Taken as it is drawn, so what is tapped meanwhile is what is held; the
-    // stream's tabs, once it has sent any, are as new or newer.
-    betweenTouches(() => {
-      if (heard === heardBefore) {
-        state.tabs = r.tabs || [];
-        state.views = r.views || null;
-        state.live = !!r.live && dropped === droppedBefore;
-        if (state.live) state.lastHeard = Date.now();
-      }
-      render();
-      if (state.open) loadTurns();
-      if (sheetTab()) loadSheet();
-      tabsRead();
-    });
-  } catch (_) {
-    // The stream says when the computer is back, and brings the tabs.
-  }
 }
 
 // A push tapped while the page was frozen or closed: the service worker keeps
 // its tab until the page says it took it, and the page asks for it as it
-// starts or comes back, once it has read the tabs since (by asking, or from
-// the stream), never against the tabs it held while it slept. One tapped over a minute ago
-// is left, so coming back later stays where it was; one for a tab since
+// starts or comes back, once the stream has brought the tabs since, never against
+// the tabs it held while it slept. One tapped over a minute ago is left, so coming back later stays where it was; one for a tab since
 // closed shows the drawer.
 const TAPPED_MS = 60000;
 let tookTapped = 0; // when the tapped push the page opened last was tapped
@@ -4814,11 +5508,30 @@ function turnedAway() {
 // closed as the phone stops being answered, and what the computer sent
 // forgotten, so no swipe brings it back.
 function putAway() {
+  holding = holdingNothing();
+  letPicturesGo();
   state.tabs = [];
   state.views = null;
   if (state.menu) closeMenu();
   if (state.panel) closePanel();
   if (wholeShown) wholeShown.remove();
+}
+
+// Told, as the app starts, whether the stream brought the tabs, before
+// anything of them is drawn; null once it has started.
+let starting = null;
+
+function firstTabs() {
+  return new Promise((resolve) => {
+    const done = (hasTabs) => {
+      clearTimeout(timer);
+      starting = null;
+      resolve(hasTabs);
+    };
+    const timer = setTimeout(() => done(false), RECONNECTING_MS);
+    starting = done;
+    listen();
+  });
 }
 
 async function start() {
@@ -4849,24 +5562,20 @@ async function start() {
     return pair();
   }
   tabsFresh = false;
-  const r = await api("/api/tabs").catch(() => null);
-  const hasTabs = r !== null;
-  state.tabs = (r && r.tabs) || [];
-  state.live = !!(r && r.live);
-  state.views = (r && r.views) || null;
-  state.lastHeard = Date.now();
+  const hasTabs = await firstTabs();
+  if (!state.me || !state.me.paired) return;
   const carried = takeCarriedTap();
   const wanted = carried ? carried.was : decodeURIComponent(location.hash.slice(1));
   if (wanted && state.tabs.some((t) => number(t) === wanted)) openTab(wanted);
   else render();
-  listen();
+  takeTurns();
   edgeSwipe();
   hintPanel();
   offerPush().catch(() => {});
   // Then a tapped push's tab, since a window opened for one may start at "/",
   // once the tabs are read: the worker's, else one carried through a reload.
   wantTapped(carried || undefined);
-  if (hasTabs) tabsRead();
+  readFresh(hasTabs);
   catchUp();
 }
 

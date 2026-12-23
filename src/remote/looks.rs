@@ -1,16 +1,15 @@
 //! The pictures a tab's Claude showed with `switchboard look`, for its
-//! channel on the phone (issue 287) and in the core protocol's
-//! conversations: as `look` runs, off the server's task, each picture a
-//! frontend can draw (`images::kind`) is copied into
-//! the phone's images folder under a name made from its contents
-//! (`images::keep_copy`), so the phone reaches it by that name through
-//! `/api/images/<name>` as it does the images you send, never by its path,
-//! and the copies go with the folder's 30-day removal. The server keeps
-//! each look on the tab's Claude pane with the transcript it was shown in
-//! (`shown`'s `Shown::looks`), lists the current transcript's in the
-//! stream `watch` sends, and `phone::web` merges them into the channel's
-//! messages by time (`merge`). A video, a PDF or any other file adds
-//! nothing. Settings' `phone_look_pictures` off, the phone is sent none.
+//! conversation as the core protocol's frontends are given it (the phone's
+//! channel, issue 287): as `look` runs, off the server's task, each picture
+//! a frontend can draw (`images::kind`) is copied into the server's images
+//! folder under a name made from its contents (`images::keep_copy`), so a
+//! frontend asks for it by that name as it does the images you send, never
+//! by its path, and the copies go with the folder's 30-day removal. The
+//! server keeps each look on the tab's Claude pane with the transcript it
+//! was shown in (`shown`'s `Shown::looks`) and merges them into the
+//! conversation's messages by time (`merge`). A video, a PDF or any other
+//! file adds nothing. Settings' `phone_look_pictures` off, the phone is sent
+//! none.
 
 use std::path::{Path, PathBuf};
 
@@ -103,7 +102,7 @@ pub fn message(look: &Look) -> Message {
 /// message's offset (the window's `from` before them all). A look from
 /// before the first message of a window with turns before it (`earlier`)
 /// belongs to those turns, and one from the first time the turns after it
-/// show on (`until`, which the app sends) to those, so each is left out;
+/// show on (`until`) to those, so each is left out;
 /// a window with turns before it and no message that says when takes
 /// none, the next window back taking them.
 pub fn merge(

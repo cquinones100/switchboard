@@ -2119,7 +2119,7 @@ When Claude Code shows something the channel can't read (a new kind of prompt, a
 
 ### How it stays yours
 
-It listens only on the computer's Tailscale addresses, read from `tailscale status` as it starts, never on `127.0.0.1` or `0.0.0.0`, so only a tailnet peer reaches it and neither `tailscale serve` nor Funnel can proxy to it, and it serves HTTPS with the certificate `tailscale cert` issues for the computer's `*.ts.net` name. Every connection's address is asked of Tailscale (`whois`, kept for a minute): it must be signed in as phone.json's owner, on a device phone.json lists, and carry the cookie that device was paired with (HttpOnly, Secure, SameSite=Strict). Every write must come from the app's own page (its `Origin`), the page sets a strict Content-Security-Policy and allows no other origin. Anything else gets a 403 and a page that names neither the computer nor what was checked, and the phone app's tab says why. Only eight things change a tab, each asked of the server, which refuses a pane not running Claude: answering a tab's prompt, sending its Claude a message, pressing keys or typing text in its screen (while `phone_screen` is on), marking a tab seen, setting or clearing a tab's reminder, pinning or unpinning a tab, stopping a working Claude's turn and closing a tab, the last two of which the phone always asks about first. The phone may also disconnect itself, after a yes on the phone, and only itself: the route unpairs the paired device asking and refuses any other. An image for a message is kept on the computer first, under a name the phone app makes, never one the phone sends, and a message may name only an image kept there. Each is written in the server's log alone, with no notification, since the tab itself shows what was done there.
+It listens only on the computer's Tailscale addresses, read from `tailscale status` as it starts, never on `127.0.0.1` or `0.0.0.0`, so only a tailnet peer reaches it and neither `tailscale serve` nor Funnel can proxy to it, and it serves HTTPS with the certificate `tailscale cert` issues for the computer's `*.ts.net` name. Every connection's address is asked of Tailscale (`whois`, kept for a minute): it must be signed in as phone.json's owner, on a device phone.json lists, and carry the cookie that device was paired with (HttpOnly, Secure, SameSite=Strict). Every write must come from the app's own page (its `Origin`), the page sets a strict Content-Security-Policy and allows no other origin. Anything else gets a 403 and a page that names neither the computer nor what was checked, and the phone app's tab says why. Only eight things change a tab, each asked of the server, which refuses a pane not running Claude: answering a tab's prompt, sending its Claude a message, pressing keys or typing text in its screen (while `phone_screen` is on), marking a tab seen, setting or clearing a tab's reminder, pinning or unpinning a tab, stopping a working Claude's turn and closing a tab, the last two of which the phone always asks about first. The phone may also disconnect itself, after a yes on the phone, and only itself: the route unpairs the paired device asking and refuses any other. An image for a message is kept on the computer first, under a name the server makes, never one the phone sends, and a message may name only an image kept there. Each is written in the server's log alone, with no notification, since the tab itself shows what was done there.
 
 Settings' "Paired phones" lists the phones paired; Enter unpairs one (`switchboard phone revoke <device>` does too), which then has to pair again, and its notifications stop. `switchboard phone devices` lists them, `switchboard phone status` says whether it runs, and from which build, and M-p's "Stop the phone app" (`switchboard phone stop`) stops it. When Switchboard restarts on a new build (M-p's "Restart Switchboard on the latest main", `switchboard upgrade`), the phone app running in its tab from another binary is stopped and started again there on the new one, which the server's log notes; a phone with it open reconnects by itself, paired as before, and only if it fails to start again does the screen say so. One started outside its tab, or with "Phone app" off, is left as it is. What it says, where it serves, who asked to pair, what it refused and each push's outcome (sent, refused with the push service's status, gone and its subscription forgotten, or failed and why), is kept in its log, `~/.local/state/switchboard/phone/phone.log`, a line each with its time, its older half dropped once it reaches 256 KB, as well as shown in its tab. The app's page and its service worker are stamped with the commit of the build serving them, and the drawer ends on a dim `build 1a2b3c4` line; the stream carries the computer's build too, looked at every few seconds, so when Switchboard restarts on a new build (or the clone the app is served from moves to another commit), the app updates itself with no tap, whether it is open in front or comes back to the front days later: it has the phone fetch the new service worker, the line saying "Updating to <build>…" meanwhile, and once the new worker takes over it reloads on the tab it had open, any panel or view closed. The reload waits while something would be lost (words or photos in the composer, a prompt with options ticked, a menu or question open, a tab's screen open or text its screen didn't take kept for it, a message, answer or action still being sent, or what one just said), coming as soon as none is. Only when the update fails (no new worker, or the reload brought the old page back) does the line say "worker behind, close and reopen the app" (or "app behind"). The log says "<phone> updated itself to <build>" once it has, and names a phone still behind a minute after it came back, with its page's and its worker's commits and the build's, once until that changes. Tapping a push opens the app on its tab, whether the app was closed, in the background or reloading itself for a new build at that moment (a tab since closed shows the drawer, and a tap over a minute old changes nothing), and the log gets a line for each tap saying what it led to: "<phone> tapped a push for tab 7: the page opened the tab; its service worker (<build>) kept the tap", or that the page showed the drawer since the tab isn't open any more, left it since it was tapped over a minute before, or found no tab to open, and whether the service worker kept the tap or nothing. A push is sent from the computer to Apple's or Google's push service over HTTPS checked against Mozilla's root certificates, which the binary carries, rather than the Keychain's. The certificate is fetched again each time it starts, which renews it. What it keeps is in `~/.local/state/switchboard/phone/`: the paired phones (each token's SHA-256, never the token), a pairing under way, the push subscriptions, the images sent from the phone (`images/`, readable only by you, each removed 30 days after it was sent, as the phone app starts or another is kept), its log and its lock; the certificate is kept in memory alone, since the App Store's Tailscale can print it but not write it outside its own folder; its Web Push key is a secret in the Keychain.
 
@@ -2663,7 +2663,7 @@ switchboard switch-client [-a] -t tab    bring a tab to the front and show it
                                          any view open there
 switchboard kill-pane [-t pane]          close a pane, without asking
 switchboard kill-tab [-t tab] [-s from]  close a tab, without asking; -s names
-                                         who asked (phone), closing only a
+                                         who asked, closing only a
                                          tab whose pane runs Claude, logged
 switchboard coordinator-order <owner/repo#number>... [--left <owner/repo#number>...]
                                          the coordinator setting the order
@@ -2741,7 +2741,7 @@ switchboard seen [-t tab] [-s from]      mark the tab seen, as looking at it
                                          does: a finished Claude, one
                                          waiting (off the macOS app's badge)
                                          and a reminder come due; -s names
-                                         who asked (phone), written in the
+                                         who asked, written in the
                                          server's log
 switchboard prompt [-t pane]             the prompt a Claude pane waits on,
                                          else the dialog it shows before its
@@ -2778,14 +2778,14 @@ switchboard remind [-t pane] [-s from] [-n note] (-c | <when>)
                                          -n's note, or clear it with -c;
                                          refused with Reminders off and for a
                                          pane not running Claude; -s names
-                                         who asked (phone), written in the
+                                         who asked, written in the
                                          server's log
 switchboard pin [-t pane] [-s from] [-u]
                                          flag a Claude pane's tab, filing it
                                          under Flagged as M-f does, or unflag
                                          it with -u; refused for a pane not
-                                         running Claude; -s names who asked
-                                         (phone), written in the server's log
+                                         running Claude; -s names who asked,
+                                         written in the server's log
 switchboard stop [-t pane] [-s from] [-f] press Esc in a working Claude pane,
                                          stopping its turn as Esc at the
                                          computer does; refused for a pane
@@ -2796,7 +2796,7 @@ switchboard stop [-t pane] [-s from] [-f] press Esc in a working Claude pane,
                                          answers no to a prompt, and refused
                                          only for one neither working nor
                                          waiting); -s
-                                         names who asked (phone), written
+                                         names who asked, written
                                          in the server's log
 switchboard claude-screen [-t pane]      a Claude pane's screen as JSON, as
                                          it is drawn at its own size: its
@@ -2814,14 +2814,9 @@ switchboard claude-keys [-t pane] [-s from] [-u until] [-l] key
                                          claude-screen is and typed in a pane
                                          (as answer is) and past -u, when the
                                          asker gave up (milliseconds since
-                                         the epoch); -s names who asked
-                                         (phone), written in the server's log
+                                         the epoch); -s names who asked,
+                                         written in the server's log
                                          without what was typed
-switchboard watch                        every Claude tab's state, last turn
-                                         and prompt, a JSON line now and each
-                                         time they change
-switchboard phone-pair <device>          the box asking for the code the phone
-                                         app shows on <device>, which pairs it
 switchboard ready [-t tab] <what>       what the tab's pane was loading is
                                          ready ("Diff", as the diff says once
                                          its story is told): the tab under

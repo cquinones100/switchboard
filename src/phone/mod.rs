@@ -1,22 +1,22 @@
 //! The phone app: `switchboard phone`, a web app for answering and
 //! messaging your Claude tabs from your phone, served from this binary on
-//! your tailnet alone. The server's side is `serve`, the commands it asks
-//! over the socket.
+//! your tailnet alone, which speaks the core protocol with the server as a
+//! frontend of its own (`relay`). `serve` is its part in the server: its tab
+//! and the box a phone is paired in.
 #[cfg(feature = "net")]
 pub mod build;
 pub mod cli;
 pub mod config;
 pub mod guard;
 pub mod identity;
-#[cfg(test)]
-mod in_protocol;
 pub mod log;
-pub mod mission;
 pub mod pairing;
 #[cfg(feature = "net")]
 pub mod preview;
 #[cfg(feature = "net")]
 pub mod push;
+#[cfg(feature = "net")]
+pub mod relay;
 pub mod serve;
 pub mod tailnet;
 pub mod tap;

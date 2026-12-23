@@ -1,9 +1,8 @@
-//! The phone app's commands (src/phone/serve.rs) against a server of the
-//! test's own: `prompt` reading a prompt off a Claude pane's screen,
-//! `answer` pressing its option or typing a message, `watch` streaming the
-//! Claude tabs as they change, with each one's repository and branch, and
-//! each refusing a pane not running Claude; and the app's drawer search,
-//! run in Node.
+//! What a phone sees and does in the core protocol, against a server of the
+//! test's own, with the commands on a Claude pane beside it (`prompt`,
+//! `answer`), each refusing a pane not running Claude; the relay between the
+//! app and the server (src/phone/relay.rs); the app's own code, run in Node;
+//! and the preview.
 //! The shell stands in for Claude (a session file for its pid, as Claude
 //! Code writes one), and prints a prompt as Claude Code draws one; the
 //! terminal's echo then shows what was pressed (`LISTEN`).
@@ -11,12 +10,22 @@
 use crate::common;
 
 use std::io::Write;
-use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 use common::TestServer;
+use common::frontend::{Phone, refused, said};
 use serde_json::{Value, json};
-use switchboard::mux::proto::{self, ClientMsg, ServerMsg};
+use switchboard::mux::proto::ClientMsg;
+use switchboard_protocol::RequestId;
+use switchboard_protocol::action::{Answer, Outcome};
+use switchboard_protocol::frontend::FrontendMessage;
+
+/// A server with the phone app on and a terminal attached.
+fn started() -> TestServer {
+    let server = TestServer::start_with_settings(r#"{"phone": true}"#);
+    server.attach(100, 30).wait_text("$");
+    server
+}
 
 /// The first tab's first pane, its shell standing in for Claude once the
 /// sidebar has read it as Claude's.
@@ -44,7 +53,7 @@ fn claude_pane(server: &TestServer) -> String {
 const CLEAR: &str = r"printf '\033[H\033[2J\033[3J'";
 const LISTEN: &str = r#"while read -r l; do printf "%s\n" "$l"; done"#;
 
-fn wait_until(server: &TestServer, what: &str, done: impl Fn() -> bool) {
+fn wait_until(server: &TestServer, what: &str, mut done: impl FnMut() -> bool) {
     let deadline = common::deadline(Duration::from_secs(10));
     while !done() {
         assert!(
@@ -353,73 +362,39 @@ fn answer_typed_in_a_pane_is_refused() {
     assert!(err.contains("not typed in a pane"), "{err}");
 }
 
-/// The next line `watch` sends that `pred` takes.
-fn next_line(stream: &mut UnixStream, pred: impl Fn(&Value) -> bool) -> Value {
-    let deadline = common::deadline(Duration::from_secs(10));
-    loop {
-        assert!(Instant::now() < deadline, "watch never sent it");
-        match proto::read_server(stream) {
-            Ok(Some(ServerMsg::Output(bytes))) => {
-                for line in String::from_utf8_lossy(&bytes).lines() {
-                    let v: Value = serde_json::from_str(line).unwrap();
-                    if pred(&v) {
-                        return v;
-                    }
-                }
-            }
-            Ok(other) => panic!("watch sent {other:?}"),
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
-            Err(e) => panic!("watch: {e}"),
-        }
-    }
+/// The tab, pane or prompt `id` names in the core protocol, from the id the
+/// server's commands give.
+fn number(id: &str) -> u32 {
+    id.trim_start_matches(['%', '@']).parse().unwrap()
 }
 
-/// The server's `watch`, as the phone app follows it.
-fn watch(server: &TestServer) -> UnixStream {
-    let mut stream = UnixStream::connect(server.socket()).unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_millis(500)))
-        .unwrap();
-    let msg = ClientMsg::Command {
-        args: vec!["watch".into()],
-        cwd: server.home.clone(),
-        pane: None,
-        stdin: None,
-        by_hand: false,
-    };
-    stream.write_all(&proto::encode_client(&msg)).unwrap();
-    stream
-}
-
+/// The phone app's connection sends the Claude tabs alone, with the group,
+/// badge and words of the sidebar's model, then what changes in them.
 #[test]
-fn watch_streams_the_claude_tabs_as_they_change() {
-    let server = TestServer::start();
-    let mut client = server.attach(100, 30);
-    client.wait_text("$");
+fn a_phone_follows_the_claude_tabs_as_they_change() {
+    let server = started();
     server.ok(&["new-tab", "-d", "-n", "plain"]);
     let pane = claude_pane(&server);
 
-    let mut stream = watch(&server);
-    let first = next_line(&mut stream, |v| v["tabs"].as_array().is_some());
-    let tabs = first["tabs"].as_array().unwrap();
-    assert_eq!(tabs.len(), 1, "the Claude tab alone: {first}");
-    assert_eq!(tabs[0]["pane"], pane);
-    assert_eq!(tabs[0]["needs"], false);
-    // Its group, badge and words as the sidebar's model gives them.
-    assert_eq!(tabs[0]["stage"], "idle", "{first}");
-    assert_eq!(tabs[0]["group"], "Idle");
-    assert_eq!(tabs[0]["mark"], "○");
-    assert_eq!(tabs[0]["spins"], false);
-    assert!(tabs[0]["words"].is_string());
+    let mut phone = Phone::connect(&server);
+    let first = phone.until("the tab", |h| h["tabs"][0].is_object());
+    assert_eq!(first["tabs"].as_array().unwrap().len(), 1, "{first}");
+    assert_eq!(first["panes"][0]["id"], number(&pane));
+    let tab = &first["tabs"][0];
+    assert_eq!(tab["group"], "idle", "{first}");
+    assert_eq!(tab["badge"], "idle");
+    assert_eq!(first["groups"][0], json!({"key": "idle", "name": "Idle"}));
+    assert!(tab["says"].is_string());
 
     show_prompt(&server, &pane);
     server.ok(&["set", "-t", &pane, "@agent_state", "waiting"]);
-    let waiting = next_line(&mut stream, |v| v["tabs"][0]["state"] == "waiting");
-    assert_eq!(waiting["tabs"][0]["needs"], true);
-    assert_eq!(waiting["tabs"][0]["stage"], "needs");
-    assert_eq!(waiting["tabs"][0]["mark"], "●");
-    assert_eq!(waiting["tabs"][0]["prompt"]["options"][0]["label"], "Yes");
+    let waiting = phone.until("the prompt", |h| {
+        h["tabs"][0]["claude"] == "waiting" && h["prompts"][0].is_object()
+    });
+    assert_eq!(waiting["tabs"][0]["group"], "needs");
+    assert_eq!(waiting["tabs"][0]["badge"], "waiting");
+    assert_eq!(waiting["panes"][0]["prompt"], waiting["prompts"][0]["id"]);
+    assert_eq!(waiting["prompts"][0]["options"][0]["words"], "Yes");
 }
 
 /// Claude Code's trust dialog, shown before its session file is written, as
@@ -430,9 +405,7 @@ fn watch_streams_the_claude_tabs_as_they_change() {
 /// a running session) is no dialog to answer from the phone.
 #[test]
 fn a_tab_on_the_trust_dialog_waits_on_you_and_is_answered_from_the_phone() {
-    let server = TestServer::start();
-    let mut client = server.attach(100, 30);
-    client.wait_text("$");
+    let server = started();
     let pane = server.list()["sessions"][0]["tabs"][0]["panes"][0]["id"]
         .as_str()
         .unwrap()
@@ -446,7 +419,7 @@ fn a_tab_on_the_trust_dialog_waits_on_you_and_is_answered_from_the_phone() {
     )
     .unwrap();
     std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let mut stream = watch(&server);
+    let mut phone = Phone::connect(&server);
     server.ok(&[
         "send-keys",
         "-t",
@@ -456,33 +429,34 @@ fn a_tab_on_the_trust_dialog_waits_on_you_and_is_answered_from_the_phone() {
     ]);
     server.ok(&["send-keys", "-t", &pane, "Enter"]);
 
-    let waiting = next_line(&mut stream, |v| v["tabs"][0]["state"] == "waiting");
-    let tab = &waiting["tabs"][0];
-    assert_eq!(tab["needs"], true, "{waiting}");
-    assert_eq!(tab["prompt"]["dialog"], true, "{waiting}");
-    let labels: Vec<&str> = tab["prompt"]["options"]
+    let waiting = phone.until("the dialog", |h| {
+        h["tabs"][0]["claude"] == "waiting" && h["prompts"][0].is_object()
+    });
+    assert_eq!(waiting["tabs"][0]["group"], "needs", "{waiting}");
+    let prompt = &waiting["prompts"][0];
+    let labels: Vec<&str> = prompt["options"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|o| o["label"].as_str().unwrap())
+        .map(|o| o["words"].as_str().unwrap())
         .collect();
     assert_eq!(labels, ["Yes, I trust this repository", "No, exit"]);
-    let id = tab["prompt"]["id"].as_str().unwrap().to_string();
-
     let read: Value = serde_json::from_str(&server.ok(&["prompt", "-t", &pane])).unwrap();
-    assert_eq!(read["id"], id.as_str(), "`prompt` reads the same dialog");
+    let id = read["id"].as_str().unwrap().to_string();
+    let shown = format!("{}:{id}", number(&pane));
+    assert_eq!(prompt["id"], shown, "`prompt` reads the same dialog");
     let (code, _, err) = server.run(&["answer", "-t", &pane, "-m", "hello"]);
     assert_eq!(code, 1, "a message waits for the dialog to be answered");
     assert!(err.contains("dialog before it starts"), "{err}");
 
-    let said = server.ok(&["answer", "-t", &pane, "-d", "-h", &id, "-s", "phone", "1"]);
-    assert_eq!(said.trim(), "Chose 1. Yes, I trust this repository");
+    let on = json!({"type": "prompt", "prompt": shown});
+    let done = said(phone.run("answer", on.clone(), &[("choice", "1")]));
+    assert_eq!(done, "Chose 1. Yes, I trust this repository");
     wait_until(&server, "the dialog gone", || {
         !screen(&server, &pane).contains("Enter to confirm")
     });
-    let (code, _, err) = server.run(&["answer", "-t", &pane, "-d", "-h", &id, "1"]);
-    assert_eq!(code, 1, "a tap on a dialog that has gone");
-    assert!(err.contains("isn't showing a prompt"), "{err}");
+    // A tap on a dialog that has gone.
+    refused(phone.run("answer", on, &[("choice", "1")]));
 
     // Its session known, the same screen is a picker in a running session.
     let pid = server.list()["sessions"][0]["tabs"][0]["panes"][0]["pid"]
@@ -581,9 +555,7 @@ fn the_test_notification_reaches_each_phone_and_says_what_came_back() {
 
 #[test]
 fn the_tabs_the_phone_reads_carry_their_repository_branch_and_waiting_state() {
-    let server = TestServer::start();
-    let mut client = server.attach(100, 30);
-    client.wait_text("$");
+    let server = started();
     // The first tab's directory made a repository on a branch, by git's
     // own files, which the tab's name is read from.
     let git = server.home.join(".git");
@@ -596,42 +568,29 @@ fn the_tabs_the_phone_reads_carry_their_repository_branch_and_waiting_state() {
     .unwrap();
     let pane = claude_pane(&server);
 
-    let mut stream = UnixStream::connect(server.socket()).unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_millis(500)))
-        .unwrap();
-    let msg = ClientMsg::Command {
-        args: vec!["watch".into()],
-        cwd: server.home.clone(),
-        pane: None,
-        stdin: None,
-        by_hand: false,
-    };
-    stream.write_all(&proto::encode_client(&msg)).unwrap();
-    let seen = next_line(&mut stream, |v| v["tabs"][0]["branch"] == "phone-search");
+    let mut phone = Phone::connect(&server);
+    let seen = phone.until("the branch", |h| h["tabs"][0]["branch"] == "phone-search");
     let tab = &seen["tabs"][0];
-    assert_eq!(tab["pane"], pane);
+    assert_eq!(tab["panes"], json!([number(&pane)]));
     let home_name = server.home.canonicalize().unwrap();
     let home_name = home_name.file_name().unwrap().to_string_lossy();
-    assert_eq!(tab["repo"], *home_name, "{seen}");
-    assert_eq!(tab["needs"], false, "{seen}");
+    assert_eq!(tab["repository"], *home_name, "{seen}");
+    assert_eq!(tab["group"], "idle", "{seen}");
 
     // Waiting, it still names its repository, which the drawer's filter
     // reads to keep it above the Other repos fold.
     show_prompt(&server, &pane);
     server.ok(&["set", "-t", &pane, "@agent_state", "waiting"]);
-    let waiting = next_line(&mut stream, |v| v["tabs"][0]["state"] == "waiting");
-    assert_eq!(waiting["tabs"][0]["needs"], true, "{waiting}");
-    assert_eq!(waiting["tabs"][0]["repo"], *home_name, "{waiting}");
+    let waiting = phone.until("it waiting", |h| h["tabs"][0]["claude"] == "waiting");
+    assert_eq!(waiting["tabs"][0]["group"], "needs", "{waiting}");
+    assert_eq!(waiting["tabs"][0]["repository"], *home_name, "{waiting}");
 }
 
 /// Each tab the phone reads carries its Claude's address, which names a
 /// message another tab's Claude sent in a channel (board 182).
 #[test]
 fn the_tabs_the_phone_reads_carry_their_claudes_address() {
-    let server = TestServer::start();
-    let mut client = server.attach(100, 30);
-    client.wait_text("$");
+    let server = started();
     let pane = server.list()["sessions"][0]["tabs"][0]["panes"][0].clone();
     let pid = pane["pid"].as_u64().unwrap();
     let dir = server.home.join(".claude/sessions");
@@ -639,11 +598,12 @@ fn the_tabs_the_phone_reads_carry_their_claudes_address() {
     let file = json!({"pid": pid, "entrypoint": "cli", "sessionId": "s-phone", "messagingSocketPath": "/tmp/cc-socks/tab-one.sock"});
     std::fs::write(dir.join(format!("{pid}.json")), file.to_string()).unwrap();
 
-    let mut stream = watch(&server);
-    let seen = next_line(&mut stream, |v| {
-        v["tabs"][0]["address"] == "uds:/tmp/cc-socks/tab-one.sock"
+    let mut phone = Phone::connect(&server);
+    let seen = phone.until("the address", |h| {
+        h["panes"][0]["address"] == "uds:/tmp/cc-socks/tab-one.sock"
     });
-    assert_eq!(seen["tabs"][0]["pane"], pane["id"], "{seen}");
+    let id = number(pane["id"].as_str().unwrap());
+    assert_eq!(seen["panes"][0]["id"], id, "{seen}");
 }
 
 /// Runs `script` in Node with assets/phone/app.js's path as its argument,
@@ -672,8 +632,8 @@ fn run_app_js(script: &str) -> Option<String> {
 }
 
 /// A page of its own for assets/phone/app.js's channel, in Node: a stand-in
-/// for the DOM's few parts the app uses, `app` its root, and the app loaded
-/// into `ctx`, its stream in `source`.
+/// for the DOM's few parts the app uses, `app` its root, and `ctx`, which
+/// LOADED loads the app into.
 const CHANNEL_PAGE: &str = r##"
 const vm = require("vm");
 const fs = require("fs");
@@ -736,22 +696,26 @@ const document = {
   createElement: (tag) => new Node(tag),
   createTextNode: (text) => Object.assign(new Node("#text"), { text }),
 };
-let source = null;
 const addresses = [];
 let buzzes = 0;
 const ctx = vm.createContext({
   document, Node, Event, console,
   navigator: { vibrate: () => buzzes++ },
-  EventSource: class { constructor() { source = this; } },
   history: { replaceState: (_, __, url) => addresses.push(url) },
   window: { addEventListener: () => {}, innerWidth: 390 },
   setTimeout,
   clearTimeout,
   location: { hash: "" },
-  fetch: () => new Promise(() => {}),
 });
-vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
 "##;
+
+/// The app loaded into CHANNEL_PAGE, with the computer it hears.
+const LOADED: &str = "vm.runInContext(fs.readFileSync(process.argv[1], \"utf8\"), ctx);\n";
+
+/// The computer as the app hears it, after a page: `tell(tabs)` and
+/// `talk(pane, messages)` send what it holds, `computer.said` is what the
+/// app ran or asked for and `computer.answer` what it is told.
+const COMPUTER: &str = include_str!("phone_computer.js");
 
 /// An open tab's channel (assets/phone/app.js's `channel`), run in Node over
 /// a page of its own: an update from the stream, and new turns, leave the
@@ -759,7 +723,7 @@ vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
 /// opened with Show all open; skipped without Node.
 #[test]
 fn an_update_keeps_the_composer_and_the_messages_opened() {
-    let script = [CHANNEL_PAGE, r##"
+    let script = [CHANNEL_PAGE, COMPUTER, LOADED, r##"
 const tab = (state, wait) => ({ pane: "%5", index: 2, name: "phone", state, wait, turn: { prompt: "go" } });
 const long = { who: "claude", text: "line\n".repeat(20), at: 1 };
 vm.runInContext(`
@@ -767,7 +731,7 @@ vm.runInContext(`
   listen();
   state.open = "5";
 `, ctx);
-const update = (t) => source.onmessage({ data: JSON.stringify({ live: true, tabs: [t] }) });
+const update = (t) => tell([t]);
 update(tab("working", "Edit app.js"));
 vm.runInContext("state.messages = " + JSON.stringify([long, { who: "you", text: "hi", at: 2 }]) + "; render(true);", ctx);
 const field = app.querySelector(".composer textarea");
@@ -780,7 +744,7 @@ console.log("same field=" + (app.querySelector(".composer textarea") === field))
 console.log("typed=" + field.value);
 console.log("focused=" + (document.activeElement === field && app.contains(field)));
 console.log("opened=" + !app.querySelector(".body.folded"));
-// New turns arriving, as loadTurns draws them.
+// New turns arriving, as takeTurns draws them.
 vm.runInContext("state.messages = " + JSON.stringify([long, { who: "you", text: "hi", at: 2 }, { who: "claude", text: "done", at: 3 }]) + "; render(true);", ctx);
 console.log("messages=" + app.querySelectorAll(".msg").length);
 console.log("after turns=" + (app.querySelector(".composer textarea") === field) + " " + !app.querySelector(".body.folded"));
@@ -821,22 +785,22 @@ fn page_with_a_finger() -> String {
         1,
     );
     assert_ne!(page, CHANNEL_PAGE);
-    [&page, r##"
+    [&page, COMPUTER, LOADED, r##"
 Node.prototype.getAttribute = function (k) { return this[k] === undefined ? null : this[k]; };
 Node.prototype.getBoundingClientRect = () => ({ height: 0 });
 const querySelector = Node.prototype.querySelector;
 Node.prototype.querySelector = function (sel) { return querySelector.call(this, sel.replace(":not(.going)", "")); };
-const tell = (type, e) => (document.heard[type] || []).forEach((f) => f(e));
+const fire = (type, e) => (document.heard[type] || []).forEach((f) => f(e));
 const finger = {
-  down: (target) => tell("touchstart", { target, touches: [{ clientX: 100, clientY: 100 }] }),
+  down: (target) => fire("touchstart", { target, touches: [{ clientX: 100, clientY: 100 }] }),
   // Sent to the node touched alone, as for one no longer in the page.
   up: (node) => { for (const f of [...(node.listeners.touchend || [])]) f({ type: "touchend", target: node, touches: [] }); },
-  scrolled: () => tell("scroll", {}),
+  scrolled: () => fire("scroll", {}),
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const settled = () => wait(400);
 vm.runInContext(`state.me = { paired: true, computer: "mac" }; listen();`, ctx);
-const update = (...tabs) => source.onmessage({ data: JSON.stringify({ live: true, tabs }) });
+const update = (...tabs) => tell(tabs);
 const tab = (n, more) => ({ pane: "%" + n, index: n, name: "tab" + n, state: "working", stage: "working", group: "Working", mark: "●", tone: "working", words: "working", ...more });
 const names = () => [...app.querySelectorAll(".row")].map((r) => r.getAttribute("data-pane")).join(",");
 "##].concat()
@@ -942,19 +906,21 @@ process.exit(0);
 /// one at its end.
 #[test]
 fn new_turns_leave_a_channel_scrolled_up_where_it_is() {
-    let script = [&page_with_a_finger(), r##"
+    let script = [
+        &page_with_a_finger(),
+        r##"
 (async () => {
   let messages = [{ who: "you", text: "go", at: 1, offset: 0 }];
-  ctx.fetch = async () => ({ ok: true, status: 200, json: async () => ({ messages, from: 0, earlier: false, conversation: "a" }) });
   update(tab(5, { turn: { reply: "one" } }));
   vm.runInContext("openTab('5')", ctx);
+  talk(5, messages);
   await wait(20);
   const list = app.querySelector(".channel");
   console.log("opened=" + list.scrollTop);
   const scrollTo = (top) => { list.scrollTop = top; list.dispatchEvent(new Event("scroll")); };
   scrollTo(300);
   messages = [...messages, { who: "claude", text: "two", at: 2, offset: 9 }];
-  update(tab(5, { turn: { reply: "two" } }));
+  talk(5, messages);
   await wait(20);
   console.log("reading=" + list.scrollTop + " " + app.querySelectorAll(".msg").length);
   scrollTo(900);
@@ -962,7 +928,7 @@ fn new_turns_leave_a_channel_scrolled_up_where_it_is() {
   list.clientHeight = 40;
   list.scrollHeight = 1030;
   messages = [...messages, { who: "claude", text: "three", at: 3, offset: 19 }];
-  update(tab(5, { turn: { reply: "three" } }));
+  talk(5, messages);
   await wait(20);
   console.log("at its end=" + list.scrollTop);
   // Show all on the last message grows it in place, with no scroll.
@@ -971,7 +937,8 @@ fn new_turns_leave_a_channel_scrolled_up_where_it_is() {
   console.log("opened whole=" + list.scrollTop);
   process.exit(0);
 })();
-"##]
+"##,
+    ]
     .concat();
     let Some(stdout) = run_app_js(&script) else {
         return;
@@ -994,17 +961,15 @@ fn new_turns_leave_a_channel_scrolled_up_where_it_is() {
 fn a_read_that_answers_under_a_finger_waits_and_never_replaces_the_newest() {
     let script = [&page_with_a_finger(), r##"
 (async () => {
-  const reads = {};
-  ctx.fetch = (path) => new Promise((r) => { reads[path] = (body) => r({ ok: true, status: 200, json: async () => body }); });
-  ctx.EventSource = class { constructor() { source = this; } close() {} };
+  let closing = null;
+  computer.answer = (m) => { closing = m; };
   document.removeEventListener = () => {};
   document.body = new Node("body");
-  source.close = () => {};
   update(tab(5, { state: "waiting", prompt: { id: "p", question: "Run it?", options: [{ n: 1, label: "Yes" }] } }));
   vm.runInContext("openTab('5')", ctx);
   const button = app.querySelector(".option");
   finger.down(button);
-  reads["/api/tabs/5/turns"]({ messages: [{ who: "you", text: "go", at: 1, offset: 0 }], from: 0, conversation: "a" });
+  talk(5, [{ who: "you", text: "go", at: 1 }]);
   await wait(20);
   console.log("pressed=" + app.contains(button) + " " + app.querySelectorAll(".msg").length);
   finger.up(button);
@@ -1014,7 +979,7 @@ fn a_read_that_answers_under_a_finger_waits_and_never_replaces_the_newest() {
   const row = app.querySelector(".row");
   finger.down(row);
   update(tab(1));
-  reads["/api/tabs"]({ tabs: [tab(2)], live: true });
+  update(tab(2));
   await wait(20);
   update(tab(3));
   finger.up(row);
@@ -1029,12 +994,16 @@ fn a_read_that_answers_under_a_finger_waits_and_never_replaces_the_newest() {
   finger.up(held);
   await settled();
   console.log("dropped=" + names() + " " + vm.runInContext("state.live", ctx));
-  // A tab closed leaves the list once the finger has.
+  // The stream opened again, a tab closed leaves the list once the finger has.
+  await wait(1100);
+  update(tab(4));
+  await settled();
   const row4 = app.querySelector(".row");
   finger.down(row4);
   vm.runInContext("closeTab('4')", ctx);
   finger.down(row4);
-  reads["/api/tabs/4/close"]({ said: "Closed" });
+  await wait(20);
+  heard({ messages: [{ type: "outcome", request: closing.request, outcome: done("Closed") }] });
   await wait(20);
   console.log("closing=" + names());
   finger.up(row4);
@@ -1080,21 +1049,25 @@ fn a_read_that_answers_under_a_finger_waits_and_never_replaces_the_newest() {
 fn a_prompts_button_answers_the_prompt_it_was_drawn_for() {
     let script = [&page_with_a_finger(), r##"
 const asks = (id) => tab(5, { state: "waiting", prompt: { id, question: id + "?", options: [{ n: 1, label: "Yes" }] } });
-const sent = [];
-ctx.fetch = (path, init) => { if (path.endsWith("/answer")) sent.push(init.body); return new Promise(() => {}); };
 vm.runInContext("state.open = '5'", ctx);
 update(asks("old"));
 const button = app.querySelector(".option");
 vm.runInContext("state.tabs = " + JSON.stringify([asks("new")]), ctx);
 button.click();
-console.log(sent.join(" "));
-process.exit(0);
+setImmediate(() => {
+  console.log(computer.said.join(" "));
+  process.exit(0);
+});
 "##]
     .concat();
     let Some(stdout) = run_app_js(&script) else {
         return;
     };
-    assert_eq!(stdout.trim(), r#"{"reply":"1","prompt":"old"}"#, "{stdout}");
+    assert_eq!(
+        stdout.trim(),
+        r#"answer prompt old {"choice":["1"]}"#,
+        "{stdout}"
+    );
 }
 
 /// A prompt answered but still showing takes a tap again after a while,
@@ -1105,6 +1078,7 @@ fn a_prompt_still_showing_and_a_stream_given_up_on_come_back() {
 (async () => {
   const timers = [];
   ctx.setTimeout = (f, ms) => timers.push([f, ms]);
+  computer.answer = () => null;
   const run = (ms) => timers.filter((t) => t[1] === ms).forEach((t) => t[0]());
   const prompt = { id: "p", question: "Run it?", options: [{ n: 1, label: "Yes" }, { n: 2, label: "No" }] };
   vm.runInContext("state.open = '5'", ctx);
@@ -1117,24 +1091,24 @@ fn a_prompt_still_showing_and_a_stream_given_up_on_come_back() {
   console.log("later=" + waits());
   const first = source;
   first.readyState = 0;
-  first.close = () => {};
   first.onerror();
-  run(3000);
+  // Opened again by the app, saying what it holds.
+  run(1000);
   console.log("dropped=" + (source === first));
-  first.readyState = 2;
-  const answers = (status, me) => { ctx.fetch = async () => ({ ok: status === 200, status, json: async () => me }); };
+  const dropped = source;
+  dropped.readyState = 2;
+  const answers = (status, me) => { computer.route = async () => ({ ok: status === 200, status, json: async () => me }); };
   const giveUp = async (ms) => { timers.length = 0; source.onerror(); run(ms); await wait(20); };
   answers(503, null);
   await giveUp(3000);
-  console.log("off=" + (source === first) + " again in " + timers.map((t) => t[1]).filter((ms) => ms === 6000));
+  console.log("off=" + (source === dropped) + " again in " + timers.map((t) => t[1]).filter((ms) => ms === 6000));
   answers(200, { paired: true });
   run(6000);
   await wait(20);
-  console.log("given up=" + (source === first));
+  console.log("given up=" + (source === dropped));
   update(tab(5));
   const second = source;
   second.readyState = 2;
-  second.close = () => {};
   answers(200, { paired: false, revoked: true });
   await giveUp(3000);
   console.log("unpaired=" + (source === second) + " " + app.querySelector("h1").textContent);
@@ -1142,7 +1116,6 @@ fn a_prompt_still_showing_and_a_stream_given_up_on_come_back() {
   vm.runInContext("state.me = { paired: true, computer: 'mac' }; listen();", ctx);
   update(tab(5));
   source.readyState = 2;
-  source.close = () => {};
   answers(403, null);
   document.removeEventListener = () => {};
   document.body = new Node("body");
@@ -1162,7 +1135,7 @@ fn a_prompt_still_showing_and_a_stream_given_up_on_come_back() {
         [
             "tapped=true",
             "later=false",
-            "dropped=true",
+            "dropped=false",
             "off=true again in 6000",
             "given up=false",
             "unpaired=true This phone was unpaired",
@@ -1179,10 +1152,10 @@ fn a_prompt_still_showing_and_a_stream_given_up_on_come_back() {
 /// its own, skipped without Node.
 #[test]
 fn a_working_tabs_line_shows_its_step_and_time_never_its_prompt() {
-    let script = [CHANNEL_PAGE, r##"
+    let script = [CHANNEL_PAGE, COMPUTER, LOADED, r##"
 const prompt = "Work on this GitHub issue, the phone's working line";
 const tab = (extra) => ({ pane: "%5", index: 2, name: "phone", state: "working", turn: { prompt, at: Date.now() - 12 * 60000 - 5000 }, ...extra });
-const update = (t) => source.onmessage({ data: JSON.stringify({ live: true, tabs: [t] }) });
+const update = (t) => tell([t]);
 vm.runInContext(`state.me = { paired: true, computer: "mac" }; listen(); state.open = "5";`, ctx);
 const line = () => app.querySelector(".doing").textContent;
 update(tab({ doing: { tool: "Bash", arg: "cargo test phone", since: 1 } }));
@@ -1193,7 +1166,8 @@ update(tab({ doing: null }));
 console.log("between=" + line());
 update(tab({ doing: null, wait: "Waiting for a build slot" }));
 console.log("waits=" + line());
-console.log("drawer=" + vm.runInContext("sayingOf(" + JSON.stringify(tab({ doing: { tool: "Grep", arg: "doing", since: 1 } })) + ")", ctx));
+update(tab({ words: "Grep: doing · 12m" }));
+console.log("drawer=" + vm.runInContext("sayingOf(state.tabs[0])", ctx));
 console.log("prompt shown=" + app.textContent.includes(prompt));
 "##]
     .concat();
@@ -1222,21 +1196,17 @@ console.log("prompt shown=" + app.textContent.includes(prompt));
 /// skipped without Node.
 #[test]
 fn a_working_tabs_empty_composer_stops_it_after_asking() {
-    let script = [CHANNEL_PAGE, r##"
+    let script = [CHANNEL_PAGE, COMPUTER, LOADED, r##"
 document.body = new Node("body");
 document.removeEventListener = () => {};
-const posted = [];
-ctx.fetch = (path, opts) => {
-  if (opts && opts.method === "POST") posted.push(path + " " + opts.body);
-  return Promise.resolve({ ok: true, status: 200, json: async () => ({ said: "Stopped tab 2 phone" }) });
-};
+const posted = computer.said;
 const tab = (state, stoppable = state === "working") => ({ pane: "%5", index: 2, name: "phone", state, stoppable, wait: "", turn: { prompt: "go" } });
 vm.runInContext(`
   state.me = { paired: true, computer: "mac" };
   listen();
   state.open = "5";
 `, ctx);
-const update = (t) => source.onmessage({ data: JSON.stringify({ live: true, tabs: [t] }) });
+const update = (t) => tell([t]);
 const send = () => app.querySelector(".composer button.send");
 const look = () => send().textContent + " " + send()["aria-label"];
 const button = (label) => document.body.all().find((x) => x.tagName === "button" && x.textContent === label);
@@ -1280,9 +1250,9 @@ const out = [];
             "empty=■ Stop",
             "asks=Stop tab 2's Claude? [Y/n]",
             "no=0",
-            "stop=/api/tabs/5/stop {}",
+            "stop=stop pane 5 {}",
             "typed=➤ Send",
-            r#"sent=/api/tabs/5/message {"text":"after that, run the tests","images":[]}"#,
+            r#"sent=message pane 5 {"words":["after that, run the tests"]}"#,
             "idle=➤ Send",
             "unstoppable=➤ Send",
         ],
@@ -1300,21 +1270,19 @@ const out = [];
 /// Node.
 #[test]
 fn the_new_tab_sheet_lists_the_places_asks_and_lands_in_the_new_channel() {
-    let script = [CHANNEL_PAGE, r##"
+    let script = [CHANNEL_PAGE, COMPUTER, LOADED, r##"
 document.body = new Node("body");
 document.removeEventListener = () => {};
-const posted = [];
-const read = [];
-ctx.fetch = (path, opts) => {
-  if (opts && opts.method === "POST") posted.push(path + " " + opts.body);
-  else read.push(path);
-  const places = path === "/api/places" ? ["~/code/api", "~", "~/code/web"] : ["~/code/api", "~/code/web", "~"];
-  const body = opts && opts.method === "POST" ? { pane: "9", said: "Started Claude in ~/code/web" } : { places };
-  return Promise.resolve({ ok: true, status: 200, json: async () => body });
+computer.answer = (m) => {
+  if (m.type === "run") return done("Opened it in ~/code/web.", { go: { type: "tab", tab: 9 } });
+  const places = m.wanted.on.type === "nothing" ? ["~/code/api", "~", "~/code/web"] : ["~/code/api", "~/code/web", "~"];
+  return { type: "offers", offers: [{ action: "new-claude", choices: { place: places.map((value) => ({ value, words: value, detail: "", group: "" })) } }] };
 };
+const posted = () => computer.said.filter((s) => s.startsWith("new-claude"));
+const read = () => { const asks = computer.said.filter((s) => s.startsWith("ask")); computer.said = posted(); return asks.join(" "); };
 const tab = (pane, repo) => ({ pane: "%" + pane, index: Number(pane), name: "t" + pane, repo, state: "idle", wait: "", turn: { prompt: "go" } });
 vm.runInContext(`state.me = { paired: true, computer: "mac" }; listen();`, ctx);
-const update = (tabs, extra) => source.onmessage({ data: JSON.stringify({ live: true, tabs, ...extra }) });
+const update = (tabs) => tell(tabs);
 const button = (label) => document.body.all().find((x) => x.tagName === "button" && x.textContent === label);
 const place = (path) => document.body.all().find((x) => x.tagName === "button" && x.textContent === "\u200e" + path + "\u200e");
 const listed = () => document.body.querySelectorAll(".menu-option.dir").map((n) => n.textContent.replace(/\u200e/g, "")).join(",");
@@ -1324,26 +1292,28 @@ const out = [];
   update([tab("5", "web")]);
   app.querySelector(".head button.new-tab").click();
   await tick();
-  out.push("drawer=" + read.pop() + " " + listed() + " start=" + Boolean(button("Start")));
+  out.push("drawer=" + read() + " " + listed() + " start=" + Boolean(button("Start")));
   button("Cancel").click();
   vm.runInContext('state.open = "5"; render();', ctx);
   app.querySelector(".head button.tab-menu").click();
+  await tick();
+  read();
   button("New tab").click();
   await tick();
-  out.push("channel=" + read.pop() + " " + listed());
+  out.push("channel=" + read() + " " + listed());
   place("~/code/api").click();
   out.push("prompt=" + listed() + " start=" + Boolean(button("Start")));
   document.body.querySelector("input.field").value = "fix it";
   document.body.querySelector(".menu-option.dir.chosen").click();
   await tick();
-  out.push("back=" + (read.pop() || "no read") + " " + listed());
+  out.push("back=" + (read() || "no read") + " " + listed());
   place("~/code/web").click();
   out.push("kept=" + document.body.querySelector("input.field").value);
   button("Start").click();
   out.push("asks=" + document.body.querySelector(".question").textContent);
   button("No").click();
   await tick();
-  out.push("no=" + posted.length);
+  out.push("no=" + posted().length);
   app.querySelector(".head button.tab-menu").click();
   button("New tab").click();
   await tick();
@@ -1352,7 +1322,7 @@ const out = [];
   button("Start").click();
   button("Start").click();
   await tick();
-  out.push("posted=" + posted.join(" | "));
+  out.push("posted=" + posted().join(" | "));
   out.push("before listed=" + vm.runInContext("state.open", ctx));
   update([tab("5", "web"), tab("9", "web")]);
   out.push("landed=" + vm.runInContext("state.open", ctx));
@@ -1367,14 +1337,14 @@ const out = [];
     assert_eq!(
         lines,
         [
-            "drawer=/api/places ~/code/api,~,~/code/web start=false",
-            "channel=/api/places/5 ~/code/api,~/code/web,~",
+            "drawer=ask offers {\"type\":\"nothing\"} ~/code/api,~,~/code/web start=false",
+            "channel=ask offers {\"type\":\"tab\",\"tab\":5} ~/code/api,~/code/web,~",
             "prompt=~/code/api start=true",
             "back=no read ~/code/api,~/code/web,~",
             "kept=fix it",
             "asks=Start Claude in ~/code/web? [Y/n]",
             "no=0",
-            r#"posted=/api/places {"place":"~/code/web","prompt":"fix it","pane":"5"}"#,
+            r#"posted=new-claude tab 5 {"place":["~/code/web"],"words":["fix it"]}"#,
             "before listed=5",
             "landed=9",
         ],
@@ -1389,19 +1359,14 @@ const out = [];
 /// as the newest turns are read again; skipped without Node.
 #[test]
 fn scrolling_to_a_channels_top_loads_the_turns_before() {
-    let script = [CHANNEL_PAGE, r##"
+    let script = [CHANNEL_PAGE, COMPUTER, LOADED, r##"
 const turn = (n) => [
   { who: "you", text: "ask " + n, at: n * 10, offset: n * 10 },
   { who: "claude", text: "reply " + n, at: n * 10 + 1, offset: n * 10 + 5 },
 ];
 const turns = (a, b) => Array.from({ length: b - a }, (_, i) => turn(a + i)).flat();
-let latest = { messages: turns(20, 40), from: 200, earlier: true, conversation: "c" };
-const asked = [];
-ctx.fetch = (path) => {
-  asked.push(path);
-  const body = path.includes("before=200") ? { messages: turns(0, 20), from: 0, earlier: false, conversation: "c" } : latest;
-  return Promise.resolve({ status: 200, ok: true, json: async () => body });
-};
+const newest = (a, b) => talk(5, turns(a, b), { from: a * 10, earlier: true });
+computer.answer = (m) => (m.type === "ask" ? { type: "earlier", pane: 5, messages: turns(0, 20).map(wireSaid), from: 0, earlier: false } : done(""));
 const tick = () => new Promise((r) => setTimeout(r, 0));
 (async () => {
   vm.runInContext(`
@@ -1409,10 +1374,10 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
     listen();
     state.open = "5";
   `, ctx);
-  source.onmessage({ data: JSON.stringify({ live: true, tabs: [{ pane: "%5", index: 2, name: "phone", state: "idle", turn: { prompt: "go" } }] }) });
+  tell([{ pane: "%5", index: 2, name: "phone", state: "idle", turn: { prompt: "go" } }]);
   const list = app.querySelector(".channel");
   Object.defineProperty(list, "scrollHeight", { get: () => app.querySelectorAll(".msg").length * 50 });
-  await vm.runInContext("loadTurns()", ctx);
+  newest(20, 40);
   const first = () => app.querySelector(".msg .body").textContent;
   console.log("opened=" + app.querySelectorAll(".msg").length + " " + first() + " at " + list.scrollTop);
   console.log("above=" + JSON.stringify(app.querySelector(".above").textContent));
@@ -1420,15 +1385,13 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
   list.dispatchEvent(new Event("scroll"));
   console.log("above=" + app.querySelector(".above").textContent);
   for (let i = 0; i < 5; i++) await tick();
-  console.log("asked=" + asked.join(" "));
+  console.log("asked=" + computer.said.join(" "));
   console.log("loaded=" + app.querySelectorAll(".msg").length + " " + first() + " at " + list.scrollTop);
   console.log("above=" + app.querySelector(".above").textContent);
-  latest = { messages: turns(21, 41), from: 210, earlier: true, conversation: "c" };
-  await vm.runInContext("loadTurns()", ctx);
+  newest(21, 41);
   console.log("kept=" + app.querySelectorAll(".msg").length + " " + first());
   // More new turns than a read holds: no gap kept, the channel starts again.
-  latest = { messages: turns(70, 90), from: 700, earlier: true, conversation: "c" };
-  await vm.runInContext("loadTurns()", ctx);
+  newest(70, 90);
   console.log("again=" + app.querySelectorAll(".msg").length + " " + first());
 })();
 "##]
@@ -1443,7 +1406,7 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
             "opened=40 ask 20 at 2000",
             "above=\"\"",
             "above=Loading earlier…",
-            "asked=/api/tabs/5/turns /api/tabs/5/turns?before=200&until=200",
+            r#"asked=ask earlier {"pane":5,"before":200}"#,
             "loaded=80 ask 0 at 2000",
             "above=Start of the conversation",
             "kept=82 ask 0",
@@ -1459,7 +1422,7 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 /// while a question takes an answer of your own; skipped without Node.
 #[test]
 fn pasting_an_image_adds_it_over_the_composer() {
-    let script = [CHANNEL_PAGE, r##"
+    let script = [CHANNEL_PAGE, COMPUTER, LOADED, r##"
 ctx.URL = { createObjectURL: (f) => "blob:" + f.name, revokeObjectURL: () => {} };
 const tab = (prompt) => ({ pane: "%5", index: 2, name: "phone", state: "idle", prompt, turn: { prompt: "go" } });
 vm.runInContext(`
@@ -1467,7 +1430,7 @@ vm.runInContext(`
   listen();
   state.open = "5";
 `, ctx);
-const update = (t) => source.onmessage({ data: JSON.stringify({ live: true, tabs: [t] }) });
+const update = (t) => tell([t]);
 update(tab(null));
 const file = (name, type) => ({ kind: "file", type, getAsFile: () => ({ name, type }) });
 const paste = () => {
@@ -1511,20 +1474,20 @@ console.log("answering=" + vm.runInContext("state.chosen.length", ctx));
 /// its latest step; a turn with only a reply has no row. Skipped without Node.
 #[test]
 fn a_turns_steps_fold_into_one_row() {
-    let script = [CHANNEL_PAGE, r##"
+    let script = [CHANNEL_PAGE, COMPUTER, LOADED, r##"
 const tab = (state) => ({ pane: "%5", index: 2, name: "phone", state, turn: { prompt: "go" } });
 vm.runInContext(`
   state.me = { paired: true, computer: "mac" };
   listen();
   state.open = "5";
 `, ctx);
-const update = (t) => source.onmessage({ data: JSON.stringify({ live: true, tabs: [t] }) });
+const update = (t) => tell([t]);
 const steps = [];
 for (let i = 1; i <= 12; i++) {
   steps.push({ who: "tool", text: "Bash: step " + i, at: 10 + i });
   if (i === 6) steps.push({ who: "claude", text: "Halfway.", at: 16 });
 }
-const done = [
+const landed = [
   { who: "you", text: "Yep", at: 1 },
   ...steps,
   { who: "claude", text: "I filed the issue.", at: 30 },
@@ -1540,14 +1503,14 @@ const said = () => app.querySelectorAll("div.msg").map((m) => {
   return m.querySelector("div.body").textContent.trim();
 }).join(" | ");
 update(tab("done"));
-draw(done);
+draw(landed);
 console.log("folded=" + said());
 app.querySelector("button.steps").click();
 const opened = said();
 console.log("opened=" + opened);
 console.log("focused=" + (document.activeElement === app.querySelector("button.steps")));
 update(tab("idle"));
-draw([...done]);
+draw([...landed]);
 console.log("kept=" + (said() === opened));
 app.querySelector("button.steps").click();
 console.log("folded again=" + said());
@@ -1620,13 +1583,13 @@ console.log("no tools=" + said());
 /// starts at a dim line, with no avatar. Skipped without Node.
 #[test]
 fn a_respawned_turns_last_line_stays_open_and_a_wake_up_is_a_dim_line() {
-    let script = [CHANNEL_PAGE, r##"
+    let script = [CHANNEL_PAGE, COMPUTER, LOADED, r##"
 vm.runInContext(`
   state.me = { paired: true, computer: "mac" };
   listen();
   state.open = "5";
 `, ctx);
-const update = (state) => source.onmessage({ data: JSON.stringify({ live: true, tabs: [{ pane: "%5", index: 2, name: "phone", state, turn: { prompt: "go" } }] }) });
+const update = (state) => tell([{ pane: "%5", index: 2, name: "phone", state, turn: { prompt: "go" } }]);
 const draw = (messages) => vm.runInContext("state.messages = " + JSON.stringify(messages) + "; render(true);", ctx);
 const said = () => app.querySelectorAll("div.msg").map((m) => {
   const row = m.querySelector("button.steps");
@@ -1695,9 +1658,9 @@ console.log("woken=" + said());
 /// screen it ended on; skipped without Node.
 #[test]
 fn swiping_right_in_a_channel_opens_the_drawer() {
-    let script = [CHANNEL_PAGE, r##"
+    let script = [CHANNEL_PAGE, COMPUTER, LOADED, r##"
 const tab = (wait) => ({ pane: "%5", index: 2, name: "phone", state: "working", wait, turn: { prompt: "go" } });
-const update = (t) => source.onmessage({ data: JSON.stringify({ live: true, tabs: [t] }) });
+const update = (t) => tell([t]);
 let drawn = 0;
 const channel = ctx.channel;
 ctx.channel = (stick) => { drawn++; channel(stick); };
@@ -1815,10 +1778,11 @@ const slid = () => new Promise((done) => setTimeout(done, 300));
 /// its × closes it; skipped without Node.
 #[test]
 fn an_image_shown_whole_pinches_pans_and_double_taps() {
-    let script = [CHANNEL_PAGE, r##"
+    let script = [CHANNEL_PAGE, COMPUTER, LOADED, r##"
+computer.answer = () => refuse("It is no longer kept.");
 ctx.window.innerHeight = 800;
 const tab = { pane: "%5", index: 2, name: "phone", state: "working", wait: "", turn: { prompt: "go" } };
-const update = () => source.onmessage({ data: JSON.stringify({ live: true, tabs: [tab] }) });
+const update = () => tell([tab]);
 vm.runInContext(`state.me = { paired: true, computer: "mac" }; listen();`, ctx);
 update();
 let at = 0;
@@ -1988,8 +1952,8 @@ const reloads = [];
 "##;
     let page = CHANNEL_PAGE
         .replace(
-            "  EventSource:",
-            "  MessageChannel: class { constructor() { const port1 = { close() {} }; this.port1 = port1; this.port2 = { reply: (data) => port1.onmessage({ data }) }; } },\n  EventSource:",
+            "  setTimeout,\n",
+            "  MessageChannel: class { constructor() { const port1 = { close() {} }; this.port1 = port1; this.port2 = { reply: (data) => port1.onmessage({ data }) }; } },\n  setTimeout,\n",
         )
         .replace(
             "navigator: { vibrate: () => buzzes++ },",
@@ -2004,9 +1968,14 @@ const reloads = [];
             && page.contains("reloads.push")
             && page.contains("MessageChannel")
     );
-    [stand_in, &page, r##"
+    [
+        stand_in,
+        &page,
+        COMPUTER,
+        LOADED,
+        r##"
 const tab = { pane: "%5", index: 2, name: "phone", state: "idle", turn: { prompt: "go" } };
-const update = (build) => source.onmessage({ data: JSON.stringify({ live: true, tabs: [tab], build }) });
+const update = (build) => tell([tab], { build });
 const tick = () => new Promise((r) => setTimeout(r, 0));
 vm.runInContext(`
   state.me = { paired: true, computer: "mac", build: "dev" };
@@ -2014,7 +1983,8 @@ vm.runInContext(`
   listen();
   state.open = "5";
 `, ctx);
-"##]
+"##,
+    ]
     .concat()
 }
 
@@ -2094,7 +2064,9 @@ fn an_update_waits_for_a_draft_in_the_composer_to_be_cleared() {
 /// message has gone, so the reload never cuts it off; skipped without Node.
 #[test]
 fn an_update_waits_for_a_message_being_sent() {
-    let script = [&page_with_a_worker(), r##"
+    let script = [
+        &page_with_a_worker(),
+        r##"
 (async () => {
   update("dev");
   const field = app.querySelector(".composer textarea");
@@ -2103,19 +2075,20 @@ fn an_update_waits_for_a_message_being_sent() {
   update("new");
   await tick();
   swListeners.controllerchange();
-  let arrive;
-  ctx.fetch = () => new Promise((r) => { arrive = () => r({ ok: true, status: 200, json: async () => ({}) }); });
+  let sending = null;
+  computer.answer = (m) => { sending = m; };
   app.querySelector(".composer button.send").click();
   await tick();
   update("new");
   console.log("sending=" + reloads.length + " " + JSON.stringify(field.value));
-  arrive();
+  heard({ messages: [{ type: "outcome", request: sending.request, outcome: done("") }] });
   for (let i = 0; i < 5; i++) await tick();
   console.log("just sent=" + reloads.length);
   await new Promise((r) => setTimeout(r, 3100));
   console.log("sent=" + reloads.join(" "));
 })();
-"##]
+"##,
+    ]
     .concat();
     let Some(stdout) = run_app_js(&script) else {
         return;
@@ -2152,15 +2125,6 @@ const run = (q) => vm.runInContext(`
   JSON.stringify(groups(wordsOf(${JSON.stringify(q)})).map((g) => [g.name, g.tabs.map((t) => t.index)]));
 `, ctx);
 for (const q of ["", "HANDOFF", "3", "diff-UNCOMMITTED", "note sync", "deploy"]) console.log(q + "=" + run(q));
-// A server older than the page sends no groups: its tabs by their state.
-console.log("old=" + vm.runInContext(`
-  state.tabs = [
-    { index: 2, name: "a", state: "waiting", needs: true },
-    { index: 8, name: "b", state: "idle" },
-    { index: 3, name: "c", state: "background", wait: "Edit diff.rs" },
-  ];
-  JSON.stringify(groups([]).map((g) => [g.name, g.tabs.map((t) => t.index)])) + " " + markOf(state.tabs[2])[1] + " " + sayingOf(state.tabs[2]);
-`, ctx));
 "#;
     let Some(stdout) = run_app_js(script) else {
         return;
@@ -2179,7 +2143,6 @@ console.log("old=" + vm.runInContext(`
             // Every word typed: "note" alone would keep tab 2 too.
             r#"note sync=[["Idle",[8]]]"#,
             "deploy=[]",
-            r#"old=[["Needs you",[2]],["Working",[3]],["Idle",[8]]] working spin Edit diff.rs"#,
         ],
         "{stdout}"
     );
@@ -2194,7 +2157,7 @@ console.log("old=" + vm.runInContext(`
 /// Node.
 #[test]
 fn the_drawers_groups_fold_and_a_search_opens_them() {
-    let script = PRELUDE.to_string()
+    let script = [PRELUDE, COMPUTER].concat()
         + r#"
 const store = { data: {}, getItem(k) { return k in this.data ? this.data[k] : null; }, setItem(k, v) { this.data[k] = String(v); } };
 ctx.localStorage = store;
@@ -2952,7 +2915,7 @@ fn the_phone_opens_a_claude_tab_in_a_listed_place_and_refuses_any_other() {
 /// Claude and Settings' "Reminders" off; each set and clear is logged.
 #[test]
 fn the_phone_sets_and_clears_a_claude_tabs_reminder() {
-    let server = TestServer::start();
+    let server = TestServer::start_with_settings(r#"{"phone": true}"#);
     let mut client = server.attach(120, 36);
     client.wait_text("$");
     server.ok(&["new-tab", "-d", "-n", "plain"]);
@@ -2965,80 +2928,66 @@ fn the_phone_sets_and_clears_a_claude_tabs_reminder() {
     assert!(err.contains("isn't running Claude"), "{err}");
 
     let pane = claude_pane(&server);
-    let mut stream = watch(&server);
-    next_line(&mut stream, |v| {
-        v["tabs"].as_array().is_some_and(|t| !t.is_empty())
-    });
+    let mut phone = Phone::connect(&server);
+    let seen = phone.until("the tab", |h| h["tabs"][0].is_object());
+    let tab = json!({"type": "tab", "tab": seen["tabs"][0]["id"]});
 
-    let (code, _, err) = server.run(&["remind", "-t", &pane, "-s", "phone", "soonish"]);
-    assert_eq!(code, 1, "an unreadable time");
+    let why = refused(phone.run("remind", tab.clone(), &[("when", "soonish")]));
     assert!(
-        err.contains("\"soonish\" isn't a time I know. Try 45m"),
-        "the box's words: {err}"
+        why.contains("\"soonish\" isn't a time I know. Try 45m"),
+        "the box's words: {why}"
     );
 
-    let said = server.ok(&[
-        "remind",
-        "-t",
-        &pane,
-        "-s",
-        "phone",
-        "-n",
-        "check the deploy",
-        "--",
-        "45m",
-    ]);
-    assert!(said.starts_with("Reminder for tab 1 "), "{said}");
-    let set = next_line(&mut stream, |v| v["tabs"][0]["remind"].is_object());
-    let remind = &set["tabs"][0]["remind"];
+    let given = [("when", "45m"), ("words", "check the deploy")];
+    let done = said(phone.run("remind", tab.clone(), &given));
+    assert!(done.starts_with("Reminder for tab 1 "), "{done}");
+    let set = phone.until("the reminder", |h| h["tabs"][0]["reminder"].is_object());
+    let remind = &set["tabs"][0]["reminder"];
     assert_eq!(remind["note"], "check the deploy", "{set}");
     assert_eq!(remind["due"], false, "{set}");
-    let left = remind["at"].as_i64().unwrap() - switchboard::util::now_secs();
+    let left = remind["at"].as_i64().unwrap() / 1000 - switchboard::util::now_secs();
     assert!(
         (44 * 60..=45 * 60).contains(&left),
         "45 minutes out: {left}"
     );
-    assert_eq!(set["reminders"], true);
-    let times: Vec<&str> = set["remind_times"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| t["label"].as_str().unwrap())
-        .collect();
-    assert_eq!(times, switchboard::mission::remind::CHOICES, "{set}");
+    let offers = phone.ask(json!({"type": "offers", "on": tab}));
+    let offers = offers["offers"].as_array().unwrap();
+    let offered = offers.iter().find(|o| o["action"] == "remind").unwrap();
+    let times = offered["choices"]["when"].as_array().unwrap();
+    let words: Vec<&str> = times.iter().map(|t| t["value"].as_str().unwrap()).collect();
+    assert_eq!(words, switchboard::mission::remind::CHOICES, "{offered}");
     assert!(
-        set["remind_times"][0]["clock"]
-            .as_str()
-            .unwrap()
-            .contains(':'),
-        "{set}"
+        times[0]["detail"].as_str().unwrap().contains(':'),
+        "{offered}"
     );
     client.wait_text("remind in 45m");
 
     // One of the box's times, as the sheet sends a chosen one.
-    server.ok(&["remind", "-t", &pane, "-s", "phone", "--", "In 3 hours"]);
-    let later = next_line(&mut stream, |v| {
-        v["tabs"][0]["remind"]["at"].as_i64().unwrap_or(0) > remind["at"].as_i64().unwrap()
+    said(phone.run("remind", tab.clone(), &[("when", "In 3 hours")]));
+    let later = phone.until("the later one", |h| {
+        h["tabs"][0]["reminder"]["at"].as_i64().unwrap_or(0) > remind["at"].as_i64().unwrap()
     });
-    assert_eq!(later["tabs"][0]["remind"]["note"], "", "no note: {later}");
+    assert_eq!(later["tabs"][0]["reminder"]["note"], "", "no note: {later}");
 
-    let said = server.ok(&["remind", "-t", &pane, "-s", "phone", "-c"]);
+    let done = said(phone.run("clear-reminder", tab, &[]));
     assert!(
-        said.starts_with("Cleared the reminder for tab 1 "),
-        "{said}"
+        done.starts_with("Cleared the reminder for tab 1 "),
+        "{done}"
     );
-    next_line(&mut stream, |v| v["tabs"][0]["remind"].is_null());
+    phone.until("it cleared", |h| h["tabs"][0]["reminder"].is_null());
     let log = server.log();
     assert!(log.contains("): Reminder at "), "logged: {log}");
     assert!(log.contains("): Cleared its reminder"), "logged: {log}");
 
     // Settings' "Reminders" off refuses it, and the phone is told so.
-    common::write_settings(&server.home, json!({ "reminders": false }));
+    common::write_settings(&server.home, json!({ "phone": true, "reminders": false }));
     wait_until(&server, "the reminder refused while off", || {
         let (_, _, err) = server.run(&["remind", "-t", &pane, "-s", "phone", "45m"]);
         err.contains("reminders are off in Settings")
     });
-    next_line(&mut stream, |v| v["reminders"] == false);
+    phone.until("it no longer offered", |h| {
+        !h["actions"].to_string().contains("remind")
+    });
 }
 
 /// `stop`, which the phone's route asks: Esc pressed in a working Claude
@@ -3046,7 +2995,7 @@ fn the_phone_sets_and_clears_a_claude_tabs_reminder() {
 /// idle Claude and for a pane not running Claude.
 #[test]
 fn the_phone_stops_a_working_claude_with_esc() {
-    let server = TestServer::start();
+    let server = TestServer::start_with_settings(r#"{"phone": true}"#);
     let mut client = server.attach(120, 36);
     client.wait_text("$");
     server.ok(&["new-tab", "-d", "-n", "plain"]);
@@ -3079,12 +3028,13 @@ fn the_phone_stops_a_working_claude_with_esc() {
     assert!(err.contains("its Claude isn't working"), "{err}");
 
     server.ok(&["set", "-t", &pane, "@agent_state", "working"]);
-    let mut stream = watch(&server);
-    next_line(&mut stream, |v| {
-        v["tabs"][0]["state"] == "working" && v["tabs"][0]["stoppable"] == true
+    let mut phone = Phone::connect(&server);
+    phone.until("it to be stopped", |h| {
+        h["tabs"][0]["claude"] == "working" && h["panes"][0]["can_stop"] == true
     });
-    let said = server.ok(&["stop", "-t", &pane, "-s", "phone"]);
-    assert!(said.starts_with("Stopped tab 1 "), "{said}");
+    let on = json!({"type": "pane", "pane": number(&pane)});
+    let done = said(phone.run("stop", on, &[]));
+    assert!(done.starts_with("Stopped tab 1 "), "{done}");
     wait_until(&server, "Esc pressed in the pane", || {
         screen(&server, &pane).contains("^[")
     });
@@ -3118,6 +3068,9 @@ fn the_phone_stops_a_working_claude_with_esc() {
         let (code, _, err) = server.run(&["stop", "-t", &pane, "-s", "phone"]);
         code == 1 && err.contains("asking something")
     });
+    phone.until("it no longer to be stopped", |h| {
+        h["panes"][0]["can_stop"] == false
+    });
 }
 
 /// Claude Code's hook for `pane`'s Claude, its event named in `input`,
@@ -3143,7 +3096,7 @@ fn hook(server: &TestServer, pane: &str, input: Value) {
 /// pane not running Claude is refused; each pin and unpin is logged.
 #[test]
 fn the_phone_pins_and_unpins_a_claude_tab() {
-    let server = TestServer::start();
+    let server = TestServer::start_with_settings(r#"{"phone": true}"#);
     let mut client = server.attach(120, 36);
     client.wait_text("$");
     server.ok(&["new-tab", "-d", "-n", "plain"]);
@@ -3155,18 +3108,18 @@ fn the_phone_pins_and_unpins_a_claude_tab() {
     assert_eq!(code, 1, "a pane not running Claude");
     assert!(err.contains("isn't running Claude"), "{err}");
 
-    let pane = claude_pane(&server);
+    claude_pane(&server);
     let tab = server.list()["sessions"][0]["tabs"][0]["id"]
         .as_str()
         .unwrap()
         .to_string();
-    let mut stream = watch(&server);
-    next_line(&mut stream, |v| v["tabs"][0]["pinned"] == false);
+    let mut phone = Phone::connect(&server);
+    phone.until("the tab", |h| h["tabs"][0]["flagged"] == false);
+    let on = json!({"type": "tab", "tab": number(&tab)});
 
-    let said = server.ok(&["pin", "-t", &pane, "-s", "phone"]);
-    assert!(said.starts_with("Pinned tab 1 "), "{said}");
-    let pinned = next_line(&mut stream, |v| v["tabs"][0]["pinned"] == true);
-    assert_eq!(pinned["tabs"][0]["needs"], true, "{pinned}");
+    said(phone.run("flag", on.clone(), &[]));
+    let pinned = phone.until("it flagged", |h| h["tabs"][0]["flagged"] == true);
+    assert_eq!(pinned["tabs"][0]["group"], "flagged", "{pinned}");
     assert_eq!(
         server.ok(&["show", "-t", &tab, "@pinned"]).trim(),
         "1",
@@ -3174,9 +3127,8 @@ fn the_phone_pins_and_unpins_a_claude_tab() {
     );
     client.wait_text("⚑");
 
-    let said = server.ok(&["pin", "-t", &pane, "-s", "phone", "-u"]);
-    assert!(said.starts_with("Unpinned tab 1 "), "{said}");
-    next_line(&mut stream, |v| v["tabs"][0]["pinned"] == false);
+    said(phone.run("unflag", on, &[]));
+    phone.until("it unflagged", |h| h["tabs"][0]["flagged"] == false);
     assert_eq!(server.ok(&["show", "-t", &tab, "@pinned"]).trim(), "");
 
     let log = server.log();
@@ -3185,12 +3137,12 @@ fn the_phone_pins_and_unpins_a_claude_tab() {
 
     // Pinned in the workspace, the phone reads it as pinned.
     server.ok(&["set", "-t", &tab, "@pinned", "1"]);
-    next_line(&mut stream, |v| v["tabs"][0]["pinned"] == true);
+    phone.until("it flagged there", |h| h["tabs"][0]["flagged"] == true);
 }
 
 /// A page made of plain objects for assets/phone/app.js to run on in Node:
-/// its `app` and `body`, the events fired on them, its timers and what it
-/// posted, before the app is loaded.
+/// its `app` and `body`, the events fired on them and its timers, before the
+/// app is loaded.
 const PRELUDE: &str = r#"
 const vm = require("vm");
 const fs = require("fs");
@@ -3220,7 +3172,6 @@ class Node {
 const app = new Node("div"), body = new Node("body");
 const doc = { on: {} };
 const timers = [];
-const posted = [];
 let buzzes = 0;
 const ctx = vm.createContext({
   Node,
@@ -3235,12 +3186,8 @@ const ctx = vm.createContext({
   },
   window: { innerHeight: 800, addEventListener() {} },
   history: { replaceState() {} },
-  setTimeout: (f) => { timers.push(f); return timers.length; },
-  clearTimeout: (id) => { timers[id - 1] = null; },
-  fetch: (path, opts) => {
-    if (opts && opts.method === "POST") { posted.push(path); return Promise.resolve({ ok: true, status: 200, json: async () => ({ said: "Closed tab 4 full titles" }) }); }
-    return new Promise(() => {});
-  },
+  setTimeout: (f) => { timers.push(f); return f; },
+  clearTimeout: (f) => { if (timers.includes(f)) timers.splice(timers.indexOf(f), 1); },
   console,
 });
 "#;
@@ -3252,16 +3199,14 @@ const ctx = vm.createContext({
 #[test]
 fn a_long_press_opens_a_tabs_menu_and_close_tab_asks_first() {
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/phone/app.js");
-    let script = PRELUDE.to_string()
+    let script = [PRELUDE, COMPUTER].concat()
         + r#"vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
-vm.runInContext(`
-  state.me = { paired: true, computer: "studio" };
-  state.tabs = [
+vm.runInContext(`state.me = { paired: true, computer: "studio" }; listen();`, ctx);
+tell([
     { index: 4, pane: "%4", name: "full titles", state: "done", needs: true, stage: "needs", group: "Needs you", group_tone: "needs", mark: "✓", tone: "passed", words: "finished" },
     { index: 3, pane: "%3", name: "M-d uncommitted", state: "working", stage: "working", group: "Working", group_tone: "working", spins: true, tone: "working", words: "working" },
-  ];
-  render();
-`, ctx);
+]);
+computer.answer = (m) => (m.type === "ask" ? { type: "offers", offers: [] } : done("Closed tab 4 full titles"));
 const row = (n) => app.all((x) => x.attrs["data-pane"] === n)[0];
 const options = () => body.all((x) => x.attrs.role === "menuitem").map((x) => x.text);
 const button = (label) => body.all((x) => x.tag === "button" && x.text === label)[0];
@@ -3276,17 +3221,17 @@ const out = [];
   out.push("sheet=" + body.all((x) => x.className === "box tab-sheet").map((x) => x.attrs["aria-label"]).join());
   // Close tab asks first; No leaves the tab.
   button("Close tab").fire("click");
-  out.push("asks=" + body.text.includes("Close tab 4 full titles? [Y/n]") + " posted=" + posted.length);
+  out.push("asks=" + body.text.includes("Close tab 4 full titles? [Y/n]") + " posted=" + computer.ran().length);
   const answers = body.all((x) => x.className === "answers")[0].kids.map((k) => k.text + (k.className.includes("lit") ? "*" : ""));
   out.push("answers=" + answers.join(","));
   button("No").fire("click");
-  out.push("no=" + posted.length + " menu=" + vm.runInContext("state.menu", ctx));
+  out.push("no=" + computer.ran().length + " menu=" + vm.runInContext("state.menu", ctx));
   // Asked again, Close closes it.
   row("4").fire("contextmenu");
   button("Close tab").fire("click");
   button("Close").fire("click");
   await new Promise((r) => setImmediate(r));
-  out.push("closed=" + posted.join(",") + " tabs=" + vm.runInContext("state.tabs.map((t) => t.index).join()", ctx));
+  out.push("closed=" + computer.ran().join(",") + " tabs=" + vm.runInContext("state.tabs.map((t) => t.index).join()", ctx));
   // On a tab still working, Close tab alone; a tap opens the tab.
   row("3").fire("contextmenu");
   out.push("working=" + options().join(",") + " buzzes=" + buzzes);
@@ -3296,7 +3241,7 @@ const out = [];
   row("3").fire("click");
   out.push("tap=" + vm.runInContext("state.open", ctx));
   // A redraw while a finger is down: lifting it still lets the hold go.
-  vm.runInContext("state.open = null; state.tabs.push({ index: 5, pane: \"%5\", name: \"five\", state: \"idle\", stage: \"idle\", group: \"Idle\", mark: \"○\", tone: \"idle\" }); render();", ctx);
+  vm.runInContext("state.open = null; state.tabs.push({ index: 5, pane: \"%5\", name: \"five\", state: \"idle\", stage: \"idle\", group: \"Idle\", mark: \"○\", tone: \"idle\", words: \"idle\" }); render();", ctx);
   row("5").fire("pointerdown");
   vm.runInContext("render()", ctx);
   row("5").fire("pointerup");
@@ -3347,7 +3292,7 @@ const out = [];
             "asks=true posted=0",
             "answers=No,Close*",
             "no=0 menu=null",
-            "closed=/api/tabs/4/close tabs=3",
+            "closed=close-tab tab 4 {} tabs=3",
             "working=Pin it,Remind me,Close tab buzzes=1",
             "tap=3",
             "redrawn=null",
@@ -3371,28 +3316,18 @@ fn remind_me_in_a_tabs_menu_sets_and_clears_its_reminder() {
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/phone/app.js");
     let script = r#"
 ${PRELUDE}
-ctx.fetch = (path, opts) => {
-  if (opts && opts.method === "POST") {
-    const body = JSON.parse(opts.body);
-    posted.push(path + " " + opts.body);
-    if (body.when === "soonish") return Promise.resolve({ ok: false, status: 409, json: async () => ({ error: "\"soonish\" isn't a time I know. Try 45m, 2h, 3pm, 15:30, nov 20 or 2027-01-04 3pm." }) });
-    return Promise.resolve({ ok: true, status: 200, json: async () => ({ said: "Reminder for tab 4 full titles at Sun 10:41 AM" }) });
-  }
-  return new Promise(() => {});
+const times = [["In 20 minutes", "10:01"], ["In 1 hour", "10:41"], ["In 3 hours", "12:41"], ["Tomorrow at 9:00", "Sun 9:00"], ["Next Monday at 9:00", "Mon 9:00"]];
+computer.answer = (m) => {
+  if (m.type === "ask") return { type: "offers", offers: [{ action: "remind", choices: { when: times.map(([value, detail]) => ({ value, words: value, detail, group: "" })) } }] };
+  if (m.given.when && m.given.when[0] === "soonish") return refuse("\"soonish\" isn't a time I know. Try 45m, 2h, 3pm, 15:30, nov 20 or 2027-01-04 3pm.");
+  return done("Reminder for tab 4 full titles at Sun 10:41 AM");
 };
 vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
-vm.runInContext(`
-  state.me = { paired: true, computer: "studio" };
-  state.remindTimes = [
-    { label: "In 20 minutes", clock: "10:01" }, { label: "In 1 hour", clock: "10:41" }, { label: "In 3 hours", clock: "12:41" },
-    { label: "Tomorrow at 9:00", clock: "Sun 9:00" }, { label: "Next Monday at 9:00", clock: "Mon 9:00" },
-  ];
-  state.tabs = [
+vm.runInContext(`state.me = { paired: true, computer: "studio" }; listen();`, ctx);
+tell([
     { index: 4, pane: "%4", name: "full titles", state: "done", needs: true, stage: "needs", group: "Needs you", mark: "✓", tone: "passed", words: "finished" },
     { index: 3, pane: "%3", name: "M-d uncommitted", state: "working", wait: "Edit diffview.lua", stage: "working", group: "Working", spins: true, tone: "working", words: "working · Edit diffview.lua", remind: { at: Math.floor(Date.now() / 1000) + 80 * 60, note: "check the deploy", due: false } },
-  ];
-  render();
-`, ctx);
+]);
 const row = (n) => app.all((x) => x.attrs["data-pane"] === n)[0];
 const options = () => body.all((x) => x.attrs.role === "menuitem").map((x) => x.text);
 const button = (label) => body.all((x) => x.tag === "button" && x.text === label)[0];
@@ -3405,6 +3340,7 @@ const out = [];
   row("4").fire("contextmenu");
   out.push("none=" + options().join(","));
   button("Remind me").fire("click");
+  await tick();
   out.push("sheet=" + sheet().attrs["aria-label"]);
   out.push("times=" + body.all((x) => x.attrs.role === "radio").map((x) => x.text).join(","));
   out.push("answers=" + body.all((x) => x.className === "answers")[0].kids.map((k) => k.text + (k.className.includes("lit") ? "*" : "")).join(","));
@@ -3416,7 +3352,7 @@ const out = [];
   field("What for").value = "check the deploy";
   button("Set").fire("click");
   await tick();
-  out.push("set=" + posted[posted.length - 1] + " open=" + !!sheet());
+  out.push("set=" + computer.ran().pop() + " open=" + !!sheet());
   row("3").fire("contextmenu");
   out.push("one=" + options().join(","));
   button("Remind me").fire("click");
@@ -3425,11 +3361,11 @@ const out = [];
   row("3").fire("contextmenu");
   button("Clear the reminder").fire("click");
   await tick();
-  out.push("cleared=" + posted[posted.length - 1]);
+  out.push("cleared=" + computer.ran().pop());
   console.log(out.join("\n"));
 })();
 "#
-    .replace("${PRELUDE}", PRELUDE);
+    .replace("${PRELUDE}", &[PRELUDE, COMPUTER].concat());
     let out = match std::process::Command::new("node")
         .arg("-e")
         .arg(script)
@@ -3457,10 +3393,10 @@ const out = [];
             "times=In 20 minutes10:01,In 1 hour10:41,In 3 hours12:41,Tomorrow at 9:00Sun 9:00,Next Monday at 9:00Mon 9:00",
             "answers=Cancel,Set*",
             "refused=\"soonish\" isn't a time I know. Try 45m, 2h, 3pm, 15:30, nov 20 or 2027-01-04 3pm. open=true",
-            r#"set=/api/tabs/4/remind {"when":"In 1 hour","note":"check the deploy"} open=false"#,
+            r#"set=remind tab 4 {"when":["In 1 hour"],"words":["check the deploy"]} open=false"#,
             "one=Pin it,Clear the reminder,Remind me,Close tab",
             "change=Change the reminder for tab 3 M-d uncommitted note=check the deploy",
-            r#"cleared=/api/tabs/3/remind {"clear":true}"#,
+            r#"cleared=clear-reminder tab 3 {}"#,
         ],
         "{stdout}"
     );
@@ -3477,24 +3413,14 @@ fn pin_it_in_a_tabs_menu_pins_and_unpins_it() {
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/phone/app.js");
     let script = r#"
 ${PRELUDE}
-ctx.fetch = (path, opts) => {
-  if (opts && opts.method === "POST") {
-    posted.push(path + " " + opts.body);
-    return Promise.resolve({ ok: true, status: 200, json: async () => ({ said: "Pinned tab 3" }) });
-  }
-  return new Promise(() => {});
-};
 vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
-vm.runInContext(`
-  state.me = { paired: true, computer: "studio" };
-  state.tabs = [
+vm.runInContext(`state.me = { paired: true, computer: "studio" }; listen();`, ctx);
+tell([
     { index: 6, pane: "%6", name: "deploy", state: "waiting", needs: true, pinned: false, remind: { at: 1, note: "", due: true }, stage: "needs", group: "Needs you", mark: "◷", tone: "needs", words: "waiting on you" },
     { index: 4, pane: "%4", name: "full titles", state: "waiting", needs: true, pinned: false, stage: "needs", group: "Needs you", mark: "●", tone: "needs", words: "waiting on you" },
-    { index: 3, pane: "%3", name: "M-d uncommitted", state: "idle", needs: true, pinned: true, stage: "flagged", group: "Flagged", mark: "⚑", tone: "needs", words: "idle for 2h" },
+    { index: 3, pane: "%3", name: "M-d uncommitted", state: "idle", needs: true, pinned: true, stage: "flagged", group: "Flagged", badge: "flagged", words: "idle for 2h" },
     { index: 5, pane: "%5", name: "five", state: "working", needs: false, pinned: false, stage: "working", group: "Working", spins: true, tone: "working", words: "working" },
-  ];
-  render();
-`, ctx);
+]);
 const row = (n) => app.all((x) => x.attrs["data-pane"] === n)[0];
 const options = () => body.all((x) => x.attrs.role === "menuitem").map((x) => x.text);
 const button = (label) => body.all((x) => x.tag === "button" && x.text === label)[0];
@@ -3507,16 +3433,16 @@ const out = [];
   out.push("pinned=" + options().join(","));
   button("Unpin it").fire("click");
   await tick();
-  out.push("unpin=" + posted[posted.length - 1] + " menu=" + vm.runInContext("state.menu", ctx));
+  out.push("unpin=" + computer.ran().pop() + " menu=" + vm.runInContext("state.menu", ctx));
   row("5").fire("contextmenu");
   out.push("not=" + options().join(","));
   button("Pin it").fire("click");
   await tick();
-  out.push("pin=" + posted[posted.length - 1] + " menu=" + vm.runInContext("state.menu", ctx));
+  out.push("pin=" + computer.ran().pop() + " menu=" + vm.runInContext("state.menu", ctx));
   console.log(out.join("\n"));
 })();
 "#
-    .replace("${PRELUDE}", PRELUDE);
+    .replace("${PRELUDE}", &[PRELUDE, COMPUTER].concat());
     let out = match std::process::Command::new("node")
         .arg("-e")
         .arg(script)
@@ -3541,9 +3467,9 @@ const out = [];
             r#"groups=[["Needs you",[6,4]],["Flagged",[3]],["Working",[5]]]"#,
             "rows=⚑3M-d uncommittedidle for 2h | ●4full titleswaiting on you",
             "pinned=Unpin it,Remind me,Close tab",
-            r#"unpin=/api/tabs/3/pin {"pin":false} menu=null"#,
+            r#"unpin=unflag tab 3 {} menu=null"#,
             "not=Pin it,Remind me,Close tab",
-            r#"pin=/api/tabs/5/pin {"pin":true} menu=null"#,
+            r#"pin=flag tab 5 {} menu=null"#,
         ],
         "{stdout}"
     );
@@ -3580,32 +3506,16 @@ const turnsOf = {
     { who: "claude", text: "The redraw test can time either.", at: now },
   ],
 };
-const asked = [];
-ctx.fetch = (path) => {
-  asked.push(path);
-  const m = path.match(/^\/api\/tabs\/(\d+)\/turns$/);
-  // The channel a tap opens reads its turns too, which this page leaves unanswered.
-  const forChannel = vm.runInContext("state.open", ctx);
-  if (m && !forChannel) return Promise.resolve({ ok: true, status: 200, json: async () => ({ messages: turnsOf[m[1]], from: 0, earlier: false, conversation: "" }) });
-  return new Promise(() => {});
-};
-let source = null;
-ctx.EventSource = class { constructor() { source = this; } close() {} };
 vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
-const tabs = (step) => [
+const tabs = () => [
   { index: 4, pane: "%4", name: "full titles", state: "done", needs: true, stage: "needs", group: "Needs you", mark: "✓", tone: "passed", words: "finished", turn: { prompt: "Show the full title", at: now } },
   { index: 6, pane: "%6", name: "review PR 41", state: "waiting", needs: true, stage: "needs", group: "Needs you", mark: "●", tone: "needs", words: "asks", turn: { prompt: "Review PR 41", at: now },
     prompt: { id: "p", question: "Which fixture should it time?", options: [{ n: 1, label: "notes-400" }, { n: 2, label: "notes-big" }, { n: 3, label: "Type something" }], free: 3 } },
-  { index: 1, pane: "%1", name: "planning", state: "working", stage: "working", group: "Working", spins: true, tone: "working", words: "working", turn: { prompt: "Plan the parity check", at: 1 }, doing: step === 1 ? { tool: "Read", arg: "fork.rs" } : { tool: "Bash", arg: "switchboard watch-note" } },
+  { index: 1, pane: "%1", name: "planning", state: "working", stage: "working", group: "Working", spins: true, tone: "working", words: "working", turn: { prompt: "Plan the parity check", at: 1 }, doing: { tool: "Read", arg: "fork.rs" } },
 ];
-ctx.tabsNow = tabs(1);
-vm.runInContext(`
-  state.me = { paired: true, computer: "studio" };
-  state.tabs = tabsNow;
-  listen();
-  render();
-`, ctx);
-const send = (step) => source.onmessage({ data: JSON.stringify({ tabs: tabs(step), live: true }) });
+vm.runInContext(`state.me = { paired: true, computer: "studio" }; listen();`, ctx);
+tell(tabs());
+const send = (n) => talk(Number(n), turnsOf[n]);
 const row = (n) => app.all((x) => x.attrs["data-pane"] === n)[0];
 const sheet = () => body.all((x) => x.className === "box tab-sheet")[0];
 const turn = () => body.all((x) => x.className === "turn")[0];
@@ -3616,7 +3526,9 @@ const out = [];
 (async () => {
   row("4").fire("contextmenu");
   await tick();
-  out.push("sheet=" + sheet().attrs["aria-label"] + " asked=" + asked.filter((p) => p.endsWith("/turns")).join(","));
+  out.push("reading=" + lines());
+  send("4");
+  out.push("sheet=" + sheet().attrs["aria-label"] + " follows=" + computer.follows.join("|"));
   out.push("finished=" + lines());
   out.push("options=" + options().join(","));
   out.push("button=" + turn().attrs.role + " " + turn().attrs.tabindex + " " + turn().attrs["aria-label"]);
@@ -3626,14 +3538,15 @@ const out = [];
   vm.runInContext("toDrawer()", ctx);
   row("1").fire("contextmenu");
   await tick();
+  send("1");
   out.push("working=" + lines() + " running=" + body.all((x) => x.className === "tool running").length);
   turnsOf["1"] = turnsOf["1"].concat([{ who: "tool", text: "Bash: switchboard watch-note", at: now }]);
-  send(2);
-  await tick();
+  send("1");
   out.push("followed=" + lines() + " open=" + !!sheet() + " running=" + body.all((x) => x.className === "tool running").map((x) => x.text).join());
   row("1").fire("click");
   row("6").fire("contextmenu");
   await tick();
+  send("6");
   out.push("asks=" + lines());
   turn().fire("keydown", { key: "Enter" });
   await tick();
@@ -3661,7 +3574,7 @@ const out = [];
   console.log(out.join("\n"));
 })();
 "#
-    .replace("${PRELUDE}", PRELUDE);
+    .replace("${PRELUDE}", &[PRELUDE, COMPUTER].concat());
     let out = match std::process::Command::new("node")
         .arg("-e")
         .arg(script)
@@ -3683,7 +3596,8 @@ const out = [];
     assert_eq!(
         lines,
         [
-            "sheet=Tab 4 full titles asked=/api/tabs/4/turns",
+            "reading=Reading its last turn…",
+            "sheet=Tab 4 full titles follows=4",
             "finished=YYounowShow the full title | Read header.rs | CClaudenowThe header draws the whole title now.",
             "options=Mark seen,Pin it,Remind me,Close tab",
             "button=button 0 Open tab 4's channel",
@@ -3792,6 +3706,17 @@ const TAP_WORKER: &str = r#"
 const vm = require("vm");
 const fs = require("fs");
 const path = require("path");
+// The stream, as it is opened: the tabs, unless the computer is out of reach.
+const STREAM = `
+  render = () => {};
+  firstTabs = async () => bring();
+  listen = () => { if (bring()) tabsRead(); };
+  bring = () => {
+    if (tabsFail()) return false;
+    state.tabs = [{ pane: "%7" }, { pane: "%9" }];
+    return (state.live = isFresh = true);
+  };
+`;
 const later = (f, ms) => { const t = setTimeout(f, ms); t.unref(); return t; };
 const settle = () => new Promise((r) => setTimeout(r, 50));
 
@@ -3864,18 +3789,15 @@ const page = vm.createContext({
   fetch: (url) =>
     url === "/api/me"
       ? answer({ paired: true })
-      : url === "/api/tabs"
-        ? tabsFail
-          ? Promise.reject(new Error("offline"))
-          : answer({ live: true, tabs: [{ pane: "%7" }, { pane: "%9" }] })
-        : new Promise(() => {}),
+      : new Promise(() => {}),
   MessageChannel,
   setTimeout: later,
   clearTimeout,
   console,
 });
 vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), page);
-vm.runInContext(`render = () => {}; listen = () => {}; loadTurns = async () => {};`, page);
+page.tabsFail = () => tabsFail;
+vm.runInContext(STREAM, page);
 vm.runInContext(`Date.now = () => globalThis.now();`, page);
 page.now = () => now;
 const openIn = async (open, run) => {
@@ -3988,7 +3910,6 @@ function newPage() {
     const tap = options && options.headers && options.headers["X-Switchboard-Tap"];
     if (tap) reports.push(tap);
     if (url === "/api/me") return answer({ paired: true, build: "dev" });
-    if (url === "/api/tabs") return answer({ live: true, tabs: [{ pane: "%7" }, { pane: "%9" }] });
     return new Promise(() => {});
   };
   const page = vm.createContext({
@@ -4013,7 +3934,9 @@ function newPage() {
     console,
   });
   vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), page);
-  vm.runInContext(`render = () => {}; listen = () => {}; loadTurns = async () => {}; busy = () => false; redrawBuildLine = () => {};`, page);
+  page.tabsFail = () => false;
+  vm.runInContext(STREAM, page);
+  vm.runInContext(`busy = () => false; redrawBuildLine = () => {};`, page);
   vm.runInContext(`Date.now = () => globalThis.now();`, page);
   page.now = () => Date.now() + ahead;
   return page;
@@ -4184,6 +4107,137 @@ fn a_push_tapped_in_the_background_opens_its_tab_through_a_reload_and_is_logged(
     );
 }
 
+// ── The app's connections (src/phone/relay.rs) ──
+
+/// Behind the `net` feature, as the relay is.
+#[cfg(feature = "net")]
+mod relayed {
+    use super::*;
+    use std::sync::Arc;
+    use switchboard::phone::relay::{self, Standing, Streams};
+    use switchboard_protocol::action::Target;
+    use switchboard_protocol::frontend::Wanted;
+    use switchboard_protocol::state::{ClaudeState, Part};
+    use tokio::sync::mpsc;
+
+    /// The next event of an app's stream `is_it` takes.
+    async fn event(from: &mut mpsc::Receiver<String>, is_it: impl Fn(&Value) -> bool) -> Value {
+        let until = common::deadline(Duration::from_secs(15));
+        loop {
+            let next = tokio::time::timeout_at(until.into(), from.recv());
+            let text = next.await.expect("an event in time").expect("the stream");
+            let event: Value = serde_json::from_str(&text).unwrap();
+            if is_it(&event) {
+                return event;
+            }
+        }
+    }
+
+    fn message(event: &Value, kind: &str) -> Option<Value> {
+        let mut messages = event["messages"].as_array()?.iter();
+        messages.find(|m| m["type"] == kind).cloned()
+    }
+
+    /// With no app open, the process's own connection says what the tabs
+    /// were and are as one starts to wait, which a push goes out for.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_tab_that_starts_waiting_is_known_with_no_app_open() {
+        let server = started();
+        let pane = claude_pane(&server);
+        let standing = Arc::new(Standing::new(server.socket()));
+        let (tell, mut told) = mpsc::unbounded_channel();
+        let follows = standing.clone();
+        let task = tokio::spawn(async move {
+            let changed = |was: &[_], is: &[_]| drop(tell.send((was.to_vec(), is.to_vec())));
+            follows.follow(changed).await;
+        });
+        let until = common::deadline(Duration::from_secs(15));
+        while !standing.lists(number(&pane)) {
+            assert!(Instant::now() < until, "the tab listed");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        server.ok(&["set", "-t", &pane, "@agent_state", "waiting"]);
+        loop {
+            let next = tokio::time::timeout_at(until.into(), told.recv());
+            let (was, is) = next.await.expect("the change in time").unwrap();
+            let started = switchboard::phone::web::started_waiting(&was, &is);
+            if let [tab] = &started[..] {
+                assert_eq!(tab.claude, ClaudeState::Waiting);
+                break;
+            }
+        }
+        task.abort();
+    }
+
+    /// An app's stream brings its own welcome and parts and answers what it
+    /// says; opened again with what it holds, only what it missed.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_app_back_on_its_stream_is_sent_only_what_it_missed() {
+        let server = started();
+        let pane = claude_pane(&server);
+        let streams = Arc::new(Streams::default());
+        let open = |last: Value| {
+            let place = streams.open("phone").unwrap();
+            let name = place.name.clone();
+            let opening = json!({"parts": [{"type": "tabs"}], "last": last});
+            let opening = serde_json::from_value(opening).unwrap();
+            let (give, from) = mpsc::channel(16);
+            let beside = || ("build".to_string(), true);
+            tokio::spawn(relay::feed(
+                server.socket(),
+                place,
+                opening,
+                give,
+                beside,
+                || true,
+            ));
+            (name, from)
+        };
+
+        let (name, mut from) = open(Value::Null);
+        let first = event(&mut from, |_| true).await;
+        assert_eq!(first["stream"], name.as_str());
+        assert_eq!(first["build"], "build");
+        let mut run = String::new();
+        let state = event(&mut from, |e| message(e, "state").is_some()).await;
+        if let Some(welcome) = message(&state, "welcome") {
+            run = welcome["run"].as_str().unwrap().to_string();
+        }
+        assert!(!run.is_empty(), "welcomed with its parts: {state}");
+        let ask = FrontendMessage::Ask {
+            request: RequestId(5),
+            wanted: Wanted::Offers {
+                on: Target::Nothing,
+            },
+        };
+        assert_eq!(streams.say(&name, "phone", ask), Ok(()));
+        let told = event(&mut from, |e| message(e, "reply").is_some()).await;
+        assert_eq!(message(&told, "reply").unwrap()["request"], 5);
+        drop(from);
+
+        // Something changes while the phone is away.
+        server.ok(&["set", "-t", &pane, "@agent_state", "waiting"]);
+        let change = message(&state, "state").unwrap()["change"].clone();
+        let last = json!({"run": run, "change": change, "parts": [Part::Tabs]});
+        let (_name, mut from) = open(last);
+        let is_waiting = |m: &Value| m["to"]["tab"]["claude"] == "waiting";
+        let until = common::deadline(Duration::from_secs(15));
+        loop {
+            assert!(Instant::now() < until, "the change it missed");
+            let missed = event(&mut from, |e| e["messages"].is_array()).await;
+            assert!(message(&missed, "state").is_none(), "whole again: {missed}");
+            if missed["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(is_waiting)
+            {
+                break;
+            }
+        }
+    }
+}
+
 // ── `switchboard phone preview` (src/phone/preview.rs) ──
 
 /// Behind the `net` feature, as the preview is.
@@ -4253,6 +4307,123 @@ mod preview_server {
         serde_json::from_str(&body).unwrap()
     }
 
+    /// An app's stream on the preview, following `panes`' conversations.
+    struct App {
+        at: std::net::SocketAddr,
+        lines: std::io::BufReader<std::net::TcpStream>,
+        stream: String,
+        asked: u64,
+    }
+
+    impl App {
+        fn open(at: std::net::SocketAddr, panes: &[u32]) -> (App, Value) {
+            use base64::Engine;
+            let kinds = [
+                "tabs", "panes", "prompts", "prs", "tickets", "notes", "views", "actions",
+            ];
+            let mut parts: Vec<Value> = kinds.iter().map(|k| json!({"type": k})).collect();
+            parts.extend(
+                panes
+                    .iter()
+                    .map(|p| json!({"type": "conversation", "pane": p})),
+            );
+            let hello = json!({"parts": parts, "last": null}).to_string();
+            let hello = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(hello);
+            let mut stream = std::net::TcpStream::connect(at).unwrap();
+            let wait = common::deadline(Duration::from_secs(5)) - Instant::now();
+            stream.set_read_timeout(Some(wait)).unwrap();
+            write!(
+                stream,
+                "GET /api/connect?hello={hello} HTTP/1.1\r\nHost: {at}\r\nAccept: text/event-stream\r\n\r\n"
+            )
+            .unwrap();
+            let mut app = App {
+                at,
+                lines: std::io::BufReader::new(stream),
+                stream: String::new(),
+                asked: 0,
+            };
+            let opened = app.next(|event| event["stream"].is_string());
+            app.stream = opened["stream"].as_str().unwrap().to_string();
+            let first = app.next(|event| event["messages"].is_array());
+            (app, first)
+        }
+
+        /// The next event `is_it` takes.
+        fn next(&mut self, is_it: impl Fn(&Value) -> bool) -> Value {
+            use std::io::BufRead;
+            loop {
+                let mut line = String::new();
+                self.lines.read_line(&mut line).expect("an event in time");
+                let Some(data) = line.strip_prefix("data:") else {
+                    continue;
+                };
+                let event: Value = serde_json::from_str(data.trim()).unwrap();
+                if is_it(&event) {
+                    return event;
+                }
+            }
+        }
+
+        /// A message said on it, and what answers it: a reply or an outcome.
+        fn say(&mut self, mut message: Value) -> Value {
+            self.asked += 1;
+            message["request"] = json!(self.asked);
+            let body = json!({"stream": self.stream, "message": message});
+            let (status, told) = http(self.at, "POST", "/api/say", Some(body));
+            assert_eq!(status, 200, "{told}");
+            let asked = json!(self.asked);
+            let answers = |event: &Value| -> Option<Value> {
+                let mut all = event["messages"].as_array()?.iter();
+                let found = all.find(|m| m["request"] == asked)?;
+                Some(
+                    found["reply"]
+                        .as_object()
+                        .or(found["outcome"].as_object())?
+                        .clone()
+                        .into(),
+                )
+            };
+            answers(&self.next(|event| answers(event).is_some())).unwrap()
+        }
+
+        fn run(&mut self, action: &str, on: Value, given: Value) -> Value {
+            self.say(json!({"type": "run", "action": action, "on": on, "given": given}))
+        }
+
+        fn ask(&mut self, wanted: Value) -> Value {
+            self.say(json!({"type": "ask", "wanted": wanted}))
+        }
+    }
+
+    /// The things of a part, whole, as an app that opens now is sent them.
+    fn held(at: std::net::SocketAddr, part: &str) -> Vec<Value> {
+        let (_, first) = App::open(at, &[]);
+        whole(&first, part)[part].as_array().unwrap().clone()
+    }
+
+    /// A part whole in a stream's first event.
+    fn whole(first: &Value, part: &str) -> Value {
+        let messages = first["messages"].as_array().unwrap();
+        let parts = messages.iter().filter_map(|m| m["parts"].as_array());
+        let mut wholes = parts.flatten().filter(|p| p["type"] == part);
+        wholes
+            .next()
+            .unwrap_or_else(|| panic!("no {part}: {first}"))
+            .clone()
+    }
+
+    fn with_id(things: &[Value], id: u32) -> Value {
+        things.iter().find(|t| t["id"] == id).unwrap().clone()
+    }
+
+    fn asks(messages: &Value) -> Vec<String> {
+        let all = messages.as_array().unwrap().iter();
+        all.filter(|m| m["who"]["type"] == "you")
+            .map(|m| m["text"].as_str().unwrap().to_string())
+            .collect()
+    }
+
     fn assets() -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/phone")
     }
@@ -4274,7 +4445,7 @@ mod preview_server {
         let mut stream = std::net::TcpStream::connect(at).unwrap();
         write!(
             stream,
-            "GET /api/tabs HTTP/1.1\r\nHost: rebound.example:{}\r\nConnection: close\r\n\r\n",
+            "GET /api/me HTTP/1.1\r\nHost: rebound.example:{}\r\nConnection: close\r\n\r\n",
             at.port()
         )
         .unwrap();
@@ -4282,51 +4453,43 @@ mod preview_server {
         std::io::Read::read_to_string(&mut stream, &mut refused).unwrap();
         assert!(refused.starts_with("HTTP/1.1 403"), "{refused}");
         assert_eq!(json_of(at, "/api/me")["paired"], true);
-        let tabs = json_of(at, "/api/tabs");
-        assert_eq!(tabs["live"], true);
-        assert_eq!(tabs["tabs"].as_array().unwrap().len(), 23);
-        let turns = json_of(at, "/api/tabs/13/turns");
-        assert!(!turns["messages"].as_array().unwrap().is_empty());
+        let (_, first) = App::open(at, &[13]);
+        assert_eq!(whole(&first, "tabs")["tabs"].as_array().unwrap().len(), 23);
+        let conversation = whole(&first, "conversation")["conversation"].clone();
+        assert!(!conversation["messages"].as_array().unwrap().is_empty());
     }
 
     /// A long made-up conversation's channel opens on its last 20 turns,
-    /// and `?before=` answers the turns before, back to its start.
+    /// and asking for the ones before answers them, back to its start.
     #[test]
     fn the_preview_answers_a_long_channels_turns_before() {
         let at = preview(&assets());
-        let asks = |turns: &Value| -> Vec<String> {
-            turns["messages"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|m| m["who"] == "you")
-                .map(|m| m["text"].as_str().unwrap().to_string())
-                .collect()
-        };
-        let last = json_of(at, "/api/tabs/31/turns");
-        assert_eq!(asks(&last).len(), 20, "{last}");
-        assert!(asks(&last)[19].starts_with("Step 64:"), "{last}");
+        let (mut app, first) = App::open(at, &[31]);
+        let last = whole(&first, "conversation")["conversation"].clone();
+        let said = asks(&last["messages"]);
+        assert_eq!(said.len(), 20, "{last}");
+        assert!(said[19].starts_with("Step 64:"), "{last}");
         assert_eq!(last["earlier"], true);
-        let from = last["from"].as_u64().unwrap();
-        let before = json_of(at, &format!("/api/tabs/31/turns?before={from}"));
-        assert_eq!(asks(&before).len(), 20);
-        assert!(asks(&before)[0].starts_with("Step 25:"), "{before}");
-        assert!(asks(&before)[19].starts_with("Step 44:"), "{before}");
-        assert!(
-            before["messages"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|m| m["offset"].as_u64().unwrap() < from)
-        );
-        let mut from = before["from"].as_u64().unwrap();
-        let mut earliest = before;
-        while earliest["earlier"] == true {
-            earliest = json_of(at, &format!("/api/tabs/31/turns?before={from}"));
-            from = earliest["from"].as_u64().unwrap();
+        let mut from = last["from"].as_u64().unwrap();
+        let mut before = |from: u64| {
+            let earlier = app.ask(json!({"type": "earlier", "pane": 31, "before": from}));
+            let messages = earlier["messages"].as_array().unwrap();
+            assert!(messages.iter().all(|m| m["place"].as_u64().unwrap() < from));
+            earlier
+        };
+        let mut earlier = before(from);
+        let said = asks(&earlier["messages"]);
+        assert_eq!(said.len(), 20);
+        assert!(said[0].starts_with("Step 25:"), "{earlier}");
+        assert!(said[19].starts_with("Step 44:"), "{earlier}");
+        from = earlier["from"].as_u64().unwrap();
+        while earlier["earlier"] == true {
+            earlier = before(from);
+            from = earlier["from"].as_u64().unwrap();
         }
         assert_eq!(from, 0);
-        assert!(asks(&earliest)[0].starts_with("Step 1:"), "{earliest}");
+        let first = &asks(&earlier["messages"])[0];
+        assert!(first.starts_with("Step 1:"), "{earlier}");
     }
 
     /// The made-up tabs carry what of their PR, ticket and note they have,
@@ -4334,29 +4497,24 @@ mod preview_server {
     #[test]
     fn the_preview_answers_a_made_up_tabs_pr_ticket_and_note() {
         let at = preview(&assets());
-        let tabs = json_of(at, "/api/tabs");
-        let tab = |pane: &str| -> Value {
-            tabs["tabs"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|t| t["pane"] == pane)
-                .unwrap()["tab_views"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|r| r["kind"].clone())
-                .collect()
+        let (mut app, first) = App::open(at, &[]);
+        let tabs = whole(&first, "tabs")["tabs"].as_array().unwrap().clone();
+        let has = |pane: u32| {
+            let tab = with_id(&tabs, pane);
+            ["pr", "ticket", "note"].map(|kind| tab[kind].is_string())
         };
-        assert_eq!(tab("%11"), json!(["pr", "ticket", "note"]));
-        assert_eq!(tab("%13"), json!(["pr"]));
-        assert_eq!(tab("%14"), json!(["note"]));
-        assert_eq!(json_of(at, "/api/tabs/11/pr")["heading"], "PR #142");
-        assert_eq!(json_of(at, "/api/tabs/11/ticket")["heading"], "ABC-142");
-        assert_eq!(
-            json_of(at, "/api/tabs/14/note")["title"],
-            "Plan - Orders Migration"
-        );
+        assert_eq!(has(11), [true, true, true]);
+        assert_eq!(has(13), [true, false, false]);
+        assert_eq!(has(14), [false, false, true]);
+        let mut read = |pane: u32, kind: &str| {
+            let id = with_id(&tabs, pane)[kind].clone();
+            app.ask(json!({"type": kind, kind: id}))[kind].clone()
+        };
+        let pr = read(11, "pr");
+        assert!(pr["pr"]["id"].as_str().unwrap().ends_with("#142"), "{pr}");
+        assert_eq!(read(11, "ticket")["ticket"]["id"], "ABC-142");
+        let note = read(14, "note");
+        assert_eq!(note["note"]["title"], "Plan - Orders Migration");
     }
 
     /// The preview stamps app.js with its own build, as the phone server
@@ -4418,22 +4576,15 @@ mod preview_server {
     #[test]
     fn stop_idles_the_made_up_working_tab_and_refuses_an_idle_one() {
         let at = preview(&assets());
-        let state = || {
-            json_of(at, "/api/tabs")["tabs"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|t| t["pane"] == "%16")
-                .unwrap()["state"]
-                .clone()
-        };
+        let state = || with_id(&held(at, "tabs"), 16)["claude"].clone();
+        let (mut app, _) = App::open(at, &[]);
+        let mut stop = || app.run("stop", json!({"type": "pane", "pane": 16}), json!({}));
         assert_eq!(state(), "working");
-        let (status, body) = http(at, "POST", "/api/tabs/16/stop", Some(json!({})));
-        assert_eq!(status, 200, "{body}");
+        assert_eq!(stop()["type"], "done");
         assert_eq!(state(), "idle");
-        let (status, body) = http(at, "POST", "/api/tabs/16/stop", Some(json!({})));
-        assert_eq!(status, 409, "{body}");
-        assert!(body.contains("isn't working"), "{body}");
+        let again = stop();
+        assert_eq!(again["type"], "refused", "{again}");
+        assert!(again["why"].as_str().unwrap().contains("isn't working"));
     }
 
     #[test]
@@ -4443,7 +4594,7 @@ mod preview_server {
         let mut stream = std::net::TcpStream::connect(at).unwrap();
         write!(
             stream,
-            "POST /api/tabs/16/stop HTTP/1.1\r\nHost: {at}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n"
+            "POST /preview/reply HTTP/1.1\r\nHost: {at}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n"
         )
         .unwrap();
         let moment = || {
@@ -4462,97 +4613,55 @@ mod preview_server {
     #[test]
     fn an_answer_clears_the_made_up_question_and_offline_holds_until_back() {
         let at = preview(&assets());
-        let tab = |tabs: &Value| {
-            tabs["tabs"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|t| t["pane"] == "%11")
-                .cloned()
-                .unwrap()
+        let state = || with_id(&held(at, "tabs"), 11)["claude"].clone();
+        assert_eq!(state(), "waiting");
+        let prompt = with_id(&held(at, "panes"), 11)["prompt"].clone();
+        let (mut app, _) = App::open(at, &[]);
+        let mut yes = || {
+            let on = json!({"type": "prompt", "prompt": prompt});
+            app.run("answer", on, json!({"choice": ["1"]}))
         };
-        let before = tab(&json_of(at, "/api/tabs"));
-        assert_eq!(before["state"], "waiting");
-        let id = before["prompt"]["id"].clone();
-        let (status, body) = http(
-            at,
-            "POST",
-            "/api/tabs/11/answer",
-            Some(json!({"reply": "1", "prompt": id})),
-        );
-        assert_eq!(status, 200, "{body}");
-        let after = tab(&json_of(at, "/api/tabs"));
-        assert!(after["prompt"].is_null(), "{after}");
-        assert_eq!(after["state"], "working");
-        let turns = json_of(at, "/api/tabs/11/turns");
-        let last = turns["messages"]
-            .as_array()
-            .unwrap()
-            .last()
-            .unwrap()
-            .clone();
-        assert_eq!(
-            (last["who"].as_str(), last["text"].as_str()),
-            (Some("you"), Some("Yes"))
-        );
+        let told = yes();
+        assert_eq!(told["type"], "done", "{told}");
+        assert_eq!(with_id(&held(at, "panes"), 11)["prompt"], Value::Null);
+        assert_eq!(state(), "working");
+        let (_, first) = App::open(at, &[11]);
+        let conversation = whole(&first, "conversation")["conversation"].clone();
+        assert_eq!(asks(&conversation["messages"]).last().unwrap(), "Yes");
         // The question gone, the same answer is refused.
-        let (status, _) = http(
-            at,
-            "POST",
-            "/api/tabs/11/answer",
-            Some(json!({"reply": "1", "prompt": id})),
-        );
-        assert_eq!(status, 409);
+        assert_eq!(yes()["type"], "refused");
 
         assert_eq!(http(at, "POST", "/preview/offline", None).0, 200);
-        assert_eq!(json_of(at, "/api/tabs")["live"], false);
-        let (status, _) = http(
-            at,
-            "POST",
-            "/api/tabs/16/message",
-            Some(json!({"text": "hello", "images": []})),
-        );
-        assert_eq!(status, 503);
+        app.next(|event| event["live"] == false);
+        let message = json!({"type": "run", "request": 99, "action": "message", "on": {"type": "pane", "pane": 16}, "given": {"words": ["hello"]}});
+        let body = json!({"stream": app.stream, "message": message});
+        assert_eq!(http(at, "POST", "/api/say", Some(body)).0, 503);
         assert_eq!(http(at, "POST", "/preview/online", None).0, 200);
-        assert_eq!(json_of(at, "/api/tabs")["live"], true);
+        assert_eq!(held(at, "tabs").len(), 23);
     }
 
     #[test]
     fn a_reminder_is_set_refused_and_cleared_on_the_made_up_tabs() {
         let at = preview(&assets());
-        let tabs = json_of(at, "/api/tabs");
-        assert_eq!(tabs["reminders"], true);
-        assert_eq!(tabs["remind_times"].as_array().unwrap().len(), 5);
-        let pane = tabs["tabs"][0]["pane"]
-            .as_str()
-            .unwrap()
-            .trim_start_matches('%')
-            .to_string();
-        let path = format!("/api/tabs/{pane}/remind");
-        let (status, body) = http(
-            at,
-            "POST",
-            &path,
-            Some(json!({"when": "soonish", "note": ""})),
-        );
-        assert_eq!(status, 409);
-        assert!(body.contains("isn't a time I know"), "{body}");
-        let (status, body) = http(
-            at,
-            "POST",
-            &path,
-            Some(json!({"when": "45m", "note": "check the deploy"})),
-        );
-        assert_eq!(status, 200, "{body}");
-        let set = json_of(at, "/api/tabs")["tabs"][0]["remind"].clone();
-        assert_eq!(
-            (set["note"].as_str(), set["due"].as_bool()),
-            (Some("check the deploy"), Some(false)),
-            "{set}"
-        );
-        let (status, _) = http(at, "POST", &path, Some(json!({"clear": true})));
-        assert_eq!(status, 200);
-        assert!(json_of(at, "/api/tabs")["tabs"][0]["remind"].is_null());
+        let (mut app, first) = App::open(at, &[]);
+        let tab = whole(&first, "tabs")["tabs"][0]["id"].as_u64().unwrap() as u32;
+        let on = json!({"type": "tab", "tab": tab});
+        let offers = app.ask(json!({"type": "offers", "on": on}))["offers"].clone();
+        let mut offers = offers.as_array().unwrap().iter();
+        let remind = offers.find(|o| o["action"] == "remind").unwrap();
+        let times = remind["choices"]["when"].as_array().unwrap();
+        assert_eq!(times.len(), 5);
+        let refused = app.run("remind", on.clone(), json!({"when": ["soonish"]}));
+        assert_eq!(refused["type"], "refused");
+        let why = refused["why"].as_str().unwrap();
+        assert!(why.contains("isn't a time I know"), "{why}");
+        let given = json!({"when": ["45m"], "words": ["check the deploy"]});
+        assert_eq!(app.run("remind", on.clone(), given)["type"], "done");
+        let set = with_id(&held(at, "tabs"), tab)["reminder"].clone();
+        assert_eq!(set["note"], "check the deploy", "{set}");
+        assert_eq!(set["due"], false, "{set}");
+        assert_eq!(app.run("clear-reminder", on, json!({}))["type"], "done");
+        assert!(with_id(&held(at, "tabs"), tab)["reminder"].is_null());
     }
 
     #[test]
@@ -4603,15 +4712,25 @@ mod preview_server {
 }
 
 /// The Claude pane's conversation given a transcript, as Claude Code
-/// writes one, and `watch` followed until its tab names it.
-fn with_transcript(server: &TestServer) -> UnixStream {
+/// writes one, and followed until its first message comes.
+fn with_transcript(server: &TestServer, pane: &str) -> Phone {
     let dir = server.home.join(".claude/projects/phone");
     std::fs::create_dir_all(&dir).unwrap();
     let line = json!({"type": "user", "message": {"content": "show me"}});
     std::fs::write(dir.join("s-phone.jsonl"), format!("{line}\n")).unwrap();
-    let mut stream = watch(server);
-    next_line(&mut stream, |v| v["tabs"][0]["transcript"].is_string());
-    stream
+    let mut phone = Phone::connect(server);
+    phone.follow(pane);
+    phone.until("its transcript", |h| {
+        h["conversation"]["messages"][0]["text"] == "show me"
+    });
+    phone
+}
+
+/// The messages of the followed conversation that show pictures.
+fn looks(held: &Value) -> Vec<Value> {
+    let all = held["conversation"]["messages"].as_array().unwrap().clone();
+    let shows = |m: &Value| m["who"]["type"] == "showed";
+    all.into_iter().filter(shows).collect()
 }
 
 /// Waits a moment for what would come of a `look` that should add nothing.
@@ -4620,15 +4739,15 @@ fn grace() {
 }
 
 /// `look` in a Claude tab (src/remote/looks.rs): its pictures copied into
-/// the phone's images folder and listed on the tab's Claude pane in what
-/// `watch` sends, a before and after marked so, and a video adding none.
+/// the images folder and in its conversation as the phone follows it, each
+/// read by its name, a before and after titled so, and a video adding none.
 #[test]
 fn a_look_in_a_claude_tab_reaches_its_channel_on_the_phone() {
     let server = TestServer::start_with_settings(r#"{"phone": true}"#);
     let mut client = server.attach(100, 30);
     client.wait_text("$");
     let pane = claude_pane(&server);
-    let mut stream = with_transcript(&server);
+    let mut phone = with_transcript(&server, &pane);
     let picture = |name: &str, size: u32| {
         let file = server.dir.path().join(name);
         common::four_colours(&file, size);
@@ -4636,35 +4755,28 @@ fn a_look_in_a_claude_tab_reaches_its_channel_on_the_phone() {
     };
     let (a, b) = (picture("a.png", 64), picture("b.png", 32));
     server.ok(&["look", "-t", &pane, &a, &b]);
-    let looked = next_line(&mut stream, |v| {
-        v["tabs"][0]["looks"]
-            .as_array()
-            .is_some_and(|l| l.len() == 1)
-    });
-    let look = &looked["tabs"][0]["looks"][0];
-    assert_eq!(look["before_after"], false);
+    let looked = phone.until("the look", |h| looks(h).len() == 1);
+    let look = &looks(&looked)[0];
     let images = server.state.join("phone/images");
-    let names: Vec<&str> = look["images"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|n| n.as_str().unwrap())
-        .collect();
+    let shown = look["pictures"].as_array().unwrap();
+    let of = |key: &str| -> Vec<String> {
+        let all = shown.iter().map(|p| p[key].as_str().unwrap().to_string());
+        all.collect()
+    };
+    let names = of("id");
     assert_eq!(names.len(), 2, "{look}");
-    assert_eq!(look["titles"], json!(["tab-1 a.png", "tab-1 b.png"]));
+    assert_eq!(of("title"), ["tab-1 a.png", "tab-1 b.png"]);
+    let read = phone.ask(json!({"type": "picture", "picture": names[0]}));
+    assert_eq!(read["media"], "image/png", "{read}");
     for name in &names {
         assert!(images.join(name).is_file(), "{name} copied");
     }
 
     server.ok(&["look", "-t", &pane, "--before-after", &a, &b]);
-    let both = next_line(&mut stream, |v| {
-        v["tabs"][0]["looks"]
-            .as_array()
-            .is_some_and(|l| l.len() == 2)
-    });
-    let look = &both["tabs"][0]["looks"][1];
-    assert_eq!(look["before_after"], true);
-    assert_eq!(look["titles"], json!(["tab-1 Before", "tab-1 After"]));
+    let both = phone.until("the before and after", |h| looks(h).len() == 2);
+    let look = &looks(&both)[1];
+    assert_eq!(look["pictures"][0]["title"], "tab-1 Before", "{look}");
+    assert_eq!(look["pictures"][1]["title"], "tab-1 After", "{look}");
 
     let video = server.dir.path().join("demo.mp4");
     std::fs::write(&video, b"\0\0\0\x18ftypmp42").unwrap();
@@ -4673,8 +4785,8 @@ fn a_look_in_a_claude_tab_reaches_its_channel_on_the_phone() {
     server.ok(&["look", "-t", &pane, "--over", "--before-after", &a, &b]);
     grace();
     server.ok(&["set", "-t", &pane, "@agent_state", "waiting"]);
-    let after = next_line(&mut stream, |v| v["tabs"][0]["state"] == "waiting");
-    assert_eq!(after["tabs"][0]["looks"].as_array().unwrap().len(), 2);
+    let after = phone.until("it waiting", |h| h["tabs"][0]["claude"] == "waiting");
+    assert_eq!(looks(&after).len(), 2);
 }
 
 /// With Settings' `phone_look_pictures` off, a `look`'s
@@ -4687,14 +4799,14 @@ fn a_look_with_the_setting_off_reaches_nothing_on_the_phone() {
     let mut client = server.attach(100, 30);
     client.wait_text("$");
     let pane = claude_pane(&server);
-    let mut stream = with_transcript(&server);
+    let mut phone = with_transcript(&server, &pane);
     let file = server.dir.path().join("a.png");
     common::four_colours(&file, 64);
     server.ok(&["look", "-t", &pane, file.to_str().unwrap()]);
     grace();
     server.ok(&["set", "-t", &pane, "@agent_state", "waiting"]);
-    let after = next_line(&mut stream, |v| v["tabs"][0]["state"] == "waiting");
-    assert_eq!(after["tabs"][0]["looks"], json!([]));
+    let after = phone.until("it waiting", |h| h["tabs"][0]["claude"] == "waiting");
+    assert!(looks(&after).is_empty(), "{after}");
     assert!(server.state.join("phone/images").exists());
 }
 
@@ -4703,13 +4815,14 @@ fn a_look_with_the_setting_off_reaches_nothing_on_the_phone() {
 /// folded, and a tap on one showing it whole; skipped without Node.
 #[test]
 fn a_looks_pictures_show_in_the_channel_and_whole_on_a_tap() {
-    let script = [CHANNEL_PAGE, r##"
+    let script = [CHANNEL_PAGE, COMPUTER, LOADED, r##"
+computer.answer = () => refuse("It is no longer kept.");
 vm.runInContext(`
   state.me = { paired: true, computer: "mac" };
   listen();
   state.open = "5";
 `, ctx);
-source.onmessage({ data: JSON.stringify({ live: true, tabs: [{ pane: "%5", index: 2, name: "phone", state: "done", turn: { prompt: "go" } }] }) });
+tell([{ pane: "%5", index: 2, name: "phone", state: "done", turn: { prompt: "go" } }]);
 const messages = [
   { who: "you", text: "Show me", at: 1 },
   { who: "tool", text: "Bash: switchboard look --before-after a.png b.png", at: 2 },
@@ -4823,26 +4936,30 @@ console.log("answered=" + vibrated.length);
 /// Node.
 #[test]
 fn the_mission_control_panel_lists_views_and_runs_their_options() {
-    let script = PRELUDE.to_string()
+    let script = [PRELUDE, COMPUTER].concat()
         + r##"vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
-vm.runInContext(`
-  state.me = { paired: true, computer: "studio" };
-  state.tabs = [
-    { index: 2, pane: "%12", name: "stable note IDs", state: "idle", stage: "idle", group: "Idle", mark: "○", tone: "idle", words: "idle" },
-  ];
-  const take = { label: "Take it out of the merge queue", shown: "Take it out of the merge queue…", ask: "Take #93 out of the merge queue?" };
-  state.views = [
-    { key: "landing", title: "Landing", line: "1 in the queue", needs: 0, groups: [
+vm.runInContext(`state.me = { paired: true, computer: "studio" }; listen();`, ctx);
+const take = { label: "Take it out of the merge queue", action: "leave-merge-queue", asks: true };
+const queue = (offers) => tell(
+  [{ index: 2, pane: "%12", name: "stable note IDs", state: "idle", words: "idle" }],
+  { screen: true, views: [
+    { key: "landing", title: "Landing", line: "1 in the queue", groups: [
       { title: "In the queue", items: [
-        { id: "q93", title: "#93 stable note IDs", detail: "tab 2 · next train", mark: "▲", tone: "landing",
-          options: [{ label: "Go to tab 2", shown: "Go to tab 2", go: "%12" }, take] },
+        { id: "q93", title: "#93 stable note IDs", detail: "tab 2 · next train", state: "landing", offers },
       ] },
-    ], acts: [] },
-    { key: "ci", title: "CI", line: "1 failing", needs: 1, mark: "✕", tone: "failed", groups: [], acts: [], empty: "Nothing is running." },
-  ];
-  state.open = "12";
-  render();
-`, ctx);
+    ] },
+    { key: "ci", title: "CI", line: "1 failing", needs: 1, state: "failed" },
+  ] },
+);
+const go = { label: "Go to tab 2", action: "go-to-tab", given: { tab: "12" } };
+queue([go, take]);
+vm.runInContext('openTab("12")', ctx);
+computer.answer = (m) => {
+  if (m.type === "ask") return { type: "offers", offers: [] };
+  const question = { id: 7, words: "Take #93 out of the merge queue?" };
+  return m.action === "leave-merge-queue" ? { type: "asks", question } : done("Taken out.");
+};
+const tick = () => new Promise((r) => setImmediate(r));
 const text = (n) => n.text;
 const options = () => body.all((x) => x.attrs.role === "menuitem").map(text);
 const button = (label) => body.all((x) => x.tag === "button" && x.text === label)[0];
@@ -4858,14 +4975,22 @@ const out = [];
   body.all((x) => x.attrs["data-item"] === "q93")[0].fire("click");
   out.push("options=" + options().join(","));
   button("Take it out of the merge queue…").fire("click");
+  await tick();
   const answers = body.all((x) => x.className === "answers")[0].kids.map((k) => k.text + (k.className.includes("lit") ? "*" : ""));
-  out.push("asks=" + body.text.includes("Take #93 out of the merge queue? [Y/n]") + " answers=" + answers.join(",") + " posted=" + posted.length);
+  out.push("asks=" + body.text.includes("Take #93 out of the merge queue? [Y/n]") + " answers=" + answers.join(",") + " ran=" + computer.ran().join(","));
   button("Yes").fire("click");
-  await new Promise((r) => setImmediate(r));
-  out.push("posted=" + posted.join(","));
+  await tick();
+  out.push("yes=" + computer.ran().pop());
+  // No, or closing the box, is told too, so the computer keeps no question open.
+  body.all((x) => x.attrs["data-item"] === "q93")[0].fire("click");
+  button("Take it out of the merge queue…").fire("click");
+  await tick();
+  button("No").fire("click");
+  await tick();
+  out.push("no=" + computer.ran().pop());
   // A menu whose options the computer changed is closed.
   body.all((x) => x.attrs["data-item"] === "q93")[0].fire("click");
-  vm.runInContext("state.views[0].groups[0].items[0].options.pop(); staleMenu();", ctx);
+  queue([go]);
   out.push("stale=" + vm.runInContext("state.menu", ctx));
   body.all((x) => x.attrs["data-item"] === "q93")[0].fire("click");
   button("Go to tab 2").fire("click");
@@ -4884,8 +5009,9 @@ const out = [];
             "views=landing:○Landing1 in the queue|ci:✕CI11 failing",
             "items=▲#93 stable note IDstab 2 · next train",
             "options=Go to tab 2,Take it out of the merge queue…",
-            "asks=true answers=No,Yes* posted=0",
-            "posted=/api/views/landing/item",
+            r#"asks=true answers=No,Yes* ran=leave-merge-queue item landing q93 {}"#,
+            "yes=answer to 7 yes",
+            "no=answer to 7 no",
             "stale=null",
             "go=12 null",
         ],
@@ -4900,7 +5026,7 @@ const out = [];
 /// Node.
 #[test]
 fn a_view_opens_full_screen_and_back_returns_to_the_panels_list() {
-    let script = PRELUDE.to_string()
+    let script = [PRELUDE, COMPUTER].concat()
         + r##"const pushed = [];
 let popstate = null;
 let backs = 0;
@@ -4912,23 +5038,19 @@ ctx.history = {
 };
 ctx.window.addEventListener = (name, f) => { if (name === "popstate") popstate = f; };
 vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
-vm.runInContext(`
-  state.me = { paired: true, computer: "studio" };
-  state.tabs = [
-    { index: 2, pane: "%12", name: "stable note IDs", state: "idle", stage: "idle", group: "Idle", mark: "○", tone: "idle", words: "idle" },
-  ];
-  state.views = [
-    { key: "landing", title: "Landing", line: "1 in the queue", needs: 0, groups: [
+vm.runInContext(`state.me = { paired: true, computer: "studio" }; listen();`, ctx);
+tell(
+  [{ index: 2, pane: "%12", name: "stable note IDs", state: "idle", words: "idle" }],
+  { without: ["read-again"], views: [
+    { key: "landing", title: "Landing", line: "1 in the queue", groups: [
       { title: "In the queue", items: [
-        { id: "q93", title: "#93 stable note IDs", detail: "tab 2 · next train", mark: "▲", tone: "landing",
-          options: [{ label: "Go to tab 2", shown: "Go to tab 2", go: "%12" }] },
+        { id: "q93", title: "#93 stable note IDs", detail: "tab 2 · next train", state: "landing",
+          offers: [{ label: "Go to tab 2", action: "go-to-tab", given: { tab: "12" } }] },
       ] },
-    ], acts: [] },
-  ];
-  state.open = "12";
-  render();
-  edgeSwipe();
-`, ctx);
+    ] },
+  ] },
+);
+vm.runInContext("openTab('12'); edgeSwipe();", ctx);
 const button = (label) => body.all((x) => x.tag === "button" && x.text === label)[0];
 const of = (cls) => body.all((x) => x.className.split(" ").includes(cls));
 const out = [];
@@ -4975,99 +5097,77 @@ console.log(out.join("\n"));
     );
 }
 
-/// The notification a tab's `ready` makes, as the phone's stream carries
-/// it in its Notifications view, with the stream it came in.
-fn ready_notice(server: &TestServer) -> (UnixStream, Value) {
-    let mut client = server.attach(100, 30);
-    client.wait_text("$");
+/// A mission control view as the phone holds it.
+fn view(held: &Value, id: &str) -> Value {
+    let views = held["views"].as_array().into_iter().flatten();
+    let found = views.clone().find(|v| v["id"] == id);
+    found.cloned().unwrap_or(Value::Null)
+}
+
+/// Mission control's views as the phone is sent them: the Notifications
+/// view's items, each with the options of its mission control menu the
+/// phone keeps, while Settings' `phone_views` is on, and no views with it
+/// off; a kept option runs, and one the phone leaves out or never offered
+/// is refused.
+#[test]
+fn the_phone_is_sent_mission_controls_views_and_runs_their_options() {
+    let server = started();
     server.ok(&["new-tab", "-d", "-n", "plain"]);
     let tab = server.list()["sessions"][0]["tabs"][1]["id"]
         .as_str()
         .unwrap()
         .to_string();
     server.ok(&["ready", "-t", &tab, "Diff"]);
-    let mut stream = watch(server);
-    let notice = |v: &Value| -> Option<Value> {
-        let view = v["views"]
-            .as_array()?
-            .iter()
-            .find(|v| v["key"] == "notifications")?
-            .clone();
-        view["groups"]
-            .as_array()?
-            .iter()
-            .flat_map(|g| g["items"].as_array().cloned().unwrap_or_default())
-            .find(|i| i["options"].as_array().is_some_and(|o| !o.is_empty()))
+    let mut phone = Phone::connect(&server);
+    let notice = |held: &Value| -> Option<Value> {
+        let groups = view(held, "notifications")["groups"].as_array()?.clone();
+        let mut items = groups.iter().flat_map(|g| g["items"].as_array().unwrap());
+        let has_options = |i: &&Value| !i["offers"].as_array().unwrap().is_empty();
+        items.find(has_options).cloned()
     };
-    let line = next_line(&mut stream, |v| notice(v).is_some());
-    (stream, notice(&line).unwrap())
-}
-
-/// Mission control's views in the phone's stream (src/phone/mission.rs):
-/// the Notifications view's items, each with the options of its mission
-/// control menu the phone keeps, while Settings' `phone_views` is on, and
-/// no views with it off; and the commands a tap sends, which run a kept
-/// option and refuse one the phone leaves out or never offered.
-#[test]
-fn the_stream_carries_mission_controls_views_and_their_options_run() {
-    let server = TestServer::start_with_settings(r#"{ "phone": true }"#);
-    let (mut stream, item) = ready_notice(&server);
-    let labels: Vec<&str> = item["options"]
-        .as_array()
-        .unwrap()
+    let held = phone.until("the notification", |h| notice(h).is_some());
+    let item = notice(&held).unwrap();
+    let offers = item["offers"].as_array().unwrap();
+    let offered: Vec<&str> = offers
         .iter()
-        .map(|o| o["label"].as_str().unwrap())
+        .map(|o| o["action"].as_str().unwrap())
         .collect();
-    assert!(labels.contains(&"Dismiss it"), "{item}");
+    assert!(offered.contains(&"dismiss"), "{item}");
     // Going to a tab running no Claude has no channel on the phone.
-    assert!(!labels.iter().any(|l| l.starts_with("Go to tab")), "{item}");
-    let id = item["id"].as_str().unwrap();
+    assert!(!offered.contains(&"go-to-tab"), "{item}");
 
     // What mission control offers that the phone leaves out (its tab,
     // which has no channel), and what neither offers, are refused.
-    let (code, _, err) = server.run(&["phone-item", "notifications", id, "Go to tab 2"]);
-    assert_ne!(code, 0);
-    assert!(err.contains("computer's screen"), "{err}");
-    let (code, _, err) = server.run(&["phone-item", "notifications", "gone", "Dismiss it"]);
-    assert_ne!(code, 0);
-    assert!(err.contains("changed"), "{err}");
-
-    // Typed in a pane, as a Claude would, it is refused: only the phone
-    // app, which asks first, sends it.
-    let (code, _, err) = server.run_binary(&["phone-item", "notifications", id, "Dismiss it"]);
-    assert_ne!(code, 0);
-    assert!(err.contains("phone app alone"), "{err}");
+    let on = |id: &Value| json!({"type": "item", "view": "notifications", "item": id});
+    let to = number(&tab).to_string();
+    refused(phone.run("go-to-tab", on(&item["id"]), &[("tab", &to)]));
+    refused(phone.run("dismiss", on(&json!("gone")), &[]));
 
     // A kept option runs, and the notification is gone from the view.
-    let said = server.ok(&["phone-item", "notifications", id, "Dismiss it"]);
-    assert_eq!(said.trim(), "Dismissed.");
-    let id = id.to_string();
-    next_line(&mut stream, |v| {
-        v["views"].as_array().is_some() && !v.to_string().contains(&id)
+    said(phone.run("dismiss", on(&item["id"]), &[]));
+    let id = item["id"].as_str().unwrap().to_string();
+    phone.until("it gone", |h| {
+        !view(h, "notifications").to_string().contains(&id)
     });
 
     // Off, no views, and a tap is refused.
     common::write_settings(&server.home, json!({ "phone": true, "phone_views": false }));
-    let off = next_line(&mut stream, |v| v["views"].is_null());
+    let off = phone.until("no views", |h| h["views"] == json!([]));
     assert!(off["tabs"].is_array());
-    let (code, _, err) = server.run(&["phone-view", "ci", "Read CI again now"]);
-    assert_ne!(code, 0);
-    assert!(err.contains("off"), "{err}");
+    let ci = json!({"type": "view", "view": "ci"});
+    refused(phone.run("refresh", ci, &[]));
 }
 
-/// The Usage view in the phone's panel (src/phone/mission.rs): listed
-/// last while Settings' `usage` is on, its line the fullest limit and
-/// today's spend, a limit past 90% counted as needing you and drawn in the
-/// attention tone, nothing on it acting; gone with `usage` off.
+/// The Usage view as the phone is sent it: last in `Welcome`'s order while
+/// Settings' `usage` is on, its line the fullest limit and today's spend, a
+/// limit past 90% counted as needing you, nothing on it acting; gone with
+/// `usage` off.
 #[test]
-fn the_panel_lists_usage_while_it_is_on() {
+fn the_phone_is_sent_usage_while_it_is_on() {
     let server = TestServer::start_with_settings(r#"{ "phone": true }"#);
     let usage = server.state.join("usage");
     std::fs::create_dir_all(&usage).unwrap();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
+    let now = switchboard::util::now_secs();
     std::fs::write(
         usage.join("limits"),
         json!({
@@ -5077,47 +5177,25 @@ fn the_panel_lists_usage_while_it_is_on() {
         .to_string(),
     )
     .unwrap();
-    let mut stream = watch(&server);
-    let usage_of = |v: &Value| -> Option<Value> {
-        v["views"]
-            .as_array()?
-            .iter()
-            .find(|v| v["key"] == "usage")
-            .cloned()
-    };
-    let line = next_line(&mut stream, |v| {
-        usage_of(v).is_some_and(|u| !u["usage"].is_null())
+    let mut phone = Phone::connect(&server);
+    let last = phone.frontend.welcome.views.last().unwrap();
+    assert_eq!(last.0, "usage", "after the rest");
+    let held = phone.until("its limits", |h| {
+        view(h, "usage")["holds"]["limits"][0].is_object()
     });
-    let views = line["views"].as_array().unwrap();
-    assert_eq!(views.last().unwrap()["key"], "usage", "after the rest");
-    let u = usage_of(&line).unwrap();
+    let u = view(&held, "usage");
     assert_eq!(u["title"], "Usage");
     assert_eq!(u["line"], "5-hour 92% · $0.00 today", "{u}");
-    assert_eq!(u["needs"], 1);
-    assert_eq!(u["tone"], "needs");
-    let five = &u["usage"]["limits"][0];
-    assert_eq!(five["used"], 92);
-    assert_eq!(five["tone"], "needs");
-    assert!(
-        five["resets"].as_str().unwrap().starts_with("resets in 2h"),
-        "{five}"
-    );
-    assert_eq!(u["acts"], json!([]));
-    let (code, _, err) = server.run(&["phone-view", "usage", "Anything"]);
-    assert_ne!(code, 0);
-    assert!(err.contains("Usage"), "{err}");
+    assert_eq!(u["needs_you"], 1);
+    assert_eq!(u["state"], "needs_you");
+    let five = &u["holds"]["limits"][0];
+    assert_eq!(five["used"], 92.0);
+    assert_eq!(five["state"], "near");
+    assert_eq!(five["resets_at"], (now + 7_830) * 1000);
+    assert_eq!(u["offers"], json!([]));
 
     common::write_settings(&server.home, json!({ "phone": true, "usage": false }));
-    let off = next_line(&mut stream, |v| {
-        v["views"].as_array().is_some() && usage_of(v).is_none()
-    });
-    assert!(
-        off["views"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|v| v["key"] != "usage")
-    );
+    phone.until("it gone", |h| view(h, "usage").is_null());
 }
 
 /// The Usage view in assets/phone/app.js: each limit a meter in its tone
@@ -5126,28 +5204,21 @@ fn the_panel_lists_usage_while_it_is_on() {
 /// channel and a closed one doing nothing; skipped without Node.
 #[test]
 fn the_usage_view_draws_its_limits_spend_and_tabs() {
-    let script = PRELUDE.to_string()
+    let script = [PRELUDE, COMPUTER].concat()
         + r##"vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
-vm.runInContext(`
-  state.me = { paired: true, computer: "studio" };
-  state.tabs = [
-    { index: 2, pane: "%12", name: "stable note IDs", state: "idle", stage: "idle", group: "Idle", mark: "○", tone: "idle", words: "idle" },
-  ];
-  state.views = [
-    { key: "usage", title: "Usage", line: "5-hour 92% · $14.20 today", needs: 1, mark: "●", tone: "needs", groups: [], acts: [], loaded: true,
-      usage: { today: 14.2, week: 80.5,
-        limits: [
-          { key: "five_hour", name: "5-hour", used: 92, resets: "resets in 2h 10m", pace: 130, over: true, tone: "needs" },
-          { key: "seven_day", name: "Week", used: 30, resets: "resets Fri 9:00 AM", pace: null, over: false, tone: "passed" },
-        ],
-        tabs: [
-          { index: 2, name: "stable note IDs", spent: 6, pane: "%12" },
-          { index: 9, name: "closed one", spent: 3, pane: null },
-        ] } },
-  ];
-  state.open = "12";
-  render();
-`, ctx);
+vm.runInContext(`state.me = { paired: true, computer: "studio" }; listen();`, ctx);
+const limit = (key, name, used, inMinutes, pace, state) => ({ key, name, used, resets_at: Date.now() + inMinutes * 60000 + 30000, pace, state });
+tell(
+  [{ index: 2, pane: "%12", name: "stable note IDs", state: "idle", words: "idle" }],
+  { views: [
+    { key: "usage", title: "Usage", line: "5-hour 92% · $14.20 today", needs: 1, state: "needs_you", holds: {
+      type: "usage", spent_today: 14.2, spent_this_week: 80.5,
+      limits: [limit("five_hour", "5-hour", 91.8, 130, 130.2, "near"), limit("seven_day", "Week", 30, 45, null, "fine")],
+      tabs: [{ tab: 12, number: 2, name: "stable note IDs", spent: 6 }, { tab: null, number: 9, name: "closed one", spent: 3 }],
+    } },
+  ] },
+);
+vm.runInContext("openTab('12')", ctx);
 const button = (label) => body.all((x) => x.tag === "button" && x.text === label)[0];
 const out = [];
 app.all((x) => x.attrs["aria-label"] === "Tab 2's menu")[0].fire("click");
@@ -5174,7 +5245,7 @@ console.log(out.join("\n"));
         [
             "row=●Usage15-hour 92% · $14.20 today",
             "five_hour=5-hour92%resets in 2h 10m · at this pace, 130% by then fill=fill needs 92%",
-            "seven_day=Week30%resets Fri 9:00 AM fill=fill passed 30%",
+            "seven_day=Week30%resets in 45m fill=fill passed 30%",
             "spend=Today$14.20|This week$80.50",
             "tabs=button:●2stable note IDs$6.00|div:○9closed one$3.00",
             "go=12 null",
@@ -5183,36 +5254,15 @@ console.log(out.join("\n"));
     );
 }
 
-/// What of its PR, ticket and note the tab of `pane` has, as `watch` lists
-/// them for the phone's panel (`null` while its views are off).
-fn tab_views_of(stream: &mut UnixStream, pane: &str, want: Value) {
-    let pane = pane.to_string();
-    next_line(stream, |v| {
-        v["tabs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|t| t["pane"] == pane.as_str())
-            .is_some_and(|t| {
-                let kinds = t["tab_views"]
-                    .as_array()
-                    .map(|rows| json!(rows.iter().map(|r| r["kind"].clone()).collect::<Vec<_>>()));
-                kinds.unwrap_or(Value::Null) == want
-            })
-    });
-}
-
-/// `phone-tab`, which the phone's routes for a tab's PR, ticket and note
-/// ask (boards 189 and 190): from what the workspace holds and the copy
-/// each view last read, answered at once; the note without its ID, refused
-/// while `phone_tab_note` is off (and left out of the tab's rows); every
-/// view refused for a pane not running Claude and while `phone_tab_views`
-/// is off, when the stream lists none.
+/// A tab's PR, ticket and note as the phone reads them (boards 189 and
+/// 190): from what the workspace holds and the copy each view last read,
+/// answered at once; the note without its ID, taken away and refused while
+/// `phone_tab_note` is off; none of them sent, and each refused, while
+/// `phone_tab_views` is off, one of no tab running Claude refused always.
 #[test]
 fn the_phone_reads_a_tabs_pr_ticket_and_note() {
     let server = TestServer::start();
-    let mut client = server.attach(100, 30);
-    client.wait_text("$");
+    server.attach(100, 30).wait_text("$");
     server.ok(&["new-tab", "-d", "-n", "plain"]);
     let plain = server.list()["sessions"][0]["tabs"][1]["panes"][0]["id"]
         .as_str()
@@ -5247,64 +5297,71 @@ fn the_phone_reads_a_tabs_pr_ticket_and_note() {
     )
     .unwrap();
 
-    let mut stream = watch(&server);
-    tab_views_of(&mut stream, &pane, json!([]));
-    wait_until(&server, "the phone app on", || {
-        let (_, _, err) = server.run(&["phone-tab", "-t", &pane, "pr"]);
-        err.contains("no PR")
+    // One of a tab running no Claude is none of the phone's.
+    server.ok(&["set", "-t", &plain, "@tab_ticket", "acme/notes#7"]);
+    let mut phone = Phone::connect(&server);
+    let first = phone.until("the tab", |h| {
+        h["tabs"][0].is_object() && h["tickets"].is_array()
     });
+    assert_eq!(first["tabs"][0]["pr"], Value::Null, "{first}");
+    assert_eq!(first["tickets"], json!([]), "{first}");
 
     server.ok(&["set", "-t", &pane, "@tab_prs", "acme/notes#41"]);
     server.ok(&["set", "-t", &pane, "@tab_prs_made", "acme/notes#41"]);
     server.ok(&["set", "-t", &pane, "@tab_ticket", "acme/notes#163"]);
     server.ok(&["set", "-t", &pane, "@tab_note", "Redraw.md"]);
-    tab_views_of(&mut stream, &pane, json!(["pr", "ticket", "note"]));
+    phone.until("its PR, ticket and note", |h| {
+        let tab = &h["tabs"][0];
+        tab["pr"] == "acme/notes#41"
+            && tab["ticket"] == "acme/notes#163"
+            && tab["note"] == "Redraw.md"
+            && ["prs", "tickets", "notes"]
+                .iter()
+                .all(|k| h[k][0].is_object())
+    });
 
-    let read = |kind: &str| -> Value {
-        serde_json::from_str(&server.ok(&["phone-tab", "-t", &pane, kind])).unwrap()
-    };
-    let pr = read("pr");
-    assert_eq!(pr["heading"], "PR #41");
-    assert_eq!(pr["title"], "Time the redraw");
-    assert_eq!(pr["body"], "Both fixture sets.");
-    assert_eq!(pr["checks"]["said"], "1 of 2 failing");
-    assert_eq!(pr["checks"]["rows"][0]["name"], "Clippy");
-    let ticket = read("ticket");
-    assert_eq!(ticket["heading"], "Issue #163");
-    assert_eq!(ticket["body"], "Today it reads one.");
-    assert_eq!(ticket["chips"][0]["text"], "open");
-    let note = read("note");
-    assert_eq!(note["title"], "Redraw");
-    assert_eq!(note["body"], "# Redraw\n- ☐ Time it\n");
+    let read = |phone: &mut Phone, kind: &str, id: &str| phone.ask(json!({"type": kind, kind: id}));
+    let pr = read(&mut phone, "pr", "acme/notes#41")["pr"].clone();
+    assert_eq!(pr["pr"]["title"], "Time the redraw", "{pr}");
+    assert_eq!(pr["text"], "Both fixture sets.");
+    let counted = json!({"passed": 1, "failed": 1, "running": 0});
+    assert_eq!(pr["pr"]["checks"], counted, "{pr}");
+    assert_eq!(pr["checks"][0]["name"], "Clippy");
+    let ticket = read(&mut phone, "ticket", "acme/notes#163")["ticket"].clone();
+    assert_eq!(ticket["ticket"]["title"], "Time it on both", "{ticket}");
+    assert_eq!(ticket["ticket"]["state"], "open");
+    assert_eq!(ticket["text"], "Today it reads one.");
+    let note = read(&mut phone, "note", "Redraw.md")["note"].clone();
+    assert_eq!(note["note"]["title"], "Redraw", "{note}");
+    assert_eq!(note["text"], "# Redraw\n- [ ] Time it\n");
+    let plains = read(&mut phone, "ticket", "acme/notes#7");
+    assert_eq!(plains["type"], "refused", "{plains}");
 
-    // A pane not running Claude has none of them.
-    let (code, _, err) = server.run(&["phone-tab", "-t", &plain, "pr"]);
-    assert_eq!(code, 1);
-    assert!(err.contains("isn't running Claude"), "{err}");
-
-    // The note stays on the computer with phone_tab_note off.
+    // The note is taken away as phone_tab_note goes off, and refused.
     common::write_settings(&server.home, json!({ "phone": true }));
-    tab_views_of(&mut stream, &pane, json!(["pr", "ticket"]));
-    let (code, _, err) = server.run(&["phone-tab", "-t", &pane, "note"]);
-    assert_eq!(code, 1);
-    assert!(err.contains("note on the phone is off"), "{err}");
+    let off = phone.until("the note gone", |h| h["notes"] == json!([]));
+    assert_eq!(off["tabs"][0]["ticket"], "acme/notes#163", "{off}");
+    phone.until("its tab without it", |h| h["tabs"][0]["note"].is_null());
+    let note = read(&mut phone, "note", "Redraw.md");
+    assert_eq!(note["type"], "refused", "{note}");
 
-    // With phone_tab_views off the stream lists none and nothing is read.
+    // With phone_tab_views off none is sent and nothing is read.
     common::write_settings(
         &server.home,
         json!({ "phone": true, "phone_tab_views": false }),
     );
-    tab_views_of(&mut stream, &pane, Value::Null);
-    let (code, _, err) = server.run(&["phone-tab", "-t", &pane, "pr"]);
-    assert_eq!(code, 1);
-    assert!(err.contains("views on the phone are off"), "{err}");
+    phone.until("the views gone", |h| {
+        h["prs"] == json!([]) && h["tickets"] == json!([])
+    });
+    let pr = read(&mut phone, "pr", "acme/notes#41");
+    assert_eq!(pr["type"], "refused", "{pr}");
 }
 
 /// A tab's ticket read again for the phone (src/remote/tab_reads.rs): a
 /// Linear project edited since M-i last read it shows the edit once the
-/// read as the view opens answers, which the stream counts, and M-i's
+/// read as the view opens answers, which its line's change tells, and M-i's
 /// cache file holds it; opening it again within the minute reads nothing,
-/// `-a` ("Read it again") reads at once, and with Settings' `linear` off
+/// `read-again` ("Read it again") reads at once, and with Settings' `linear` off
 /// the view keeps its copy and says it isn't read again.
 #[cfg(feature = "net")]
 #[test]
@@ -5334,8 +5391,7 @@ fn the_phone_reads_a_tabs_ticket_again_as_it_opens_and_on_read_it_again() {
         ("LINEAR_API_KEY", "test-key"),
         ("SWITCHBOARD_LINEAR_API", &linear.graphql_url()),
     ]);
-    let mut client = server.attach(100, 30);
-    client.wait_text("$");
+    server.attach(100, 30).wait_text("$");
     let pane = claude_pane(&server);
     common::write_settings(&server.home, json!({ "phone": true }));
     let file = server
@@ -5348,28 +5404,29 @@ fn the_phone_reads_a_tabs_ticket_again_as_it_opens_and_on_read_it_again() {
     )
     .unwrap();
 
-    let mut stream = watch(&server);
+    let mut phone = Phone::connect(&server);
     server.ok(&["set", "-t", &pane, "@tab_ticket", "project:P-ENG-4"]);
-    tab_views_of(&mut stream, &pane, json!(["ticket"]));
-    let read = |args: &[&str]| -> Value {
-        let mut all = vec!["phone-tab", "-t", &pane];
-        all.extend(args);
-        serde_json::from_str(&server.ok(&all)).unwrap()
+    phone.until("the ticket", |h| h["tickets"][0].is_object());
+    let read = |phone: &mut Phone| {
+        let wanted = json!({"type": "ticket", "ticket": "project:P-ENG-4"});
+        phone.ask(wanted)["ticket"].clone()
+    };
+    // The read answered: its line says when, and none is under way.
+    let read_after = |phone: &mut Phone, before: &Value| -> Value {
+        let held = phone.until("the read", |h| {
+            let read = &h["tickets"][0]["read"];
+            read["reading"] == false && read["at"].is_i64() && read["at"] != *before
+        });
+        held["tickets"][0]["read"]["at"].clone()
     };
 
     // The copy M-i last read at once, and the edit once the read answers.
-    let opened = std::cell::RefCell::new(String::new());
-    wait_until(&server, "the phone app on", || {
-        let (code, out, _) = server.run(&["phone-tab", "-t", &pane, "ticket"]);
-        *opened.borrow_mut() = out;
-        code == 0
-    });
-    let first: Value = serde_json::from_str(&opened.borrow()).unwrap();
-    assert_eq!(first["body"], "As M-i read it.");
-    next_line(&mut stream, |v| v["tab_view_reads"] == 1);
-    let edited = read(&["ticket"]);
-    assert_eq!(edited["body"], "Edited in Linear, read 1.");
-    assert_eq!(edited["again"]["failed"], Value::Null);
+    let before = phone.held["tickets"][0]["read"]["at"].clone();
+    assert_eq!(read(&mut phone)["text"], "As M-i read it.");
+    let at = read_after(&mut phone, &before);
+    let edited = read(&mut phone);
+    assert_eq!(edited["text"], "Edited in Linear, read 1.");
+    assert_eq!(edited["ticket"]["read"]["failed"], Value::Null);
     assert_eq!(
         switchboard::util::read_json(&file).unwrap()["content"],
         "Edited in Linear, read 1."
@@ -5377,24 +5434,25 @@ fn the_phone_reads_a_tabs_ticket_again_as_it_opens_and_on_read_it_again() {
     assert_eq!(reads.load(Ordering::SeqCst), 1, "opened twice, read once");
 
     // Read it again: at once.
-    read(&["-a", "ticket"]);
-    next_line(&mut stream, |v| v["tab_view_reads"] == 2);
-    assert_eq!(read(&["ticket"])["body"], "Edited in Linear, read 2.");
+    let on = json!({"type": "ticket", "ticket": "project:P-ENG-4"});
+    said(phone.run("read-again", on.clone(), &[]));
+    read_after(&mut phone, &at);
+    assert_eq!(read(&mut phone)["text"], "Edited in Linear, read 2.");
 
     // With Linear off: the copy, and why it isn't read again.
     common::write_settings(&server.home, json!({ "phone": true, "linear": false }));
-    wait_until(&server, "Linear off", || {
-        read(&["ticket"])["again"]["failed"]
-            .as_str()
-            .is_some_and(|f| f.contains("Linear is off"))
+    wait_until(&server, "why it isn't read again", || {
+        let failed = read(&mut phone)["ticket"]["read"]["failed"].clone();
+        failed.as_str().is_some_and(|f| f.contains("Linear is off"))
     });
-    assert_eq!(read(&["-a", "ticket"])["body"], "Edited in Linear, read 2.");
+    phone.run("read-again", on, &[]);
+    assert_eq!(read(&mut phone)["text"], "Edited in Linear, read 2.");
     assert_eq!(reads.load(Ordering::SeqCst), 2);
 
     // Another of Linear's in the tab's name never stands in for the one
     // chosen, which is the one its row lists.
     server.ok(&["set", "-t", &pane, "@tab_name", "ENG-42 redraw"]);
-    assert_eq!(read(&["ticket"])["body"], "Edited in Linear, read 2.");
+    assert_eq!(read(&mut phone)["text"], "Edited in Linear, read 2.");
 }
 
 /// A tab's ticket view on the phone read again (assets/phone/app.js,
@@ -5405,33 +5463,19 @@ fn the_phone_reads_a_tabs_ticket_again_as_it_opens_and_on_read_it_again() {
 /// the view again, which redraws in place; skipped without Node.
 #[test]
 fn a_tabs_ticket_view_reads_again_from_its_menu_and_redraws_when_read() {
-    let script = PRELUDE.to_string()
-        + r##"const asked = [];
-let body_now = "As M-i read it.";
-let again = { reading: false, failed: "Couldn't read it again.", read_at: Date.now() - 5 * 60000 };
-let source = null;
-ctx.EventSource = class { constructor() { source = this; } close() {} };
+    let script = [PRELUDE, COMPUTER].concat()
+        + r##"let body_now = "As M-i read it.";
+let read = { reading: false, failed: "Couldn't read it again.", at: Date.now() - 5 * 60000 };
+const ticket = () => ({ id: "project:P-ENG-4", title: "Speed", url: "", line: "Started", state: "working", read });
 ctx.history = { state: null, replaceState() {}, pushState(s) { ctx.history.state = s; }, back() {} };
 ctx.window.innerWidth = 400;
-ctx.fetch = (path, opts) => {
-  if (!path.startsWith("/api/tabs/")) return new Promise(() => {});
-  asked.push((opts && opts.method === "POST" ? "POST " : "") + path);
-  const data = { read: true, heading: "P-ENG-4", title: "Speed", chips: [], body: body_now, again };
-  return Promise.resolve({ ok: true, status: 200, json: async () => data });
-};
+computer.answer = (m) => (m.type === "ask" ? { type: "ticket", ticket: { ticket: ticket(), text: body_now } } : done(""));
 vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
-vm.runInContext(`
-  state.me = { paired: true, computer: "studio" };
-  state.tabs = [
-    { index: 2, pane: "%12", name: "speed", state: "idle", stage: "idle", group: "Idle", mark: "○", tone: "idle", words: "idle",
-      tab_views: [{ kind: "ticket", title: "Ticket P-ENG-4", line: "Started", mark: "◇", tone: "working" }] },
-  ];
-  state.views = [];
-  state.open = "12";
-  render();
-  openPanel();
-  openView("tab:ticket");
-`, ctx);
+vm.runInContext(`state.me = { paired: true, computer: "studio" }; listen();`, ctx);
+const speed = { index: 2, pane: "%12", name: "speed", state: "idle", words: "idle", ticket: "project:P-ENG-4" };
+const listed = () => tell([speed], { views: [], tickets: [ticket()] });
+listed();
+vm.runInContext('openTab("12"); openPanel(); openView("tab:ticket");', ctx);
 const of = (cls) => body.all((x) => x.className.split(" ").includes(cls));
 const settle = () => new Promise((r) => setImmediate(r));
 const out = [];
@@ -5441,18 +5485,19 @@ const out = [];
   out.push("stale=" + of("tv-stale").map((x) => x.text).join("|"));
   of("tab-menu")[0].fire("click");
   out.push("menu=" + of("menu-option").map((x) => x.text).join("|"));
-  again = { reading: true, failed: null, read_at: Date.now() - 5 * 60000 };
+  read = { reading: true, failed: null, at: Date.now() - 5 * 60000 };
   of("menu-option")[0].fire("click");
   await settle();
+  listed();
+  await settle();
   out.push("toast=" + of("toast").map((x) => x.text).join("|") + " stale=" + of("tv-stale").length);
-  // The read answers: the stream counts it, and the view is asked again.
+  // The ticket read again there: its line changes, and the view is asked for again.
   body_now = "Edited in Linear.";
-  again = { reading: false, failed: null, read_at: Date.now() };
-  vm.runInContext("listen()", ctx);
-  source.onmessage({ data: JSON.stringify({ live: true, tabs: vm.runInContext("state.tabs", ctx), views: [], tab_view_reads: 1 }) });
+  read = { reading: false, failed: null, at: Date.now() };
+  listed();
   await settle();
   await settle();
-  out.push("text=" + of("tv-text")[0].text + " asked=" + asked.join(","));
+  out.push("text=" + of("tv-text")[0].text + " said=" + computer.said.join(","));
   console.log(out.join("\n"));
 })();
 "##;
@@ -5466,7 +5511,7 @@ const out = [];
             "stale=Couldn't read it again. Last read 5m ago.",
             "menu=Read it again",
             "toast=Reading it again… stale=0",
-            "text=Edited in Linear. asked=/api/tabs/12/ticket,POST /api/tabs/12/ticket/again,/api/tabs/12/ticket",
+            r#"text=Edited in Linear. said=ask ticket {"ticket":"project:P-ENG-4"},read-again ticket project:P-ENG-4 {},ask ticket {"ticket":"project:P-ENG-4"},ask ticket {"ticket":"project:P-ENG-4"}"#,
         ],
         "{stdout}"
     );
@@ -5483,9 +5528,8 @@ const out = [];
 /// beside the strip, as before; skipped without Node.
 #[test]
 fn the_swipe_opens_a_tabs_list_and_a_swipe_on_a_view_puts_the_panel_away() {
-    let script = PRELUDE.to_string()
+    let script = [PRELUDE, COMPUTER].concat()
         + r##"let popstate = null;
-const read = [];
 ctx.history = {
   state: null,
   replaceState() {},
@@ -5494,31 +5538,25 @@ ctx.history = {
 };
 ctx.window.innerWidth = 400;
 ctx.window.addEventListener = (name, f) => { if (name === "popstate") popstate = f; };
-ctx.fetch = (path, opts) => {
-  if ((opts && opts.method === "POST") || !path.startsWith("/api/tabs/")) return new Promise(() => {});
-  read.push(path);
-  const kind = path.split("/").pop();
-  const data = {
-    ticket: { read: true, heading: "Issue #163", title: "Time it", chips: [{ text: "open", tone: "passed" }], body: "Today it reads one." },
-    note: { heading: "Redraw", title: "Redraw", body: "# Redraw" },
-  }[kind];
-  return Promise.resolve({ ok: true, status: 200, json: async () => data });
+const read = { at: 1, reading: false, failed: null };
+const time = { id: "acme/notes#163", title: "Time it", url: "", line: "open", state: "open", read };
+const redraw = { id: "Redraw.md", title: "Redraw", line: "", state: "", read };
+computer.answer = (m) => {
+  if (m.type !== "ask") return done("");
+  return m.wanted.type === "ticket" ? { type: "ticket", ticket: { ticket: time, text: "Today it reads one." } } : { type: "note", note: { note: redraw, text: "# Redraw" } };
 };
 vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
-vm.runInContext(`
-  state.me = { paired: true, computer: "studio" };
-  const row = (kind, title, line) => ({ kind, title, line, mark: "◇", tone: "working" });
-  state.tabs = [
-    { index: 2, pane: "%12", name: "stable note IDs", state: "idle", stage: "idle", group: "Idle", mark: "○", tone: "idle", words: "idle",
-      tab_views: [row("ticket", "Ticket #163", "open"), row("note", "Note", "Redraw")] },
-    { index: 3, pane: "%13", name: "uncommitted", state: "idle", stage: "idle", group: "Idle", mark: "○", tone: "idle", words: "idle", tab_views: [] },
-    { index: 4, pane: "%14", name: "views off", state: "idle", stage: "idle", group: "Idle", mark: "○", tone: "idle", words: "idle", tab_views: null },
-  ];
-  state.views = [{ key: "ci", title: "CI", line: "1 failing", needs: 1, mark: "✕", tone: "failed", groups: [], acts: [] }];
-  state.open = "12";
-  render();
-  edgeSwipe();
-`, ctx);
+vm.runInContext(`state.me = { paired: true, computer: "studio" }; listen();`, ctx);
+const idle = { state: "idle", words: "idle" };
+const send = (without) => tell(
+  [
+    { ...idle, index: 2, pane: "%12", name: "stable note IDs", ticket: "acme/notes#163", note: "Redraw.md" },
+    { ...idle, index: 3, pane: "%13", name: "uncommitted" },
+  ],
+  { without, tickets: [time], notes: [redraw], views: [{ key: "ci", title: "CI", line: "1 failing", needs: 1, state: "failed" }] },
+);
+send([]);
+vm.runInContext("openTab('12'); edgeSwipe();", ctx);
 const of = (cls) => body.all((x) => x.className.split(" ").includes(cls));
 const settle = () => new Promise((r) => setImmediate(r));
 const swipe = () => {
@@ -5534,12 +5572,12 @@ const out = [];
 (async () => {
   swipe();
   await settle();
-  out.push("opened=" + of("panel-layer")[0].className + " views=" + of("panel-view").length + " read=" + read.length + " list=" + list());
+  out.push("opened=" + of("panel-layer")[0].className + " views=" + of("panel-view").length + " read=" + computer.said.length + " list=" + list());
   body.all((x) => x.attrs["data-tab-view"] === "ticket")[0].fire("click");
   timers.splice(0).forEach((f) => f && f());
   await settle();
   const screen = of("panel-view")[0];
-  out.push("layer=" + of("panel-layer")[0].className + " in=" + screen.parent.className + " head=" + screen.kids[0].text + " read=" + read.join(","));
+  out.push("layer=" + of("panel-layer")[0].className + " in=" + screen.parent.className + " head=" + screen.kids[0].text + " read=" + computer.said.join(","));
   out.push("body=" + screen.kids[1].text);
   screen.all((x) => x.attrs["aria-label"] === "Back to the views")[0].fire("click");
   timers.splice(0).forEach((f) => f && f());
@@ -5548,7 +5586,7 @@ const out = [];
   body.all((x) => x.attrs["data-tab-view"] === "note")[0].fire("click");
   timers.splice(0).forEach((f) => f && f());
   await settle();
-  out.push("note=" + of("panel-view")[0].kids[0].text + " read=" + read.join(","));
+  out.push("note=" + of("panel-view")[0].kids[0].text + " read=" + computer.said.join(","));
   // A swipe right from the note's left edge: the panel, with the note in
   // it, follows the finger, and let go past a third it all goes away.
   const note = of("panel-view")[0];
@@ -5566,16 +5604,19 @@ const out = [];
   timers.splice(0).forEach((f) => f && f());
   swipe();
   out.push("none=" + of("panel-view").length + " list=" + list());
-  vm.runInContext("closePanel(); openTab('14')", ctx);
+  // Its views turned off on the computer.
+  vm.runInContext("closePanel()", ctx);
+  send(["read-again"]);
   timers.splice(0).forEach((f) => f && f());
   swipe();
   out.push("off=" + of("panel-layer")[0].className + " list=" + list());
   // The tab's views turned off while the panel shows: board 185's look again.
   vm.runInContext("closePanel(); openTab('12')", ctx);
+  send([]);
   timers.splice(0).forEach((f) => f && f());
   swipe();
   await settle();
-  vm.runInContext("state.tabs[0].tab_views = null; drawPanel()", ctx);
+  send(["read-again"]);
   timers.splice(0).forEach((f) => f && f());
   out.push("gone=" + of("panel-layer")[0].className + " " + of("panel")[0].kids[0].text);
   console.log(out.join("\n"));
@@ -5588,12 +5629,12 @@ const out = [];
     assert_eq!(
         lines,
         [
-            "opened=panel-layer whole views=0 read=0 list=Tab 2 · stable note IDs◇Ticket #163open◇NoteRedraw|Mission control|✕CI11 failing",
-            "layer=panel-layer whole in=panel head=‹Issue #163tab 2⋯ read=/api/tabs/12/ticket",
+            "opened=panel-layer whole views=0 read=0 list=Tab 2 · stable note IDs◇Ticket #163open✎NoteRedraw|Mission control|✕CI11 failing",
+            r#"layer=panel-layer whole in=panel head=‹Issue #163tab 2⋯ read=ask ticket {"ticket":"acme/notes#163"}"#,
             "body=Time itopenToday it reads one.",
-            "views=0 list=Tab 2 · stable note IDs◇Ticket #163open◇NoteRedraw|Mission control|✕CI11 failing",
+            "views=0 list=Tab 2 · stable note IDs◇Ticket #163open✎NoteRedraw|Mission control|✕CI11 failing",
             "held=ticket",
-            "note=‹Redrawtab 2 read=/api/tabs/12/ticket,/api/tabs/12/note",
+            r#"note=‹Redrawtab 2 read=ask ticket {"ticket":"acme/notes#163"},ask note {"note":"Redraw.md"}"#,
             "mid=translateX(240px) note=none in=panel",
             "away=0 null null",
             "none=0 list=Tab 3 · uncommittedNo PR, ticket or note yet.|Mission control|✕CI11 failing",
@@ -5604,10 +5645,9 @@ const out = [];
     );
 }
 
-/// The Autopilot view on the phone (board 200, src/phone/mission.rs): the
-/// run `autopilot-board` answers carried with it for its card, its columns
-/// with what needs you first, and Pause and Resume among its own options,
-/// run through `phone-view` as mission control's are.
+/// The Autopilot view on the phone (board 200): its run carried with it for
+/// its card, its columns with what needs you first, and Pause and Resume
+/// among its own options, Resume asking first.
 #[test]
 fn the_autopilot_view_carries_its_run_and_pauses_and_resumes_from_the_phone() {
     let notes = common::TempDir::new("sbn");
@@ -5654,19 +5694,12 @@ fn the_autopilot_view_carries_its_run_and_pauses_and_resumes_from_the_phone() {
             .to_string(),
     )
     .unwrap();
-    let mut stream = watch(&server);
-    let pilot = |v: &Value| -> Option<Value> {
-        v["views"]
-            .as_array()?
-            .iter()
-            .find(|v| v["key"] == "autopilot")
-            .cloned()
-    };
-    // Off, the card says so and nothing starts it.
-    let off = next_line(&mut stream, |v| {
-        pilot(v).is_some_and(|a| a["run"]["on"] == false)
-    });
-    assert_eq!(pilot(&off).unwrap()["acts"], json!([]), "{off}");
+    let mut phone = Phone::connect(&server);
+    let pilot = |h: &Value| view(h, "autopilot");
+    // Off, it holds no run and nothing starts it.
+    let off = phone.until("the view", |h| !pilot(h).is_null());
+    assert_eq!(pilot(&off)["holds"]["run"], Value::Null, "{off}");
+    assert_eq!(pilot(&off)["offers"], json!([]), "{off}");
 
     let fields = json!({
         "note": "Work.md", "repo": repo.to_str().unwrap(), "target": "",
@@ -5675,17 +5708,16 @@ fn the_autopilot_view_carries_its_run_and_pauses_and_resumes_from_the_phone() {
         "skipped": [], "skipped_of": "", "taken_back": [],
     });
     server.ok(&["autopilot-start", &fields.to_string()]);
-    let on = next_line(&mut stream, |v| {
-        pilot(v).is_some_and(|a| a["run"]["on"] == true)
+    let on = phone.until("its run", |h| {
+        pilot(h)["holds"]["run"].is_object() && pilot(h)["groups"][0].is_object()
     });
-    let a = pilot(&on).unwrap();
-    let run = &a["run"];
+    let a = pilot(&on);
+    let run = &a["holds"]["run"];
     assert_eq!(run["paused"], false, "{run}");
-    assert_eq!(run["slots"], 2);
-    assert_eq!(run["limit"], 5.0);
-    assert_eq!(run["limited"], false);
+    assert_eq!(run["tabs_at_once"], 2);
+    assert_eq!(run["spend_limit"], 5.0);
     assert!(run["spent"].is_number(), "{run}");
-    assert!(run["eta"].is_string(), "{run}");
+    assert!(run["done_by"].is_string(), "{run}");
     // Its items under its columns, never under the view's headings.
     let titles: Vec<&str> = a["groups"]
         .as_array()
@@ -5694,38 +5726,39 @@ fn the_autopilot_view_carries_its_run_and_pauses_and_resumes_from_the_phone() {
         .map(|g| g["title"].as_str().unwrap())
         .collect();
     assert_eq!(titles, ["Next up"], "{a}");
-    let pause = &a["acts"][0];
-    assert_eq!(pause["label"], "Pause: open no more tabs for now", "{a}");
-    assert_eq!(pause["pilot"], "pause");
-    assert!(pause["ask"].is_null(), "Pause runs at once");
+    let pause = &a["offers"][0];
+    assert_eq!(pause["words"], "Pause: open no more tabs for now", "{a}");
+    assert_eq!(pause["action"], "pause-autopilot");
+    assert_eq!(pause["asks"], false, "Pause runs at once");
 
-    let said = server.ok(&[
-        "phone-view",
-        "autopilot",
-        "Pause: open no more tabs for now",
-    ]);
-    assert_eq!(said.trim(), "Paused");
-    let paused = next_line(&mut stream, |v| {
-        pilot(v).is_some_and(|a| a["run"]["paused"] == true)
-    });
-    let a = pilot(&paused).unwrap();
-    assert!(a["run"]["pausedAt"].as_i64().unwrap() > 0, "{a}");
-    let resume = &a["acts"][0];
-    assert_eq!(resume["label"], "Resume");
-    assert!(resume["ask"].is_string(), "Resume asks first: {resume}");
+    let on = json!({"type": "view", "view": "autopilot"});
+    let done = said(phone.run("pause-autopilot", on.clone(), &[]));
+    assert_eq!(done, "Paused");
+    let paused = phone.until("it paused", |h| pilot(h)["holds"]["run"]["paused"] == true);
+    let a = pilot(&paused);
+    let run = &a["holds"]["run"];
+    assert!(run["paused_at"].as_i64().unwrap() > 0, "{a}");
+    let resume = &a["offers"][0];
+    assert_eq!(resume["action"], "resume-autopilot");
+    assert_eq!(resume["asks"], true, "Resume asks first: {resume}");
     // What was offered before is gone.
-    let (code, _, err) = server.run(&[
-        "phone-view",
-        "autopilot",
-        "Pause: open no more tabs for now",
-    ]);
-    assert_ne!(code, 0);
-    assert!(err.contains("changed"), "{err}");
+    refused(phone.run("pause-autopilot", on.clone(), &[]));
 
-    let said = server.ok(&["phone-view", "autopilot", "Resume"]);
-    assert_eq!(said.trim(), "Resumed");
-    next_line(&mut stream, |v| {
-        pilot(v).is_some_and(|a| a["run"]["on"] == true && a["run"]["paused"] == false)
+    let Outcome::Asks { question } = phone.run("resume-autopilot", on, &[]) else {
+        panic!("Resume asked nothing");
+    };
+    phone.frontend.asked += 1;
+    let request = RequestId(phone.frontend.asked);
+    phone.frontend.say(FrontendMessage::Answer {
+        request,
+        question: question.id,
+        answer: Answer::Choice {
+            value: "yes".into(),
+        },
+    });
+    assert_eq!(said(phone.frontend.outcome()), "Resumed");
+    phone.until("it going on", |h| {
+        pilot(h)["holds"]["run"]["paused"] == false
     });
 }
 
@@ -5735,24 +5768,24 @@ fn the_autopilot_view_carries_its_run_and_pauses_and_resumes_from_the_phone() {
 /// saying so with nothing to start it; skipped without Node.
 #[test]
 fn the_autopilot_view_draws_its_card_and_resume_asks_first() {
-    let script = PRELUDE.to_string()
+    let script = [PRELUDE, COMPUTER].concat()
         + r##"vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
-const run = (over) => JSON.stringify(Object.assign({ on: true, paused: false, limited: false, away: false, weekly: null, slots: 3, spent: 4.1, limit: 20, eta: "done by about 11:11 AM · 16 left · 2 wait on you", said: "" }, over));
-const view = (over, acts) => `state.views = [{ key: "autopilot", title: "Autopilot", line: "", needs: 1, mark: "●", tone: "needs", loaded: true,
-  groups: [{ title: "Waiting on you", items: [{ id: "a1", title: "review PR 41", detail: "tab 6", mark: "●", tone: "needs", options: [] }] },
-           { title: "Blocked", items: [{ id: "a5", title: "Notes in the relay", detail: "after: Pin", mark: "○", tone: "idle", options: [] }] }],
-  acts: ${JSON.stringify(acts)}, run: ${run(over)} }]; drawPanel && state.panel && drawPanel();`;
-const PAUSE = [{ label: "Pause: open no more tabs for now", shown: "Pause: open no more tabs for now", pilot: "pause" }];
-const RESUME = [{ label: "Resume", shown: "Resume…", pilot: "resume", ask: "Resume autopilot? It takes the next item up in a new tab." }];
-vm.runInContext(`
-  state.me = { paired: true, computer: "studio" };
-  state.tabs = [
-    { index: 2, pane: "%12", name: "stable note IDs", state: "idle", stage: "idle", group: "Idle", mark: "○", tone: "idle", words: "idle" },
-  ];
-  ${view({}, PAUSE)}
-  state.open = "12";
-  render();
-`, ctx);
+vm.runInContext(`state.me = { paired: true, computer: "studio" }; listen();`, ctx);
+const run = (over) => ({ type: "autopilot", run: { note: "Work", paused: false, paused_at: null, away: false, held: null, said: "", tabs_at_once: 3, spent: 4.1, spend_limit: 20, weekly: null, done_by: "done by about 11:11 AM · 16 left · 2 wait on you", ...over } });
+const PAUSE = [{ label: "Pause: open no more tabs for now", action: "pause-autopilot" }];
+const RESUME = [{ label: "Resume", action: "resume-autopilot", asks: true }];
+const view = (holds, offers) => tell(
+  [{ index: 2, pane: "%12", name: "stable note IDs", state: "idle", words: "idle" }],
+  { without: ["read-again"], views: [{ key: "autopilot", title: "Autopilot", line: "", needs: 1, state: "needs_you", holds, offers, groups: [
+    { title: "Waiting on you", items: [{ id: "a1", title: "review PR 41", detail: "tab 6", state: "needs_you" }] },
+    { title: "Blocked", items: [{ id: "a5", title: "Notes in the relay", detail: "after: Pin", state: "idle" }] },
+  ] }] },
+);
+view(run({}), PAUSE);
+vm.runInContext("openTab('12')", ctx);
+const question = { id: 3, words: "Resume autopilot? It takes the next item up in a new tab." };
+computer.answer = (m) => (m.type === "ask" ? { type: "offers", offers: [] } : m.action === "resume-autopilot" ? { type: "asks", question } : done("Paused"));
+const tick = () => new Promise((r) => setImmediate(r));
 const button = (label) => body.all((x) => x.tag === "button" && x.text === label)[0];
 const card = () => body.all((x) => (x.className || "").split(" ")[0] === "pilot")[0];
 const out = [];
@@ -5763,17 +5796,18 @@ const out = [];
   out.push("card=" + card().className + " " + card().text);
   out.push("labels=" + body.all((x) => (x.className || "").startsWith("label ")).map((l) => l.className + ":" + l.text).join("|"));
   card().all((x) => x.attrs["data-pilot"] === "pause")[0].fire("click");
-  await new Promise((r) => setImmediate(r));
-  out.push("paused=" + posted.join(","));
-  vm.runInContext(view({ paused: true, pausedAt: 0, eta: "" }, RESUME), ctx);
+  await tick();
+  out.push("paused=" + computer.ran().join(","));
+  view(run({ paused: true, done_by: null }), RESUME);
   card().all((x) => x.attrs["data-pilot"] === "resume")[0].fire("click");
-  out.push("asks=" + body.text.includes("Resume autopilot? It takes the next item up in a new tab. [Y/n]") + " posted=" + posted.length);
+  await tick();
+  out.push("asks=" + body.text.includes("Resume autopilot? It takes the next item up in a new tab. [Y/n]") + " ran=" + computer.ran().pop());
   button("Yes").fire("click");
-  await new Promise((r) => setImmediate(r));
-  out.push("resumed=" + posted.length);
-  vm.runInContext(view({ limited: true, spent: 20, eta: "" }, PAUSE), ctx);
+  await tick();
+  out.push("resumed=" + computer.ran().pop());
+  view(run({ spent: 20, done_by: null }), PAUSE);
   out.push("limited=" + card().className + " " + card().text + " buttons=" + card().all((x) => x.tag === "button").length);
-  vm.runInContext(view({ on: false }, []), ctx);
+  view({ type: "autopilot", run: null }, []);
   out.push("off=" + card().text + " buttons=" + card().all((x) => x.tag === "button").length);
   console.log(out.join("\n"));
 })();
@@ -5787,9 +5821,9 @@ const out = [];
         [
             "card=pilot on3 at once$4.10 of $20Done by about 11:11 AM · 16 left · 2 wait on youPause",
             "labels=label needs:Waiting on you1|label failed:Blocked1",
-            "paused=/api/views/autopilot/act",
-            "asks=true posted=1",
-            "resumed=2",
+            "paused=pause-autopilot view autopilot {}",
+            "asks=true ran=resume-autopilot view autopilot {}",
+            "resumed=answer to 3 yes",
             "limited=pilot limited limited3 at once$20 of $20At its limit: takes nothing new today buttons=0",
             "off=Autopilot is offStart it from mission control on the computer. buttons=0",
         ],
@@ -5807,11 +5841,15 @@ const out = [];
 /// repository brings the drawer back as it was; skipped without Node.
 #[test]
 fn the_drawers_repository_filter_folds_the_others_and_keeps_what_needs_you() {
-    let tabs = serde_json::to_string(&switchboard::demo::phone::tabs(1_800_000_000_000)).unwrap();
-    let script = PRELUDE.to_string()
-        + "const TABS = "
-        + &tabs
-        + ";\n"
+    use switchboard::demo::phone;
+    let now = 1_800_000_000_000;
+    let tabs = phone::tabs(now);
+    let parts = json!([
+        phone::tabs_held(&tabs, now),
+        { "type": "panes", "panes": phone::panes_held(&tabs) },
+    ]);
+    let script = [PRELUDE, COMPUTER].concat()
+        + &format!("const PARTS = {parts};\n")
         + r#"
 const store = { data: {}, getItem(k) { return k in this.data ? this.data[k] : null; }, setItem(k, v) { this.data[k] = String(v); }, removeItem(k) { delete this.data[k]; } };
 ctx.localStorage = store;
@@ -5820,12 +5858,13 @@ const load = (c) => {
   app.replaceChildren();
   body.replaceChildren();
   vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), c);
-  vm.runInContext("state.me = { paired: true, computer: 'studio' }; state.live = true; state.tabs = " + JSON.stringify(TABS) + "; render();", c);
+  vm.runInContext("state.me = { paired: true, computer: 'studio' }; listen();", c);
+  heard({ stream: "stream", messages: [{ type: "state", change: 1, parts: PARTS }] });
 };
 let c = ctx;
 load(c);
 const heads = () => app.all((x) => x.attrs["data-stage"]).map((x) => x.text + (x.attrs["aria-expanded"] === "false" ? "*" : "")).join(",");
-const repoOf = (n) => TABS.find((t) => t.pane === "%" + n).repo;
+const repoOf = (n) => PARTS[0].tabs.find((t) => String(t.id) === n).repository;
 const rows = () => app.all((x) => x.attrs["data-pane"]).map((x) => repoOf(x.attrs["data-pane"])).join(",");
 const chip = () => app.all((x) => x.className === "repo-chip")[0];
 const pick = (repo) => body.all((x) => x.attrs["data-repo"] === repo)[0].fire("click");
@@ -5919,7 +5958,7 @@ fn the_manifest_names_the_computer_in_its_own_color() {
     assert!(identity::svg(&svg, "work").contains(&identity::background("work")));
     // Every push's title starts with the computer's name.
     assert_eq!(
-        identity::push_title("work", &json!(3), "Fix the build"),
+        identity::push_title("work", 3, "Fix the build"),
         "work · Tab 3 · Fix the build"
     );
     assert!(identity::test_title("work").starts_with("work · "));
@@ -5991,10 +6030,10 @@ fn a_phone_disconnects_itself_and_no_other() {
 /// without Node.
 #[test]
 fn disconnect_this_phone_asks_first_and_names_the_phone_itself() {
-    let script = PRELUDE.to_string()
+    let script = [PRELUDE, COMPUTER].concat()
         + r#"vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
 const sent = [];
-ctx.fetch = (path, opts) => {
+computer.route = (path, opts) => {
   if (opts && opts.method === "POST") { sent.push(path + " " + opts.body); return Promise.resolve({ ok: true, status: 200, json: async () => ({ said: "Disconnected from work" }) }); }
   return new Promise(() => {});
 };
@@ -6022,7 +6061,7 @@ const out = [];
   out.push("sent=" + sent.join(","));
   out.push("screen=" + app.text);
   // Opened again, its cookie no longer counting: the same screen, nothing asked.
-  ctx.fetch = (path, opts) => {
+  computer.route = (path, opts) => {
     if (opts && opts.method === "POST") { sent.push(path); return new Promise(() => {}); }
     if (path === "/api/me") return Promise.resolve({ ok: true, status: 200, json: async () => ({ paired: false, revoked: true, computer: "work", device: "my-phone" }) });
     return new Promise(() => {});
@@ -6158,13 +6197,13 @@ fn the_phone_reads_a_claude_panes_screen_and_presses_keys_in_it() {
 /// without Node.
 #[test]
 fn a_tab_waiting_on_what_the_app_cant_read_offers_its_screen_and_its_keys() {
-    let script = [CHANNEL_PAGE, r##"
+    let script = [CHANNEL_PAGE, COMPUTER, LOADED, r##"
 Node.prototype.getBoundingClientRect = () => ({ top: 0, bottom: 0, left: 0, width: 0, height: 0 });
 document.body = new Node("body");
 document.removeEventListener = () => {};
 const posted = [];
 let reads = 0;
-ctx.fetch = (path, opts) => {
+computer.route = (path, opts) => {
   // Each press says when the phone gives it up, left out of what is shown.
   if (opts && opts.method === "POST") {
     const { until, ...rest } = JSON.parse(opts.body);
@@ -6177,14 +6216,14 @@ ctx.fetch = (path, opts) => {
 };
 const tab = { pane: "%5", index: 2, name: "phone", state: "waiting", wait: "a form", prompt: null, unread: true, turn: { prompt: "go" } };
 vm.runInContext(`state.me = { paired: true, computer: "mac" }; listen(); state.open = "5";`, ctx);
-const update = (screen) => source.onmessage({ data: JSON.stringify({ live: true, tabs: [tab], screen }) });
+const update = (screen) => tell([tab], { screen });
 const button = (label) => document.body.all().concat(app.all()).find((x) => x.tagName === "button" && x.textContent === label);
 const tick = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
 const out = [];
 (async () => {
   // Waiting with nothing unread on its screen (a permission approved, its
   // command running): no card.
-  source.onmessage({ data: JSON.stringify({ live: true, tabs: [{ ...tab, unread: false }], screen: true }) });
+  tell([{ ...tab, unread: false }], { screen: true });
   out.push("read card=" + !!app.querySelector(".card"));
   update(true);
   out.push("card=" + app.querySelector(".card").textContent);

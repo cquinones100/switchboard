@@ -209,11 +209,12 @@ pub struct Doing {
     pub since: Millis,
 }
 
-/// What you last said to a Claude, and what it said back.
+/// What you last said to a Claude, and what it has said back, nothing yet
+/// as its turn starts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Turn {
     pub prompt: String,
-    pub reply: String,
+    pub reply: Option<String>,
     pub at: Millis,
 }
 
@@ -238,6 +239,11 @@ pub struct Pane {
     /// What other Claudes reach its Claude by.
     pub address: Option<String>,
     pub prompt: Option<PromptId>,
+    /// Whether its Claude works on a turn that `names::STOP` would end now.
+    pub can_stop: bool,
+    /// Whether it waits on something no prompt could be read of, which only
+    /// its screen shows.
+    pub asks_unread: bool,
     /// The address of the web page it shows.
     pub page: Option<String>,
     /// What its Claude showed in this conversation, oldest first.

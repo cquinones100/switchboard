@@ -174,7 +174,7 @@ fn things<T: PartialEq + Clone, I: PartialEq + Clone>(
 }
 
 /// What takes a part from what it was to what it is.
-pub(super) fn changes(was: &Holds, is: &Holds) -> Vec<Change> {
+pub(crate) fn changes(was: &Holds, is: &Holds) -> Vec<Change> {
     if was == is {
         return Vec::new();
     }
