@@ -344,6 +344,7 @@ fn a_command_chosen_in_the_menu_bar_runs_and_a_hidden_one_doesnt() {
     native.send(FromNative::Run("search-linear".into()));
     native.send(FromNative::Run("split-right".into()));
     native.wait("two panes", |c| c.screen.panes.len() == 2);
+    assert!(!server.state.join("palette/recent").exists());
     // A key after the prefix, as the app sends the two.
     native.send(key("M-b"));
     native.send(key("%"));

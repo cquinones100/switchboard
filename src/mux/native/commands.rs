@@ -164,7 +164,9 @@ impl Server {
         }
     }
 
-    /// A command chosen in the menu bar, by its name.
+    /// A command chosen in the menu bar, by its name. Nothing counts it as
+    /// a pick of the palette's, since a Mac's own key for one (`⌘T`) comes
+    /// this way too.
     pub(super) fn run_native_command(&mut self, id: ClientId, name: &str) {
         let Some(menu) = self
             .clients
@@ -180,7 +182,6 @@ impl Server {
             .find(|f| f.item.value == name && !f.hidden);
         if let Some(pick) = front.map(|f| f.pick.clone()) {
             let socket = menu.answered.as_ref().map(|(_, _, s)| s.clone());
-            palette::remember(name, "");
             self.run_front(id, &pick, socket.as_deref());
             return;
         }
@@ -189,7 +190,6 @@ impl Server {
             .iter()
             .find(|e| e.action.name() == name && !e.hidden);
         if let Some(entry) = entry.cloned() {
-            palette::remember(name, "");
             self.run_entry(id, &entry);
         }
     }

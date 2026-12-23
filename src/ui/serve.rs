@@ -1589,6 +1589,7 @@ impl Server {
                 return;
             };
             palette::remember(&picked.value, &picked.query);
+            server.part_mut::<crate::usage::Usage>().count_pick(entry);
             server.run_entry(client, entry);
             if let Some(key) = entry.keys.first() {
                 server.key_tip_later(client, key);
