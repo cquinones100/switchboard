@@ -46,7 +46,8 @@
 //! While the repository's full tests have failed on its default branch
 //! (`Broken`, src/merge_queue/full.rs), it opens a tab for nothing but the
 //! issue filed to fix them, past its slots and cap, since tabs whose PRs
-//! wait on that fix to land would hold every one. The mode itself isn't
+//! wait on that fix to land would hold every one; working a note, which has
+//! no issues, it opens nothing and says the fix is yours to start. The mode itself isn't
 //! paused, so your own pause stays as you left it either way.
 //!
 //! A tab back in the main clone once queue-and-clean has landed it leaves
@@ -305,10 +306,16 @@ impl Broken {
         self.issue.as_deref().is_some_and(|i| names(i, text))
     }
 
-    /// Why it opens nothing else, for its heading.
-    fn words(&self) -> String {
+    /// Why it opens nothing else, for its heading: `takes` is whether it
+    /// takes issues at all, since one working a note opens none.
+    fn words(&self, takes: bool) -> String {
         match &self.issue {
-            Some(issue) => format!("held: the full tests failed, so only {issue} opens"),
+            Some(issue) if takes => {
+                format!("held: the full tests failed, so only {issue} opens")
+            }
+            Some(issue) => {
+                format!("held: the full tests failed, and {issue} to fix them is yours to start")
+            }
             None => "held: the full tests failed".into(),
         }
     }
@@ -1108,7 +1115,9 @@ impl Pilot {
         }
         let held_off = match &self.broken {
             Some(broken) => {
-                broken.issue.is_none() || self.held.iter().any(|(_, item)| broken.is_fix(item))
+                broken.issue.is_none()
+                    || !self.takes_issues()
+                    || self.held.iter().any(|(_, item)| broken.is_fix(item))
             }
             None => busy >= mode.slots as usize || open >= mode.cap as usize,
         };
@@ -1327,6 +1336,11 @@ impl Pilot {
         self.kept_at = None;
     }
 
+    /// Whether its work is the repository's issues, not a note's items.
+    fn takes_issues(&self) -> bool {
+        self.source == Ok(Sources::Issues)
+    }
+
     /// What mission control's line shows while the mode is on.
     pub fn summary(&self, mode: &Mode, away: bool) -> Summary {
         // The queue read finds nothing even while its tabs fill every slot,
@@ -1342,7 +1356,7 @@ impl Pilot {
             next: self.next.text.clone(),
             paused: mode.paused,
             away,
-            held: self.broken.as_ref().map(Broken::words),
+            held: self.broken.as_ref().map(|b| b.words(self.takes_issues())),
             ready_only: mode.ready_only,
             skipped: mode.skipped_here().count(),
             spend_limit: mode.spend_limit,
@@ -2013,6 +2027,10 @@ mod tests {
         w.pilot.broken = Some(Broken {
             issue: Some("me/r#31".into()),
         });
+        assert!(looks(&mut w).is_none(), "a note's autopilot takes no issue");
+        let held = w.pilot.summary(&w.mode, false).held.unwrap();
+        assert!(held.contains("yours to start"), "{held}");
+        w.pilot.source = Ok(Sources::Issues);
         let job = looks(&mut w).expect("the fix, past the slots");
         assert_eq!(job.only.as_deref(), Some("me/r#31"));
         let opened = w.pilot.opened(&w.mode, Found::Item(None), job.mtime, w.now);

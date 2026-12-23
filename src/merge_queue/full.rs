@@ -15,6 +15,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use super::Queue;
+
 /// How many failed tests a line names before it counts the rest.
 const NAMED: usize = 2;
 
@@ -81,6 +83,9 @@ pub struct Broken {
     pub told: bool,
     /// You chose to go on: nothing is held for these failures.
     pub went_on: bool,
+    /// Why the fix's own train stopped the whole queue (`Queue::held`), if
+    /// it did, so that goes with this hold.
+    pub stopped: Option<String>,
 }
 
 impl Full {
@@ -102,12 +107,30 @@ impl Full {
 
 /// "Go on anyway": the hold taken off for this break, a later run failing
 /// the same tests holding nothing until one passes. Whether there was one.
-pub fn go_on(full: &mut Full) -> bool {
-    let Some(broken) = full.broken.as_mut().filter(|b| !b.went_on) else {
+pub fn go_on(queue: &mut Queue) -> bool {
+    if queue.full.holds().is_none() {
         return false;
-    };
-    broken.went_on = true;
+    }
+    start_again(queue);
+    if let Some(broken) = queue.full.broken.as_mut() {
+        broken.went_on = true;
+    }
     true
+}
+
+/// The break over: nothing is held for it.
+pub fn mended(queue: &mut Queue) {
+    start_again(queue);
+    queue.full.broken = None;
+}
+
+/// Takes off what the fix's own train stopped the queue for, and nothing
+/// it was stopped for since.
+fn start_again(queue: &mut Queue) {
+    let stopped = queue.full.broken.as_mut().and_then(|b| b.stopped.take());
+    if stopped.is_some() && queue.held == stopped {
+        queue.held = None;
+    }
 }
 
 /// The failed tests in a few words: `one, two and 3 more`, each by the
@@ -147,12 +170,33 @@ mod tests {
 
     #[test]
     fn going_on_takes_the_hold_off_and_keeps_the_failure() {
-        let mut full = Full::default();
-        assert!(!go_on(&mut full), "nothing to go on past");
-        full.broken = Some(Broken::default());
-        assert!(full.holds().is_some());
-        assert!(go_on(&mut full));
-        assert!(full.holds().is_none() && full.broken.is_some());
-        assert!(!go_on(&mut full), "once");
+        let mut queue = Queue::default();
+        assert!(!go_on(&mut queue), "nothing to go on past");
+        queue.full.broken = Some(Broken::default());
+        assert!(queue.full.holds().is_some());
+        assert!(go_on(&mut queue));
+        assert!(queue.full.holds().is_none() && queue.full.broken.is_some());
+        assert!(!go_on(&mut queue), "once");
+    }
+
+    #[test]
+    fn what_the_fix_s_train_stopped_goes_with_the_hold_and_another_stop_stays() {
+        let stopped = |held: &str| Queue {
+            held: Some(held.into()),
+            full: Full {
+                broken: Some(Broken {
+                    stopped: Some("it ran too long".into()),
+                    ..Broken::default()
+                }),
+                ..Full::default()
+            },
+            ..Queue::default()
+        };
+        let mut queue = stopped("it ran too long");
+        go_on(&mut queue);
+        assert_eq!(queue.held, None);
+        let mut queue = stopped("couldn't push");
+        mended(&mut queue);
+        assert_eq!(queue.held.as_deref(), Some("couldn't push"));
     }
 }

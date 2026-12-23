@@ -21,6 +21,8 @@ struct Fake {
     issues: RefCell<Vec<(String, String, Option<String>)>>,
     comments: RefCell<Vec<(u64, String)>>,
     fixes: RefCell<Fixes>,
+    /// The issue was deleted.
+    deleted: Cell<bool>,
 }
 
 impl Main for Fake {
@@ -89,6 +91,14 @@ impl Main for Fake {
     }
 
     async fn fixes(&self, _issue: u64, _branch: &str) -> Result<Fixes> {
+        if self.deleted.get() {
+            return Err(crate::net::ServiceError::new(
+                crate::net::ErrorKind::NotFound,
+                "GitHub",
+                "Could not resolve to an Issue",
+            )
+            .into());
+        }
         Ok(self.fixes.borrow().clone())
     }
 }
@@ -291,13 +301,73 @@ fn an_issue_still_open_is_used_again_with_a_comment() {
 fn gone_on_past_the_same_failures_hold_nothing_and_a_new_one_does() {
     let w = World::new("goon");
     w.breaks(2);
-    merge_queue::change(&w.repo.common, |q| full::go_on(&mut q.full)).unwrap();
+    merge_queue::change(&w.repo.common, full::go_on).unwrap();
     w.run(3, 1, "failure");
     w.look();
     assert!(w.full().again.is_none() && w.full().holds().is_none());
     w.fake.failing.borrow_mut().push("notes::saves".into());
     assert!(w.breaks(4).is_some());
     assert_eq!(w.full().holds().unwrap().run, 4);
+}
+
+#[test]
+fn gone_on_past_a_flaky_failure_beside_the_known_one_holds_nothing() {
+    let w = World::new("goonflaky");
+    w.breaks(2);
+    merge_queue::change(&w.repo.common, full::go_on).unwrap();
+    w.fake.failing.borrow_mut().push("notes::saves".into());
+    w.run(3, 1, "failure");
+    w.look();
+    assert!(
+        w.full().again.is_some(),
+        "a new failure gets its second try"
+    );
+    w.fake.failing.borrow_mut().pop();
+    w.run(3, 2, "failure");
+    assert_eq!(w.look(), None);
+    assert!(w.full().holds().is_none() && w.full().again.is_none());
+}
+
+#[test]
+fn a_second_try_whose_answer_was_lost_is_waited_for() {
+    let w = World::new("lost");
+    w.fake.rerun_refused.set(true);
+    w.run(2, 1, "failure");
+    assert!(util_step(&w).is_err());
+    w.run(2, 2, "");
+    for _ in 0..4 {
+        assert_eq!(w.look(), None);
+    }
+    w.run(2, 2, "success");
+    w.look();
+    assert!(w.full().broken.is_none() && w.full().passed.is_some());
+}
+
+#[test]
+fn the_newest_failed_run_run_again_by_hand_ends_the_break_and_an_older_one_doesnt() {
+    let w = World::new("byhand");
+    w.breaks(2);
+    w.run(3, 1, "failure");
+    w.look();
+    w.run(2, 3, "success");
+    w.look();
+    assert!(w.full().holds().is_some(), "main has failed since");
+    w.run(3, 2, "success");
+    w.look();
+    assert!(w.full().broken.is_none());
+}
+
+#[test]
+fn a_deleted_issue_is_filed_again_and_a_pass_still_ends_the_break() {
+    let w = World::new("deleted");
+    w.breaks(2);
+    *w.fake.open.borrow_mut() = None;
+    w.fake.deleted.set(true);
+    assert_eq!(w.look(), None, "said already");
+    assert_eq!(w.fake.issues.borrow().len(), 2);
+    w.run(3, 1, "success");
+    w.look();
+    assert!(w.full().broken.is_none());
 }
 
 #[test]

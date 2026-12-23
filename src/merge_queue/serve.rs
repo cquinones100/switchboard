@@ -73,6 +73,14 @@ struct Due {
 /// Looks at the full tests, and gives what to say of a break.
 async fn look(at: &train::Repo, forge: &train::GitHub) -> anyhow::Result<Option<String>> {
     let Some(workflow) = &at.full_tests else {
+        // A repos.json that can't be read now, or couldn't when the
+        // repository was, says nothing of it.
+        let unset = crate::repos::read().is_ok_and(|data| {
+            crate::repos::full_tests_of(&crate::repos::entry_of(&data, &forge.repo)).is_none()
+        });
+        if !unset {
+            return Ok(None);
+        }
         super::change(&at.common, |q| q.full = Default::default())?;
         return Ok(None);
     };

@@ -6,8 +6,10 @@
 //! The same workflow may run a few jobs on a push and all of them by the
 //! hour, so a run counts only when it is full: a pass is one with no job
 //! skipped, and a failure one that wasn't a push, or skipped none (a failed
-//! job skips those that wait on it, so a skip alone doesn't say). The newest
-//! full run that ended decides; one cancelled says nothing.
+//! job skips those that wait on it, so a skip alone doesn't say: a workflow
+//! with a job waiting on its tests is watched by its scheduled runs, not its
+//! pushes). The newest full run that ended decides, one run again by hand
+//! included; one cancelled says nothing.
 //!
 //! A failed run's failed jobs run once more first, so a test that fails now
 //! and then stops nothing: passing then, the run counts as passed, its flaky
@@ -28,7 +30,7 @@
 use anyhow::Result;
 use serde_json::{Value, json};
 
-use super::full::{Again, Broken, Passed, named};
+use super::full::{Again, Broken, Passed, mended, named};
 use super::train::{GitHub, Repo, SOURCE};
 use crate::autopilot::issues;
 use crate::integrations::github;
@@ -125,10 +127,16 @@ pub async fn step(
     main: &impl Main,
     now: i64,
 ) -> Result<Option<String>> {
-    fix_landed(at, main).await?;
+    // The runs are judged whatever the issue's lookup says, since a pass
+    // ends the break too.
+    let looked = fix_landed(at, main).await;
     second_try(at, main, now).await?;
     judge(at, workflow, main, now).await?;
-    report(at, label, main).await
+    let said = report(at, label, main).await?;
+    match looked {
+        Err(e) if said.is_none() => Err(e),
+        _ => Ok(said),
+    }
 }
 
 /// The PRs closing the break's issue looked at: the hold goes once one of
@@ -140,12 +148,23 @@ async fn fix_landed(at: &Repo, main: &impl Main) -> Result<()> {
     let Some(issue) = broken.issue else {
         return Ok(());
     };
-    let fixes = main.fixes(issue, &at.branch).await?;
+    let fixes = match main.fixes(issue, &at.branch).await {
+        // Deleted: another is filed.
+        Err(e) if crate::net::kind_of(&e) == Some(&crate::net::ErrorKind::NotFound) => {
+            super::change(&at.common, |q| {
+                if let Some(b) = q.full.broken.as_mut() {
+                    (b.issue, b.fixes) = (None, Vec::new());
+                }
+            })?;
+            return Ok(());
+        }
+        fixes => fixes?,
+    };
     super::change(&at.common, |q| {
         // One merged before the break (its issue opened again) fixed
         // another.
         if let Some(merged) = fixes.merged.filter(|m| *m > broken.at) {
-            q.full.broken = None;
+            mended(q);
             q.full.since = merged;
         } else if let Some(b) = q.full.broken.as_mut() {
             b.fixes = fixes.open;
@@ -156,18 +175,29 @@ async fn fix_landed(at: &Repo, main: &impl Main) -> Result<()> {
 
 /// The failed run's second try, once it ended.
 async fn second_try(at: &Repo, main: &impl Main, now: i64) -> Result<()> {
-    let Some(again) = super::read(&at.common).full.again else {
+    let full = super::read(&at.common).full;
+    let Some(mut again) = full.again else {
         return Ok(());
     };
     let run = main.run(again.run).await?;
     if again.since == 0 {
-        return try_again(at, main, &run, again.names, now).await;
+        if run.attempt == again.attempt {
+            return try_again(at, main, &run, again.names, now).await;
+        }
+        // It runs again already: GitHub took a request whose answer was
+        // lost, or someone asked by hand.
+        again.since = now;
+        super::change(&at.common, |q| q.full.again = Some(again.clone()))?;
     }
     let ended = run.ended().filter(|_| run.attempt > again.attempt);
     match ended {
         Some(true) => passed(at, &run, again.names),
         Some(false) => {
             let names = failures(main, &run).await?;
+            if gone_on_past(full.broken.as_ref(), &names) {
+                super::change(&at.common, |q| q.full.again = None)?;
+                return Ok(());
+            }
             broke(at, &run, names, now)
         }
         None if run.status == "completed" && run.attempt > again.attempt
@@ -178,6 +208,11 @@ async fn second_try(at: &Repo, main: &impl Main, now: i64) -> Result<()> {
         }
         None => Ok(()),
     }
+}
+
+/// Whether you went on past a break whose failures these all are.
+fn gone_on_past(broken: Option<&Broken>, names: &[String]) -> bool {
+    broken.is_some_and(|b| b.went_on && names.iter().all(|n| b.names.contains(n)))
 }
 
 /// Runs a failed run's failed jobs again, or, once GitHub has refused
@@ -215,14 +250,14 @@ async fn judge(at: &Repo, workflow: &str, main: &impl Main, now: i64) -> Result<
         return Ok(());
     }
     let mut runs = main.runs(workflow, &at.branch).await?;
-    // The broken run's failed jobs run again by hand.
-    if let Some(b) = &full.broken
+    // The newest run judged, which failed, run again by hand since.
+    if full.broken.is_some()
         && let Some(run) = runs
             .iter()
-            .find(|r| r.id == b.run && r.attempt > b.attempt && r.ended() == Some(true))
+            .find(|r| r.id == full.last && r.ended() == Some(true))
+        && all_ran(&main.jobs(run.id).await?)
     {
-        passed(at, run, Vec::new())?;
-        return Ok(());
+        return passed(at, run, Vec::new());
     }
     runs.retain(|r| {
         r.id > full.last
@@ -242,10 +277,7 @@ async fn judge(at: &Repo, workflow: &str, main: &impl Main, now: i64) -> Result<
             return passed(at, &run, Vec::new());
         }
         let names = names_of(main, &jobs).await;
-        let known = full
-            .broken
-            .as_ref()
-            .is_some_and(|b| !b.went_on || names.iter().all(|n| b.names.contains(n)));
+        let known = full.holds().is_some() || gone_on_past(full.broken.as_ref(), &names);
         judged(at, run.id)?;
         if known {
             return Ok(());
@@ -282,7 +314,7 @@ fn passed(at: &Repo, run: &Run, flaky: Vec<String>) -> Result<()> {
     }
     super::change(&at.common, |q| {
         q.full.again = None;
-        q.full.broken = None;
+        mended(q);
         q.full.passed = Some(Passed {
             run: run.id,
             commit: run.commit.clone(),

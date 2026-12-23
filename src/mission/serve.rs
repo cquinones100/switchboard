@@ -3823,9 +3823,7 @@ impl Server {
             })),
             Do::GoOnAnyway { common, .. } => Ran::Later(Box::pin(async move {
                 let gone_on = tokio::task::spawn_blocking(move || {
-                    crate::merge_queue::change(&common, |q| {
-                        crate::merge_queue::full::go_on(&mut q.full)
-                    })
+                    crate::merge_queue::change(&common, crate::merge_queue::full::go_on)
                 })
                 .await;
                 Some(match gone_on {

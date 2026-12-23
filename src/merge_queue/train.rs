@@ -781,6 +781,11 @@ async fn ride(
         super::change(&at.common, |q| {
             q.train = None;
             if held.is_some() {
+                if train.full.is_some()
+                    && let Some(broken) = q.full.broken.as_mut()
+                {
+                    broken.stopped = held.clone();
+                }
                 q.held = held;
             }
         })?;
