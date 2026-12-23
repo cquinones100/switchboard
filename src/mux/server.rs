@@ -24,6 +24,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant as TokioInstant;
 
+use super::busy::Busy;
 use super::compose::{self, Frame, Screen};
 use super::input::{self, Input, Key, KeyCode, Mods, Mouse, MouseButton, MouseKind, Parser};
 use super::keys::{Action, Bindings};
@@ -809,6 +810,10 @@ async fn run(handover: Option<Result<super::upgrade::Handover>>) -> Result<()> {
         }
     }
     server.shutdown();
+    // Dropped first, so a command never handled is answered that the server
+    // ended rather than waited on.
+    drop((server, rx));
+    super::busy::answered(&busy).await;
     let _ = std::fs::remove_file(socket::socket_path());
     Ok(())
 }
@@ -898,23 +903,6 @@ impl Acceptor {
             Ok(listener) => self.run(listener),
             Err(e) => eprintln!("switchboard server: listening again: {e}"),
         }
-    }
-}
-
-/// A connection under way, counted until it is answered or attached, so a
-/// handover waits for the commands under way to be answered.
-struct Busy(Arc<AtomicUsize>);
-
-impl Busy {
-    fn new(count: &Arc<AtomicUsize>) -> Busy {
-        count.fetch_add(1, Ordering::SeqCst);
-        Busy(count.clone())
-    }
-}
-
-impl Drop for Busy {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
