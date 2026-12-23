@@ -760,7 +760,8 @@ fn review_pr_runs_none_of_the_prs_code_outside_the_sealed_try() {
         "`switchboard pr-risk <worktree> <base>`",
         "`--text --no-textconv --no-ext-diff`",
         "`switchboard skill-path review-loop`",
-        "`switchboard try --sealed <worktree> --run cargo test`",
+        "`switchboard try --sealed <worktree> --run cargo test --test it <file>::`",
+        "never the full suite unless the user asks for it",
         "on Linux `switchboard try --sealed` refuses",
         "never `cd` a shell into it",
     ] {
