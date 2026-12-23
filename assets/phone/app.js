@@ -3189,7 +3189,9 @@ async function readScreen() {
     if (screenShown !== shownNow) return;
     shownNow.data = data;
     screenSays("");
-    drawScreen();
+    // Drawn between touches, so a pinch or a tap on the screen isn't cut
+    // short, the newest screen read drawn once the finger lifts.
+    betweenTouches(drawScreen);
   } catch (e) {
     if (screenShown !== shownNow) return;
     screenSays(String(e.message || e));
