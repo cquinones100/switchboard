@@ -30,7 +30,8 @@
 # switchboard-release), made in the publish job with the private key in the
 # RELEASE_SIGNING_KEY secret of the `release` environment, which only main
 # may deploy from; runs start only from main, never from a pushed tag; the
-# tag is made here once every target has built; and the actions are pinned
+# tag is made here once every target has built, which waits for a full run
+# of CI to pass on the commit; and the actions are pinned
 # by commit. Linux's is built in PyPA's manylinux_2_28 image, so it starts
 # on any distribution with glibc 2.28 or newer.
 
@@ -128,10 +129,23 @@ jobs:
             echo "commit=$commit"
           } >> "$GITHUB_OUTPUT"
 
-  build:
-    name: Build ${{ matrix.target }}
+  full-tests:
+    # ci.yml finds a run of these jobs by this name.
+    name: Full tests of ${{ needs.version.outputs.commit }}
     needs: version
     if: needs.version.outputs.release == 'true'
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      commit: ${{ needs.version.outputs.commit }}
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: [version, full-tests]
+    if: ${{ !cancelled() && needs.full-tests.result == 'success' }}
     strategy:
       fail-fast: true
       matrix:
@@ -204,7 +218,7 @@ jobs:
           rm -r "$name"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ${{ matrix.target }}
+          name: release-${{ matrix.target }}
           path: dist/*
           if-no-files-found: error
 
@@ -212,7 +226,7 @@ jobs:
     name: Tag the commit
     needs: [version, build]
     # The tag may be there already, from a run that failed after tagging.
-    if: needs.version.outputs.release == 'true'
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -262,6 +276,8 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
+          # Never the full tests' archive, which the run holds too.
+          pattern: release-*
           merge-multiple: true
       - name: Check every archive against its checksum
         run: |

@@ -216,6 +216,17 @@ mod tests {
                 workflow.contains("cp LICENSE \"dist/$name/\""),
                 "{name} packs no LICENSE"
             );
+            // Nothing is built, so nothing published, before a full run of
+            // CI passes on the commit, whose artifacts stay out of dist/.
+            for line in [
+                "uses: ./.github/workflows/ci.yml",
+                "name: Full tests of ${{ needs.version.outputs.commit }}",
+                "commit: ${{ needs.version.outputs.commit }}",
+                "needs.full-tests.result == 'success'",
+                "pattern: release-*",
+            ] {
+                assert!(workflow.contains(line), "{name} lacks `{line}`");
+            }
         }
     }
 

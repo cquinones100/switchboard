@@ -1,18 +1,30 @@
-# Every pull request, merged into main, and every push to main, so a PR's
-# commit runs once (its branch's own push would run the same jobs again, on
-# the few macOS runners the account has) and main still runs after each
-# merge. The jobs run side by side so a run takes as long as its slowest:
-# the formatting checked; on x86_64 Linux clippy with its warnings as
-# errors (with the net feature and without it, and without it for Apple
-# silicon, which checks macOS's paths from Linux, below) and the tests, in
-# jobs of their own;
-# and on an Apple silicon Mac a job running the same clippy, building the
-# macOS app (macos/) and the tests into an archive, and running the app's
-# tests, some against the binary the archive's build made; the archive's
-# tests two jobs then run half each: three
-# macOS jobs a run, since the account runs few at once, while the whole
-# suite on one small Mac took 15 minutes and timed out tests waiting on the
-# screen. Intel Macs are
+# Two kinds of run. A change's own (a pull request, merged into main, a
+# merge queue's train and a push to main) checks only the formatting and
+# clippy, on Linux, so a change lands within minutes and main always
+# compiles there, and on a Mac but for the code behind the net and browser
+# features, which only a full run builds for one. A full run has all six jobs, and is made:
+#   - on main once an hour, unless a full run of its commit has finished,
+#     passed or failed, when it runs none of them, and fails if that one did;
+#   - by hand (`gh workflow run ci.yml`), whatever ran before, which is how
+#     a failed one is tried again with main where it was;
+#   - on a pull request labeled `full tests`, as the label is added and at
+#     each push after it;
+#   - for a release (release.yml, release-notes.yml), which calls this file
+#     with the commit it publishes and waits for it. A full run of that
+#     commit that passed answers without another, and one that failed fails
+#     the release at once, so a later push to main doesn't test it again:
+#     running that run's failed jobs again is how it is retried.
+# The jobs run side by side so a run takes as long as its slowest: the
+# formatting checked; on x86_64 Linux clippy with its warnings as errors
+# (with the net feature, without it, with every plugin left out, and
+# without the net feature for Apple silicon, which checks macOS's paths
+# from Linux) and the tests, in jobs of their own; and on an Apple silicon
+# Mac a job running the same clippy, building the macOS app (macos/) and
+# the tests into an archive, and running the app's tests, some against the
+# binary the archive's build made; the archive's tests two jobs then run
+# half each: three macOS jobs a run, since the account runs few at once,
+# while the whole suite on one small Mac took 15 minutes and timed out
+# tests waiting on the screen. Intel Macs are
 # left to the release, which builds their archive itself. nextest is CI's
 # alone: on the computer the tests are `cargo test`, and the Linux job checks
 # that nextest lists as many tests as it.
@@ -20,182 +32,162 @@
 # file says. Each job keeps its own cache of cargo's registry and the
 # dependencies' builds (Swatinem/rust-cache), keyed on the toolchain,
 # Cargo.lock, the manifests' profiles and the environment, and saved again
-# whenever that key changes. The tests run on 8 threads whatever the
+# whenever that key changes; pull requests and trains restore the ones
+# main's runs save, clippy's by each push and the tests' by the hourly run.
+# The tests run on 8 threads whatever the
 # runner's cores, since most of them wait on a deadline rather than
 # compute, and `common::patience()` stretches the deadlines with the load
 # that adds.
-# A first job sorts a pull request by the files it changes against its base
-# (the merge commit's first parent): light, when every file is
-# documentation (docs/, ARCHITECTURE.md, CLAUDE.md, the READMEs) or a skill
-# (assets/skills/, .claude/skills/), which the code compiles in or the
-# tests read, so the Linux jobs run on them still; full, when a file is one
-# only a Mac checks or one the caches are keyed on (src/platform/, macos/,
-# the workflows, Cargo.lock, rust-toolchain.toml, a Cargo.toml, a build.rs,
-# install.sh), which adds the three macOS jobs; and linux for anything else,
-# whose clippy job also runs clippy for macOS's paths from Linux, so a
-# macOS-only compile error or warning still fails the PR, while the macOS tests wait
-# for its train. Every push to a merge queue's ci/train-* branch is full, so
-# nothing the queue merges goes in without the macOS tests having passed on
-# its train, and the macOS runners, of which the account runs few at once,
-# go to trains rather than to every PR's commit. A linux PR merged some
-# other way (GitHub's auto-merge, with the queue off, or its merge button)
-# gets its macOS tests only from the push to main after it. A push to main is tested when a train's run of this workflow
-# that passed in the last day ran on the pushed commit's tree (the queue
-# squash-merges a train's PRs with the heads it tested, so its last merge
-# leaves main on the tree of the train's head), and skips all six jobs, its
-# log naming the train's run. Any other push to main is full: an admin's
-# own, a merge made outside the queue, main moved under a train, a look
-# that fails, and a train's earlier merges, whose trees no run built alone
-# (the train's commits before its head were never tested, and the next
-# merge's push cancels their run), so a train the queue stops merging
-# partway leaves main tested; and a train that changes what the caches
-# are keyed on (Cargo.lock, rust-toolchain.toml, a Cargo.toml, this file),
-# since only main's runs save the caches pull requests and trains restore,
-# and a train's earlier merges' runs are cancelled. A job skips
-# itself by its own `if:`, never by a path filter on `on:`, so each of the
-# six checks main requires still reports, skipped counting as passing; the
-# macOS tests are two jobs rather than a matrix, since a matrix job skipped
-# reports under its name unexpanded. The formatting job fails when the sort
-# does, so a broken sort can't skip the checks into a merge, and the Linux
-# jobs run whether the sort passed or not.
+# A first job says which kind the run is. A job skips itself by its own
+# `if:`, never by a path filter on `on:`, so each of the six checks main
+# requires still reports, skipped counting as passing; the macOS tests are
+# two jobs rather than a matrix, since a matrix job skipped reports under
+# its name unexpanded. The formatting job fails when the first job does, so
+# a broken one can't skip the checks into a merge, and clippy runs whether
+# it passed or not.
 
 name: CI
 
 on:
   push:
-    # A train of Switchboard's merge queue (src/merge_queue) runs every job
-    # on the PRs it tests together, merged onto main.
+    # A train is Switchboard's merge queue's (src/merge_queue): the PRs it
+    # tests together, merged onto main.
     branches: [main, "ci/train-*"]
   pull_request:
+    # A label of any name starts a run, of the kind the pull request's
+    # labels ask for: one that skipped the checks for another label would
+    # report them as passing over a failure on the same commit.
+    types: [opened, synchronize, reopened, labeled]
+  schedule:
+    # Away from the hour's start, when GitHub's schedules run late.
+    - cron: "17 * * * *"
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      commit:
+        description: The commit to run every job on
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 # A newer push to the same branch or pull request makes an older run moot.
+# Full runs of main are a group of their own, one at a time, so no landing
+# cancels one. A run a label starts, and a release's, is alone in its group:
+# a label's is on the commit of the run before it, whose checks, canceled,
+# would count as failed.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: >-
+    ci-${{ (inputs.commit || github.event.action == 'labeled') && github.run_id
+    || contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name) && format('full-{0}', github.ref)
+    || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
 
 jobs:
-  changes:
-    name: Sort the changes
+  kind:
+    name: Choose the jobs
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      # To list the trains' runs of this workflow.
+      # To find a full run of the commit.
       actions: read
+      checks: read
     outputs:
-      kind: ${{ steps.sort.outputs.kind }}
+      kind: ${{ steps.kind.outputs.kind }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        if: github.event_name == 'pull_request'
-        with:
-          fetch-depth: 2
-      - name: Look for a train that tested this tree
-        id: train
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        # A look that fails leaves no train found, so every job runs.
+      - name: Look for a full run of this commit
+        id: look
+        if: inputs.commit || github.event_name == 'schedule'
+        # A look that fails leaves none found, so every job runs.
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          TREE: ${{ github.event.head_commit.tree_id }}
+          RELEASED: ${{ inputs.commit }}
         run: |
-          test -n "$TREE"
-          since=$(date -u -d '1 day ago' +%Y-%m-%dT%H:%M:%SZ)
-          # Each run names its head commit's tree, so the train's branch,
-          # deleted once it ends, needn't be fetched.
-          runs=$(gh api --paginate -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
-            -f event=push -f status=success -f "created=>=$since" -f per_page=100 \
-            --jq ".workflow_runs[] | select((.head_branch | startswith(\"ci/train-\")) and .head_commit.tree_id == \"$TREE\") | \"\(.html_url) \(.head_sha)\"")
-          run=${runs%%$'\n'*}
-          if [ -z "$run" ]; then
-            echo "No train that passed in the last day tested this tree"
-            exit 0
+          commit=${RELEASED:-$GITHUB_SHA}
+          tests='Tests (Linux x86_64)'
+          failed=
+          # A release's jobs are named after its job calling this file, which
+          # names the commit tested, and are on the push that started it,
+          # the commit's own or one soon after it (a train's next merge).
+          later=
+          if [ "$commit" != "$GITHUB_SHA" ]; then
+            later=$(gh api "repos/$GITHUB_REPOSITORY/compare/$commit...$GITHUB_SHA?per_page=20" --jq '.commits[].sha')
           fi
-          read -r url head <<< "$run"
-          # The train's base, where main was as it was built: the first
-          # commit back from its head, by first parents, the queue didn't make.
-          base=$head
-          for _ in 1 2 3 4 5 6 7 8 9 10; do
-            commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$base" \
-              --jq '"\(.commit.author.email) \(.parents[0].sha)"')
-            read -r author parent <<< "$commit"
-            [ "$author" = merge-queue@switchboard.invalid ] || break
-            base=$parent
+          for on in this "$commit" $later; do
+            prefix="Full tests of $commit / "
+            [ "$on" != this ] || { prefix=; on=$commit; }
+            # Only a full run runs the tests; in any other the job is skipped.
+            runs=$(gh api --paginate -X GET "repos/$GITHUB_REPOSITORY/commits/$on/check-runs" \
+              -f check_name="$prefix$tests" -f per_page=100 \
+              --jq '.check_runs[] | select(.conclusion == "success" or .conclusion == "failure" or .conclusion == "timed_out")
+                | .details_url | capture("/actions/runs/(?<run>[0-9]+)/").run')
+            for run in $runs; do
+              [ "$run" != "$GITHUB_RUN_ID" ] || continue
+              # These jobs alone, not a release's others.
+              said=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" \
+                --jq "[.jobs[] | select(.name | startswith(\"$prefix\")) | .conclusion // \"running\"] | unique | join(\" \")")
+              url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+              case " $said " in
+                *" running "*|*" cancelled "*) ;;
+                " success ") echo "passed=$url" >> "$GITHUB_OUTPUT"; exit 0 ;;
+                *) failed=${failed:-$url} ;;
+              esac
+            done
           done
-          test "$base" != "$head"
-          # main saves the dependencies' caches that pull requests and trains
-          # restore, and only a run that builds saves one, so a train that
-          # changes what they are keyed on runs every job on main.
-          compare=$(gh api "repos/$GITHUB_REPOSITORY/compare/$base...$GITHUB_SHA" \
-            --jq '(.files | length | tostring), .files[].filename')
-          count=${compare%%$'\n'*}
-          if [ "$count" -ge 300 ]; then
-            echo "The train $url tested this tree, but changes too many files to tell whether the caches' keys changed"
-            exit 0
+          if [ -n "$failed" ]; then
+            echo "failed=$failed" >> "$GITHUB_OUTPUT"
+          else
+            echo "No full run of $commit"
           fi
-          keyed=$(grep -E '^(Cargo\.lock|rust-toolchain\.toml|(.*/)?Cargo\.toml|\.github/workflows/ci\.yml)$' <<< "${compare#*$'\n'}" || true)
-          if [ -n "$keyed" ]; then
-            echo "The train $url tested this tree, but changes $(echo $keyed), so every job runs to save main's caches"
-            exit 0
-          fi
-          echo "This tree is the head of a train whose run passed: $url"
-          echo "tested=$url" >> "$GITHUB_OUTPUT"
-      - name: Sort the run into light, linux, full or tested
-        id: sort
+      - name: Choose lint, full or tested
+        id: kind
         env:
-          TESTED: ${{ steps.train.outputs.tested }}
-        # A rename is listed as the file it removes and the one it adds, so a
-        # file moved out of src/ still counts as touching src/.
+          PASSED: ${{ steps.look.outputs.passed }}
+          FAILED: ${{ steps.look.outputs.failed }}
+          RELEASED: ${{ inputs.commit }}
+          FULL: ${{ inputs.commit && true || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full tests') }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            if [ -n "$TESTED" ]; then
-              echo "Tested by the train's run $TESTED, so every job skips"
-              echo "kind=tested" >> "$GITHUB_OUTPUT"
-            else
-              echo "kind=full" >> "$GITHUB_OUTPUT"
-            fi
-            exit 0
+          if [ -n "$PASSED$FAILED" ]; then
+            echo "This commit had a full run, so every job skips: $PASSED$FAILED"
+            kind=tested
+          elif [ "$FULL" = true ]; then
+            kind=full
+          else
+            kind=lint
           fi
-          files=$(git diff --name-only --no-renames HEAD^1 HEAD)
-          kind=light
-          while IFS= read -r file; do
-            [ -n "$file" ] || continue
-            if [[ "$file" == src/platform/* || "$file" == macos/* \
-              || "$file" == .github/workflows/* \
-              || "$file" == Cargo.lock || "$file" == rust-toolchain.toml \
-              || "$file" =~ (^|/)Cargo\.toml$ || "$file" =~ (^|/)build\.rs$ \
-              || "$file" == install.sh ]]; then
-              echo "$file needs every job"
-              kind=full
-              break
-            fi
-            if ! [[ "$file" == docs/* || "$file" == ARCHITECTURE.md || "$file" == CLAUDE.md \
-              || "$file" == assets/skills/* || "$file" == .claude/skills/* \
-              || "$file" == README.md || "$file" =~ ^crates/[^/]+/README\.md$ ]]; then
-              [ "$kind" = linux ] || echo "$file needs the Linux jobs"
-              kind=linux
-            fi
-          done <<< "$files"
           echo "Kind: $kind"
           echo "kind=$kind" >> "$GITHUB_OUTPUT"
+          # Failing again without testing again: a release publishes nothing,
+          # and main's newest hourly run never passes over a failure.
+          if [ -n "$FAILED" ]; then
+            fix="land the fix"
+            again=
+            [ -z "$RELEASED" ] || fix="land the fix and bump the version again"
+            [ -z "$RELEASED" ] || again=", then this run's"
+            echo "::error::This commit's full run failed: $FAILED. Run its failed jobs again$again if the change isn't why, else $fix."
+            exit 1
+          fi
 
   fmt:
     name: Formatting
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.kind != 'tested' }}
+    needs: kind
+    if: ${{ !cancelled() && needs.kind.outputs.kind != 'tested' }}
     runs-on: ubuntu-latest
     steps:
-      - name: Check that the changes were sorted
-        if: needs.changes.result != 'success'
+      - name: Check that the jobs were chosen
+        if: needs.kind.result != 'success'
         run: |
-          echo "Sorting the changes failed, so the macOS jobs were skipped without a reason"
+          echo "Choosing the jobs failed, so the tests were skipped without a reason"
           exit 1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit }}
       - name: Install the pinned toolchain
         run: rustup toolchain install
       - run: cargo fmt --all --check
@@ -203,18 +195,20 @@ jobs:
         with:
           tool: cargo-deny
       - name: Check the dependencies for RustSec advisories
-        # In this job, which every run but a tested push to main has, so a
-        # lock holding a crate with an advisory fails one of the checks main
-        # requires. deny.toml names the advisories allowed.
+        # In this job, which every change's run has, so a lock holding a
+        # crate with an advisory fails one of the checks main requires.
+        # deny.toml names the advisories allowed.
         run: cargo deny --locked check advisories
 
   clippy:
     name: Clippy (Linux x86_64)
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.kind != 'tested' }}
+    needs: kind
+    if: ${{ !cancelled() && needs.kind.outputs.kind != 'tested' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit }}
       - name: Install the pinned toolchain
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -230,24 +224,24 @@ jobs:
       - name: Clippy with every plugin left out
         run: cargo clippy --locked --all-targets --no-default-features --features net -- -D warnings
       - name: Clippy for macOS's paths
-        # A run whose macOS jobs wait for its train still fails on code, or a
-        # warning, that the train's macOS clippy would reject. Without the net
+        # A change's run has no macOS job, and still fails on code, or a
+        # warning, that macOS's clippy would reject. Without the net
         # feature, which holds the build's only C, nothing needs a macOS
-        # linker or SDK. main runs it too, so the cache its runs save holds
-        # the Apple target's dependencies for the pull requests that restore
-        # it.
-        if: needs.changes.outputs.kind == 'linux' || github.ref == 'refs/heads/main'
+        # linker or SDK; that feature's code, and the browser view's, which
+        # needs it, is checked for macOS by a full run alone.
         run: |
           rustup target add aarch64-apple-darwin
           cargo clippy --locked --all-targets --no-default-features --features phone,merge-queue,routines,coordinator --target aarch64-apple-darwin -- -D warnings
 
   test-linux:
     name: Tests (Linux x86_64)
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.kind != 'tested' }}
+    needs: kind
+    if: needs.kind.outputs.kind == 'full'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit }}
       - name: Count the code's lines
         # The 1.0 refactor measures less code by the total line count, so
         # the summary shows it for each run. tests/it/one_copy.rs caps each
@@ -286,11 +280,13 @@ jobs:
 
   build-macos:
     name: Build the tests (macOS arm64)
-    needs: changes
-    if: needs.changes.outputs.kind == 'full'
+    needs: kind
+    if: needs.kind.outputs.kind == 'full'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit }}
       - name: Install the pinned toolchain
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -319,17 +315,21 @@ jobs:
         with:
           name: macos-tests
           path: tests.tar.zst
-          retention-days: 1
+          # A full run's failed jobs can be run again for 30 days, and the
+          # tests' jobs then need this archive still.
+          retention-days: 30
 
   test-macos-1:
     name: Tests (macOS arm64, 1 of 2)
-    needs: [changes, build-macos]
-    if: needs.changes.outputs.kind == 'full'
+    needs: [kind, build-macos]
+    if: needs.kind.outputs.kind == 'full'
     runs-on: macos-latest
     env:
       PARTITION: 1
     steps: &test-macos-steps
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit }}
       - name: Install the pinned toolchain
         run: rustup toolchain install
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
@@ -350,8 +350,8 @@ jobs:
 
   test-macos-2:
     name: Tests (macOS arm64, 2 of 2)
-    needs: [changes, build-macos]
-    if: needs.changes.outputs.kind == 'full'
+    needs: [kind, build-macos]
+    if: needs.kind.outputs.kind == 'full'
     runs-on: macos-latest
     env:
       PARTITION: 2

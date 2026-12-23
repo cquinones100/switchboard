@@ -50,11 +50,17 @@
 # that commit is on main, the bump is the whole release. Every push to main
 # runs the first job, which reads the version and looks for its release on
 # GitHub. With the release there, as after any ordinary commit, nothing
-# else runs. With none, the commit that set the version is built, tagged
-# `v<version>` once every target and the app have built (so a build that fails leaves no
-# tag) and published; a version tagged and not published, by a run that
-# failed after tagging, is built from its tag's commit and published by the
-# next push to main, once main is checked to hold that commit. The
+# else runs. With none, a full run of CI has to pass on the commit that set
+# the version (ci.yml, called here, which runs all six jobs on it unless a
+# full run of it has finished), and then that commit is built, tagged
+# `v<version>` once every target and the app have built (so a test or a
+# build that fails leaves no tag) and published. A commit whose full run
+# failed fails this on each push after it, untested again, until that run's
+# failed jobs pass on another try or the version is bumped again on top of
+# the fix. A version tagged and not published, by a run that failed after
+# tagging, is built
+# from its tag's commit and published by the next push to main, once main is
+# checked to hold that commit. The
 # commit is found from main's history rather than taken to be the one
 # pushed, since the run of a bump waiting behind another release is dropped
 # for the run of a commit pushed after it, which then makes the bump's
@@ -155,10 +161,23 @@ jobs:
             echo "commit=$commit"
           } >> "$GITHUB_OUTPUT"
 
-  build:
-    name: Build ${{ matrix.target }}
+  full-tests:
+    # ci.yml finds a run of these jobs by this name.
+    name: Full tests of ${{ needs.version.outputs.commit }}
     needs: version
     if: needs.version.outputs.release == 'true'
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      commit: ${{ needs.version.outputs.commit }}
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: [version, full-tests]
+    if: ${{ !cancelled() && needs.full-tests.result == 'success' }}
     strategy:
       fail-fast: true
       matrix:
@@ -237,14 +256,14 @@ jobs:
           rm -r "$name"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ${{ matrix.target }}
+          name: release-${{ matrix.target }}
           path: dist/*
           if-no-files-found: error
 
   app:
     name: Build, sign and notarize the macOS app
-    needs: version
-    if: needs.version.outputs.release == 'true'
+    needs: [version, full-tests]
+    if: ${{ !cancelled() && needs.full-tests.result == 'success' }}
     runs-on: macos-latest
     # The environment holds the certificate and the notarization key, and
     # lets only main deploy, as for the release key.
@@ -348,7 +367,7 @@ jobs:
           rm -r "$name"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: macos-app
+          name: release-macos-app
           path: dist/*
           if-no-files-found: error
 
@@ -356,7 +375,7 @@ jobs:
     name: Tag the commit
     needs: [version, build, app]
     # The tag may be there already, from a run that failed after tagging.
-    if: needs.version.outputs.release == 'true'
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.app.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -407,6 +426,8 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
+          # Never the full tests' archive, which the run holds too.
+          pattern: release-*
           merge-multiple: true
       - name: Check every archive against its checksum
         run: |
