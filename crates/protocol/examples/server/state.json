@@ -634,6 +634,7 @@
                 "paused": true,
                 "paused_at": 1790000000000,
                 "away": false,
+                "held": "held: the full tests failed, so only acme/web#31 opens",
                 "said": "Opened tab 4 for the next item.",
                 "tabs_at_once": 2,
                 "spent": 12.75,

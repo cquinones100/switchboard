@@ -95,6 +95,7 @@ const WATCHED: &[(&str, Covered)] = &[
         Instead("the counts of the view's own groups (`View.groups`)"),
     ),
     ("board.eta", At("AutopilotRun.done_by")),
+    ("board.held", At("AutopilotRun.held")),
     ("board.landedToday", At("AutopilotRun.landed_today")),
     ("board.limit", At("AutopilotRun.spend_limit")),
     (

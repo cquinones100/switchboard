@@ -631,6 +631,9 @@ pub struct AutopilotRun {
     pub paused_at: Option<Millis>,
     /// Whether it holds off while you are away.
     pub away: bool,
+    /// Why it starts nothing but the fix while the default branch's full
+    /// tests fail, in words; none when nothing holds it.
+    pub held: Option<String>,
     /// What it last said.
     pub said: String,
     /// How many tabs it keeps open at once.
