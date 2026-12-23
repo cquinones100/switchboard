@@ -452,6 +452,7 @@ function refused(title, words) {
 }
 
 async function pair() {
+  closeScreen();
   let code;
   try {
     code = await api("/api/pair", {});
@@ -1375,6 +1376,7 @@ async function disconnect() {
 // pairing starts only from its Pair again, so nothing opens a box on the
 // computer by itself.
 function unpaired(title) {
+  closeScreen();
   app.replaceChildren(
     el(
       "div",
@@ -2944,7 +2946,7 @@ function composer() {
 
 const SCREEN_MS = 500; // how often the open screen is read again
 const SCREEN_ZOOM_MOST = 4;
-let screenShown = null; // { n, box, pan, term, error, ctrl, ctrlLit, field, timer, reading, again, pressing, dropped, said, zoom, data, pinch }
+let screenShown = null; // { n, box, pan, term, error, ctrl, ctrlLit, field, timer, reading, again, pressing, dropped, back, said, zoom, data, pinch }
 
 // "Show the screen", a button of the channel's, while Settings offers it.
 function screenButton(tab) {
@@ -3003,9 +3005,11 @@ function openScreen(n) {
     const text = field.value;
     if (!text) return;
     field.value = "";
-    // Given back to the field when it doesn't land.
-    sendKeys({ text }, () => {
-      if (!field.value) field.value = text;
+    // Given back to the field when it doesn't land, before anything typed
+    // since and after any text given back before it.
+    sendKeys({ text }, (s) => {
+      field.value = field.value.slice(0, s.back) + text + field.value.slice(s.back);
+      s.back += text.length;
     });
   };
   typeIt.addEventListener("click", typeNow);
@@ -3030,7 +3034,7 @@ function openScreen(n) {
     el("span", { class: "chip" }, "screen"),
   );
   const box = el("div", { class: "screen term-screen" }, head, pan, error, el("div", { class: "term-keys" }, keys, el("div", { class: "composer" }, field, typeIt)));
-  screenShown = { n, box, pan, term, error, ctrl, ctrlLit: false, field, timer: null, reading: false, again: false, pressing: Promise.resolve(), dropped: 0, said: "", zoom: 1, data: null, pinch: null };
+  screenShown = { n, box, pan, term, error, ctrl, ctrlLit: false, field, timer: null, reading: false, again: false, pressing: Promise.resolve(), dropped: 0, back: 0, said: "", zoom: 1, data: null, pinch: null };
   pinchable(pan);
   document.body.append(box);
   readScreen();
@@ -3069,13 +3073,15 @@ function sendKeys(body, failed) {
   if (!shownNow) return;
   shownNow.said = "";
   const send = async () => {
-    if (screenShown !== shownNow || shownNow.dropped !== dropped) return;
+    if (screenShown !== shownNow) return;
+    if (shownNow.dropped !== dropped) return failed && failed(shownNow);
     try {
       await api("/api/tabs/" + shownNow.n + "/keys", body);
       if (screenShown === shownNow) readScreen();
     } catch (e) {
       shownNow.dropped++;
-      if (failed) failed();
+      shownNow.back = 0;
+      if (failed) failed(shownNow);
       if (screenShown !== shownNow) return;
       shownNow.said = String(e.message || e);
       screenSays("");

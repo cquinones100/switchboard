@@ -96,8 +96,8 @@ pub fn json_of(buf: &Buffer, cursor: Option<(u16, u16)>) -> Value {
     })
 }
 
-/// What `claude-keys` presses: keys by name, or with `-l` text typed as it
-/// is, refused when it holds a control character. A word that names no key
+/// What `claude-keys` presses: one key by name, or with `-l` text typed as
+/// it is, refused when it holds a control character. A word that names no key
 /// is refused rather than typed, as `send-keys` would type it, so a
 /// mistyped name never lands as text.
 pub fn keys_of(words: &[String], text: bool) -> Result<Vec<crate::agent::screen::Press>, String> {
@@ -114,17 +114,14 @@ pub fn keys_of(words: &[String], text: bool) -> Result<Vec<crate::agent::screen:
         }
         return Ok(vec![Press::Text(typed)]);
     }
-    if words.is_empty() {
-        return Err("no key to press".into());
-    }
-    words
-        .iter()
-        .map(|w| {
-            Key::parse(w)
-                .map(Press::Key)
-                .ok_or_else(|| format!("\"{w}\" isn't a key's name"))
-        })
-        .collect()
+    // One key an ask, so the check that Claude still runs comes before
+    // each: keys after one that ended Claude would reach the shell.
+    let [word] = words else {
+        return Err("press one key at a time".into());
+    };
+    Key::parse(word)
+        .map(|k| vec![Press::Key(k)])
+        .ok_or_else(|| format!("\"{word}\" isn't a key's name"))
 }
 
 #[cfg(test)]
@@ -161,11 +158,12 @@ mod tests {
     #[test]
     fn keys_are_named_and_text_typed_as_it_is() {
         let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(
-            keys_of(&words(&["Escape", "C-c", "BTab", "Up"]), false)
-                .unwrap()
-                .len(),
-            4
+        for key in ["Escape", "C-c", "BTab", "Up"] {
+            assert_eq!(keys_of(&words(&[key]), false).unwrap().len(), 1, "{key}");
+        }
+        assert!(
+            keys_of(&words(&["C-c", "Enter"]), false).is_err(),
+            "one key an ask"
         );
         assert!(keys_of(&words(&["Upp"]), false).is_err());
         assert!(keys_of(&[], false).is_err());

@@ -41,6 +41,8 @@
 //!   Claude, whose `claude -p` the stand-in refuses.
 //! - `phone`: the made-up Claude tabs and turns `switchboard phone
 //!   preview` serves the phone app (`phone::preview`).
+//! - `phone_screens`: the screens of those tabs, as the phone's screen view
+//!   reads a Claude pane's.
 //!
 //! The connectors' kept answers (`calendar.json`, `slack.json`,
 //! `slack-threads.json`) are written
@@ -53,6 +55,8 @@ pub mod agent;
 pub mod fixtures;
 #[cfg(feature = "phone")]
 pub mod phone;
+#[cfg(feature = "phone")]
+pub mod phone_screens;
 pub mod services;
 pub mod stand_in;
 pub mod story;

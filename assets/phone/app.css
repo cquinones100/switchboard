@@ -902,6 +902,9 @@ body.refused p { color: var(--dim); }
   line-height: 1.2;
   white-space: pre;
   font-variant-ligatures: none;
+  /* A touch lands on the box that pans, which stays as the rows are drawn
+     again, so a pinch goes on through a redraw. */
+  pointer-events: none;
 }
 .term .term-row { height: 1.2em; }
 .term .t-b { font-weight: 700; }
