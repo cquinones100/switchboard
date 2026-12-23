@@ -9,8 +9,9 @@
 //! pairing, the cookie the device was paired with, and for a write the
 //! app's own `Origin`. A refusal is a 403 with a page that says nothing of
 //! who is allowed (board 169), and a line in this process's log saying
-//! why. No response allows another origin (no CORS headers), and each
-//! carries a strict Content-Security-Policy.
+//! why. Each request is read before it is answered, whole once admitted and
+//! a little of it when refused. No response allows another origin (no CORS
+//! headers), and each carries a strict Content-Security-Policy.
 //!
 //! Ten things change anything. Nine are asked of the server over its socket,
 //! which refuses a pane not running Claude: answering a tab's prompt,
@@ -76,6 +77,10 @@ const FROM: &str = "phone";
 /// How long the server's stream is given before trying again when it
 /// can't be reached.
 const RETRY: Duration = Duration::from_secs(2);
+
+/// The most read of a refused request's body, and how long it is waited for.
+const REFUSED_BYTES: usize = 64 * 1024;
+const REFUSED_WAIT: Duration = Duration::from_secs(2);
 
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
@@ -350,14 +355,54 @@ fn before_pairing(path: &str, method: &Method) -> bool {
 
 /// Every rule in `guard`, before anything else.
 async fn gate(State(app): State<Arc<App>>, mut req: Request, next: Next) -> Response {
+    // The look, which holds nothing of yours, for the refused page too.
+    if req.uri().path() == "/app.css" && req.method() == Method::GET {
+        let (parts, body) = req.into_parts();
+        read_a_little(body).await;
+        let bodiless = Request::from_parts(parts, axum::body::Body::empty());
+        return next.run(bodiless).await;
+    }
+    let refused = refusal(&app, &mut req).await;
+    read_then_answer(refused, req, next).await
+}
+
+/// The answer to a request once its body is read: whole when `guard` admits
+/// it, only a little of it when `refused`.
+async fn read_then_answer(refused: Option<Response>, req: Request, next: Next) -> Response {
+    match refused {
+        None => whole_request(req, next).await,
+        Some(refused) => {
+            read_a_little(req.into_body()).await;
+            refused
+        }
+    }
+}
+
+/// Each request read whole before it is answered: a route that takes no body
+/// (`stop`) would otherwise answer and close the connection with the body
+/// still on its way, which resets it, and the browser can lose the answer.
+pub(super) async fn whole_request(req: Request, next: Next) -> Response {
+    let (parts, body) = req.into_parts();
+    match axum::body::to_bytes(body, images::MAX_BYTES).await {
+        Ok(body) => next.run(Request::from_parts(parts, body.into())).await,
+        Err(_) => (StatusCode::PAYLOAD_TOO_LARGE, "Too large").into_response(),
+    }
+}
+
+/// Up to `REFUSED_BYTES` of a body read and dropped, for a device not
+/// admitted, which must not have more than that kept in memory.
+async fn read_a_little(body: axum::body::Body) {
+    let read = axum::body::to_bytes(body, REFUSED_BYTES);
+    let _ = tokio::time::timeout(REFUSED_WAIT, read).await;
+}
+
+/// The answer to a request `guard` refuses; one it lets through has none,
+/// and its device put on it.
+async fn refusal(app: &Arc<App>, req: &mut Request) -> Option<Response> {
     let Some(From(ip)) = req.extensions().get::<From>().copied() else {
-        return refuse(Refusal::NotOnTailnet, None, req.uri().path());
+        return Some(refuse(Refusal::NotOnTailnet, None, req.uri().path()));
     };
     let path = req.uri().path().to_string();
-    // The look, which holds nothing of yours, for the refused page too.
-    if path == "/app.css" && req.method() == Method::GET {
-        return next.run(req).await;
-    }
     let peer = tokio::task::spawn_blocking({
         let app = app.clone();
         move || {
@@ -380,19 +425,19 @@ async fn gate(State(app): State<Arc<App>>, mut req: Request, next: Next) -> Resp
         // log, so a device refused learns nothing of what runs here.
         Err(why) => {
             super::log::line(&format!("refused {path} from {ip}: {why}"));
-            return refuse(Refusal::NotListed, Some(ip), &path);
+            return Some(refuse(Refusal::NotListed, Some(ip), &path));
         }
     };
     let device = match guard::admit(&rules, peer.as_ref()) {
         Ok(device) => device,
-        Err(refusal) => return refuse(refusal, Some(ip), &path),
+        Err(refusal) => return Some(refuse(refusal, Some(ip), &path)),
     };
     // Off, said only to a device it would answer.
     if settings::setting(Key::PHONE) != Some(Value::Bool(true)) {
         super::log::line(&format!(
             "refused {path} from {ip}: the phone app is off in Settings"
         ));
-        return (StatusCode::SERVICE_UNAVAILABLE, "The phone app is off.").into_response();
+        return Some((StatusCode::SERVICE_UNAVAILABLE, "The phone app is off.").into_response());
     }
     if let Err(refusal) = guard::same_origin(
         &rules,
@@ -401,7 +446,7 @@ async fn gate(State(app): State<Arc<App>>, mut req: Request, next: Next) -> Resp
             .get(header::ORIGIN)
             .and_then(|o| o.to_str().ok()),
     ) {
-        return refuse(refusal, Some(ip), &path);
+        return Some(refuse(refusal, Some(ip), &path));
     }
     if !before_pairing(&path, req.method()) {
         let cookie = req
@@ -409,7 +454,7 @@ async fn gate(State(app): State<Arc<App>>, mut req: Request, next: Next) -> Resp
             .get(header::COOKIE)
             .and_then(|c| c.to_str().ok());
         if let Err(refusal) = guard::paired(&pairing::devices(), &device, cookie) {
-            return refuse(refusal, Some(ip), &path);
+            return Some(refuse(refusal, Some(ip), &path));
         }
     }
     if let Some(builds) = req
@@ -436,7 +481,7 @@ async fn gate(State(app): State<Arc<App>>, mut req: Request, next: Next) -> Resp
         }
     }
     req.extensions_mut().insert(Device(device));
-    next.run(req).await
+    None
 }
 
 /// The build serving the app, as `app.js` and `sw.js` are stamped with it.
@@ -1566,5 +1611,63 @@ mod tests {
             .unwrap();
         assert!(body.ends_with(b"globalThis[\"mermaid\"] = globalThis.__esbuild_esm_mermaid_nm[\"mermaid\"].default;\n"));
         assert!(before_pairing("/mermaid.min.js", &Method::GET));
+    }
+
+    /// What a browser reads when its request's headers arrive, then its
+    /// body, at a route that takes none.
+    async fn answer_to_a_late_body(admitted: bool) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let gate = move |req, next| {
+            let refused = (!admitted).then(|| StatusCode::FORBIDDEN.into_response());
+            read_then_answer(refused, req, next)
+        };
+        let router = Router::new()
+            .route("/stop", post(|| async { "stopped" }))
+            .layer(middleware::from_fn(gate));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await });
+        let mut stream = tokio::net::TcpStream::connect(at).await.unwrap();
+        let head = format!(
+            "POST /stop HTTP/1.1\r\nHost: {at}\r\nConnection: close\r\nContent-Length: 2\r\n\r\n"
+        );
+        let moment = Duration::from_millis(200);
+        stream.write_all(head.as_bytes()).await.unwrap();
+        tokio::time::sleep(moment).await;
+        stream.write_all(b"{}").await.unwrap();
+        // Read once a reset has had time to arrive, which loses an answer
+        // not read yet.
+        tokio::time::sleep(moment).await;
+        let mut out = String::new();
+        let read = stream.read_to_string(&mut out).await;
+        server.abort();
+        read.map_or_else(|e| format!("lost: {e}"), |_| out)
+    }
+
+    #[tokio::test]
+    async fn an_admitted_request_is_answered_once_its_body_is_read() {
+        let out = answer_to_a_late_body(true).await;
+        assert!(out.starts_with("HTTP/1.1 200"), "{out}");
+    }
+
+    #[tokio::test]
+    async fn a_refused_request_gets_its_403_with_a_body_on_its_way() {
+        let out = answer_to_a_late_body(false).await;
+        assert!(out.starts_with("HTTP/1.1 403"), "{out}");
+    }
+
+    #[tokio::test]
+    async fn a_refused_request_is_read_only_so_far() {
+        const CHUNK: usize = 1024;
+        let read = Arc::new(Mutex::new(0));
+        let counted = read.clone();
+        let chunks = (0..images::MAX_BYTES / CHUNK).map(move |_| {
+            *counted.lock().unwrap() += CHUNK;
+            Ok::<_, std::io::Error>(vec![0u8; CHUNK])
+        });
+        let body = axum::body::Body::from_stream(futures_util::stream::iter(chunks));
+        read_a_little(body).await;
+        let read = *read.lock().unwrap();
+        assert!(read <= REFUSED_BYTES + CHUNK, "{read}");
     }
 }
