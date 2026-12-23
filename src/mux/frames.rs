@@ -15,15 +15,19 @@
 //! rectangles' pixels; one with most of it changed, or of another size,
 //! goes on whole. The server (`Server::frame_arrived`) sends it on to each
 //! terminal that gets kitty's pictures, by the way it takes them
-//! (`graphics::frames_way`): the changed rectangles as kitty's frame
+//! (`graphics::frames_way`): to kitty, the changed rectangles as frame
 //! updates (`a=f`) onto the image the terminal holds, where it holds the
 //! frame before; otherwise the whole frame, as an update too where it holds
 //! the id at that size (so the cells showing it never go empty) and as a
-//! new image elsewhere, its pixels in a shared-memory object the server
-//! makes for a terminal on this computer that reads one (`t=s`, Ghostty and
-//! kitty, `graphics::shared_memory`, by its client's word that it is
-//! local), inline and compressed otherwise; and as Chrome's JPEG
-//! whole to `switchboard headless`. A terminal that gets sixel has each
+//! new image elsewhere; to Ghostty, which before 1.4 takes no frame
+//! updates, each frame whole as a new image, to the one of the view's two
+//! images its cells don't show (`SWAP`) on this computer, and in place of
+//! the image they show over SSH, or with a terminal over SSH showing them
+//! too (`graphics::cells_switch`); a whole frame's pixels in a
+//! shared-memory object the server makes for a terminal on this computer
+//! that reads one (`t=s`, Ghostty and kitty, `graphics::shared_memory`, by
+//! its client's word that it is local), inline and compressed otherwise;
+//! and as Chrome's JPEG whole to `switchboard headless`. A terminal that gets sixel has each
 //! frame kept for the server to draw as sixel (src/mux/sixel), and one that
 //! gets neither is sent nothing, nor is one showing another session. Each
 //! terminal's commands are made off the server's task, on a thread of
@@ -284,7 +288,7 @@ fn arrive(
 }
 
 /// The answer to a frame when a terminal showing its pane gets each frame
-/// as a new image (`FramesWay::Whole`), which the view then sends to the
+/// as a new image (`graphics::cells_switch`), which the view then sends to the
 /// image its cells don't show and switches them to, so the picture never
 /// blanks while a frame loads; 0 otherwise, and `UNSAID` for a frame that
 /// went no further (unchanged, or refused), which says neither.
@@ -292,7 +296,7 @@ pub const SWAP: i32 = 2;
 pub const UNSAID: i32 = 1;
 
 /// Whether a frame was taken (its pane being one allowed to send
-/// pictures), and then whether a terminal gets each frame as a new image.
+/// pictures), and then whether its view's cells switch images (`SWAP`).
 pub type Taken = Option<bool>;
 
 /// A browser view's frames connection, `pane` the one its first message
@@ -597,7 +601,7 @@ fn job_for(
     patches: Option<&Arc<Patches>>,
 ) -> Job {
     // Taken as holding no image where it gets each frame as a new one.
-    let fits = way != FramesWay::Whole && held.is_some_and(|h| frame.fits(h));
+    let fits = !way.is_whole() && held.is_some_and(|h| frame.fits(h));
     let patches = patches
         .filter(|p| way != FramesWay::Jpeg && fits && held.is_some_and(|h| h.seq == p.0))
         .cloned();
@@ -616,7 +620,8 @@ fn job_for(
 /// frame they were taken from, else the whole frame, as an update where it
 /// holds the image at that size, else as a new image; Chrome's JPEG whole
 /// for `FramesWay::Jpeg`. A whole frame's pixels go in shared memory
-/// `share` makes for `FramesWay::Shared`, else inline, compressed.
+/// `share` makes for a terminal that reads it (`FramesWay::Shared`, and
+/// `Whole` where `shared`), else inline, compressed.
 fn encode(job: &Job, share: &mut dyn FnMut(&[u8]) -> Option<String>) -> Vec<u8> {
     let (id, frame) = (job.id, &job.frame);
     if job.way == FramesWay::Jpeg {
@@ -631,10 +636,9 @@ fn encode(job: &Job, share: &mut dyn FnMut(&[u8]) -> Option<String>) -> Vec<u8> 
             })
             .collect();
     }
-    let name = if job.way == FramesWay::Shared {
-        share(&frame.rgb)
-    } else {
-        None
+    let name = match job.way {
+        FramesWay::Shared | FramesWay::Whole { shared: true } => share(&frame.rgb),
+        _ => None,
     };
     let packed;
     let pixels = match &name {
@@ -646,6 +650,8 @@ fn encode(job: &Job, share: &mut dyn FnMut(&[u8]) -> Option<String>) -> Vec<u8> 
     };
     if job.fits {
         graphics::frame_update(id, (0, 0), frame.size, pixels)
+    } else if job.way.is_whole() {
+        graphics::frame_again(id, frame.cols, frame.rows, frame.size, pixels)
     } else {
         graphics::frame_new(id, frame.cols, frame.rows, frame.size, pixels)
     }
@@ -691,10 +697,13 @@ impl Server {
         // Said of every terminal showing the pane, sent this frame or
         // passed over.
         let session = self.session_of_tab(tab).map(|s| s.name.clone());
-        let swap = self.clients.values().any(|c| {
-            Some(&c.session) == session.as_ref()
-                && graphics::frames_way(&c.term) == Some(FramesWay::Whole)
-        });
+        let ways: Vec<FramesWay> = self
+            .clients
+            .values()
+            .filter(|c| Some(&c.session) == session.as_ref())
+            .filter_map(|c| graphics::frames_way(&c.term))
+            .collect();
+        let swap = graphics::cells_switch(&ways);
         let jobs: Vec<Job> = ids
             .into_iter()
             .filter_map(|client| self.frame_to(client, key, &a.frame, a.patches.as_ref()))
@@ -763,17 +772,20 @@ impl Server {
     /// `STILL_CHANGING`), isn't sent the newest of a pane's images where it
     /// holds one already: the cells show that one, which would be replaced
     /// in place, and the next frame, to the other image, brings it up to
-    /// date; on an idle page it is sent all the same.
+    /// date; it is looked at again once the page would count as idle, when
+    /// it is sent all the same, so a page's last frame always arrives.
     pub(super) fn frames_owed(&mut self, client: ClientId) {
         let whole = self
             .clients
             .get(&client)
-            .is_some_and(|c| graphics::frames_way(&c.term) == Some(FramesWay::Whole));
+            .and_then(|c| graphics::frames_way(&c.term))
+            .is_some_and(FramesWay::switches);
         let newest = |pane: PaneId| {
             let of_pane = self.frames.latest.iter().filter(|((p, _), _)| *p == pane);
             of_pane.max_by_key(|(_, f)| f.seq).map(|(k, _)| *k)
         };
         let held = self.frames.held.get(&client);
+        let mut withheld = false;
         let owed: Vec<((PaneId, u32), Frame)> = self
             .frames
             .latest
@@ -782,10 +794,15 @@ impl Server {
             .filter(|(k, f)| {
                 let shown_held = held.is_some_and(|h| h.contains_key(k));
                 let changing = f.at.elapsed() < STILL_CHANGING;
-                !(whole && changing && shown_held && newest(k.0) == Some(**k))
+                let wait = whole && changing && shown_held && newest(k.0) == Some(**k);
+                withheld |= wait;
+                !wait
             })
             .map(|(k, f)| (*k, f.clone()))
             .collect();
+        if withheld {
+            self.send_later(STILL_CHANGING, Event::FramesOwed(client));
+        }
         let jobs = owed
             .into_iter()
             .filter_map(|(key, frame)| self.frame_to(client, key, &frame, None))
@@ -1091,9 +1108,26 @@ mod tests {
         .unwrap();
         assert_eq!(unpacked, *now.rgb);
         // A terminal that may not take kitty's animation: a new image, though
-        // it holds the frame before.
+        // it holds the frame before, in shared memory to a Ghostty here.
+        for (shared, pixels) in [(false, "o=z,t=d"), (true, "t=s")] {
+            let out = commands_for(
+                FramesWay::Whole { shared },
+                3,
+                Some(&Held { seq: 4, ..missed }),
+                &now,
+                Some(&patches),
+                &mut share,
+            );
+            assert_eq!(
+                keys(&out),
+                vec![format!(
+                    "a=T,U=1,f=24,s=64,v=32,q=2,i=3,c=10,r=5,p=1,{pixels},m=0"
+                )]
+            );
+        }
+        // A Ghostty over SSH: a new image too, inline.
         let out = commands_for(
-            FramesWay::Whole,
+            FramesWay::InPlace,
             3,
             Some(&Held { seq: 4, ..missed }),
             &now,
@@ -1101,8 +1135,8 @@ mod tests {
             &mut share,
         );
         assert_eq!(
-            keys(&out)[0],
-            "a=T,U=1,f=24,s=64,v=32,q=2,i=3,c=10,r=5,o=z,t=d,m=0"
+            keys(&out),
+            vec!["a=T,U=1,f=24,s=64,v=32,q=2,i=3,c=10,r=5,p=1,o=z,t=d,m=0"]
         );
         // Headless: Chrome's JPEG, whole.
         let out = commands_for(
@@ -1113,7 +1147,10 @@ mod tests {
             Some(&patches),
             &mut share,
         );
-        assert_eq!(keys(&out), vec!["a=T,U=1,f=100,t=d,q=2,i=3,c=10,r=5,m=0"]);
+        assert_eq!(
+            keys(&out),
+            vec!["a=T,U=1,f=100,t=d,q=2,i=3,c=10,r=5,p=1,m=0"]
+        );
     }
 
     #[test]
