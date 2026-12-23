@@ -21,13 +21,17 @@
 //! keychain is asked for. Chrome lets one Chrome at a time use a profile,
 //! so the views share one: the first starts it, the others find it by its
 //! `DevToolsActivePort`, each opens a page of its own in a window of its
-//! own, opened in the background (`new_page`), since a headless window
-//! paints only the page in front and a page alone in its window always is,
-//! so nothing is brought forward: activating a page (`Target.activateTarget`
-//! or `Page.bringToFront`) brings Chrome to the front of the desktop on
-//! macOS, taking the keys from the terminal. A `chrome://` page Chrome opens
-//! itself is closed, and the last view to close closes Chrome. Every view is told of every new tab, so each holds only
-//! those its own page opened and lets the others go. One started while
+//! own, opened in the background (`new_page`), since a window paints only
+//! the page in front of its tabs. On macOS Chrome also counts every such
+//! window after the first as covered by it, and a covered page is hidden
+//! and sends no frames, so each page is told it has the focus as the view
+//! attaches to it (`Emulation.setFocusEmulationEnabled`), which keeps it
+//! visible whatever covers it. Nothing is brought forward: activating a page
+//! (`Target.activateTarget` or `Page.bringToFront`) brings Chrome to the
+//! front of the desktop on macOS, taking the keys from the terminal. A
+//! `chrome://` page Chrome opens itself is closed, and the last view to
+//! close closes Chrome. Every view is told of every new tab, so each holds
+//! only those its own page opened and lets the others go. One started while
 //! another Chrome has the profile (the sign-in window still open) hands its
 //! address to that one and ends, which `launch` says.
 
@@ -839,8 +843,8 @@ pub fn agent_for(version: &str) -> Option<String> {
 const BLANK_GRACE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 
 /// `Target.createTarget`'s options for a view's page: a window of its own,
-/// so its page is always the one in front that gets the frames, opened in
-/// the background, so Chrome isn't brought forward.
+/// so no other view's page is in front of it there, opened in the
+/// background, so Chrome isn't brought forward.
 fn new_page() -> Value {
     json!({ "url": "about:blank", "newWindow": true, "background": true })
 }
@@ -973,6 +977,9 @@ pub async fn drive(
                                 continue;
                             };
                             conn.session = Some(session.to_string());
+                            // Visible, and so painted, even with another
+                            // view's window over its own.
+                            conn.page("Emulation.setFocusEmulationEnabled", json!({ "enabled": true })).await;
                             conn.page("Page.enable", json!({})).await;
                             if let Some(id) = &target {
                                 conn.call("Browser.getWindowForTarget", json!({ "targetId": id }), false, Some(Waiting::Window)).await;
@@ -1704,6 +1711,14 @@ mod tests {
             .unwrap();
         assert_eq!(created["params"]["newWindow"], true);
         assert_eq!(created["params"]["background"], true);
+        assert!(
+            sent.iter().any(|v| {
+                v["method"] == "Emulation.setFocusEmulationEnabled"
+                    && v["sessionId"] == "s-view"
+                    && v["params"]["enabled"] == true
+            }),
+            "the page can be hidden by another view's window: {methods:?}"
+        );
         for activating in ["Target.activateTarget", "Page.bringToFront"] {
             assert!(
                 !methods.contains(&activating),
@@ -1750,6 +1765,150 @@ mod tests {
         assert!(!closed("gone"), "{methods:?}");
         assert!(!told.iter().any(|u| u == "about:blank"), "{told:?}");
         assert!(methods.contains(&"Browser.close"), "{methods:?}");
+    }
+
+    /// Answers every request with a page taller than the view, whose title
+    /// says whether Chrome counts it as visible.
+    async fn serve_a_tall_page(listener: tokio::net::TcpListener) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const PAGE: &str = "<!doctype html><title>loading</title>\
+            <body style='margin:0;height:200000px;background:repeating-linear-gradient(red 0 50px,blue 50px 100px)'>\
+            <script>const say = () => document.title = document.visibilityState;\
+            say(); document.addEventListener('visibilitychange', say)</script>";
+        while let Ok((mut tcp, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let _ = tcp.read(&mut [0; 4096]).await;
+                let answer = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{PAGE}",
+                    PAGE.len()
+                );
+                let _ = tcp.write_all(answer.as_bytes()).await;
+            });
+        }
+    }
+
+    /// Waits for the page to load, then for it to have sent nothing for a
+    /// moment, and scrolls it until it has sent five frames or ten seconds
+    /// have gone, giving how many it sent and the last title it had.
+    async fn frames_as_it_scrolls(
+        asks: &tokio::sync::mpsc::UnboundedSender<Ask>,
+        updates: &mut UnboundedReceiver<Update>,
+    ) -> (usize, String) {
+        let mut title = String::new();
+        let mut loaded = false;
+        loop {
+            let quiet = Duration::from_secs(if loaded { 1 } else { 30 });
+            match tokio::time::timeout(quiet, updates.recv()).await {
+                Ok(Some(Update::Loaded)) => loaded = true,
+                Ok(Some(Update::Title(t))) => title = t,
+                Ok(Some(Update::Failed(why))) => panic!("{why}"),
+                Ok(Some(_)) => {}
+                Ok(None) => panic!("the view ended"),
+                Err(_) => break,
+            }
+        }
+        assert!(loaded, "the page never loaded");
+        let mut frames = 0;
+        let until = Instant::now() + Duration::from_secs(10);
+        while frames < 5 && Instant::now() < until {
+            let _ = asks.send(Ask::Wheel {
+                x: 100.0,
+                y: 100.0,
+                dy: 120.0,
+            });
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            while let Ok(update) = updates.try_recv() {
+                match update {
+                    Update::Frame(_) => frames += 1,
+                    Update::Title(t) => title = t,
+                    _ => {}
+                }
+            }
+        }
+        (frames, title)
+    }
+
+    /// Two views in one real headless Chrome, where one is installed: on
+    /// macOS the first one's window covers the second's.
+    #[test]
+    fn a_second_view_s_page_sends_frames_as_it_scrolls() {
+        let Some(chrome) = crate::views::image::render::any_chrome() else {
+            eprintln!("no Chrome installed, so nothing was tested");
+            return;
+        };
+        let profile = std::env::temp_dir().join(format!("sb-two-views-{}", std::process::id()));
+        let size = Size {
+            css: (800, 600),
+            scale: 1.0,
+            device: (800, 600),
+        };
+        let ws = match launch(&chrome, &profile, size.css, size.scale) {
+            Ok(l) => l.ws,
+            // A Chrome that ends as it starts can't run here (a Linux CI
+            // runner's, refused its sandbox); on macOS, where a window
+            // covers another, the test has to count.
+            Err(why) if why == PROFILE_BUSY && !cfg!(target_os = "macos") => {
+                eprintln!("Chrome can't run here, so nothing was tested");
+                let _ = std::fs::remove_dir_all(&profile);
+                return;
+            }
+            Err(why) => panic!("{why}"),
+        };
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let seen = rt.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/", listener.local_addr().unwrap());
+            tokio::spawn(serve_a_tall_page(listener));
+            let open = |launched| {
+                let (asks, rx) = tokio::sync::mpsc::unbounded_channel();
+                let (tell, updates) = tokio::sync::mpsc::unbounded_channel();
+                tokio::spawn(drive(
+                    ws.clone(),
+                    launched,
+                    url.clone(),
+                    size,
+                    rx,
+                    move |u| {
+                        let _ = tell.send(u);
+                    },
+                ));
+                (asks, updates)
+            };
+            let views = tokio::spawn({
+                let (first, mut from_first) = open(true);
+                let second = open(false);
+                async move {
+                    let one = frames_as_it_scrolls(&first, &mut from_first).await;
+                    let (second, mut from_second) = second;
+                    let two = frames_as_it_scrolls(&second, &mut from_second).await;
+                    (one, two)
+                }
+            })
+            .await;
+            // Closed whatever came of it, so no Chrome is left running.
+            quit(&ws).await;
+            views
+        });
+        profile_free(&profile, Duration::from_secs(10));
+        // Chrome writes in it for a moment more as it ends, making it again,
+        // so it is removed until it has stayed gone for a second.
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut gone = Instant::now();
+        while gone.elapsed() < Duration::from_secs(1) && Instant::now() < until {
+            if profile.exists() {
+                let _ = std::fs::remove_dir_all(&profile);
+                gone = Instant::now();
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let (first, second) = seen.unwrap();
+        for (which, (frames, title)) in [("first", first), ("second", second)] {
+            assert_eq!(title, "visible", "the {which} page");
+            assert!(frames >= 5, "the {which} page sent {frames} frames");
+        }
     }
 }
 
