@@ -2946,7 +2946,7 @@ function composer() {
 
 const SCREEN_MS = 500; // how often the open screen is read again
 const SCREEN_ZOOM_MOST = 4;
-let screenShown = null; // { n, box, pan, term, error, ctrl, ctrlLit, field, timer, reading, again, pressing, dropped, back, said, zoom, data, pinch }
+let screenShown = null; // { n, box, pan, term, error, ctrl, ctrlLit, field, timer, reading, again, said, zoom, data, pinch }
 
 // "Show the screen", a button of the channel's, while Settings offers it.
 function screenButton(tab) {
@@ -3034,7 +3034,7 @@ function openScreen(n) {
     el("span", { class: "chip" }, "screen"),
   );
   const box = el("div", { class: "screen term-screen" }, head, pan, error, el("div", { class: "term-keys" }, keys, el("div", { class: "composer" }, field, typeIt)));
-  screenShown = { n, box, pan, term, error, ctrl, ctrlLit: false, field, timer: null, reading: false, again: false, pressing: Promise.resolve(), dropped: 0, back: 0, said: "", zoom: 1, data: null, pinch: null };
+  screenShown = { n, box, pan, term, error, ctrl, ctrlLit: false, field, timer: null, reading: false, again: false, said: "", zoom: 1, data: null, pinch: null };
   pinchable(pan);
   document.body.append(box);
   readScreen();
@@ -3068,6 +3068,10 @@ function pressKey(name) {
 // press waits for the one before, and once one fails the ones still waiting
 // are dropped, so Enter never lands without the ↓ before it. What failed is
 // said until the next press.
+// One line of presses for every view opened, so a view closed and opened
+// again goes on after the presses still being sent.
+const presses = { chain: Promise.resolve(), dropped: 0, back: 0 };
+
 function sendKeys(body, failed) {
   const shownNow = screenShown;
   if (!shownNow) return;
@@ -3075,22 +3079,22 @@ function sendKeys(body, failed) {
   // Presses already made still go once the view closes; a failure then is
   // said in a toast, the view's line gone with it.
   const send = async () => {
-    if (shownNow.dropped !== dropped) return failed && failed(shownNow);
+    if (presses.dropped !== dropped) return failed && failed(presses);
     try {
       await api("/api/tabs/" + shownNow.n + "/keys", body);
       if (screenShown === shownNow) readScreen();
     } catch (e) {
-      shownNow.dropped++;
-      shownNow.back = 0;
-      if (failed) failed(shownNow);
+      presses.dropped++;
+      presses.back = 0;
+      if (failed) failed(presses);
       const words = String(e.message || e);
       if (screenShown !== shownNow) return toast(words, true);
       shownNow.said = words;
       screenSays("");
     }
   };
-  const dropped = shownNow.dropped;
-  shownNow.pressing = shownNow.pressing.then(send);
+  const dropped = presses.dropped;
+  presses.chain = presses.chain.then(send);
 }
 
 // What the view says: a press's failure, kept until the next press, else
