@@ -9,7 +9,9 @@
 //! job skips those that wait on it, so a skip alone doesn't say: a workflow
 //! with a job waiting on its tests is watched by its scheduled runs, not its
 //! pushes). The newest full run that ended decides, one run again by hand
-//! included; one cancelled says nothing.
+//! included; one cancelled says nothing, nor does one failing with jobs
+//! skipped on a commit whose full run failed before it, which an hourly
+//! workflow does rather than test the commit again.
 //!
 //! A failed run's failed jobs run once more first, so a test that fails now
 //! and then stops nothing: passing then, the run counts as passed, its flaky
@@ -288,6 +290,12 @@ async fn judge(at: &Repo, workflow: &str, main: &impl Main, now: i64) -> Result<
     {
         return passed(at, run, Vec::new());
     }
+    // Before the ones judged go: the failure repeated may be one of them.
+    let failures: Vec<(u64, String)> = runs
+        .iter()
+        .filter(|r| r.event != "push" && r.ended() == Some(false))
+        .map(|r| (r.id, r.commit.clone()))
+        .collect();
     runs.retain(|r| {
         r.id > full.last
             && !full.light.contains(&r.id)
@@ -298,7 +306,11 @@ async fn judge(at: &Repo, workflow: &str, main: &impl Main, now: i64) -> Result<
     for run in runs {
         let jobs = main.jobs(run.id).await?;
         let ok = run.ended() == Some(true);
-        if !(all_ran(&jobs) || (!ok && run.event != "push")) {
+        let repeats = failures
+            .iter()
+            .any(|(id, commit)| *id < run.id && *commit == run.commit);
+        let failed_in_full = !ok && run.event != "push" && !repeats;
+        if !(all_ran(&jobs) || failed_in_full) {
             super::change(&at.common, |q| q.full.light.push(run.id))?;
             continue;
         }

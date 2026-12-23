@@ -428,6 +428,30 @@ fn an_issue_set_aside_while_it_holds_is_opened_again_and_not_once_gone_on_past()
 }
 
 #[test]
+fn a_run_failing_only_because_its_commit_failed_before_says_nothing() {
+    let w = World::new("repeats");
+    w.breaks(2);
+    // The next hour's run of the same commit, which tests nothing.
+    let repeat = |id: u64| {
+        w.run(id, 1, "failure");
+        w.fake.light.borrow_mut().push(id);
+        let mut runs = w.fake.runs.borrow_mut();
+        runs.last_mut().unwrap().commit = "c2".into();
+    };
+    w.fake.failing.borrow_mut()[0] = "Choose the jobs".into();
+    repeat(3);
+    assert_eq!(w.look(), None);
+    assert_eq!(w.full().last, 2, "the failure is still the newest judged");
+    merge_queue::change(&w.repo.common, full::go_on).unwrap();
+    repeat(4);
+    assert_eq!(w.look(), None);
+    assert!(w.full().holds().is_none() && w.full().again.is_none());
+    w.run(2, 3, "success");
+    w.look();
+    assert!(w.full().broken.is_none(), "run again by hand");
+}
+
+#[test]
 fn a_deleted_issue_is_filed_again_and_a_pass_still_ends_the_break() {
     let w = World::new("deleted");
     w.breaks(2);
