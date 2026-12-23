@@ -107,7 +107,12 @@ fn keep(file: &Path, address: &str, zoom: u16) -> io::Result<()> {
     }
     let lock = std::fs::File::create(file.with_extension("lock"))?;
     lock.lock()?;
-    let mut zooms = read(file);
+    // One that can't be read is left as it is, not written over.
+    let mut zooms: BTreeMap<String, u16> = match std::fs::read_to_string(file) {
+        Ok(text) => serde_json::from_str(&text)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
+        Err(e) => return Err(e),
+    };
     if zoom == 100 {
         zooms.remove(&site);
     } else {
@@ -160,10 +165,15 @@ impl Viewer {
     }
 
     /// The window of the terminal that shows the view, whose cell is taken
-    /// over the PTY's, which is the terminal's that said it last.
+    /// over the PTY's, which is the terminal's that said it last. The labels
+    /// go when it draws the page another size, being where things were.
     pub fn shown_in(&mut self, window: Window) {
+        let was = (self.cell, self.window.scale);
         self.window = window;
         self.cell = window.cell.unwrap_or(self.pty_cell);
+        if was != (self.cell, self.window.scale) {
+            self.put_hints_away();
+        }
     }
 
     /// One of the zoom's keys, whatever has the keys in the view.
@@ -207,7 +217,7 @@ impl Viewer {
         match keep(&file(), &self.head.address, self.head.zoom) {
             Ok(()) => true,
             Err(e) => {
-                self.head.note = Some(format!("Couldn't keep the site's zoom: {e}"));
+                self.head.said = Some(format!("Couldn't keep the site's zoom: {e}"));
                 false
             }
         }
@@ -315,9 +325,25 @@ mod tests {
         v.key(ctrl('0'));
         v.key(ctrl('0'));
         assert_eq!(v.head.note, field);
+        // Nor does a resize, another screen or another address take it.
+        v.put_hints_away();
+        v.shown_in(Window {
+            cell: Some((8, 16)),
+            scale: Some(100),
+        });
+        assert_eq!(v.head.note, field);
         v.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert_eq!(v.head.note, None);
-        // The labels are where things were, so they go.
+        // The labels are where things were, so another screen or zoom takes
+        // them away.
+        v.hints = Hints::new(&[((9.0, 9.0), (9.0, 9.0))], (8, 16), 1.0, 80, 40);
+        v.shown_in(v.window);
+        assert!(v.hints.is_some(), "the same window");
+        v.shown_in(Window {
+            cell: Some((16, 32)),
+            scale: Some(200),
+        });
+        assert!(v.hints.is_none());
         v.hints = Hints::new(&[((9.0, 9.0), (9.0, 9.0))], (16, 32), 2.0, 80, 40);
         assert_eq!(v.key(ctrl('=')), Act::Repaint);
         assert!(v.hints.is_none());
@@ -367,6 +393,9 @@ mod tests {
         assert_eq!(read(&file).len(), 1, "100% keeps nothing");
         std::fs::write(&file, r#"{"github.com": 9000}"#).unwrap();
         assert_eq!(kept(&file, "https://github.com/"), 100);
+        std::fs::write(&file, r#"{"example.com": 125,}"#).unwrap();
+        assert!(keep(&file, "https://github.com/", 50).is_err());
+        assert!(std::fs::read_to_string(&file).unwrap().contains("125"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

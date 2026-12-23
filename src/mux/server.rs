@@ -137,8 +137,8 @@ pub enum Event {
     /// What a native client did (src/mux/native).
     Native(ClientId, super::native::wire::FromNative),
     Resize(ClientId, u16, u16),
-    /// A cell's width and height in pixels, from a terminal's window size
-    /// when it said its pixels (src/mux/terminal.rs).
+    /// A terminal's window as it attached or resized: its cell in pixels and
+    /// its screen's scale, each where it said it (src/mux/terminal.rs).
     Window(ClientId, Window),
     /// A client left or its connection ended.
     Gone(ClientId),

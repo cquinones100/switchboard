@@ -505,9 +505,13 @@ impl Viewer {
         Act::Repaint
     }
 
+    /// The labels gone, with their note or what was said of a copy; the
+    /// find field, a note too, stays while it has the keys.
     pub fn put_hints_away(&mut self) {
         self.hints = None;
-        self.head.note = None;
+        if self.find.is_none() {
+            self.head.note = None;
+        }
     }
 
     /// What is drawn over the page: the labels, and the address bar's
@@ -1103,8 +1107,16 @@ pub fn run() -> ExitCode {
             }
             In::Frames(Heard::View(ToView::Window(window))) => {
                 frames.windows = true;
+                let labeled = viewer.hints.is_some();
                 viewer.shown_in(window);
-                Act::Same
+                // Another view may have zoomed the site with no connection
+                // to say so on.
+                let act = viewer.read_zoom();
+                if labeled && viewer.hints.is_none() {
+                    Act::Repaint
+                } else {
+                    act
+                }
             }
             In::Frames(Heard::View(ToView::Zoom)) => viewer.read_zoom(),
             In::Frames(heard) => {
