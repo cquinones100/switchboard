@@ -260,7 +260,6 @@ fn autopilot_left(
     }
 }
 
-/// When a file last changed, in ms; `None` when it isn't there.
 /// The failed full tests of the repository at `repo`'s default branch,
 /// while they hold autopilot (src/merge_queue/full.rs): a small file read.
 fn broken_in(repo: &Path) -> Option<super::pilot::Broken> {
@@ -272,6 +271,7 @@ fn broken_in(repo: &Path) -> Option<super::pilot::Broken> {
     })
 }
 
+/// When a file last changed, in ms; `None` when it isn't there.
 fn modified_ms(path: &Path) -> Option<i64> {
     let at = std::fs::metadata(path).ok()?.modified().ok()?;
     Some(at.duration_since(UNIX_EPOCH).ok()?.as_millis() as i64)

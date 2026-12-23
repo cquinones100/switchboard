@@ -193,7 +193,7 @@ while :; do
 done
 ```
 
-`land-lock pr-status` says where the PR is (`queued <place> of <count>`, `testing ci/train-<id>`, `testing next ci/train-<id>` in the train ahead of the one under test, `merged`, `dropped <why>`, or `held <why> · queued <place> of <count>` while something stops the whole queue), and the queue says on the tab's phase what happens to it. `queued … · waiting for #<issue> to fix the full tests` means the default branch's full tests failed and only their fix lands: the PR keeps its place and the queue goes on by itself once that lands, so keep watching, and tell the user when it is what the PR waits on. Tell the user that you are watching and that they can keep working in the meantime. When it exits:
+`land-lock pr-status` says where the PR is (`queued <place> of <count>`, `testing ci/train-<id>`, `testing next ci/train-<id>` in the train ahead of the one under test, `merged`, `dropped <why>`, or `held <why> · queued <place> of <count>` while something stops the whole queue), and the queue says on the tab's phase what happens to it. `queued … · waiting for #<issue> to fix the full tests` means the default branch's full tests failed and only their fix lands: the PR keeps its place and the queue goes on by itself once that lands, so keep watching. The watch prints nothing of it: run `land-lock pr-status` when the user asks what the PR waits on. Tell the user that you are watching and that they can keep working in the meantime. When it exits:
 
 - `merged`: the queue merged it. Go to "Deploy and test".
 - `closed`: leave the worktree alone and reply `queue-and-clean: fail: PR closed without merging`.

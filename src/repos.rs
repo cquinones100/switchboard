@@ -1653,13 +1653,6 @@ pub fn full_tests_of(entry: &Map<String, Value>) -> Option<String> {
         .map(|w| w.trim().to_string())
 }
 
-/// `fullTests` of the repository at `dir`, from the files alone, as
-/// `tickets_known` reads.
-pub fn full_tests_known(dir: &Path) -> Option<String> {
-    let data = read_safely();
-    keys_known(dir).find_map(|k| full_tests_of(&entry_of(&data, &k)))
-}
-
 /// Whether `name` can be a workflow's file in `.github/workflows`, as
 /// GitHub's API takes it.
 pub fn workflow_ok(name: &str) -> bool {

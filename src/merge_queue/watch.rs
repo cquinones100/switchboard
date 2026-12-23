@@ -181,7 +181,19 @@ async fn second_try(at: &Repo, main: &impl Main, now: i64) -> Result<()> {
     let Some(mut again) = full.again else {
         return Ok(());
     };
-    let run = main.run(again.run).await?;
+    let run = match main.run(again.run).await {
+        Ok(run) => run,
+        // Deleted, or not to be read for as long as it may take: the next
+        // run says.
+        Err(e)
+            if crate::net::kind_of(&e) == Some(&crate::net::ErrorKind::NotFound)
+                || (again.since > 0 && now - again.since > AGAIN_MS) =>
+        {
+            super::change(&at.common, |q| q.full.again = None)?;
+            return Ok(());
+        }
+        Err(e) => return Err(e),
+    };
     if again.since == 0 {
         if run.attempt == again.attempt {
             return try_again(at, main, &run, again.names, now).await;

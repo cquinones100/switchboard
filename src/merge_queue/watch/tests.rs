@@ -25,6 +25,10 @@ struct Fake {
     deleted: Cell<bool>,
 }
 
+fn gone(words: &str) -> anyhow::Error {
+    crate::net::ServiceError::new(crate::net::ErrorKind::NotFound, "GitHub", words).into()
+}
+
 impl Main for Fake {
     async fn runs(&self, _workflow: &str, _branch: &str) -> Result<Vec<Run>> {
         Ok(self.runs.borrow().clone())
@@ -32,7 +36,8 @@ impl Main for Fake {
 
     async fn run(&self, id: u64) -> Result<Run> {
         let runs = self.runs.borrow();
-        Ok(runs.iter().find(|r| r.id == id).cloned().unwrap())
+        let found = runs.iter().find(|r| r.id == id).cloned();
+        found.ok_or_else(|| gone("Not Found"))
     }
 
     async fn jobs(&self, run: u64) -> Result<Vec<Job>> {
@@ -92,12 +97,7 @@ impl Main for Fake {
 
     async fn fixes(&self, _issue: u64, _branch: &str) -> Result<Fixes> {
         if self.deleted.get() {
-            return Err(crate::net::ServiceError::new(
-                crate::net::ErrorKind::NotFound,
-                "GitHub",
-                "Could not resolve to an Issue",
-            )
-            .into());
+            return Err(gone("Could not resolve to an Issue"));
         }
         Ok(self.fixes.borrow().clone())
     }
@@ -284,6 +284,17 @@ fn a_second_try_from_before_the_fix_landed_holds_nothing_after_it() {
     w.run(3, 2, "failure");
     assert_eq!(w.look(), None);
     assert!(w.full().broken.is_none() && w.full().again.is_none());
+}
+
+#[test]
+fn a_second_try_whose_run_was_deleted_is_given_up_on_for_the_next_run() {
+    let w = World::new("gone");
+    w.run(2, 1, "failure");
+    w.look();
+    w.fake.runs.borrow_mut().clear();
+    assert_eq!(w.look(), None);
+    assert!(w.full().again.is_none());
+    assert!(w.breaks(3).is_some());
 }
 
 #[test]
