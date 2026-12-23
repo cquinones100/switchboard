@@ -35,7 +35,7 @@ const NATIVE: &[(&str, Covered)] = &[
     ("FromNative.Run", At("FrontendMessage.Run")),
     (
         "FromNative.Picked",
-        Instead("nothing: the server counts the actions a frontend runs"),
+        Instead("nothing yet: the core protocol's runs aren't counted for the habits"),
     ),
     ("FromNative.Notices", At("FrontendMessage.Notifications")),
     (

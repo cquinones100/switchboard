@@ -376,10 +376,10 @@ final class Actions {
             model.waiting = row.id
             return
         }
-        if let command = row.command { outside.send(.picked(command)) }
         let form = now.form(for: row)
         closePalette()
-        if let form { return show(form) }
+        if let form { return show(form, for: row.command) }
+        pick(row.command)
         switch row.does {
         case .action(let name, let on): client?.run(name, on: on)
         case .inApp(let value, let pane, let command):
@@ -390,6 +390,11 @@ final class Actions {
             }
         case .command(let command): run(command, at: now.place)
         }
+    }
+
+    /// Says which of the server's commands runs, just before it does.
+    private func pick(_ command: String?) {
+        if let command { outside.send(.picked(command)) }
     }
 
     /// Runs a command over the native connection, which acts on what is in
@@ -410,8 +415,8 @@ final class Actions {
 
     // MARK: A form
 
-    private func show(_ form: ActionForm) {
-        let model = FormModel(form)
+    private func show(_ form: ActionForm, for command: String?) {
+        let model = FormModel(form, for: command)
         let panel = KeyPanel(
             .sheet,
             FormView(
@@ -448,6 +453,7 @@ final class Actions {
         if model.runsOnceKept { return }
         (model.isRunning, model.wrong) = (true, nil)
         let ready = model.form
+        pick(model.command)
         // It stays up until it has run, so a refusal loses nothing typed.
         client.run(ready.action, on: ready.on, given: ready.given) { [weak self] outcome in
             guard let self, form?.model === model else { return false }

@@ -787,7 +787,8 @@ impl Server {
     /// program. `None` when it ends nothing there. The macOS app draws its
     /// panes over the native connection and names none, so it is asked about
     /// whatever the tab runs, hidden or parked too, and about a pane while
-    /// "Ask before closing a pane" is on, as the keys ask.
+    /// "Ask before closing a pane" is on, as `M-b &` and `M-b x` ask: that
+    /// setting is no part of the first.
     pub(super) fn would_end(
         &self,
         asking: ConnectionId,

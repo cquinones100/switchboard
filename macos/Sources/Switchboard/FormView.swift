@@ -12,7 +12,10 @@ final class FormModel: ObservableObject {
     @Published var keeping = 0
     @Published var runsOnceKept = false
 
-    init(_ form: ActionForm) { self.form = form }
+    /// The server's command it stands for.
+    let command: String?
+
+    init(_ form: ActionForm, for command: String? = nil) { (self.form, self.command) = (form, command) }
 }
 
 /// Board 247: what an action needs, a row for each.
