@@ -311,9 +311,10 @@ impl Remote {
                 return Err("its Claude is showing a prompt: answer that first".into());
             }
             (true, None) if waiting && self.scrolled_back(ctx, pane) => {
-                return Err(
-                    "its Claude's view is scrolled up past what it waits on: scroll it down at the computer".into(),
-                );
+                return Err(format!(
+                    "its Claude's view is scrolled up past what it waits on: scroll it down at the computer{}",
+                    on_its_screen()
+                ));
             }
             // The folder trust dialog before its session starts, which Enter
             // would confirm unseen, is answered as one, its footer read as an
@@ -341,9 +342,10 @@ impl Remote {
                 ));
             }
             (true, _) if !how.after_draft && self.draft(ctx, pane).is_some() => {
-                return Err(
-                    "its Claude has a draft in its prompt box, which would go with this: send it or clear it at the computer".into(),
-                );
+                return Err(format!(
+                    "its Claude has a draft in its prompt box, which would go with this: send it or clear it at the computer{}",
+                    on_its_screen()
+                ));
             }
             (true, _) => {
                 ctx.type_into_claude(pane, screen::message_presses(reply));

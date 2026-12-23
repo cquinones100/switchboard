@@ -6075,8 +6075,11 @@ fn the_phone_reads_a_claude_panes_screen_and_presses_keys_in_it() {
         &format!(r"{CLEAR}; printf '\033[31mred words\033[0m\n'; {LISTEN}"),
     ]);
     server.ok(&["send-keys", "-t", &pane, "Enter"]);
+    // Printed on a line of their own, not only in the command typed.
     wait_until(&server, "the red words shown", || {
-        screen(&server, &pane).contains("red words")
+        screen(&server, &pane)
+            .lines()
+            .any(|l| l.trim() == "red words")
     });
     let read: Value = serde_json::from_str(&server.ok(&["claude-screen", "-t", &pane])).unwrap();
     assert_eq!((read["cols"].clone(), read["rows"].clone()), before);
