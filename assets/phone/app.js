@@ -323,6 +323,10 @@ async function requestWithin(path, body, ms) {
     return data;
   } catch (e) {
     if (stop && stop.signal.aborted) throw givenUp();
+    // No answer at all (the connection dropped: fetch's TypeError), or the
+    // phone app's process losing the server once it had the ask (503): it
+    // may have been done all the same.
+    if (e instanceof TypeError || e.status === 503) e.unsure = true;
     throw e;
   } finally {
     clearTimeout(timer);
@@ -347,7 +351,7 @@ async function request(path, body, signal) {
     await start();
     throw new Error("refused");
   }
-  if (!res.ok) throw new Error((data && data.error) || res.statusText);
+  if (!res.ok) throw Object.assign(new Error((data && data.error) || res.statusText), { status: res.status });
   return data;
 }
 
@@ -1626,7 +1630,7 @@ function openOpened() {
   }
   const field = app.querySelector(".composer textarea");
   const drafting = (!!field && field.value.trim() !== "") || state.chosen.length > 0;
-  if (drafting || state.menu || !state.tabs.some((t) => number(t) === o.pane)) return false;
+  if (drafting || state.menu || screenShown || !state.tabs.some((t) => number(t) === o.pane)) return false;
   openTab(o.pane);
   return true;
 }
