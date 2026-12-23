@@ -25,8 +25,8 @@ default-run = "switchboard"
 # `default-members` names them all, so fmt, clippy and the tests run over
 # every crate with no flag.
 [workspace]
-members = ["crates/ui", "crates/plugin-api", "crates/vim", "crates/highlight", "crates/diff", "crates/notes"]
-default-members = [".", "crates/ui", "crates/plugin-api", "crates/vim", "crates/highlight", "crates/diff", "crates/notes"]
+members = ["crates/ui", "crates/plugin-api", "crates/protocol", "crates/vim", "crates/highlight", "crates/diff", "crates/notes"]
+default-members = [".", "crates/ui", "crates/plugin-api", "crates/protocol", "crates/vim", "crates/highlight", "crates/diff", "crates/notes"]
 
 [[bin]]
 name = "switchboard"
@@ -47,6 +47,8 @@ anyhow = "1"
 switchboard-ui = { path = "crates/ui" }
 # What a plugin and the workspace say to each other (crates/plugin-api).
 switchboard-plugin-api = { path = "crates/plugin-api", features = ["release", "async"] }
+# What the server and any frontend of it say to each other (crates/protocol).
+switchboard-protocol = { path = "crates/protocol" }
 # The diff (crates/diff), an app of its own and the first plugin, which
 # `switchboard diff` loads in its own process.
 switchboard-diff = { path = "crates/diff" }

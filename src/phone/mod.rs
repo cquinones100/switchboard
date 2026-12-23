@@ -10,6 +10,8 @@ pub mod drawer;
 pub mod guard;
 pub mod identity;
 pub mod images;
+#[cfg(test)]
+mod in_protocol;
 pub mod log;
 pub mod looks;
 pub mod mission;

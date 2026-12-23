@@ -1,0 +1,75 @@
+[
+  {
+    "type": "ask",
+    "request": 2,
+    "wanted": {
+      "type": "history",
+      "pane": 15,
+      "first": 1100,
+      "rows": 100
+    }
+  },
+  {
+    "type": "ask",
+    "request": 3,
+    "wanted": {
+      "type": "earlier",
+      "pane": 15,
+      "before": 410
+    }
+  },
+  {
+    "type": "ask",
+    "request": 4,
+    "wanted": {
+      "type": "pr",
+      "pr": "acme/web#41"
+    }
+  },
+  {
+    "type": "ask",
+    "request": 5,
+    "wanted": {
+      "type": "ticket",
+      "ticket": "ABC-121"
+    }
+  },
+  {
+    "type": "ask",
+    "request": 6,
+    "wanted": {
+      "type": "note",
+      "note": "Work/Webhooks.md"
+    }
+  },
+  {
+    "type": "ask",
+    "request": 7,
+    "wanted": {
+      "type": "picture",
+      "picture": "after.png"
+    }
+  },
+  {
+    "type": "ask",
+    "request": 8,
+    "wanted": {
+      "type": "offers",
+      "on": {
+        "type": "item",
+        "view": "prs",
+        "item": "pr:acme/web#41"
+      }
+    }
+  },
+  {
+    "type": "ask",
+    "request": 9,
+    "wanted": {
+      "type": "offers",
+      "on": {
+        "type": "nothing"
+      }
+    }
+  }
+]

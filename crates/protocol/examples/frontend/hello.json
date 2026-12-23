@@ -1,0 +1,73 @@
+[
+  {
+    "type": "hello",
+    "frontend": "phone",
+    "version": 1,
+    "parts": [
+      {
+        "type": "tabs"
+      },
+      {
+        "type": "prompts"
+      }
+    ],
+    "last": null
+  },
+  {
+    "type": "hello",
+    "frontend": "mac",
+    "version": 1,
+    "parts": [
+      {
+        "type": "tabs"
+      },
+      {
+        "type": "panes"
+      },
+      {
+        "type": "prompts"
+      },
+      {
+        "type": "grid",
+        "pane": 15
+      },
+      {
+        "type": "conversation",
+        "pane": 15
+      },
+      {
+        "type": "prs"
+      },
+      {
+        "type": "tickets"
+      },
+      {
+        "type": "notes"
+      },
+      {
+        "type": "views"
+      },
+      {
+        "type": "notifications"
+      },
+      {
+        "type": "settings"
+      },
+      {
+        "type": "actions"
+      },
+      {
+        "type": "jobs"
+      }
+    ],
+    "last": {
+      "run": "2f6b",
+      "change": 418,
+      "parts": [
+        {
+          "type": "tabs"
+        }
+      ]
+    }
+  }
+]

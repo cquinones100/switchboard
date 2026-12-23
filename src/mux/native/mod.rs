@@ -56,6 +56,8 @@
 
 pub mod boxes;
 mod commands;
+#[cfg(test)]
+mod in_protocol;
 mod mac_keys;
 pub mod notices;
 mod pictures;

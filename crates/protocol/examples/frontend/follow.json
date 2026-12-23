@@ -1,0 +1,15 @@
+[
+  {
+    "type": "follow",
+    "request": 1,
+    "parts": [
+      {
+        "type": "tabs"
+      },
+      {
+        "type": "conversation",
+        "pane": 15
+      }
+    ]
+  }
+]

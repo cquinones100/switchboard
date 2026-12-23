@@ -1,0 +1,28 @@
+[
+  {
+    "type": "answer",
+    "request": 40,
+    "question": 3,
+    "answer": {
+      "type": "choice",
+      "value": "yes"
+    }
+  },
+  {
+    "type": "answer",
+    "request": 41,
+    "question": 4,
+    "answer": {
+      "type": "words",
+      "text": "123456"
+    }
+  },
+  {
+    "type": "answer",
+    "request": 42,
+    "question": 5,
+    "answer": {
+      "type": "closed"
+    }
+  }
+]

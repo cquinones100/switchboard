@@ -1,0 +1,25 @@
+[
+  {
+    "type": "looking",
+    "tab": 12,
+    "focused": true,
+    "panes": [
+      {
+        "pane": 15,
+        "cols": 120,
+        "rows": 40
+      },
+      {
+        "pane": 16,
+        "cols": 80,
+        "rows": 40
+      }
+    ]
+  },
+  {
+    "type": "looking",
+    "tab": null,
+    "focused": false,
+    "panes": []
+  }
+]

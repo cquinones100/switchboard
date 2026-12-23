@@ -1,0 +1,65 @@
+[
+  {
+    "type": "welcome",
+    "run": "2f6b",
+    "parts": [
+      "tabs",
+      "panes",
+      "prompts",
+      "conversation",
+      "prs",
+      "tickets",
+      "views",
+      "actions",
+      "jobs"
+    ],
+    "views": [
+      "landing",
+      "prs",
+      "usage"
+    ],
+    "actions": [
+      "answer",
+      "message",
+      "stop",
+      "close-tab",
+      "new-claude"
+    ],
+    "options": [
+      "open",
+      "leave-merge-queue"
+    ],
+    "claude_panes_only": true,
+    "listed_places_only": true
+  },
+  {
+    "type": "welcome",
+    "run": "2f6b",
+    "parts": [
+      "tabs",
+      "panes",
+      "prompts",
+      "grid",
+      "conversation",
+      "prs",
+      "tickets",
+      "notes",
+      "views",
+      "notifications",
+      "settings",
+      "actions",
+      "jobs"
+    ],
+    "views": [
+      "prs"
+    ],
+    "actions": [
+      "close-tab"
+    ],
+    "options": [
+      "open"
+    ],
+    "claude_panes_only": false,
+    "listed_places_only": false
+  }
+]

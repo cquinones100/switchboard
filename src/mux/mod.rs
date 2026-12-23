@@ -15,6 +15,8 @@
 //! - `procinfo`: a pane's processes: their directory and command.
 //! - `layout`: a tab's panes as a tree of splits.
 //! - `keys`: which key does what.
+//! - `sides`: which commands are the server's and which a frontend's own,
+//!   once a frontend speaks the core protocol (crates/protocol).
 //! - `compose`: drawing a client's screen, sending only what changed.
 //! - `server`: the server task, owning all of it.
 //! - `commands`: what shells, hooks and skills ask of the server.
@@ -77,6 +79,7 @@ pub mod respawn;
 pub mod saver;
 mod scroll;
 pub mod server;
+pub mod sides;
 pub mod sixel;
 pub mod socket;
 pub mod tab_digits;

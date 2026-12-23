@@ -1,0 +1,246 @@
+[
+  {
+    "type": "reply",
+    "request": 2,
+    "reply": {
+      "type": "history",
+      "pane": 15,
+      "total": 1200,
+      "rows": [
+        {
+          "row": 0,
+          "runs": [
+            {
+              "col": 0,
+              "cells": [
+                "o",
+                "k"
+              ],
+              "foreground": 2,
+              "background": null,
+              "styles": [
+                "bold"
+              ],
+              "link": null
+            },
+            {
+              "col": 3,
+              "cells": [
+                "d",
+                "o",
+                "c",
+                "s"
+              ],
+              "foreground": [
+                120,
+                160,
+                255
+              ],
+              "background": 0,
+              "styles": [
+                "underlined"
+              ],
+              "link": "https://example.com/docs"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "type": "reply",
+    "request": 3,
+    "reply": {
+      "type": "earlier",
+      "pane": 15,
+      "messages": [
+        {
+          "place": 0,
+          "who": {
+            "type": "you"
+          },
+          "text": "Retry a failed webhook with backoff.",
+          "pictures": [
+            {
+              "id": "error.png",
+              "title": ""
+            }
+          ],
+          "at": 1790000000000,
+          "queued": false
+        }
+      ],
+      "from": 0,
+      "earlier": false
+    }
+  },
+  {
+    "type": "reply",
+    "request": 4,
+    "reply": {
+      "type": "pr",
+      "pr": {
+        "pr": {
+          "id": "acme/web#41",
+          "title": "Retry a failed webhook",
+          "url": "https://github.com/acme/web/pull/41",
+          "line": "changes asked · 1 failing",
+          "state": "open",
+          "in_merge_queue": false,
+          "review": "changes_asked",
+          "checks": {
+            "passed": 11,
+            "failed": 1,
+            "running": 0
+          },
+          "read": {
+            "at": 1790000000000,
+            "reading": false,
+            "failed": null
+          }
+        },
+        "checks": [
+          {
+            "name": "test",
+            "state": "failed"
+          },
+          {
+            "name": "lint",
+            "state": "passed"
+          },
+          {
+            "name": "build",
+            "state": "running"
+          }
+        ],
+        "text": "Retry a failed webhook up to **five** times."
+      }
+    }
+  },
+  {
+    "type": "reply",
+    "request": 5,
+    "reply": {
+      "type": "ticket",
+      "ticket": {
+        "ticket": {
+          "id": "ABC-121",
+          "title": "Webhooks give up after one try",
+          "url": "https://linear.app/acme/issue/ABC-121",
+          "line": "In Review",
+          "state": "working",
+          "read": {
+            "at": 1790000000000,
+            "reading": false,
+            "failed": null
+          }
+        },
+        "text": "A webhook that fails once is lost."
+      }
+    }
+  },
+  {
+    "type": "reply",
+    "request": 6,
+    "reply": {
+      "type": "note",
+      "note": {
+        "note": {
+          "id": "Work/Webhooks.md",
+          "title": "Webhooks",
+          "line": "2 of 5 left",
+          "state": "open",
+          "read": {
+            "at": 1790000000000,
+            "reading": false,
+            "failed": null
+          }
+        },
+        "text": "- [ ] Retry\n- [x] Log it"
+      }
+    }
+  },
+  {
+    "type": "reply",
+    "request": 7,
+    "reply": {
+      "type": "picture",
+      "picture": "after.png",
+      "media": "image/png",
+      "data": "iVBORw0KGgo="
+    }
+  },
+  {
+    "type": "reply",
+    "request": 8,
+    "reply": {
+      "type": "offers",
+      "offers": [
+        {
+          "action": "remind",
+          "words": "Remind me",
+          "allowed": true,
+          "why_not": null,
+          "asks": false,
+          "choices": {
+            "when": [
+              {
+                "value": "20 minutes",
+                "words": "20 minutes",
+                "detail": "2:20 PM",
+                "group": null
+              },
+              {
+                "value": "tomorrow",
+                "words": "Tomorrow",
+                "detail": "Tue 9 AM",
+                "group": null
+              }
+            ]
+          }
+        },
+        {
+          "action": "new-claude",
+          "words": "New tab, running Claude",
+          "allowed": true,
+          "why_not": null,
+          "asks": false,
+          "choices": {
+            "place": [
+              {
+                "value": "~/web",
+                "words": "web",
+                "detail": "",
+                "group": "Repositories"
+              }
+            ]
+          }
+        },
+        {
+          "action": "stop",
+          "words": "Stop Claude",
+          "allowed": false,
+          "why_not": "It isn't working.",
+          "asks": false,
+          "choices": {}
+        }
+      ]
+    }
+  },
+  {
+    "type": "reply",
+    "request": 9,
+    "reply": {
+      "type": "kept",
+      "picture": "error.png"
+    }
+  },
+  {
+    "type": "reply",
+    "request": 10,
+    "reply": {
+      "type": "refused",
+      "why": "There is no pane 15."
+    }
+  }
+]

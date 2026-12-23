@@ -1,0 +1,16 @@
+[package]
+name = "switchboard-protocol"
+version.workspace = true
+license.workspace = true
+edition = "2024"
+rust-version = "1.99"
+description = "What Switchboard's server and any frontend of it (the terminal, the macOS app, the phone) say to each other, as plain versioned types"
+publish = false
+
+# Of the workspace's crates, none, and nothing to draw with: a frontend is
+# built from this alone, and one in another language from examples/.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
