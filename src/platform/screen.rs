@@ -8,9 +8,11 @@
 //! permission asked (only their titles need one), so the terminal's window
 //! is found among those of the programs this one runs under, or, where a
 //! terminal runs its shells from a daemon (iTerm2), of the app it names
-//! itself as. Of several, it is the one whose size in pixels is
-//! nearest above the size the terminal says its cells fill. With every
-//! screen of one scale there is nothing to find. On Linux nothing says it,
+//! itself as. Of several, it is the front one of those its cells fill but
+//! for a title bar and padding, else (Switchboard in one of the terminal's
+//! own splits) the front one: it is looked for as you attach or resize the
+//! terminal, which is then in front. With every screen of one scale there
+//! is nothing to find. On Linux nothing says it,
 //! and the view goes by the font.
 
 /// A rectangle on the desktop, in points.
@@ -31,6 +33,9 @@ impl Area {
     }
 }
 
+/// The most points a terminal's window has past its cells, across and down.
+const PADDING: (f64, f64) = (60.0, 120.0);
+
 /// A screen: where it is, and its scale in hundredths.
 type Screen = (Area, u16);
 
@@ -49,24 +54,17 @@ fn scale_of(screens: &[Screen], windows: &[Area], pixels: (u16, u16)) -> Option<
         let most = shared.max_by(|a, b| a.0.total_cmp(&b.0));
         most.filter(|(shared, _)| *shared > 0.0).map(|(_, s)| s)
     };
-    // What the window has in pixels past what its cells fill (its title bar
-    // and padding); one smaller than its cells isn't it.
-    let spare = |window: &Area, scale: u16| {
+    // Whether the cells fill the window but for its padding, title bar and
+    // tabs, in points; one smaller than its cells isn't it.
+    let filled = |window: &Area, scale: u16| {
         let scale = f64::from(scale) / 100.0;
-        let across = window.w * scale - f64::from(pixels.0);
-        let down = window.h * scale - f64::from(pixels.1);
-        (across > -2.0 && down > -2.0).then_some(across + down)
+        let across = window.w - f64::from(pixels.0) / scale;
+        let down = window.h - f64::from(pixels.1) / scale;
+        (-2.0..=PADDING.0).contains(&across) && (-2.0..=PADDING.1).contains(&down)
     };
     let placed: Vec<(&Area, u16)> = windows.iter().filter_map(|w| Some((w, on(w)?))).collect();
-    if pixels == (0, 0) {
-        return placed.first().map(|(_, scale)| *scale);
-    }
-    placed
-        .iter()
-        .filter_map(|(w, scale)| Some((spare(w, *scale)?, *scale)))
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .or_else(|| placed.first().map(|(_, scale)| (0.0, *scale)))
-        .map(|(_, scale)| scale)
+    let its = placed.iter().find(|(w, scale)| filled(w, *scale));
+    its.or(placed.first()).map(|(_, scale)| *scale)
 }
 
 /// The scale of the screen this terminal's window is on, in hundredths, its
@@ -342,8 +340,25 @@ mod tests {
         let windows = [other, retina];
         assert_eq!(scale_of(&two(), &windows, (1590, 1130)), Some(200));
         assert_eq!(scale_of(&two(), &windows, (990, 660)), Some(100));
+        // One of the terminal's splits fills neither: the one in front.
+        assert_eq!(scale_of(&two(), &windows, (700, 300)), Some(100));
         // None is large enough (it was just resized): the one in front.
         assert_eq!(scale_of(&two(), &windows, (3000, 3000)), Some(100));
+    }
+
+    /// A window filling each of two 4K screens, one of them at twice the
+    /// scale, has the same pixels on both.
+    #[test]
+    fn of_two_windows_its_cells_fill_it_is_the_one_in_front() {
+        let screens = [
+            (at(0.0, 0.0, 1920.0, 1080.0), 200),
+            (at(1920.0, 0.0, 3840.0, 2160.0), 100),
+        ];
+        let retina = at(0.0, 25.0, 1920.0, 1055.0);
+        let other = at(1920.0, 25.0, 3840.0, 2135.0);
+        for (windows, scale) in [([retina, other], 200), ([other, retina], 100)] {
+            assert_eq!(scale_of(&screens, &windows, (3836, 2050)), Some(scale));
+        }
     }
 
     #[cfg(target_os = "macos")]

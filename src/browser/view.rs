@@ -570,6 +570,10 @@ impl Viewer {
         if m.row < self.head.rows() {
             let was_editing = self.head.editing.is_some();
             let press = self.head.mouse(m);
+            // The address edited takes the keys from the find field.
+            if self.head.editing.is_some() && self.find.take().is_some() {
+                self.head.note = None;
+            }
             let act = self.act(press);
             return Self::ended(was_editing, self.head.editing.is_some(), act);
         }
@@ -1459,6 +1463,11 @@ mod tests {
         v.open_find();
         assert_eq!(v.key(key(KeyCode::Esc, KeyModifiers::NONE)), Act::Redraw);
         assert_eq!(v.head.note, None);
+        // A click on the address closes it, so the keys go where they show.
+        v.open_find();
+        v.mouse(click(20, 0));
+        assert!(v.head.editing.is_some());
+        assert_eq!((v.find.as_deref(), v.head.note.as_deref()), (None, None));
     }
 
     #[test]

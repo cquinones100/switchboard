@@ -75,6 +75,9 @@ fn file() -> PathBuf {
     crate::paths::state_dir().join("browser-zoom.json")
 }
 
+/// What is said of a zoom that couldn't be kept, before its file and why.
+const NOT_KEPT: &str = "Couldn't keep the site's zoom in";
+
 /// The site an address is of: its host, whatever its scheme and port.
 fn site(address: &str) -> Option<String> {
     let url = url::Url::parse(address).ok()?;
@@ -109,6 +112,7 @@ fn keep(file: &Path, address: &str, zoom: u16) -> io::Result<()> {
     lock.lock()?;
     // One that can't be read is left as it is, not written over.
     let mut zooms: BTreeMap<String, u16> = match std::fs::read_to_string(file) {
+        Ok(text) if text.trim().is_empty() => BTreeMap::new(),
         Ok(text) => serde_json::from_str(&text)?,
         Err(e) if e.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
         Err(e) => return Err(e),
@@ -214,10 +218,15 @@ impl Viewer {
         if !std::mem::take(&mut self.zoomed) {
             return false;
         }
-        match keep(&file(), &self.head.address, self.head.zoom) {
-            Ok(()) => true,
+        let file = file();
+        match keep(&file, &self.head.address, self.head.zoom) {
+            Ok(()) => {
+                let failed = |said: &mut String| said.starts_with(NOT_KEPT);
+                self.head.said.take_if(failed);
+                true
+            }
             Err(e) => {
-                self.head.said = Some(format!("Couldn't keep the site's zoom: {e}"));
+                self.head.said = Some(format!("{NOT_KEPT} {}: {e}", file.display()));
                 false
             }
         }
@@ -393,6 +402,9 @@ mod tests {
         assert_eq!(read(&file).len(), 1, "100% keeps nothing");
         std::fs::write(&file, r#"{"github.com": 9000}"#).unwrap();
         assert_eq!(kept(&file, "https://github.com/"), 100);
+        std::fs::write(&file, "").unwrap();
+        keep(&file, "https://example.org/", 50).unwrap();
+        assert_eq!(kept(&file, "https://example.org/"), 50);
         std::fs::write(&file, r#"{"example.com": 125,}"#).unwrap();
         assert!(keep(&file, "https://github.com/", 50).is_err());
         assert!(std::fs::read_to_string(&file).unwrap().contains("125"));
