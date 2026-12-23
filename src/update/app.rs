@@ -47,16 +47,20 @@ pub fn bring_to_this_build() -> Result<()> {
     let _alone = lock()?;
     let app = install::installed_app()
         .ok_or_else(|| anyhow!("there is no {} in ~/Applications", install::MAC_BUNDLE))?;
-    let open = Open::all(&app);
     let is_replaced = match latest::checkout() {
         Some(checkout) => from_clone(&app, &checkout.dir)?,
         None if super::looks_by_itself() => from_release(&app)?,
         None => bail!("this switchboard was built from source, and its clone isn't known"),
     };
-    let installed_at = installed_at(&app);
-    let old: Vec<Open> = open
+    // Listed now, since one may have been opened, or quit, while the new one
+    // was built.
+    let since = match is_replaced {
+        true => Some(SystemTime::now()),
+        false => installed_at(&app),
+    };
+    let old: Vec<Open> = Open::all(&app)
         .into_iter()
-        .filter(|o| is_replaced || installed_at.is_some_and(|at| o.started < at))
+        .filter(|o| since.is_some_and(|at| o.started < at))
         .collect();
     if old.is_empty() {
         println!("{} is up to date.", paths::tilde(&app));
@@ -80,12 +84,12 @@ fn lock() -> Result<fs::File> {
     Ok(file)
 }
 
-/// Puts this version's release's app in place of an older one, or of one
-/// built from source; gives whether it did.
+/// Puts this version's release's app in place of an older one; gives whether
+/// it did. One of this version built from source is no older: a release is
+/// made from the commit that sets its version.
 fn from_release(app: &Path) -> Result<bool> {
     let current = Version::current();
-    let is_newer = install::app_version(app).is_some_and(|v| v > current);
-    if is_newer || is_release_of(app, &current) {
+    if install::app_version(app).is_some_and(|v| v >= current) {
         return Ok(false);
     }
     let releases = util::block_on(release::list("switchboard update"))?;
@@ -109,7 +113,9 @@ fn from_clone(app: &Path, clone: &Path) -> Result<bool> {
         says_yes(&["merge-base", "--is-ancestor", &commit, &its])
             || says_yes(&["diff", "--quiet", &its, &commit, "--", "macos"])
     });
-    if has_this_app {
+    // A release's commit may be one the clone hasn't fetched.
+    let is_newer = install::app_version(app).is_some_and(|v| v > Version::current());
+    if has_this_app || is_newer {
         return Ok(false);
     }
     // It runs the clone's build.sh and Package.swift.
@@ -204,13 +210,15 @@ const END_WAIT: Duration = Duration::from_secs(5);
 
 impl Open {
     fn all(app: &Path) -> Vec<Open> {
-        let real = |path: &Path| fs::canonicalize(path).ok();
-        let Some(program) = real(&app.join("Contents/MacOS/Switchboard")) else {
+        const PROGRAM: &str = "Contents/MacOS/Switchboard";
+        let Ok(app) = fs::canonicalize(app) else {
             return Vec::new();
         };
+        // By its bundle, the path it was started by naming the new one now.
         let runs_it = |pid: u32| {
             let args = procinfo::args_of(pid).unwrap_or_default();
-            args.first().and_then(|a| real(Path::new(a))).as_ref() == Some(&program)
+            let bundle = args.first().and_then(|a| a.strip_suffix(PROGRAM));
+            bundle.is_some_and(|b| fs::canonicalize(b).is_ok_and(|b| b == app))
         };
         procinfo::all_usage()
             .into_iter()

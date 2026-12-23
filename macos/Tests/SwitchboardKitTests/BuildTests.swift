@@ -56,6 +56,9 @@ final class BuildTests: XCTestCase {
         let server = try server(at: "0.9.0 (ccccccc)", installs: false)
         XCTAssertEqual(server.upgrade(to: release, isStillTooOld: false), "it failed\n")
         XCTAssertEqual(asked, ["update --tag v0.10.0 --force"])
+        // Nor does one of the version already there, from another commit.
+        let same = try self.server(at: "0.10.0 (ccccccc)", installs: false)
+        XCTAssertEqual(same.upgrade(to: release, isStillTooOld: true), "it failed\n")
     }
 
     func testAnAppBuiltFromACloneHasTheCloneBuilt() throws {
@@ -63,7 +66,7 @@ final class BuildTests: XCTestCase {
             try server(at: "0.10.0 (ccccccc)").upgrade(to: fromClone, isStillTooOld: false))
         XCTAssertNil(
             try server(at: "0.10.0 (aaaaaaa)").upgrade(to: fromClone, isStillTooOld: false))
-        XCTAssertEqual(asked, ["upgrade --latest", "upgrade"])
+        XCTAssertEqual(asked, ["upgrade", "upgrade --latest", "upgrade"])
     }
 
     func testTheAppIsUpdatedByTheBinary() throws {

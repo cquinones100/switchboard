@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var chosen: Spotlight.Chosen?
     /// Whether the server was upgraded for the attach under way.
     private var wasUpgraded = false
+    private let build = AppBuild(info: Bundle.main.infoDictionary ?? [:])
     /// Whether the installed app was updated for it.
     private var wasAppUpdated = false
     private var ending: DispatchSourceSignal?
@@ -294,13 +295,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func end(_ why: Connection.End) {
-        show(.after(why, wasUpgraded: wasUpgraded, wasAppUpdated: wasAppUpdated))
+        show(
+            .after(
+                why, wasUpgraded: wasUpgraded, wasAppUpdated: wasAppUpdated,
+                isRelease: build?.isRelease ?? false))
     }
 
     private func upgrade() {
         guard let server else { return attach() }
         show(.upgrading)
-        let app = AppBuild(info: Bundle.main.infoDictionary ?? [:])
+        let app = build
         let isStillTooOld = wasUpgraded
         DispatchQueue.global(qos: .userInitiated).async {
             let failure = server.upgrade(to: app, isStillTooOld: isStillTooOld)

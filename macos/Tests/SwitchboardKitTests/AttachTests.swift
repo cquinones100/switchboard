@@ -260,7 +260,9 @@ final class AttachTests: XCTestCase {
         XCTAssertEqual(window.end, .serverTooOld)
         XCTAssertNil(window.screen)
         XCTAssertEqual(
-            Status.after(.serverTooOld, wasUpgraded: false, wasAppUpdated: false).remedy, .upgrade)
+            Status.after(
+                .serverTooOld, wasUpgraded: false, wasAppUpdated: false, isRelease: true
+            ).remedy, .upgrade)
     }
 
     func testAServerThatNeverAnswersIsTooOld() throws {
@@ -280,10 +282,10 @@ final class AttachTests: XCTestCase {
         try wait("the end") { window.end != nil }
         XCTAssertEqual(window.end, .otherVersion(9))
         XCTAssertEqual(
-            Status.after(.otherVersion(9), wasUpgraded: false, wasAppUpdated: false).remedy,
+            Status.after(.otherVersion(9), wasUpgraded: false, wasAppUpdated: false, isRelease: true).remedy,
             .updateApp)
         XCTAssertEqual(
-            Status.after(.otherVersion(9), wasUpgraded: false, wasAppUpdated: true).remedy,
+            Status.after(.otherVersion(9), wasUpgraded: false, wasAppUpdated: true, isRelease: true).remedy,
             .tryAgain)
     }
 

@@ -77,7 +77,7 @@ public struct Status: Equatable {
     /// it was upgraded runs a binary that is itself older than the app, and an
     /// app still open once it was updated isn't the installed one.
     public static func after(
-        _ end: Connection.End, wasUpgraded: Bool, wasAppUpdated: Bool
+        _ end: Connection.End, wasUpgraded: Bool, wasAppUpdated: Bool, isRelease: Bool
     ) -> Status {
         switch end {
         case .otherVersion(let version) where version > Wire.version:
@@ -101,16 +101,22 @@ public struct Status: Equatable {
             if wasUpgraded {
                 return Status(
                     title: "The switchboard program is too old for the app",
-                    detail: """
+                    detail: isRelease
+                        ? """
                         The server was restarted on it and still can't draw for the app. \
                         Upgrading again installs the app's own build of it first.
+                        """
+                        : """
+                        The server was restarted on the latest main and still can't draw for the \
+                        app, which was built from a commit main lacks. Build and install \
+                        switchboard from that commit, then upgrade again.
                         """,
                     remedy: .upgrade)
             }
             return Status(
                 title: "The server is too old for the app",
                 detail: """
-                    Upgrading installs the switchboard of the app's build, when the one installed \
+                    Upgrading brings switchboard up to date with the app, when the one installed \
                     is older, and restarts the server on it, keeping every tab and what runs in it.
                     """,
                 remedy: .upgrade)
