@@ -5,9 +5,9 @@ import XCTest
 
 final class KeyMapTests: XCTestCase {
     /// As the server sends the defaults, cut short.
-    private func table() throws -> KeyTable {
+    private func table(_ meta: String) throws -> KeyTable {
         let json = """
-            {"kept":[\(key(#"{"Char":"c"}"#, "alt")),\(key(#"{"Char":" "}"#, "alt"))],
+            {"meta":"\(meta)","kept":[\(key(#"{"Char":"c"}"#, "alt")),\(key(#"{"Char":" "}"#, "alt"))],
              "bound":[[\(key(#"{"Char":"c"}"#, "alt", "ctrl")),\(key(#"{"Char":"c"}"#, "alt"))],
               [\(key(#"{"Char":" "}"#, "alt", "ctrl", "shift")),\(key(#"{"Char":" "}"#, "alt"))],
               [\(key(#"{"Char":"d"}"#, "alt")),\(key(#"{"Char":"d"}"#, "alt"))],
@@ -23,14 +23,15 @@ final class KeyMapTests: XCTestCase {
     }
 
     private func press(
-        _ code: UInt16, _ typed: String, _ flags: NSEvent.ModifierFlags = [], isEasy: Bool = false
+        _ code: UInt16, _ typed: String, _ flags: NSEvent.ModifierFlags = [], isEasy: Bool = false,
+        meta: String = "cmd"
     ) throws -> KeyMap.Press {
         let event = try XCTUnwrap(
             NSEvent.keyEvent(
                 with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
                 context: nil, characters: typed, charactersIgnoringModifiers: typed, isARepeat: false,
                 keyCode: code))
-        return KeyMap.press(for: event, keys: try table(), isEasy: isEasy)
+        return KeyMap.press(for: event, keys: try table(meta), isEasy: isEasy)
     }
 
     private let cmd = Mods(alt: true)
@@ -67,6 +68,37 @@ final class KeyMapTests: XCTestCase {
         XCTAssertEqual(try press(24, "=", .command), .key(Key(.char("="), cmd)))
     }
 
+    func testOptionIsTheServersAltWhileItIsTheMKey() throws {
+        let option = { (code: UInt16, typed: String, flags: NSEvent.ModifierFlags) in
+            try self.press(code, typed, flags, meta: "option")
+        }
+        XCTAssertEqual(try option(38, "j", .option), .key(Key(.char("j"), cmd)))
+        XCTAssertEqual(try option(13, "w", .option), .key(Key(.char("w"), cmd)))
+        XCTAssertEqual(try option(49, " ", .option), .key(Key(.char(" "), cmd)))
+        XCTAssertEqual(try option(123, "\u{F702}", .option), .key(Key(.named("Left"), cmd)))
+        XCTAssertEqual(try option(36, "\r", .option), .key(Key(.named("Enter"), cmd)))
+        XCTAssertEqual(
+            try option(8, "c", [.option, .control]), .key(Key(.char("c"), Mods(alt: true, ctrl: true))))
+        XCTAssertEqual(try option(0, "a", []), .text)
+        // Every Cmd key is the Mac's, but easy mode's.
+        for (code, typed) in [(13, "w"), (2, "d"), (24, "="), (1, "s")] as [(UInt16, String)] {
+            XCTAssertEqual(try option(code, typed, .command), .mac)
+        }
+        XCTAssertEqual(try option(2, "d", [.command, .control]), .mac)
+        XCTAssertEqual(
+            try press(1, "s", .command, isEasy: true, meta: "option"),
+            .key(Key(.char("s"), Mods(shift: true, alt: true, ctrl: true))))
+    }
+
+    func testAPageKeepsTheOptionKeysNothingIsBoundTo() throws {
+        let (option, command) = (try table("option"), try table("cmd"))
+        let backspace = Key(.named("Backspace"), cmd)
+        XCTAssertTrue(option.takesFromPage(Key(.char("d"), cmd)))
+        XCTAssertFalse(option.takesFromPage(backspace))
+        XCTAssertTrue(command.takesFromPage(backspace))
+        XCTAssertFalse(command.takesFromPage(Key(.char("d"))))
+    }
+
     func testEasyModesKeysReachAPaneThatTakesThem() throws {
         let all = Mods(shift: true, alt: true, ctrl: true)
         XCTAssertEqual(try press(1, "s", .command, isEasy: true), .key(Key(.char("s"), all)))
@@ -97,7 +129,7 @@ final class KeyMapTests: XCTestCase {
     }
 
     func testAKeyIsAMenusEquivalent() throws {
-        let equivalent = { (key: Key) in try XCTUnwrap(key.equivalent) }
+        let equivalent = { (key: Key) in try XCTUnwrap(key.equivalent(.cmd)) }
         var it = try equivalent(Key(.char("H"), cmd))
         XCTAssertEqual(it.key, "h")
         XCTAssertEqual(it.modifiers, [.command, .shift])

@@ -378,6 +378,7 @@ pub const COMPUTER: &[Key] = &[
     Key::SLOTS_JS,
     Key::KEEP_AWAKE,
     Key::MAC_SPOTLIGHT,
+    Key::MAC_META_KEY,
     Key::WORKTREE_CLONE_BUILD,
     crate::files::SETTING,
 ];

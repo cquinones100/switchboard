@@ -5,6 +5,11 @@ import SwitchboardKit
 /// boards 232 to 239, beside the ones the workspace's cells have.
 struct Look: Equatable {
     let theme: Theme
+    /// How the keys its words name are pressed (`withMacKeys`), so a change
+    /// of them draws the words again.
+    private let keys = KeyTable.current
+
+    init(theme: Theme) { self.theme = theme }
 
     var text: Color { Color(theme.text) }
     var dim: Color { named(8) }

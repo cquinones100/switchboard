@@ -116,6 +116,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
         case .keys(let table):
             keys = table
             KeyTable.current = table
+            pageViews.values.forEach { $0.sayKeys() }
         case .commands, .output, .exit, .hello, .mission, .notice, .waiting, .preview, .spotlight,
             .tabsChanged, .other:
             break
@@ -298,7 +299,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
     }
 
     /// What a page is typed or clicked that isn't the page's: the workspace's
-    /// keys, which have Cmd, and the view's own. A click gives its pane
+    /// `M-` keys, and the view's own. A click gives its pane
     /// the focus on its way.
     private func pageTakes(_ event: NSEvent) -> Bool {
         guard let window, event.window === window, let tab = screen?.tab,
@@ -313,7 +314,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
         }
         guard view.hasKeys, case .key(let key) = typing.press(of: event) else { return false }
         if view.press(key) { return true }
-        guard key.mods.alt else { return false }
+        guard keys?.takesFromPage(key) == true else { return false }
         typing.send(.key(key))
         return true
     }

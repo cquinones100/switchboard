@@ -20,7 +20,7 @@ extension CellPainter {
 }
 
 /// A view whose keys are the server's: the workspace, a box or mission
-/// control. What types goes through the system's text input: Option's dead
+/// control. What types goes through the system's text input: dead
 /// keys, an input method and dictation compose here (`composed`, drawn where
 /// it will be typed), and what they commit goes to the server as typed.
 class TypingView: NSView, NSTextInputClient {
@@ -45,6 +45,10 @@ class TypingView: NSView, NSTextInputClient {
         let press = typing.press(of: event)
         if press == .mac { return super.keyDown(with: event) }
         NSCursor.setHiddenUntilMouseMoves(true)
+        if press.isMeta {
+            commitComposed()
+            return sendKey(press)
+        }
         // What is being composed has every key until it is done.
         if press == .text || hasMarkedText() { return compose(event) }
         sendKey(press)
@@ -60,11 +64,11 @@ class TypingView: NSView, NSTextInputClient {
     }
 
     /// The keys macOS would take for a control or a menu: any with Ctrl, a
-    /// function key, and Cmd's but for those left to it.
+    /// function key, the `M-` keys, and Cmd's but for those left to it.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let press = typing.press(of: event)
         let isCommand = event.modifierFlags.contains(.command)
-        var isOurs = event.modifierFlags.contains(.control)
+        var isOurs = event.modifierFlags.contains(.control) || press.isMeta
         if case .key(let key) = press, case .function = key.code { isOurs = true }
         guard isCommand ? press != .mac : isOurs, takesEquivalents else {
             return super.performKeyEquivalent(with: event)

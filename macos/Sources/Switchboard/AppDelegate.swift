@@ -171,7 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func show(_ said: Status) {
         connection = nil
-        menuBar.show([])
+        menuBar.show([], meta: .option)
         take(.off)
         (boxes, shownMission) = (nil, nil)
         mission.close()
@@ -228,7 +228,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if let server { spotlight.set(on: on, server: server) }
             return
         case .tabsChanged: return spotlight.tabsChanged()
-        case .commands(let commands): return menuBar.show(commands)
+        case .commands(let commands):
+            return menuBar.show(commands, meta: KeyTable.current?.meta ?? .option)
         case .notice(let notice): return notifications.show(notice)
         case .waiting(let now): return take(now)
         case .mission(let now):
@@ -241,6 +242,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             showMission()
             if now.front != before { bringToFront(now.front) }
             return
+        case .keys:
+            workspace.take(message)
+            // What is up shows its keys as they are pressed now.
+            if let boxes { workspace.take(.boxes(boxes)) }
+            return showMission()
         case .screen where window.contentView !== workspace: break
         default: return workspace.take(message)
         }

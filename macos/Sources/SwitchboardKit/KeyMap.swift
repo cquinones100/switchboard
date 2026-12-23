@@ -1,12 +1,16 @@
 import AppKit
 
-/// The keyboard as the server's input names keys. Cmd is its Alt (`M-`), but
-/// for the keys macOS keeps, which the server's table says, along with where
-/// the bindings on them moved (src/mux/native/mac_keys.rs); Option types
-/// letters, as on any Mac.
+/// The keyboard as the server's input names keys. Its Alt (`M-`) is the key
+/// the server's table says (src/mux/native/mac_keys.rs): Option, every Cmd key
+/// then macOS's, or Cmd, but for the keys macOS keeps, which the table says
+/// along with where the bindings on them moved, Option then typing letters.
 public enum KeyMap {
     /// What becomes of a key pressed.
     public enum Press: Equatable {
+        /// Whether it is an `M-` key for the server.
+        public var isMeta: Bool { if case .key(let key) = self { key.mods.alt } else { false } }
+
+
         /// To the server, which does what it is bound to or passes it on.
         case key(Key)
         /// To the pane's program, past the bindings.
@@ -48,12 +52,14 @@ public enum KeyMap {
         if event.modifierFlags.contains(.command) {
             return command(event, mods, keys, isEasy)
         }
-        let hasOption = event.modifierFlags.contains(.option)
+        // Option while it isn't the server's Alt.
+        let isMacsOption = mods.alt && keys?.meta != .option
         if let code = named[event.keyCode] {
-            return hasOption ? .program(withOption(code, mods)) : .key(Key(code, mods))
+            return isMacsOption ? .program(withOption(code, mods)) : .key(Key(code, mods))
         }
-        guard mods.ctrl, let key = character(of: event, mods) else { return .text }
-        return hasOption ? .program(key) : .key(key)
+        let isShortcut = mods.ctrl || (mods.alt && !isMacsOption)
+        guard isShortcut, let key = character(of: event, mods) else { return .text }
+        return isMacsOption ? .program(key) : .key(key)
     }
 
     private static func command(
@@ -67,6 +73,7 @@ public enum KeyMap {
         if isEasy, !mods.ctrl, case .char(let typed) = pressed.code, let key = easyMode[typed] {
             return .key(Key(.char(key), Mods(shift: true, alt: true, ctrl: true)))
         }
+        if keys.meta == .option { return .mac }
         if let bound = keys.bound[pressed] { return .key(bound) }
         if keys.kept.contains(pressed) { return .mac }
         if case .char(let scalar) = pressed.code, menus.contains(scalar), !mods.ctrl { return .mac }
@@ -144,8 +151,10 @@ extension Key {
         }
     }
 
-    /// The key as a menu item's equivalent, `alt` being Cmd.
-    public var equivalent: (key: String, modifiers: NSEvent.ModifierFlags)? {
+    /// The key as a menu item's equivalent, `alt` being `meta`.
+    public func equivalent(
+        _ meta: KeyTable.Meta
+    ) -> (key: String, modifiers: NSEvent.ModifierFlags)? {
         let names: [String: Int] = [
             "Enter": NSCarriageReturnCharacter, "Tab": NSTabCharacter, "BackTab": NSBackTabCharacter,
             "Backspace": NSBackspaceCharacter, "Esc": 0x1B, "Left": NSLeftArrowFunctionKey,
@@ -156,7 +165,7 @@ extension Key {
         ]
         let key = normalized
         var modifiers: NSEvent.ModifierFlags = []
-        if key.mods.alt { modifiers.insert(.command) }
+        if key.mods.alt { modifiers.insert(meta.flag) }
         if key.mods.ctrl { modifiers.insert(.control) }
         if key.mods.shift { modifiers.insert(.shift) }
         let text: String

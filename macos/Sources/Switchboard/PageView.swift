@@ -30,12 +30,12 @@ final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
     private let field = NSTextField()
     private let find = NSSearchField()
     private let failure = NSTextField(wrappingLabelWithString: "")
-    private lazy var back = button("chevron.left", "Back (⌘[)", #selector(goBack))
-    private lazy var forward = button("chevron.right", "Forward (⌘])", #selector(goForward))
+    private lazy var back = button("chevron.left", "Back", #selector(goBack))
+    private lazy var forward = button("chevron.right", "Forward", #selector(goForward))
     private lazy var again = button("arrow.clockwise", "Read the page again (⌃R)", #selector(reload))
     private lazy var zoom = NSButton(title: "", target: self, action: #selector(makeTextUsualSize))
     private lazy var more = button("ellipsis", "More (⌃O)", #selector(showMenu))
-    private lazy var shut = button("xmark", "Close (⌘⎋)", #selector(closePage))
+    private lazy var shut = button("xmark", "Close", #selector(closePage))
     private var watching: [NSKeyValueObservation] = []
 
     init(
@@ -81,7 +81,15 @@ final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
         failure.drawsBackground = true
         failure.backgroundColor = .windowBackgroundColor
         for view in [bar, web, failure] { addSubview(view) }
+        sayKeys()
         watch()
+    }
+
+    /// Names its buttons' `M-` keys as they are pressed now.
+    func sayKeys() {
+        back.toolTip = "Back (M-[)".withMacKeys
+        forward.toolTip = "Forward (M-])".withMacKeys
+        shut.toolTip = "Close (M-Escape)".withMacKeys
     }
 
     required init?(coder: NSCoder) { nil }
@@ -266,7 +274,7 @@ final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
 
     private func offerBack() {
         guard hasPageUnder else { return }
-        failure.stringValue += "\n⌘[ goes back to the page before"
+        failure.stringValue += "\n" + "M-[ goes back to the page before".withMacKeys
         back.isEnabled = true
     }
 

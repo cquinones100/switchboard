@@ -44,6 +44,10 @@ final class CommandsTests: XCTestCase {
             from: JSONEncoder().encode(
                 Sample(bound: [[Key(.char("c"), Mods(alt: true, ctrl: true)), Key(.char("c"), Mods(alt: true))]])))
         let marked = { KeyTable.marking(table, in: $0) }
+        let asInATerminal = try JSONDecoder().decode(
+            KeyTable.self, from: JSONEncoder().encode(Sample(meta: "option", bound: [])))
+        XCTAssertEqual(
+            KeyTable.marking(asInATerminal, in: "M-c, C-M-u or M-N"), "⌥C, ⌃⌥U or ⌥⇧N")
         XCTAssertEqual(marked("M-c or M-d, then M-N"), "⌃⌘C or ⌘D, then ⇧⌘N")
         XCTAssertEqual(marked("C-M-u, M-Space and M-["), "⌃⌘U, ⌘Space and ⌘[")
         XCTAssertEqual(marked("XM-b and C-l"), "XM-b and C-l")
@@ -52,6 +56,7 @@ final class CommandsTests: XCTestCase {
     }
 
     private struct Sample: Encodable {
+        var meta = "cmd"
         var kept: [Key] = []
         let bound: [[Key]]
     }

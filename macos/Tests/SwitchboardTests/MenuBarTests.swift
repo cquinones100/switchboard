@@ -26,15 +26,15 @@ final class MenuBarTests: XCTestCase {
         let always =
             try commands("tabs", 5) + commands("theme", 1) + commands("help", 2)
             + commands("switchboard", 2)
-        bar.show(always)
+        bar.show(always, meta: .cmd)
         let usual = ["Switchboard", "Edit", "View", "Tabs", "More", "Window", "Help"]
         XCTAssertEqual(titles(bar), usual)
         let tabs = bar.menu.items[3]
-        bar.show(try commands("diff", 4) + always)
+        bar.show(try commands("diff", 4) + always, meta: .cmd)
         XCTAssertEqual(
             titles(bar), ["Switchboard", "Edit", "View", "Diff", "Tabs", "More", "Window", "Help"])
         XCTAssertTrue(bar.menu.items[4] === tabs, "an open menu isn't replaced")
-        bar.show(always)
+        bar.show(always, meta: .cmd)
         XCTAssertEqual(titles(bar), usual)
         XCTAssertEqual(bar.helpMenu?.items.map(\.title), ["help 0", "help 1"])
         XCTAssertEqual(
@@ -43,7 +43,7 @@ final class MenuBarTests: XCTestCase {
                 "About Switchboard", "", "switchboard 0", "switchboard 1", "", "Hide Switchboard",
                 "Hide Others", "", "Quit Switchboard",
             ])
-        bar.show([])
+        bar.show([], meta: .cmd)
         XCTAssertEqual(titles(bar), own)
     }
 
@@ -51,10 +51,13 @@ final class MenuBarTests: XCTestCase {
         let bar = MenuBar()
         var ran: [String] = []
         bar.run = { ran.append($0) }
-        bar.show(try commands("tabs", 4) + commands("github", 4, hidden: true))
+        let list = try commands("tabs", 4) + commands("github", 4, hidden: true)
+        bar.show(list, meta: .cmd)
         let tabs = try XCTUnwrap(bar.menu.item(withTitle: "Tabs")?.submenu)
         XCTAssertEqual(tabs.items[1].keyEquivalent, "d")
         XCTAssertEqual(tabs.items[1].keyEquivalentModifierMask, .command)
+        bar.show(list, meta: .option)
+        XCTAssertEqual(tabs.items[1].keyEquivalentModifierMask, .option)
         _ = NSApplication.shared.sendAction(
             try XCTUnwrap(tabs.items[1].action), to: tabs.items[1].target, from: tabs.items[1])
         XCTAssertEqual(ran, ["tabs-1"])

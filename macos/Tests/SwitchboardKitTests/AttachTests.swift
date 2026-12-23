@@ -137,12 +137,13 @@ final class AttachTests: XCTestCase {
         try wait("the commands") { !window.commands.isEmpty && window.shows("$") }
         let keys = try XCTUnwrap(window.keys)
         let claude = try XCTUnwrap(window.commands.first { $0.name == "focus-claude" })
-        XCTAssertEqual(claude.key, Key(.char("c"), Mods(alt: true, ctrl: true)))
+        XCTAssertEqual(keys.meta, .option)
+        XCTAssertEqual(claude.key, Key(.char("c"), Mods(alt: true)))
         XCTAssertEqual(keys.bound[try XCTUnwrap(claude.key)], Key(.char("c"), Mods(alt: true)))
         // Each has a key a menu can show, in the form the app looks one up by.
         for pressed in keys.bound.keys {
             XCTAssertEqual(pressed.normalized, pressed)
-            XCTAssertNotNil(pressed.equivalent)
+            XCTAssertNotNil(pressed.equivalent(keys.meta))
         }
         let menus = CommandMenus(window.commands)
         XCTAssertTrue(menus.bar.contains { $0.title == "Tabs" })
