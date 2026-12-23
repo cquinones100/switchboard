@@ -568,10 +568,12 @@ fn delete(id: u32) -> Vec<u8> {
 /// had under that id: the browser view's frames as PNG through its pane,
 /// with a server too old for their channel (src/browser/view.rs), and as
 /// Chrome's JPEG for `switchboard headless` (`FramesWay::Jpeg`), which shows
-/// a picture as a browser does; `delete_placed` takes it back.
+/// a picture as a browser does; `delete_placed` takes it back. Under the
+/// placement id `frame_again` gives, so the frames after it, on the
+/// channel, replace its placement too.
 pub fn png_placed(id: u32, cols: u16, rows: u16, png: &[u8]) -> Vec<u8> {
     command(
-        &format!("a=T,U=1,f=100,t=d,q=2,i={id},c={cols},r={rows}"),
+        &format!("a=T,U=1,f=100,t=d,q=2,i={id},c={cols},r={rows},p=1"),
         png,
     )
 }
@@ -594,13 +596,21 @@ pub enum FramesWay {
     /// Every frame's pixels inline (`t=d`): kitty reached over SSH, or
     /// whose client doesn't say it is local.
     Inline,
-    /// Each whole frame as a new image, with no frame updates (`a=f`), its
-    /// pixels in shared memory as `Shared`'s where `shared`, else inline
-    /// and compressed: Ghostty, which before 1.4 refuses kitty's animation
-    /// commands and so would keep its first picture, `shared` on this
-    /// computer; and any other terminal kitty's protocol is chosen for,
-    /// which may not take them either, never `shared`.
+    /// Each whole frame as a new image, with no frame updates (`a=f`), to
+    /// the one of the view's two images its cells don't show
+    /// (`frames::SWAP`), its pixels in shared memory as `Shared`'s where
+    /// `shared`, else inline and compressed: Ghostty on this computer,
+    /// `shared`, which before 1.4 refuses kitty's animation commands and so
+    /// would keep its first picture; and any other terminal kitty's protocol
+    /// is chosen for, which may not take them either, never `shared`.
     Whole { shared: bool },
+    /// Each whole frame as a new image, inline and compressed, in place of
+    /// the one its cells show: Ghostty over SSH, or whose client doesn't say
+    /// it is local. Ghostty puts a new image in the old one's place only
+    /// once all of it has come, so the picture doesn't blank, and a frame
+    /// passed over (`frames::Backlog`) leaves the last one showing, where
+    /// `Whole` would switch the cells to an image it was never sent.
+    InPlace,
     /// Each whole frame as the JPEG Chrome sent, inline, with no frame
     /// updates: `switchboard headless`, which shows a picture's bytes as a
     /// browser does, whatever their format.
@@ -608,9 +618,15 @@ pub enum FramesWay {
 }
 
 impl FramesWay {
-    /// Whether the terminal gets each frame as a new image, so the view
-    /// switches its cells between two (`frames::SWAP`).
+    /// Whether the terminal gets each frame as a new image, never as a
+    /// frame update.
     pub fn is_whole(self) -> bool {
+        self.switches() || self == FramesWay::InPlace
+    }
+
+    /// Whether the view switches its cells between two images on every
+    /// frame for the terminal (`frames::SWAP`).
+    pub fn switches(self) -> bool {
         matches!(self, FramesWay::Whole { .. })
     }
 }
@@ -634,8 +650,10 @@ pub fn frames_way(term: &str) -> Option<FramesWay> {
     Some(if says(term, HEADLESS) {
         FramesWay::Jpeg
     } else if is_ghostty(term) {
-        FramesWay::Whole {
-            shared: says(term, LOCAL),
+        if says(term, LOCAL) {
+            FramesWay::Whole { shared: true }
+        } else {
+            FramesWay::InPlace
         }
     } else if !speaks_kitty(term) {
         FramesWay::Whole { shared: false }
@@ -673,7 +691,7 @@ pub fn frame_new(id: u32, cols: u16, rows: u16, size: (u32, u32), pixels: Pixels
 }
 
 /// `frame_new` for a terminal sent every frame that way
-/// (`FramesWay::Whole`): under one placement id (`p=1`), since Ghostty
+/// (`FramesWay::Whole` and `InPlace`): under one placement id (`p=1`), since Ghostty
 /// before 1.4 keeps the placements of an image replaced under its id, so
 /// they would pile up, one a frame, those of an old size among them.
 pub fn frame_again(id: u32, cols: u16, rows: u16, size: (u32, u32), pixels: Pixels) -> Vec<u8> {
@@ -1103,10 +1121,15 @@ mod tests {
             );
             assert_eq!(
                 frames_way(&format!("{ghostty} truecolor")),
-                Some(FramesWay::Whole { shared: false }),
+                Some(FramesWay::InPlace),
                 "over SSH, or a client too old to say"
             );
         }
+        assert!(FramesWay::Whole { shared: true }.switches());
+        assert!(
+            !FramesWay::InPlace.switches() && FramesWay::InPlace.is_whole(),
+            "a frame passed over leaves the last one showing"
+        );
         assert_eq!(
             frames_way("xterm-ghostty ghostty truecolor headless"),
             Some(FramesWay::Jpeg)

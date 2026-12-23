@@ -21,10 +21,11 @@
 //! the id at that size (so the cells showing it never go empty) and as a
 //! new image elsewhere; to Ghostty, which before 1.4 takes no frame
 //! updates, each frame whole as a new image, to the one of the view's two
-//! images its cells don't show (`SWAP`); a whole frame's pixels in a
-//! shared-memory object the server makes for a terminal on this computer that reads one (`t=s`, Ghostty and
-//! kitty, `graphics::shared_memory`, by its client's word that it is
-//! local), inline and compressed otherwise; and as Chrome's JPEG
+//! images its cells don't show (`SWAP`) on this computer, and in place of
+//! the image they show over SSH; a whole frame's pixels in a
+//! shared-memory object the server makes for a terminal on this computer
+//! that reads one (`t=s`, Ghostty and kitty, `graphics::shared_memory`, by
+//! its client's word that it is local), inline and compressed otherwise; and as Chrome's JPEG
 //! whole to `switchboard headless`. A terminal that gets sixel has each
 //! frame kept for the server to draw as sixel (src/mux/sixel), and one that
 //! gets neither is sent nothing, nor is one showing another session. Each
@@ -697,7 +698,7 @@ impl Server {
         let session = self.session_of_tab(tab).map(|s| s.name.clone());
         let swap = self.clients.values().any(|c| {
             Some(&c.session) == session.as_ref()
-                && graphics::frames_way(&c.term).is_some_and(FramesWay::is_whole)
+                && graphics::frames_way(&c.term).is_some_and(FramesWay::switches)
         });
         let jobs: Vec<Job> = ids
             .into_iter()
@@ -767,18 +768,20 @@ impl Server {
     /// `STILL_CHANGING`), isn't sent the newest of a pane's images where it
     /// holds one already: the cells show that one, which would be replaced
     /// in place, and the next frame, to the other image, brings it up to
-    /// date; on an idle page it is sent all the same.
+    /// date; it is looked at again once the page would count as idle, when
+    /// it is sent all the same, so a page's last frame always arrives.
     pub(super) fn frames_owed(&mut self, client: ClientId) {
         let whole = self
             .clients
             .get(&client)
             .and_then(|c| graphics::frames_way(&c.term))
-            .is_some_and(FramesWay::is_whole);
+            .is_some_and(FramesWay::switches);
         let newest = |pane: PaneId| {
             let of_pane = self.frames.latest.iter().filter(|((p, _), _)| *p == pane);
             of_pane.max_by_key(|(_, f)| f.seq).map(|(k, _)| *k)
         };
         let held = self.frames.held.get(&client);
+        let mut withheld = false;
         let owed: Vec<((PaneId, u32), Frame)> = self
             .frames
             .latest
@@ -787,10 +790,15 @@ impl Server {
             .filter(|(k, f)| {
                 let shown_held = held.is_some_and(|h| h.contains_key(k));
                 let changing = f.at.elapsed() < STILL_CHANGING;
-                !(whole && changing && shown_held && newest(k.0) == Some(**k))
+                let wait = whole && changing && shown_held && newest(k.0) == Some(**k);
+                withheld |= wait;
+                !wait
             })
             .map(|(k, f)| (*k, f.clone()))
             .collect();
+        if withheld {
+            self.send_later(STILL_CHANGING, Event::FramesOwed(client));
+        }
         let jobs = owed
             .into_iter()
             .filter_map(|(key, frame)| self.frame_to(client, key, &frame, None))
@@ -1113,6 +1121,19 @@ mod tests {
                 )]
             );
         }
+        // A Ghostty over SSH: a new image too, inline.
+        let out = commands_for(
+            FramesWay::InPlace,
+            3,
+            Some(&Held { seq: 4, ..missed }),
+            &now,
+            Some(&patches),
+            &mut share,
+        );
+        assert_eq!(
+            keys(&out),
+            vec!["a=T,U=1,f=24,s=64,v=32,q=2,i=3,c=10,r=5,p=1,o=z,t=d,m=0"]
+        );
         // Headless: Chrome's JPEG, whole.
         let out = commands_for(
             FramesWay::Jpeg,
@@ -1122,7 +1143,10 @@ mod tests {
             Some(&patches),
             &mut share,
         );
-        assert_eq!(keys(&out), vec!["a=T,U=1,f=100,t=d,q=2,i=3,c=10,r=5,m=0"]);
+        assert_eq!(
+            keys(&out),
+            vec!["a=T,U=1,f=100,t=d,q=2,i=3,c=10,r=5,p=1,m=0"]
+        );
     }
 
     #[test]
