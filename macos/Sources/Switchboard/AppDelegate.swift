@@ -211,7 +211,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             (upgrades, wasAppUpdated) = (0, false)
             attach()
         case .upgrade:
-            if upgrades > 1 { upgrades = 0 }
+            // By then you may have installed the app's own commit by hand.
+            if upgrades > 1, build?.isRelease == false { upgrades = 0 }
             upgrade()
         case .updateApp: updateApp()
         }

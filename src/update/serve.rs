@@ -392,6 +392,9 @@ impl Updates {
     }
 }
 
+/// How long what stopped the app's update stays up, which nobody waits for.
+const APP_FAILURE_SECONDS: u64 = 60;
+
 /// After a restart on a new build, the installed macOS app brought to it too
 /// (`super::app`), off the server's task and in a process of its own, since
 /// it may build the app for minutes. Only what stops it is said. Not after a
@@ -419,9 +422,13 @@ pub fn bring_app(ctx: &mut dyn Ctx) {
             Err(e) => e.to_string(),
         };
         let why = why.trim_start_matches("switchboard update: ").to_string();
+        let text = format!("The macOS app wasn't updated: {why}");
+        // For when no one is attached to be told.
+        eprintln!("switchboard server: {text}");
         tx.send(Event::Run(Box::new(move |ctx: &mut dyn Ctx| {
-            let client = ctx.latest_client();
-            ctx.say(client, &format!("The macOS app wasn't updated: {why}"));
+            // Of a kind of its own, which leaves up the restart's message
+            // and its list of commits.
+            ctx.say_as(None, &text, APP_FAILURE_SECONDS, "app-update");
         })));
     });
 }

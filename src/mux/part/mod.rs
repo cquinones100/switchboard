@@ -642,6 +642,8 @@ pub trait Ctx {
     fn parked_of(&self, tool: PaneId) -> Option<PaneId>;
     /// `say`, up for this many seconds.
     fn say_for(&mut self, client: Option<ClientId>, text: &str, seconds: u64);
+    /// `say_for` in a box of a kind of its own, which other messages leave up.
+    fn say_as(&mut self, client: Option<ClientId>, text: &str, seconds: u64, kind: &'static str);
     /// The note the app in `pane` shows: its `@notes_note`, which an app
     /// started with an app in each tab keeps, else, for the one Notes,
     fn shown_in(&self, pane: PaneId) -> Option<String>;

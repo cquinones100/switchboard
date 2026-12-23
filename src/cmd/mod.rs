@@ -123,7 +123,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "update",
         run: crate::update::main,
-        about: "Install the newest release of Switchboard, then its setup (--check only says whether there is one)",
+        about: "Install the newest release of Switchboard, then its setup (--check only says whether there is one; --app brings the macOS app to this build)",
     },
     Command {
         name: "statusline",

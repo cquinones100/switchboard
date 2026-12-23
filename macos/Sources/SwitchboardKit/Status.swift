@@ -86,7 +86,8 @@ public struct Status: Equatable {
                     title: "The app is still too old for the server",
                     detail: """
                         The one in ~/Applications is of the installed switchboard's build. If \
-                        this is another copy, quit it and open that one.
+                        this is another copy, quit it and open that one. A server started from another \
+                        copy of switchboard may be newer: update the installed one first.
                         """,
                     remedy: .tryAgain)
             }
