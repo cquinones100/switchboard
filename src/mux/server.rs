@@ -1666,11 +1666,9 @@ impl Server {
             slot.pane.kill();
         }
         // Each program, a closed pane's still ending too, is given a moment
-        // to end while its terminal is still there: one that catches the
-        // hangup and ends at its next turn (the diff, Notes, the views)
-        // would otherwise find the terminal gone under it as the server's
-        // end closes it, and crossterm, reading, then reads its end over and
-        // over.
+        // to end while its terminal and the server are still there: one that
+        // catches the hangup (the diff, Notes, the views) ends at its next
+        // turn, saving what it holds and stopping what it started.
         let deadline = Instant::now() + HANG_UP_WAIT;
         while Instant::now() < deadline && super::pty::programs_running() > 0 {
             std::thread::sleep(Duration::from_millis(10));

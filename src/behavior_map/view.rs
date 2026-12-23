@@ -26,9 +26,10 @@ use std::sync::mpsc::channel;
 use std::time::{Duration, Instant, SystemTime};
 
 use crossterm::event::{
-    self, Event, KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind,
+    Event, KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind,
 };
 use crossterm::terminal;
+use switchboard_ui::events::{self, Next};
 use switchboard_ui::input::Key;
 use switchboard_ui::kit::nav::{self, Move};
 
@@ -843,7 +844,11 @@ pub fn run(dir: &Path, pr: Option<u64>) -> ExitCode {
     let drawing_pictures = crate::views::pictures::on();
     if drawing_pictures {
         crate::notes::app::mark_pane("@allow_passthrough", true);
-        crate::views::image::render::stop_on_hangup();
+    }
+    // Caught only now: a view replaced before then ends at once, rather than
+    // go on to mark a pane that is the next one's.
+    events::end_on_signals();
+    if drawing_pictures {
         let (colors, _) = crate::mux::terminal::ask(Duration::from_millis(200));
         if let Some(light) = colors.light() {
             crate::status::theme::set_system(light);
@@ -877,19 +882,15 @@ pub fn run(dir: &Path, pr: Option<u64>) -> ExitCode {
                 }
             }
         }
-        let act = match event::poll(Duration::from_millis(100)) {
-            Ok(true) => match event::read() {
-                Ok(Event::Key(key)) => viewer.key(key),
-                Ok(Event::Mouse(m)) => viewer.mouse(m),
-                Ok(Event::Resize(c, r)) => {
-                    viewer.resize(c as usize, r as usize);
-                    Act::Redraw
-                }
-                Ok(_) => Act::Same,
-                Err(_) => Act::Quit,
-            },
-            Ok(false) => Act::Same,
-            Err(_) => Act::Quit,
+        let act = match events::next(Duration::from_millis(100)) {
+            Next::Event(Event::Key(key)) => viewer.key(key),
+            Next::Event(Event::Mouse(m)) => viewer.mouse(m),
+            Next::Event(Event::Resize(c, r)) => {
+                viewer.resize(c as usize, r as usize);
+                Act::Redraw
+            }
+            Next::Event(_) | Next::Quiet => Act::Same,
+            Next::Gone => Act::Quit,
         };
         match act {
             Act::Quit => break,
@@ -904,7 +905,8 @@ pub fn run(dir: &Path, pr: Option<u64>) -> ExitCode {
     let _ = out.write_all(&viewer.forget());
     let _ = out.flush();
     drop(out);
-    if drawing_pictures {
+    // Hung up, the pane may be another view's already, whose mark it is.
+    if drawing_pictures && !events::hung_up() {
         crate::notes::app::mark_pane("@allow_passthrough", false);
     }
     drop(screen);

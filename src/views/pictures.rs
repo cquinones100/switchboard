@@ -232,10 +232,9 @@ fn reserve(held: &Held, img: RgbaImage) -> Result<RgbaImage, String> {
     Ok(img)
 }
 
-/// The working folders in `temp` of views no longer running, removed: a
-/// view closed by its key ends from a signal, before it can remove its
-/// own. Only a folder of yours (not a link) named for a view whose process
-/// is gone.
+/// The working folders in `temp` of views no longer running, removed: one
+/// killed outright, or that crashed, couldn't remove its own. Only a folder
+/// of yours (not a link) named for a view whose process is gone.
 fn remove_dead_dirs(temp: &std::path::Path) {
     use std::os::unix::fs::MetadataExt;
     let Ok(entries) = std::fs::read_dir(temp) else {
@@ -709,7 +708,7 @@ impl Pictures {
     /// Every picture taken back, as the view closes, and any Chrome still
     /// drawing a diagram for it stopped.
     pub fn forget(&mut self) -> Vec<u8> {
-        render::stop_all();
+        render::stop_for_good();
         let _ = std::fs::remove_dir_all(&self.renderer.work);
         self.sent.forget()
     }

@@ -67,8 +67,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant, SystemTime};
 
 use crossterm::event::{
-    self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
-    MouseEventKind,
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use crossterm::terminal;
 
@@ -80,6 +79,7 @@ use super::pictures::{Got, Pictures};
 mod offers;
 use crate::ui::draw::wrap;
 pub use offers::{OFFER_AGAIN, OFFER_OPEN};
+use switchboard_ui::events::{self, Next};
 use switchboard_ui::input::Key;
 use switchboard_vim::{Effect, Folding, Mode, Note, Text};
 
@@ -2395,7 +2395,11 @@ fn run_with(
         // Its pane may pass the pictures' graphics commands on while it
         // runs, marked once the terminal is taken so every way out unmarks it.
         crate::notes::app::mark_pane("@allow_passthrough", true);
-        super::image::render::stop_on_hangup();
+    }
+    // Caught only now: a view replaced before then ends at once, rather than
+    // go on to mark a pane that is the next one's.
+    events::end_on_signals();
+    if drawing_pictures {
         // The terminal's background, for the `system` theme the pictures'
         // frames and the diagrams follow, as the diff asks it.
         let (colors, _) = crate::mux::terminal::ask(Duration::from_millis(200));
@@ -2470,24 +2474,21 @@ fn run_with(
             });
         let act = match asked {
             Some(act) => act,
-            None => match event::poll(Duration::from_millis(100)) {
-                Ok(true) => match event::read() {
-                    Ok(Event::Key(key)) => pager.key(key),
-                    Ok(Event::Mouse(mouse)) => pager.mouse(mouse),
-                    Ok(Event::Resize(c, r)) => {
-                        pager.resize(c as usize, r as usize);
-                        Act::Redraw
-                    }
-                    Ok(Event::FocusGained) if pager.focus(true, Instant::now()) => Act::Again,
-                    Ok(Event::FocusLost) => {
-                        pager.focus(false, Instant::now());
-                        Act::Same
-                    }
-                    Ok(_) => Act::Same,
-                    Err(_) => Act::Quit,
-                },
-                Ok(false) => pager.drag_tick(),
-                Err(_) => Act::Quit,
+            None => match events::next(Duration::from_millis(100)) {
+                Next::Event(Event::Key(key)) => pager.key(key),
+                Next::Event(Event::Mouse(mouse)) => pager.mouse(mouse),
+                Next::Event(Event::Resize(c, r)) => {
+                    pager.resize(c as usize, r as usize);
+                    Act::Redraw
+                }
+                Next::Event(Event::FocusGained) if pager.focus(true, Instant::now()) => Act::Again,
+                Next::Event(Event::FocusLost) => {
+                    pager.focus(false, Instant::now());
+                    Act::Same
+                }
+                Next::Event(_) => Act::Same,
+                Next::Quiet => pager.drag_tick(),
+                Next::Gone => Act::Quit,
             },
         };
         match act {
@@ -2558,7 +2559,8 @@ fn run_with(
         let _ = out.write_all(&p.forget());
         let _ = out.flush();
     }
-    if drawing_pictures {
+    // Hung up, the pane may be another view's already, whose mark it is.
+    if drawing_pictures && !events::hung_up() {
         crate::notes::app::mark_pane("@allow_passthrough", false);
     }
     drop(screen);

@@ -70,13 +70,12 @@ use std::io::{self, Write};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{
-    self, Event as TermEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton,
-    MouseEvent, MouseEventKind,
+    Event as TermEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
+    MouseEventKind,
 };
 use crossterm::terminal;
 use ratatui::layout::Rect;
@@ -91,6 +90,7 @@ use super::sides::{self, Item};
 use super::story::{self, Progress, Reading, Story};
 use super::tell::{self, Asked, Heard, Teller};
 use switchboard_ui::draw::width;
+use switchboard_ui::events::{self, Next};
 use switchboard_ui::input::Key;
 use switchboard_ui::kit::nav::Move;
 use switchboard_ui::kit::{self, Tone};
@@ -4763,13 +4763,6 @@ impl Drop for Term {
     }
 }
 
-/// Set by SIGHUP or SIGTERM: the program ends at the next turn of its loop.
-static ENDED: AtomicBool = AtomicBool::new(false);
-
-extern "C" fn on_signal(_: libc::c_int) {
-    ENDED.store(true, Ordering::Relaxed);
-}
-
 /// Runs the diff on this terminal until it is closed: the change in `dir`
 /// against `base` (worked out as M-d does when `None`), or with `working`
 /// the working tree's changes.
@@ -4801,12 +4794,7 @@ pub fn run(
     }
     // The pane closed under it (M-w), or the server ending: the loop ends
     // as it does on q, so the ask under way and its partial file go too.
-    for signal in [libc::SIGHUP, libc::SIGTERM] {
-        // SAFETY: a handler that only stores to an atomic.
-        unsafe {
-            libc::signal(signal, on_signal as *const () as libc::sighandler_t);
-        }
-    }
+    events::end_on_signals();
     // Every movement with the hover on: the menu (m, a right click) lights
     // its option under the mouse, whatever else is on, and the pointer's
     // shape follows what is under it.
@@ -4838,7 +4826,7 @@ pub fn run(
     let mut point = false;
     let mut last_tick = Instant::now();
     let mut reread = Instant::now();
-    while !ENDED.load(Ordering::Relaxed) {
+    while !events::ended() {
         while let Ok(msg) = rx.try_recv() {
             app.event(msg);
             dirty = true;
@@ -4893,24 +4881,20 @@ pub fn run(
             Some(_) => dirty = true,
             None => {}
         }
-        let act = match event::poll(Duration::from_millis(50)) {
-            Ok(true) => match event::read() {
-                Ok(TermEvent::Key(key)) => app.key(key),
-                Ok(TermEvent::Mouse(m)) => {
-                    point = true;
-                    app.mouse(m)
-                }
-                Ok(TermEvent::Paste(text)) => app.paste(&text),
-                Ok(TermEvent::Resize(c, r)) => {
-                    app.resize(c, r);
-                    screen.invalidate();
-                    Act::Redraw
-                }
-                Ok(_) => Act::Same,
-                Err(_) => Act::Quit,
-            },
-            Ok(false) => Act::Same,
-            Err(_) => Act::Quit,
+        let act = match events::next(Duration::from_millis(50)) {
+            Next::Event(TermEvent::Key(key)) => app.key(key),
+            Next::Event(TermEvent::Mouse(m)) => {
+                point = true;
+                app.mouse(m)
+            }
+            Next::Event(TermEvent::Paste(text)) => app.paste(&text),
+            Next::Event(TermEvent::Resize(c, r)) => {
+                app.resize(c, r);
+                screen.invalidate();
+                Act::Redraw
+            }
+            Next::Event(_) | Next::Quiet => Act::Same,
+            Next::Gone => Act::Quit,
         };
         match act {
             Act::Quit => break,
