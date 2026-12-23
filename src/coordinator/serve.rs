@@ -610,6 +610,7 @@ impl Coordinator {
             &PaneView {
                 focused: shown.focused,
                 dim: false,
+                live: false,
             },
         );
         slot.pane.put_links(inner, frame.area(), &mut frame.links);

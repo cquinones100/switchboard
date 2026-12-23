@@ -2941,7 +2941,7 @@ function composer() {
 
 const SCREEN_MS = 500; // how often the open screen is read again
 const SCREEN_ZOOM_MOST = 4;
-let screenShown = null; // { n, box, pan, term, error, ctrl, ctrlLit, field, timer, zoom, data, pinch }
+let screenShown = null; // { n, box, pan, term, error, ctrl, ctrlLit, field, timer, reading, again, zoom, data, pinch }
 
 // "Show the screen", a button of the channel's, while Settings offers it.
 function screenButton(tab) {
@@ -3024,7 +3024,7 @@ function openScreen(n) {
     el("span", { class: "chip" }, "screen"),
   );
   const box = el("div", { class: "screen term-screen" }, head, pan, error, el("div", { class: "term-keys" }, keys, el("div", { class: "composer" }, field, typeIt)));
-  screenShown = { n, box, pan, term, error, ctrl, ctrlLit: false, field, timer: null, zoom: 1, data: null, pinch: null };
+  screenShown = { n, box, pan, term, error, ctrl, ctrlLit: false, field, timer: null, reading: false, again: false, zoom: 1, data: null, pinch: null };
   pinchable(pan);
   document.body.append(box);
   readScreen();
@@ -3057,10 +3057,7 @@ async function sendKeys(body) {
   if (!shownNow) return;
   try {
     await api("/api/tabs/" + shownNow.n + "/keys", body);
-    if (screenShown === shownNow) {
-      clearTimeout(shownNow.timer);
-      readScreen();
-    }
+    if (screenShown === shownNow) readScreen();
   } catch (e) {
     if (screenShown === shownNow) screenSays(String(e.message || e));
   }
@@ -3072,10 +3069,18 @@ function screenSays(words) {
   screenShown.error.hidden = !words;
 }
 
-// The screen read now, and again in a moment while the view is open.
+// The screen read now, and again in a moment while the view is open: one
+// read at a time, a read asked for while one is under way (after a key)
+// following it at once, so the view keeps one loop and draws in order.
 async function readScreen() {
   const shownNow = screenShown;
   if (!shownNow) return;
+  if (shownNow.reading) {
+    shownNow.again = true;
+    return;
+  }
+  clearTimeout(shownNow.timer);
+  shownNow.reading = true;
   try {
     const data = await request("/api/tabs/" + shownNow.n + "/screen");
     if (screenShown !== shownNow) return;
@@ -3085,8 +3090,15 @@ async function readScreen() {
   } catch (e) {
     if (screenShown !== shownNow) return;
     screenSays(String(e.message || e));
+  } finally {
+    shownNow.reading = false;
   }
-  if (screenShown === shownNow) shownNow.timer = setTimeout(readScreen, SCREEN_MS);
+  if (screenShown !== shownNow) return;
+  if (shownNow.again) {
+    shownNow.again = false;
+    return readScreen();
+  }
+  shownNow.timer = setTimeout(readScreen, SCREEN_MS);
 }
 
 // The width of a character of the screen's font at 1px, measured once.

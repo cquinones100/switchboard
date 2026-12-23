@@ -466,9 +466,12 @@ impl Remote {
         let (cols, rows) = slot.pane.size();
         let area = ratatui::layout::Rect::new(0, 0, cols, rows);
         let mut buf = ratatui::buffer::Buffer::empty(area);
+        // The live screen, so a view scrolled back at the computer neither
+        // freezes the phone's nor moves.
         let view = crate::mux::pane::PaneView {
             focused: true,
             dim: false,
+            live: true,
         };
         let cursor = slot.pane.render(&mut buf, area, &view);
         Ok(Reply::ok(format!(
@@ -490,6 +493,13 @@ impl Remote {
     ) -> Result<Reply, String> {
         self.screen_refused(ctx, pane)?;
         let presses = super::screen::keys_of(words, text)?;
+        // As a key typed at the computer does, the pane's view comes back
+        // down to what the keys reach.
+        if let Some(slot) = ctx.pane_mut(pane)
+            && slot.pane.scrolled() > 0
+        {
+            slot.pane.scroll_to_bottom();
+        }
         ctx.press(pane, presses);
         if let Some(from) = from
             && let Some(tab) = ctx.pane(pane).map(|slot| slot.tab)

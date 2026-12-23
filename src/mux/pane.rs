@@ -139,6 +139,9 @@ pub struct PaneView {
     pub focused: bool,
     /// Drawn dimmed, as an inactive pane is.
     pub dim: bool,
+    /// The live screen, whatever the pane's view is scrolled back to, as
+    /// the phone's screen view draws it without moving the computer's.
+    pub live: bool,
 }
 
 /// A span of the pane's screen, in its own coordinates (column, line, with
@@ -754,7 +757,7 @@ impl Pane {
         let visible = area.intersection(buf.area);
         let grid = self.term.grid();
         let (cols, rows) = (self.term.columns(), self.term.screen_lines());
-        let offset = grid.display_offset();
+        let offset = if view.live { 0 } else { grid.display_offset() };
         self.draw_lines(buf, area, -(offset as i32), rows, view.dim);
 
         let cursor = grid.cursor.point;
@@ -2026,6 +2029,7 @@ mod tests {
             PaneView {
                 dim: true,
                 focused: false,
+                live: false,
             },
         );
         assert!(buf[(3, 0)].modifier.contains(Modifier::DIM));
@@ -2102,6 +2106,7 @@ mod tests {
         let focused = PaneView {
             focused: true,
             dim: false,
+            live: false,
         };
         assert_eq!(render(&run.pane, focused).1, Some((1, 1)));
         assert_eq!(render(&run.pane, PaneView::default()).1, None);
@@ -2134,6 +2139,7 @@ mod tests {
         let focused = PaneView {
             focused: true,
             dim: false,
+            live: false,
         };
         let (buf, cursor) = render(&run.pane, focused);
         assert_eq!(row_text(&buf, 0), "line 46");
