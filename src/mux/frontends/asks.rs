@@ -260,7 +260,10 @@ impl Server {
                 let pids = self.pids_of(TabId(tab.0));
                 let came = self.frontend_run(id, audience, &Run { request, ..run }, true);
                 if matches!(came, Some(Outcome::Done(_))) {
-                    self.remove_offered(None, *found, pids);
+                    // What comes of it is said in the app's own window.
+                    let apps = self.clients.iter().filter(|(_, c)| c.native.is_some());
+                    let app = apps.max_by_key(|(_, c)| c.activity).map(|(id, _)| *id);
+                    self.remove_offered(app, *found, pids);
                 }
                 came
             }
