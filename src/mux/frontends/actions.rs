@@ -1,5 +1,5 @@
 //! What a frontend can do, and doing it: the actions the protocol names
-//! (`names`), each through the code the phone's commands and the
+//! (`names`), each through the code the server's commands and the
 //! workspace's own keys run, and mission control's menu options
 //! (`options`). The keys' actions and the palette's commands
 //! (src/mux/sides.rs) act on what a terminal has in front, not on a thing by

@@ -56,17 +56,15 @@ fn standing_of(view: &View) -> is::Standing {
     if let Some(words) = words(&view.data.setup) {
         return is::Standing::NeedsSetup { words };
     }
+    let empty = (view.loaded && view.data.items.is_empty())
+        .then(|| words(&view.data.empty).unwrap_or_else(|| "Nothing here.".into()));
     if let Some(words) = words(&view.data.error) {
-        return is::Standing::Failed { words };
+        return is::Standing::Failed { words, empty };
     }
     if !view.loaded {
         return is::Standing::Loading;
     }
-    if view.data.items.is_empty() {
-        let words = words(&view.data.empty).unwrap_or_else(|| "Nothing here.".into());
-        return is::Standing::Empty { words };
-    }
-    is::Standing::Loaded
+    empty.map_or(is::Standing::Loaded, |words| is::Standing::Empty { words })
 }
 
 fn limit_of(limit: &Limit) -> is::Limit {

@@ -1,6 +1,6 @@
 //! The tabs, the panes and what their Claudes ask, as the protocol gives
 //! them: from the sidebar's own model, so every frontend files a tab as the
-//! sidebar does, and as the phone's snapshot reads it (src/phone/serve.rs).
+//! sidebar does.
 //! A state is sent by its name, never as the mark or the color drawn for it.
 
 use std::collections::{HashMap, HashSet};

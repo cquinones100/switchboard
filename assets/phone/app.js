@@ -580,7 +580,9 @@ function checksSaid({ passed, failed, running }) {
 
 // By name the failing and running checks, the passed ones on one line.
 function checkRows(checks) {
-  const rowOf = (state, name) => ({ mark: CHECK_LOOKS[state][0], tone: CHECK_LOOKS[state][1], name });
+  // One running waits, as the PR view on the computer marks it.
+  const looks = { ...CHECK_LOOKS, running: ["◌", "needs"] };
+  const rowOf = (state, name) => ({ mark: looks[state][0], tone: looks[state][1], name });
   const passed = checks.filter((c) => c.state === "passed");
   const rows = checks.filter((c) => c.state !== "passed").map((c) => rowOf(c.state, c.name));
   if (passed.length) rows.push(rowOf("passed", passed[0].name + (passed.length > 1 ? " and " + (passed.length - 1) + " more" : "")));
@@ -737,8 +739,9 @@ function viewFrom(v) {
     acts: optionsFrom(v.offers),
     setup: words("needs_setup"),
     error: words("failed"),
-    empty: words("empty"),
-    loaded: standing.type !== "loading",
+    empty: standing.type === "failed" ? standing.empty : words("empty"),
+    // One whose first look failed has yet to load.
+    loaded: standing.type !== "loading" && !(standing.type === "failed" && standing.empty === null && !v.groups.length),
   };
   if (holds.type === "usage") view.usage = usageFrom(holds);
   if (holds.type === "autopilot") view.run = runFrom(holds.run);
@@ -907,7 +910,15 @@ function answeredOn(on, message) {
 }
 
 // Reads something, holding no reload, and runs something, which does.
-const askFor = (wanted) => say({ type: "ask", wanted });
+const askFor = async (wanted) => {
+  try {
+    return await say({ type: "ask", wanted });
+  } catch (e) {
+    // Read again at no cost, unlike something done twice.
+    if (e.unsure) e.message = "Lost the computer before it answered.";
+    throw e;
+  }
+};
 const answerQuestion = (question, value) => whileSending(() => say({ type: "answer", question, answer: { type: "choice", value } }));
 const runAction = (action, on, given) => whileSending(() => say({ type: "run", action, on, given: given || {} }));
 
@@ -2449,7 +2460,7 @@ function takeMaybeSent() {
   if (!state.messages.some(isIt)) return;
   state.maybeSent = null;
   state.error = "";
-  betweenTouches(() => shown && shown.composer.went(maybe.text));
+  betweenTouches(() => shown && shown.composer.went(maybe));
 }
 
 // The phone's own copies of what it just sent that the computer's messages
@@ -3505,6 +3516,7 @@ function composer() {
     const n = state.open;
     const places = state.messages.map((m) => (m.offset === undefined ? -1 : m.offset));
     const after = Math.max(-1, ...places);
+    state.maybeSent = null;
     try {
       if (answering) await answerTyped(text, current().prompt);
       else {
@@ -3527,7 +3539,7 @@ function composer() {
       if (state.open === n) {
         state.chosen = chosen.concat(state.chosen);
         // Given back all the same, until the channel shows that it went.
-        if (e.unsure && !answering) state.maybeSent = { text, after };
+        if (e.unsure && !answering) state.maybeSent = { text, after, chosen };
         takeMaybeSent();
       }
       betweenTouches(render);
@@ -3540,10 +3552,10 @@ function composer() {
   let error = el("div");
   const box = el("div", { class: "composing" }, tray, error, el("div", { class: "composer" }, plus, picker, field, send));
   // What was given back had gone after all: taken out, unless edited since.
-  box.went = (text) => {
+  box.went = ({ text, chosen }) => {
     if (field.value.trim() !== text.trim()) return;
     field.value = "";
-    while (state.chosen.length) drop(0);
+    for (const c of chosen) if (state.chosen.includes(c)) drop(state.chosen.indexOf(c));
     resize();
   };
   box.sync = (tab) => {
@@ -4593,12 +4605,14 @@ async function readTabViewAgain(key) {
 }
 
 // The open PR or ticket view asked for again, once the computer has read it
-// again, kept as it is drawn until the answer comes.
-function reloadTabView() {
+// again, kept as it is drawn until the answer comes; and any whose read
+// failed, a note's too, once the stream is `back`.
+function reloadTabView(back) {
   const key = state.panel && state.panel.view;
   if (!isTabView(key)) return;
   const kind = key.replace(/^tab:/, "");
-  if (READ_AGAIN_KINDS.includes(kind) && listedAs(kind) !== state.tabViewOf) loadTabView(key);
+  const hasChanged = READ_AGAIN_KINDS.includes(kind) && listedAs(kind) !== state.tabViewOf;
+  if (hasChanged || (back && state.tabView && state.tabView.error)) loadTabView(key);
 }
 
 // Under the header, dim: why the copy shown wasn't read again (it failed,
@@ -4905,6 +4919,10 @@ async function copy(text) {
   }
 }
 
+// The questions the computer let go of unanswered, as it does taking up a
+// new build.
+const questionsGone = new Set();
+
 // The kit's question (board 186): [Y/n], No at the left and Yes lit at the
 // right, Yes the default.
 async function askFirst(key, id, o) {
@@ -4929,9 +4947,10 @@ async function askFirst(key, id, o) {
   if (state.menu !== m) return answerQuestion(question, "no").catch(() => {});
   m.question = question;
   // The computer lets go of a question with the stream it was asked on, so
-  // a phone back on another asks again, and the yes answers the same words.
+  // a phone back on another asks again, and the yes answers the same words;
+  // so does one whose question went by itself.
   const agreed = async () => {
-    const isGone = () => line !== from;
+    const isGone = () => line !== from || questionsGone.has(question);
     if (!isGone()) {
       try {
         return await answerQuestion(question, "yes");
@@ -5181,7 +5200,8 @@ function hear(on, data) {
   // A follow refused whole (a Claude just started, which the computer
   // hasn't seen run yet): a stream opened with it is sent it once it may be.
   if (messages.some((m) => m.type === "outcome" && m.outcome.type === "refused" && on.follows.has(m.request))) return listen();
-  const news = messages.filter((m) => m.type !== "reply" && m.type !== "outcome");
+  for (const m of messages) if (m.type === "question_gone") questionsGone.add(m.question);
+  const news = messages.filter((m) => !["reply", "outcome", "question_gone"].includes(m.type));
   if (messages.length && !news.length) return;
   if (data.stream) {
     on.name = data.stream;
@@ -5257,7 +5277,7 @@ function takeStreamed() {
   if (openOpened() || (isHeld && openWanted())) return readFresh(isHeld);
   render();
   drawPanel();
-  reloadTabView();
+  reloadTabView(data.fresh);
   takeTurns();
   // The sheet follows its tab: its head, turn, card and options drawn again.
   drawSheet();

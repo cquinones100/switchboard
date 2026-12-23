@@ -1453,7 +1453,7 @@ pub fn registry() -> Parts {
     #[cfg(feature = "merge-queue")]
     parts.add(crate::merge_queue::serve::MergeQueue::default());
     #[cfg(feature = "phone")]
-    parts.add(crate::phone::serve::Phone::default());
+    parts.add(crate::phone::serve::Phone);
     parts.add(crate::remote::shown::Shown::default());
     parts.add(crate::mux::frontends::Frontends::default());
     parts.add(crate::day::Day::default());

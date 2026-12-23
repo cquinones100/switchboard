@@ -659,8 +659,12 @@ async fn pair_start(
             given: [("device".to_string(), vec![device])].into(),
         })
     };
-    // Approved on the computer, or not: `pair_look` looks for which.
-    let _ = app.standing.ask(pair).await;
+    // Approved on the computer, or not: `pair_look` looks for which. Never
+    // asked of the computer, a code would wait for nobody.
+    if app.standing.ask(pair).await.is_none() {
+        pairing::cancel();
+        return refused(StatusCode::SERVICE_UNAVAILABLE, relay::DOWN);
+    }
     axum::Json(json!({
         "code": pairing::shown(&code),
         "expires": util::now_ms() + pairing::CODE_LIFE_MS,
@@ -860,7 +864,8 @@ fn claude_pane(app: &App, number: &str) -> Result<String, Box<Response>> {
 /// Asks the server a command, off the async threads: what it printed, or
 /// the answer refusing it in the server's words, shown whole.
 async fn asked(args: Vec<String>) -> Result<String, Box<Response>> {
-    let answer = tokio::task::spawn_blocking(move || relay::command(&args)).await;
+    let answer =
+        tokio::task::spawn_blocking(move || relay::command(&socket::socket_path(), &args)).await;
     let refusal = match answer {
         Ok(Ok(out)) => return Ok(out),
         Ok(Err(Refused::No(why))) => refused(StatusCode::CONFLICT, &why),

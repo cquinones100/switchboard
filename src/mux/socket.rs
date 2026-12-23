@@ -294,7 +294,10 @@ pub fn run_command_at(
 
 /// Sends a command and waits for its reply. Output and other messages
 /// before it are passed over; an `Exit` before it says why there is none.
-fn exchange(stream: &mut UnixStream, msg: &ClientMsg) -> Result<(i32, Vec<u8>, Vec<u8>)> {
+pub(crate) fn exchange(
+    stream: &mut UnixStream,
+    msg: &ClientMsg,
+) -> Result<(i32, Vec<u8>, Vec<u8>)> {
     stream
         .write_all(&proto::encode_client(msg))
         .context("couldn't reach the server")?;

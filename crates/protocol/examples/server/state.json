@@ -712,7 +712,8 @@
             "offers": [],
             "standing": {
               "type": "failed",
-              "words": "Linear couldn't be reached."
+              "words": "Linear couldn't be reached.",
+              "empty": null
             },
             "holds": null
           }

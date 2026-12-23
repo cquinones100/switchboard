@@ -546,9 +546,12 @@ pub enum Standing {
     NeedsSetup {
         words: String,
     },
-    /// Its last look failed. Its items are the ones from before.
+    /// Its last look failed. Its items are the ones from before; `empty`
+    /// is its words for having had none, null when it has any or never
+    /// loaded.
     Failed {
         words: String,
+        empty: Option<String>,
     },
 }
 

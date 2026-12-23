@@ -619,8 +619,13 @@ impl Server {
         let tx = self.tx.clone();
         self.frontend_reads(to, request, move || {
             let file = ticket.cache_file();
-            let read = read_of(&reader.read(Doc::Ticket(ticket.clone()), &file));
-            let copy = tab_views::newer(held, util::read_json(&file));
+            let mut read = read_of(&reader.read(Doc::Ticket(ticket.clone()), &file));
+            let file_copy = util::read_json(&file);
+            let copy = tab_views::newer(held, file_copy.clone());
+            // The time is the file's, which isn't the copy given.
+            if copy != file_copy {
+                read.at = None;
+            }
             let whole = ticket_of(&ticket, copy.as_ref(), read);
             read_from(&tx, &ticket.arg(), &file, Some(whole.ticket.clone()));
             Ok(Reply::Ticket { ticket: whole })

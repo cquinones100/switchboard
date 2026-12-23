@@ -505,8 +505,8 @@ fn take(tabs: &mut Option<Vec<Tab>>, change: Change) {
 // ── The screen's two commands ───────────────────────────────────────────────
 
 /// Why the server didn't do what it was asked: it refused, in its words,
-/// or it couldn't be reached.
-#[derive(Debug)]
+/// or it couldn't be reached, or went without answering.
+#[derive(Debug, PartialEq)]
 pub enum Refused {
     No(String),
     Down,
@@ -517,7 +517,7 @@ pub enum Refused {
 /// Claude: what it printed. The screen is drawn at the pane's own size with
 /// its colors, and its keys go by name, which no action of the protocol
 /// does for a phone.
-pub fn command(args: &[String]) -> Result<String, Refused> {
+pub fn command(server: &Path, args: &[String]) -> Result<String, Refused> {
     use crate::mux::proto::ClientMsg;
     let asked = ClientMsg::Command {
         args: args.to_vec(),
@@ -526,16 +526,15 @@ pub fn command(args: &[String]) -> Result<String, Refused> {
         stdin: None,
         by_hand: false,
     };
-    let (mut out, mut err) = (Vec::new(), Vec::new());
-    let path = socket::socket_path();
-    if std::os::unix::net::UnixStream::connect(&path).is_err() {
-        return Err(Refused::Down);
-    }
-    match socket::run_command_at(&path, &asked, &mut out, &mut err) {
-        0 => Ok(String::from_utf8_lossy(&out).trim_end().to_string()),
-        _ => Err(Refused::No(
-            String::from_utf8_lossy(&err).trim().to_string(),
-        )),
+    let mut stream = std::os::unix::net::UnixStream::connect(server).map_err(|_| Refused::Down)?;
+    // A server that takes the ask and never answers holds no thread for good.
+    let _ = stream.set_read_timeout(Some(ANSWER_WAIT));
+    // One that hung up partway may have done it, so that is no refusal.
+    let answer = socket::exchange(&mut stream, &asked).map_err(|_| Refused::Down)?;
+    let said = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim_end().to_string();
+    match answer {
+        (0, out, _) => Ok(said(&out)),
+        (_, _, err) => Err(Refused::No(said(&err).trim().to_string())),
     }
 }
 
@@ -588,6 +587,22 @@ mod tests {
             last: None,
         });
         assert_eq!(streams.say(&place.name, "phone", hello), refused);
+    }
+
+    #[test]
+    fn a_command_the_server_goes_without_answering_is_no_refusal() {
+        let tmp = crate::mux::socket::testing::TempDir::new();
+        let path = tmp.path().join("s");
+        let args = ["claude-keys".to_string()];
+        assert_eq!(command(&path, &args), Err(Refused::Down));
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let server = std::thread::spawn(move || {
+            use std::io::Read;
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0; 1024]);
+        });
+        assert_eq!(command(&path, &args), Err(Refused::Down));
+        server.join().unwrap();
     }
 
     #[tokio::test]
