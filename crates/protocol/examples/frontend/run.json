@@ -1,0 +1,145 @@
+[
+  {
+    "type": "run",
+    "request": 20,
+    "action": "close-tab",
+    "on": {
+      "type": "tab",
+      "tab": 12
+    },
+    "given": {}
+  },
+  {
+    "type": "run",
+    "request": 21,
+    "action": "answer",
+    "on": {
+      "type": "prompt",
+      "prompt": "9f2c41d7"
+    },
+    "given": {
+      "choice": [
+        "1",
+        "2"
+      ]
+    }
+  },
+  {
+    "type": "run",
+    "request": 22,
+    "action": "message",
+    "on": {
+      "type": "pane",
+      "pane": 15
+    },
+    "given": {
+      "words": [
+        "What does this error mean?"
+      ],
+      "pictures": [
+        "error.png"
+      ]
+    }
+  },
+  {
+    "type": "run",
+    "request": 23,
+    "action": "run-in-app",
+    "on": {
+      "type": "pane",
+      "pane": 16
+    },
+    "given": {
+      "command": [
+        "read-again"
+      ]
+    }
+  },
+  {
+    "type": "run",
+    "request": 24,
+    "action": "read-again",
+    "on": {
+      "type": "pr",
+      "pr": "acme/web#41"
+    },
+    "given": {}
+  },
+  {
+    "type": "run",
+    "request": 25,
+    "action": "read-again",
+    "on": {
+      "type": "ticket",
+      "ticket": "ABC-121"
+    },
+    "given": {}
+  },
+  {
+    "type": "run",
+    "request": 26,
+    "action": "open-note",
+    "on": {
+      "type": "note",
+      "note": "Work/Webhooks.md"
+    },
+    "given": {}
+  },
+  {
+    "type": "run",
+    "request": 27,
+    "action": "refresh",
+    "on": {
+      "type": "view",
+      "view": "prs"
+    },
+    "given": {}
+  },
+  {
+    "type": "run",
+    "request": 28,
+    "action": "dismiss",
+    "on": {
+      "type": "notification",
+      "notification": "wait:12"
+    },
+    "given": {}
+  },
+  {
+    "type": "run",
+    "request": 29,
+    "action": "set",
+    "on": {
+      "type": "setting",
+      "setting": "theme"
+    },
+    "given": {
+      "value": [
+        "light"
+      ]
+    }
+  },
+  {
+    "type": "run",
+    "request": 30,
+    "action": "cancel",
+    "on": {
+      "type": "job",
+      "job": 8
+    },
+    "given": {}
+  },
+  {
+    "type": "run",
+    "request": 31,
+    "action": "pair-phone",
+    "on": {
+      "type": "nothing"
+    },
+    "given": {
+      "device": [
+        "phone"
+      ]
+    }
+  }
+]

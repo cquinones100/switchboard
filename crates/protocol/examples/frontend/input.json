@@ -1,0 +1,69 @@
+[
+  {
+    "type": "input",
+    "pane": 15,
+    "input": {
+      "type": "key",
+      "code": {
+        "char": "c"
+      },
+      "held": {
+        "shift": false,
+        "alt": false,
+        "ctrl": true
+      }
+    }
+  },
+  {
+    "type": "input",
+    "pane": 15,
+    "input": {
+      "type": "key",
+      "code": {
+        "f": 5
+      },
+      "held": {
+        "shift": false,
+        "alt": false,
+        "ctrl": false
+      }
+    }
+  },
+  {
+    "type": "input",
+    "pane": 15,
+    "input": {
+      "type": "key",
+      "code": "page_up",
+      "held": {
+        "shift": true,
+        "alt": false,
+        "ctrl": false
+      }
+    }
+  },
+  {
+    "type": "input",
+    "pane": 15,
+    "input": {
+      "type": "paste",
+      "text": "two\nlines"
+    }
+  },
+  {
+    "type": "input",
+    "pane": 15,
+    "input": {
+      "type": "mouse",
+      "kind": "press",
+      "button": "wheel_up",
+      "col": 10,
+      "row": 4,
+      "held": {
+        "shift": false,
+        "alt": false,
+        "ctrl": false
+      }
+    }
+  }
+]

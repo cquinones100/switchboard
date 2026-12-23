@@ -1,0 +1,724 @@
+//! The parts of the server's state, each one a frontend can follow alone, so
+//! a phone is never sent every pane's screen.
+
+use serde::{Deserialize, Serialize};
+
+use crate::action::{Action, Choice, Job, Offer};
+use crate::grid::Grid;
+use crate::{
+    ItemId, Millis, NoteId, NotificationId, PaneId, PictureId, PrId, PromptId, TabId, TicketId,
+    ViewId,
+};
+
+/// A part to follow.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Part {
+    Tabs,
+    Panes,
+    Prompts,
+    /// One pane's screen.
+    Grid {
+        pane: PaneId,
+    },
+    /// The conversation of the Claude in one pane.
+    Conversation {
+        pane: PaneId,
+    },
+    Prs,
+    Tickets,
+    Notes,
+    Views,
+    Notifications,
+    Settings,
+    Actions,
+    Jobs,
+}
+
+/// The parts by kind, for what a connection may see.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartKind {
+    Tabs,
+    Panes,
+    Prompts,
+    Grid,
+    Conversation,
+    Prs,
+    Tickets,
+    Notes,
+    Views,
+    Notifications,
+    Settings,
+    Actions,
+    Jobs,
+}
+
+/// A part whole.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Holds {
+    Tabs {
+        /// In the order they are listed.
+        groups: Vec<Group>,
+        tabs: Vec<Tab>,
+    },
+    Panes {
+        panes: Vec<Pane>,
+    },
+    Prompts {
+        prompts: Vec<Prompt>,
+    },
+    Grid {
+        grid: Grid,
+    },
+    Conversation {
+        conversation: Conversation,
+    },
+    /// Yours, and any a tab follows.
+    Prs {
+        prs: Vec<Pr>,
+    },
+    Tickets {
+        tickets: Vec<Ticket>,
+    },
+    Notes {
+        notes: Vec<Note>,
+    },
+    Views {
+        views: Vec<View>,
+    },
+    Notifications {
+        notifications: Vec<Notification>,
+    },
+    Settings {
+        settings: Vec<Setting>,
+    },
+    Actions {
+        actions: Vec<Action>,
+    },
+    Jobs {
+        jobs: Vec<Job>,
+    },
+}
+
+// ── Tabs ────────────────────────────────────────────────────────────────────
+
+/// A group tabs are filed under ("Needs you", "Working"), by the server, so
+/// every frontend files a tab the same way.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Group {
+    /// What it stands for (`needs`, `review`), which a frontend picks its
+    /// look by.
+    pub key: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tab {
+    pub id: TabId,
+    pub number: u32,
+    pub name: String,
+    pub session: String,
+    pub repository: Option<String>,
+    /// Its group's key, and its place in it from 0.
+    pub group: String,
+    pub place: u32,
+    /// What its Claude is doing, and since when.
+    pub claude: ClaudeState,
+    pub since: Option<Millis>,
+    pub badge: Badge,
+    /// What it waits on.
+    pub waits_on: Option<String>,
+    /// The tool call it is on.
+    pub doing: Option<Doing>,
+    /// What it is doing, in a few words.
+    pub says: String,
+    pub last_turn: Option<Turn>,
+    /// Whether you have looked at it since its Claude finished or began to
+    /// wait.
+    pub seen: bool,
+    pub flagged: bool,
+    pub reminder: Option<Reminder>,
+    pub directory: Option<String>,
+    pub branch: Option<String>,
+    pub pr: Option<PrId>,
+    pub ticket: Option<TicketId>,
+    /// None too where the connection may not see it.
+    pub note: Option<NoteId>,
+    pub panes: Vec<PaneId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClaudeState {
+    /// Waiting on you.
+    Waiting,
+    /// Finished, and not yet seen.
+    Done,
+    Working,
+    /// Its turn has ended with tasks of its own still running.
+    Background,
+    /// Doing nothing, or not running.
+    Idle,
+}
+
+/// The one thing a tab's badge stands for: its Claude's state, or what
+/// matters more (a reminder due, its PR merged).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Badge {
+    Waiting,
+    Done,
+    Working,
+    Background,
+    /// In a review loop.
+    Review,
+    /// Watching its checks.
+    Ci,
+    /// Watching its merge queue.
+    Queue,
+    /// Waiting for its deploy, or testing it.
+    Deploy,
+    /// Looping, between two runs.
+    Scheduled,
+    /// Only watching something.
+    Monitor,
+    Idle,
+    /// Its PR is in the merge queue.
+    Queued,
+    Merged,
+    /// Landing, or in line to.
+    Landing,
+    /// Its PR has a failing check.
+    Failing,
+    Flagged,
+    /// A reminder to come.
+    Later,
+    /// A reminder come due.
+    Reminder,
+    /// Its command waits for its turn to run.
+    Slot,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Doing {
+    pub tool: String,
+    /// Its command, path or pattern, on one line.
+    pub argument: String,
+    pub since: Millis,
+}
+
+/// What you last said to a Claude, and what it said back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Turn {
+    pub prompt: String,
+    pub reply: String,
+    pub at: Millis,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reminder {
+    pub at: Millis,
+    pub note: String,
+    pub due: bool,
+}
+
+// ── Panes ───────────────────────────────────────────────────────────────────
+
+/// A pane. Every one of a tab is listed, whichever a frontend shows: taking
+/// one off the screen is the frontend's affair, ending it an action.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pane {
+    pub id: PaneId,
+    pub tab: TabId,
+    pub program: String,
+    pub directory: Option<String>,
+    pub runs_claude: bool,
+    /// What other Claudes reach its Claude by.
+    pub address: Option<String>,
+    pub prompt: Option<PromptId>,
+    /// The address of the web page it shows.
+    pub page: Option<String>,
+    /// What its Claude showed in this conversation, oldest first.
+    pub shown: Vec<Shown>,
+    /// What the app in it offers now, for `names::RUN_IN_APP`.
+    pub commands: Vec<Choice>,
+}
+
+/// Pictures a Claude showed together.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shown {
+    pub at: Millis,
+    pub pictures: Vec<Picture>,
+    /// Whether they are a before and an after.
+    pub before_after: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Picture {
+    pub id: PictureId,
+    pub title: String,
+}
+
+// ── Prompts ─────────────────────────────────────────────────────────────────
+
+/// What a Claude asks in its pane.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Prompt {
+    pub id: PromptId,
+    pub pane: PaneId,
+    /// Whether it is a dialog from before the session starts (trust this
+    /// folder?).
+    pub before_session: bool,
+    pub question: String,
+    pub options: Vec<PromptOption>,
+    /// Where Claude's own cursor is.
+    pub on: Option<PromptPlace>,
+    /// Whether several options can be ticked.
+    pub several: bool,
+    /// The option that takes words typed.
+    pub words: Option<u32>,
+    /// Each question of a prompt of several, its last step sending the
+    /// answers; empty for a prompt of one.
+    pub steps: Vec<Step>,
+    /// Which of `steps` is showing, from 0.
+    pub showing: Option<u32>,
+    /// The answers given, where Claude shows them to be looked over.
+    pub answers: Vec<Given>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptOption {
+    pub number: u32,
+    pub words: String,
+    pub detail: String,
+    /// Whether it is ticked, for one that can be.
+    pub ticked: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum PromptPlace {
+    Option { number: u32 },
+    Submit,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Step {
+    pub name: String,
+    pub answered: bool,
+    /// Whether it is the step that sends the answers.
+    pub submits: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Given {
+    pub question: String,
+    pub answer: Option<String>,
+    /// Which of the steps it answers, from 0.
+    pub step: Option<u32>,
+}
+
+// ── A conversation ──────────────────────────────────────────────────────────
+
+/// A Claude's conversation, its latest turns: the ones before are asked for
+/// (`Wanted::Earlier`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Conversation {
+    pub pane: PaneId,
+    /// Which conversation it is: a new one in the pane has nothing of the
+    /// last.
+    pub id: String,
+    /// The file it is in, for a frontend on the same computer.
+    pub file: Option<String>,
+    pub messages: Vec<Said>,
+    /// Where these start, to ask for the ones before from
+    /// (`Wanted::Earlier`), there though no message is.
+    pub from: u64,
+    /// Whether there are messages before these.
+    pub earlier: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Said {
+    /// Its place in the conversation: later ones are higher, not one apart.
+    pub place: u64,
+    pub who: Who,
+    pub text: String,
+    pub pictures: Vec<Picture>,
+    pub at: Option<Millis>,
+    /// Whether it came while Claude worked, joining the turn under way.
+    pub queued: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Who {
+    You,
+    /// Another tab's Claude, its tab none once closed.
+    Tab {
+        tab: Option<TabId>,
+        name: String,
+    },
+    Claude,
+    /// A tool Claude used.
+    Tool,
+    /// What stopped a turn.
+    Error,
+    /// Pictures Claude showed.
+    Showed,
+    /// A background task's end, which started a turn.
+    Task,
+    /// A subagent's report, which started a turn, with no words.
+    Report,
+}
+
+// ── PRs, tickets and notes ──────────────────────────────────────────────────
+
+/// When something from outside was last read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Read {
+    /// When what is given was read, none when it isn't known.
+    pub at: Option<Millis>,
+    /// Whether it is being read again.
+    pub reading: bool,
+    /// Why the last read failed, or why none is made.
+    pub failed: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pr {
+    pub id: PrId,
+    pub title: String,
+    pub url: String,
+    /// What asks for you in it, else where it stands, in a few words.
+    pub line: String,
+    /// None until it has been read.
+    pub state: Option<PrState>,
+    pub in_merge_queue: bool,
+    pub review: Option<Review>,
+    pub checks: CheckCounts,
+    pub read: Read,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrState {
+    Draft,
+    Open,
+    Merged,
+    Closed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Review {
+    Needed,
+    Approved,
+    ChangesAsked,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckCounts {
+    pub passed: u32,
+    pub failed: u32,
+    pub running: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WholePr {
+    pub pr: Pr,
+    /// Each by name, as far as they are known.
+    pub checks: Vec<Check>,
+    /// Its description, in Markdown.
+    pub text: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Check {
+    pub name: String,
+    pub state: CheckState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckState {
+    Passed,
+    Failed,
+    Running,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ticket {
+    pub id: TicketId,
+    pub title: String,
+    pub url: Option<String>,
+    /// Its state in its own service's words ("In Review").
+    pub line: String,
+    /// None until it has been read.
+    pub state: Option<TicketState>,
+    pub read: Read,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TicketState {
+    Open,
+    Working,
+    Done,
+    Dropped,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WholeTicket {
+    pub ticket: Ticket,
+    /// Its text, in Markdown, none until it has been read.
+    pub text: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Note {
+    pub id: NoteId,
+    pub title: String,
+    pub line: String,
+    pub state: NoteState,
+    pub read: Read,
+}
+
+/// Where a note's checklist stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteState {
+    NoChecklist,
+    /// Items are left.
+    Open,
+    /// Every item is ticked.
+    Done,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WholeNote {
+    pub note: Note,
+    /// Its Markdown, checklists as they are written.
+    pub text: String,
+}
+
+// ── Mission control's other views ───────────────────────────────────────────
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct View {
+    pub id: ViewId,
+    pub title: String,
+    pub line: String,
+    /// How many of its items need you.
+    pub needs_you: u32,
+    /// The state that matters most among its items.
+    pub state: ItemState,
+    pub groups: Vec<ItemGroup>,
+    /// What can be done to the view.
+    pub offers: Vec<Offer>,
+    pub standing: Standing,
+    /// What a view that is more than its items holds.
+    pub holds: Option<ViewHolds>,
+}
+
+/// Whether a view has what it shows, with the words for it when it hasn't.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Standing {
+    Loading,
+    Loaded,
+    Empty {
+        words: String,
+    },
+    NeedsSetup {
+        words: String,
+    },
+    /// Its last look failed. Its items are the ones from before.
+    Failed {
+        words: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemGroup {
+    /// Empty for items under no heading.
+    pub title: String,
+    pub items: Vec<Item>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Item {
+    pub id: ItemId,
+    pub title: String,
+    pub detail: String,
+    /// When it happened or is due.
+    pub time: Option<Millis>,
+    pub state: ItemState,
+    /// What can be done to it.
+    pub offers: Vec<Offer>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemState {
+    NeedsYou,
+    Working,
+    Landing,
+    Passed,
+    Failed,
+    Idle,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ViewHolds {
+    Usage(Usage),
+    /// Its run, none while autopilot is off.
+    Autopilot {
+        run: Option<AutopilotRun>,
+    },
+}
+
+/// Money is in dollars.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Usage {
+    pub limits: Vec<Limit>,
+    pub spent_today: f64,
+    pub spent_this_week: f64,
+    /// Today's tabs by what they spent, the most first.
+    pub tabs: Vec<Spender>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Limit {
+    pub key: String,
+    pub name: String,
+    /// How much of it is used, in percent.
+    pub used: f64,
+    pub resets_at: Option<Millis>,
+    /// How much will be used when it resets, going on as now, in percent.
+    pub pace: Option<f64>,
+    pub state: LimitState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LimitState {
+    Fine,
+    /// Nearly used up, or going to be before it resets.
+    Near,
+    Reached,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Spender {
+    /// None once it has closed.
+    pub tab: Option<TabId>,
+    /// The tab's number, kept once it has closed, where it is known.
+    pub number: Option<u32>,
+    pub name: String,
+    pub spent: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AutopilotRun {
+    /// The title of the note it works through.
+    pub note: String,
+    pub paused: bool,
+    /// Since when, as far as it is known.
+    pub paused_at: Option<Millis>,
+    /// Whether it holds off while you are away.
+    pub away: bool,
+    /// What it last said.
+    pub said: String,
+    /// How many tabs it keeps open at once.
+    pub tabs_at_once: u32,
+    /// Today's spending, and its limit, none without one.
+    pub spent: f64,
+    pub spend_limit: Option<f64>,
+    /// The week's limit, while it is reached.
+    pub weekly: Option<WeeklyLimit>,
+    /// When it should be done, in words.
+    pub done_by: String,
+    pub landed_today: u32,
+    pub tabs: Vec<AutopilotTab>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WeeklyLimit {
+    /// Both in percent.
+    pub limit: f64,
+    pub used: f64,
+    pub resets_at: Millis,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutopilotTab {
+    pub tab: TabId,
+    /// The view's group its item is in.
+    pub group: String,
+    pub started: Option<Millis>,
+}
+
+// ── Notifications and settings ──────────────────────────────────────────────
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notification {
+    pub id: NotificationId,
+    pub title: String,
+    pub text: String,
+    pub at: Millis,
+    /// The tab it is about.
+    pub tab: Option<TabId>,
+    pub asks: Option<NotificationAsk>,
+    pub read: bool,
+}
+
+/// What a waiting Claude can be told from a notification: one of the answers
+/// or words typed (`names::ANSWER` on the prompt) or, with no prompt that
+/// could be read, words alone (`names::DECLINE_AND_SAY` on the pane).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationAsk {
+    pub pane: PaneId,
+    pub prompt: Option<PromptId>,
+    pub answers: Vec<Choice>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Setting {
+    pub name: String,
+    pub category: String,
+    pub words: String,
+    pub detail: String,
+    pub kind: SettingKind,
+    /// Those of `OneOf`, and those offered for `Words`.
+    pub choices: Vec<Choice>,
+    pub value: SettingValue,
+    pub scope: SettingScope,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingKind {
+    OnOff,
+    OneOf,
+    /// One of the choices, or words typed.
+    Words,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SettingValue {
+    On(bool),
+    Is(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingScope {
+    /// Kept with your files, on every computer that has them.
+    Everywhere,
+    ThisComputer,
+}

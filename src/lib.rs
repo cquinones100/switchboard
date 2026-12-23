@@ -112,7 +112,9 @@
 //!
 //! And for the unit tests alone, the integration tests' strict stand-ins
 //! for the programs Switchboard runs (tests/common), so each kind is
-//! written once: `stand_in`, and `fake_http`, the demo's services.
+//! written once: `stand_in`, and `fake_http`, the demo's services; and
+//! `covered`, which holds the core protocol (crates/protocol) to what the
+//! phone and the macOS app are sent and ask for.
 
 pub mod agent;
 pub mod assets;
@@ -126,6 +128,10 @@ pub mod code;
 pub mod connector;
 #[cfg(feature = "coordinator")]
 pub mod coordinator;
+#[cfg(test)]
+// Only the phone app's test reads JSON's keys.
+#[cfg_attr(not(feature = "phone"), allow(dead_code))]
+mod covered;
 pub mod day;
 pub mod demo;
 pub mod dev;

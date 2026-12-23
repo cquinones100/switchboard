@@ -1,0 +1,674 @@
+[
+  {
+    "type": "changed",
+    "change": 420,
+    "to": {
+      "type": "whole",
+      "part": {
+        "type": "grid",
+        "grid": {
+          "pane": 15,
+          "cols": 80,
+          "rows": 24,
+          "lines": [
+            {
+              "row": 0,
+              "runs": [
+                {
+                  "col": 0,
+                  "cells": [
+                    "o",
+                    "k"
+                  ],
+                  "foreground": 2,
+                  "background": null,
+                  "styles": [
+                    "bold"
+                  ],
+                  "link": null
+                },
+                {
+                  "col": 3,
+                  "cells": [
+                    "d",
+                    "o",
+                    "c",
+                    "s"
+                  ],
+                  "foreground": [
+                    120,
+                    160,
+                    255
+                  ],
+                  "background": 0,
+                  "styles": [
+                    "underlined"
+                  ],
+                  "link": "https://example.com/docs"
+                }
+              ]
+            }
+          ],
+          "cursor": {
+            "col": 7,
+            "row": 0,
+            "shape": "bar",
+            "blinks": true
+          },
+          "pictures": [
+            {
+              "picture": "chart.png",
+              "col": 0,
+              "row": 2,
+              "cols": 20,
+              "rows": 6,
+              "from_col": 0,
+              "from_row": 4,
+              "of_cols": 20,
+              "of_rows": 10,
+              "stretched": false
+            }
+          ],
+          "takes_mouse": false,
+          "history": 1200
+        }
+      }
+    }
+  },
+  {
+    "type": "changed",
+    "change": 421,
+    "to": {
+      "type": "groups",
+      "groups": [
+        {
+          "key": "needs",
+          "name": "Needs you"
+        },
+        {
+          "key": "working",
+          "name": "Working"
+        }
+      ]
+    }
+  },
+  {
+    "type": "changed",
+    "change": 422,
+    "to": {
+      "type": "tab",
+      "tab": {
+        "id": 12,
+        "number": 3,
+        "name": "Webhook retries",
+        "session": "main",
+        "repository": "web",
+        "group": "needs",
+        "place": 0,
+        "claude": "waiting",
+        "since": 1790000000000,
+        "badge": "waiting",
+        "waits_on": "Permission to use Bash",
+        "doing": null,
+        "says": "Waiting on you",
+        "last_turn": {
+          "prompt": "Retry a failed webhook with backoff.",
+          "reply": "Up to five tries, doubling from 30 seconds.",
+          "at": 1790000000000
+        },
+        "seen": false,
+        "flagged": false,
+        "reminder": {
+          "at": 1790003600000,
+          "note": "after standup",
+          "due": false
+        },
+        "directory": "/home/sam/web",
+        "branch": "abc-121-webhooks",
+        "pr": "acme/web#41",
+        "ticket": "ABC-121",
+        "note": "Work/Webhooks.md",
+        "panes": [
+          15,
+          16
+        ]
+      }
+    }
+  },
+  {
+    "type": "changed",
+    "change": 423,
+    "to": {
+      "type": "tab_gone",
+      "tab": 12
+    }
+  },
+  {
+    "type": "changed",
+    "change": 424,
+    "to": {
+      "type": "pane",
+      "pane": {
+        "id": 15,
+        "tab": 12,
+        "program": "claude",
+        "directory": "/home/sam/web",
+        "runs_claude": true,
+        "address": "uds:/tmp/claude/15.sock",
+        "prompt": "9f2c41d7",
+        "page": null,
+        "shown": [
+          {
+            "at": 1790000000000,
+            "pictures": [
+              {
+                "id": "before.png",
+                "title": "tab-3 Before"
+              },
+              {
+                "id": "after.png",
+                "title": "tab-3 After"
+              }
+            ],
+            "before_after": true
+          }
+        ],
+        "commands": []
+      }
+    }
+  },
+  {
+    "type": "changed",
+    "change": 425,
+    "to": {
+      "type": "pane_gone",
+      "pane": 16
+    }
+  },
+  {
+    "type": "changed",
+    "change": 426,
+    "to": {
+      "type": "prompt",
+      "prompt": {
+        "id": "9f2c41d7",
+        "pane": 15,
+        "before_session": false,
+        "question": "Which backoff?",
+        "options": [
+          {
+            "number": 1,
+            "words": "Doubling",
+            "detail": "30 s, then 1 min, then 2",
+            "ticked": false
+          },
+          {
+            "number": 2,
+            "words": "Fixed",
+            "detail": "",
+            "ticked": true
+          },
+          {
+            "number": 3,
+            "words": "Type something",
+            "detail": "",
+            "ticked": null
+          }
+        ],
+        "on": {
+          "type": "option",
+          "number": 1
+        },
+        "several": true,
+        "words": 3,
+        "steps": [
+          {
+            "name": "Backoff",
+            "answered": true,
+            "submits": false
+          },
+          {
+            "name": "Submit",
+            "answered": false,
+            "submits": true
+          }
+        ],
+        "showing": 0,
+        "answers": []
+      }
+    }
+  },
+  {
+    "type": "changed",
+    "change": 427,
+    "to": {
+      "type": "prompt_gone",
+      "prompt": "9f2c41d7"
+    }
+  },
+  {
+    "type": "changed",
+    "change": 428,
+    "to": {
+      "type": "grid",
+      "grid": {
+        "pane": 15,
+        "lines": [
+          {
+            "row": 0,
+            "runs": [
+              {
+                "col": 0,
+                "cells": [
+                  "o",
+                  "k"
+                ],
+                "foreground": 2,
+                "background": null,
+                "styles": [
+                  "bold"
+                ],
+                "link": null
+              },
+              {
+                "col": 3,
+                "cells": [
+                  "d",
+                  "o",
+                  "c",
+                  "s"
+                ],
+                "foreground": [
+                  120,
+                  160,
+                  255
+                ],
+                "background": 0,
+                "styles": [
+                  "underlined"
+                ],
+                "link": "https://example.com/docs"
+              }
+            ]
+          }
+        ],
+        "cursor": null,
+        "pictures": [],
+        "takes_mouse": true,
+        "history": 1201
+      }
+    }
+  },
+  {
+    "type": "changed",
+    "change": 429,
+    "to": {
+      "type": "said",
+      "pane": 15,
+      "messages": [
+        {
+          "place": 1200,
+          "who": {
+            "type": "claude"
+          },
+          "text": "Done: up to five tries.",
+          "pictures": [],
+          "at": 1790000000000,
+          "queued": false
+        }
+      ]
+    }
+  },
+  {
+    "type": "changed",
+    "change": 430,
+    "to": {
+      "type": "pr",
+      "pr": {
+        "id": "acme/web#41",
+        "title": "Retry a failed webhook",
+        "url": "https://github.com/acme/web/pull/41",
+        "line": "changes asked · 1 failing",
+        "state": "open",
+        "in_merge_queue": false,
+        "review": "changes_asked",
+        "checks": {
+          "passed": 11,
+          "failed": 1,
+          "running": 0
+        },
+        "read": {
+          "at": 1790000000000,
+          "reading": false,
+          "failed": null
+        }
+      }
+    }
+  },
+  {
+    "type": "changed",
+    "change": 431,
+    "to": {
+      "type": "pr_gone",
+      "pr": "acme/web#41"
+    }
+  },
+  {
+    "type": "changed",
+    "change": 432,
+    "to": {
+      "type": "ticket",
+      "ticket": {
+        "id": "ABC-121",
+        "title": "Webhooks give up after one try",
+        "url": "https://linear.app/acme/issue/ABC-121",
+        "line": "In Review",
+        "state": "working",
+        "read": {
+          "at": 1790000000000,
+          "reading": false,
+          "failed": null
+        }
+      }
+    }
+  },
+  {
+    "type": "changed",
+    "change": 433,
+    "to": {
+      "type": "ticket_gone",
+      "ticket": "ABC-121"
+    }
+  },
+  {
+    "type": "changed",
+    "change": 434,
+    "to": {
+      "type": "note",
+      "note": {
+        "id": "Work/Webhooks.md",
+        "title": "Webhooks",
+        "line": "2 of 5 left",
+        "state": "open",
+        "read": {
+          "at": 1790000000000,
+          "reading": false,
+          "failed": null
+        }
+      }
+    }
+  },
+  {
+    "type": "changed",
+    "change": 435,
+    "to": {
+      "type": "note_gone",
+      "note": "Work/Webhooks.md"
+    }
+  },
+  {
+    "type": "changed",
+    "change": 436,
+    "to": {
+      "type": "view",
+      "view": {
+        "id": "prs",
+        "title": "PRs",
+        "line": "1 changes asked",
+        "needs_you": 1,
+        "state": "needs_you",
+        "groups": [
+          {
+            "title": "Changes asked",
+            "items": [
+              {
+                "id": "pr:acme/web#41",
+                "title": "#41 Retry a failed webhook",
+                "detail": "web · changes asked",
+                "time": 1790000000000,
+                "state": "needs_you",
+                "offers": [
+                  {
+                    "action": "open",
+                    "words": "Open on GitHub",
+                    "allowed": true,
+                    "why_not": null,
+                    "asks": false,
+                    "choices": {}
+                  },
+                  {
+                    "action": "leave-merge-queue",
+                    "words": "Take out of the merge queue",
+                    "allowed": true,
+                    "why_not": null,
+                    "asks": true,
+                    "choices": {}
+                  },
+                  {
+                    "action": "merge",
+                    "words": "Merge",
+                    "allowed": false,
+                    "why_not": "Changes were asked for.",
+                    "asks": false,
+                    "choices": {}
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "offers": [
+          {
+            "action": "refresh",
+            "words": "Read them again",
+            "allowed": true,
+            "why_not": null,
+            "asks": false,
+            "choices": {}
+          }
+        ],
+        "standing": {
+          "type": "loaded"
+        },
+        "holds": null
+      }
+    }
+  },
+  {
+    "type": "changed",
+    "change": 437,
+    "to": {
+      "type": "view_gone",
+      "view": "ci"
+    }
+  },
+  {
+    "type": "changed",
+    "change": 438,
+    "to": {
+      "type": "notification",
+      "notification": {
+        "id": "wait:12",
+        "title": "3 Webhook retries",
+        "text": "Which backoff?",
+        "at": 1790000000000,
+        "tab": 12,
+        "asks": {
+          "pane": 15,
+          "prompt": "9f2c41d7",
+          "answers": [
+            {
+              "value": "1",
+              "words": "Doubling",
+              "detail": "",
+              "group": null
+            },
+            {
+              "value": "2",
+              "words": "Fixed",
+              "detail": "",
+              "group": null
+            }
+          ]
+        },
+        "read": false
+      }
+    }
+  },
+  {
+    "type": "changed",
+    "change": 439,
+    "to": {
+      "type": "notification_gone",
+      "notification": "wait:12"
+    }
+  },
+  {
+    "type": "changed",
+    "change": 440,
+    "to": {
+      "type": "setting",
+      "setting": {
+        "name": "theme",
+        "category": "Appearance",
+        "words": "Theme",
+        "detail": "",
+        "kind": "one_of",
+        "choices": [
+          {
+            "value": "dark",
+            "words": "Dark",
+            "detail": "",
+            "group": null
+          },
+          {
+            "value": "light",
+            "words": "Light",
+            "detail": "",
+            "group": null
+          }
+        ],
+        "value": "dark",
+        "scope": "this_computer"
+      }
+    }
+  },
+  {
+    "type": "changed",
+    "change": 441,
+    "to": {
+      "type": "actions",
+      "actions": [
+        {
+          "name": "remind",
+          "words": "Remind me about this tab",
+          "detail": "It waits under Reminders until then.",
+          "tags": [
+            "tabs",
+            "remind"
+          ],
+          "on": "tab",
+          "needs": [
+            {
+              "name": "when",
+              "words": "When",
+              "takes": "choice_or_words",
+              "optional": false
+            },
+            {
+              "name": "words",
+              "words": "What for",
+              "takes": "words",
+              "optional": true
+            }
+          ]
+        },
+        {
+          "name": "message",
+          "words": "Send Claude a message",
+          "detail": "",
+          "tags": [
+            "claude"
+          ],
+          "on": "pane",
+          "needs": [
+            {
+              "name": "words",
+              "words": "Message",
+              "takes": "words",
+              "optional": false
+            },
+            {
+              "name": "pictures",
+              "words": "Pictures",
+              "takes": "pictures",
+              "optional": true
+            }
+          ]
+        },
+        {
+          "name": "answer",
+          "words": "Answer it",
+          "detail": "",
+          "tags": [
+            "claude"
+          ],
+          "on": "prompt",
+          "needs": [
+            {
+              "name": "choice",
+              "words": "Answer",
+              "takes": "choices",
+              "optional": true
+            }
+          ]
+        },
+        {
+          "name": "new-claude",
+          "words": "New tab, running Claude",
+          "detail": "",
+          "tags": [
+            "tabs",
+            "new"
+          ],
+          "on": "nothing",
+          "needs": [
+            {
+              "name": "place",
+              "words": "Where",
+              "takes": "choice",
+              "optional": false
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "type": "changed",
+    "change": 442,
+    "to": {
+      "type": "job",
+      "job": {
+        "id": 7,
+        "action": "pair-phone",
+        "about": {
+          "type": "nothing"
+        },
+        "words": "Pair a phone",
+        "step": "Waiting for its code",
+        "progress": null,
+        "started": 1790000000000,
+        "end": null
+      }
+    }
+  },
+  {
+    "type": "changed",
+    "change": 443,
+    "to": {
+      "type": "job_gone",
+      "job": 7
+    }
+  }
+]

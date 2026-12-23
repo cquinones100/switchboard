@@ -1,0 +1,78 @@
+[
+  {
+    "type": "outcome",
+    "request": 20,
+    "outcome": {
+      "type": "done",
+      "say": "Sent.",
+      "copy": "https://github.com/acme/web/pull/41",
+      "go": null,
+      "open": "https://github.com/acme/web/pull/41"
+    }
+  },
+  {
+    "type": "outcome",
+    "request": 21,
+    "outcome": {
+      "type": "done",
+      "say": null,
+      "copy": null,
+      "go": {
+        "type": "pane",
+        "pane": 18
+      },
+      "open": null
+    }
+  },
+  {
+    "type": "outcome",
+    "request": 22,
+    "outcome": {
+      "type": "refused",
+      "why": "Its Claude's prompt changed since: look at it again."
+    }
+  },
+  {
+    "type": "outcome",
+    "request": 23,
+    "outcome": {
+      "type": "asks",
+      "question": {
+        "id": 3,
+        "words": "Close the tab?",
+        "list": [
+          "Webhook retries"
+        ],
+        "about": {
+          "type": "tab",
+          "tab": 12
+        },
+        "takes": {
+          "type": "choices",
+          "choices": [
+            {
+              "value": "yes",
+              "words": "Yes",
+              "detail": "",
+              "group": null
+            },
+            {
+              "value": "no",
+              "words": "No",
+              "detail": "",
+              "group": null
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "type": "outcome",
+    "request": 24,
+    "outcome": {
+      "type": "started",
+      "job": 7
+    }
+  }
+]

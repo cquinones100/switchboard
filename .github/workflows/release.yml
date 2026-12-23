@@ -41,10 +41,10 @@
 #
 # The version is Cargo.toml's `version` (the workspace's, the first line of
 # the file that sets one, which the `switchboard`, `switchboard-ui`,
-# `switchboard-plugin-api`, `switchboard-vim` and `switchboard-highlight`
-# crates take; Notes, crates/notes, has a version and releases of its own,
-# release-notes.yml, and the diff, crates/diff, a version of its own and no
-# releases), which the binary compares
+# `switchboard-plugin-api`, `switchboard-protocol`, `switchboard-vim` and
+# `switchboard-highlight` crates take; Notes, crates/notes, has a version
+# and releases of its own, release-notes.yml, and the diff, crates/diff, a
+# version of its own and no releases), which the binary compares
 # (CARGO_PKG_VERSION) with the releases' to know when one is newer. Bump it
 # in a commit of its own (`cargo check` updates Cargo.lock to match): once
 # that commit is on main, the bump is the whole release. Every push to main

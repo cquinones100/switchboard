@@ -1,0 +1,19 @@
+[
+  {
+    "type": "question",
+    "question": {
+      "id": 4,
+      "words": "Pair a phone? Type the code it shows.",
+      "list": [
+        "phone, signed in as you"
+      ],
+      "about": {
+        "type": "job",
+        "job": 7
+      },
+      "takes": {
+        "type": "words"
+      }
+    }
+  }
+]

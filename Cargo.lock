@@ -3003,6 +3003,7 @@ dependencies = [
  "switchboard-highlight",
  "switchboard-notes",
  "switchboard-plugin-api",
+ "switchboard-protocol",
  "switchboard-ui",
  "switchboard-vim",
  "syn 2.0.119",
@@ -3093,6 +3094,14 @@ dependencies = [
  "tar",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "switchboard-protocol"
+version = "0.12.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
