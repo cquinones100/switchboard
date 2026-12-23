@@ -4534,6 +4534,10 @@ function openView(key) {
   }
 }
 
+// The read of a tab's view waited on, and the stream it was asked on; null
+// once it answers. One asked again since is the only one heard.
+let tabViewRead = null;
+
 // The tab's view of `key` read from the computer, "Loading…" meanwhile,
 // kept while the stream redraws the panel; drawn once it answers if it
 // still shows.
@@ -4543,15 +4547,19 @@ async function loadTabView(key) {
   const at = n + ":" + kind;
   if (!(state.tabView && state.tabView.key === at && state.tabView.data)) state.tabView = { key: at, data: null, error: "" };
   state.tabViewOf = listedAs(kind);
+  const read = (tabViewRead = { on: line });
   drawPanel();
   try {
     const id = (openTabNow() || {})[kind];
     if (!id) throw new Error("This tab hasn't one.");
     const data = WHOLE_VIEWS[kind]((await askFor({ type: kind, [kind]: id }))[kind]);
+    if (tabViewRead !== read) return;
     if (state.tabView && state.tabView.key === at) state.tabView = { key: at, data, error: "" };
   } catch (e) {
+    if (tabViewRead !== read) return;
     if (state.tabView && state.tabView.key === at) state.tabView.error = String(e.message || e);
   }
+  tabViewRead = null;
   if (state.panel && state.panel.view === key) betweenTouches(drawPanel);
 }
 
@@ -4606,13 +4614,15 @@ async function readTabViewAgain(key) {
 
 // The open PR or ticket view asked for again, once the computer has read it
 // again, kept as it is drawn until the answer comes; and any whose read
-// failed, a note's too, once the stream is `back`.
+// failed or waits on a stream let go of, a note's too, once the stream is
+// `back`.
 function reloadTabView(back) {
   const key = state.panel && state.panel.view;
   if (!isTabView(key)) return;
   const kind = key.replace(/^tab:/, "");
   const hasChanged = READ_AGAIN_KINDS.includes(kind) && listedAs(kind) !== state.tabViewOf;
-  if (hasChanged || (back && state.tabView && state.tabView.error)) loadTabView(key);
+  const isLost = (state.tabView && state.tabView.error) || (tabViewRead && tabViewRead.on !== line);
+  if (hasChanged || (back && isLost)) loadTabView(key);
 }
 
 // Under the header, dim: why the copy shown wasn't read again (it failed,

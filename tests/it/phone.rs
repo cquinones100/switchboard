@@ -5720,6 +5720,67 @@ const out = [];
     );
 }
 
+/// A tab's note still being read, or whose read was lost, as the phone goes
+/// from one stream to another is read again on the new one, and what the old
+/// stream loses after that is left out; skipped without Node.
+#[test]
+fn a_tabs_view_whose_read_was_lost_is_read_again_on_the_next_stream() {
+    let script = [PRELUDE, COMPUTER].concat()
+        + r##"const note = { id: "Redraw.md", title: "Redraw", line: "", state: "", read: { at: 1, reading: false, failed: null } };
+ctx.history = { state: null, replaceState() {}, pushState(s) { ctx.history.state = s; }, back() {} };
+ctx.window.innerWidth = 400;
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+vm.runInContext(`state.me = { paired: true, computer: "studio" }; listen();`, ctx);
+const listed = () => tell([{ index: 2, pane: "%12", name: "notes", state: "idle", words: "idle", note: "Redraw.md" }], { views: [], notes: [note] });
+const of = (cls) => body.all((x) => x.className.split(" ").includes(cls));
+const settle = () => new Promise((r) => setTimeout(r, 5));
+const shown = (when) => console.log(when + "=" + of("tab-view").map((x) => x.text).join("|") + " asked=" + computer.said.length);
+(async () => {
+  listed();
+  computer.answer = () => null;
+  vm.runInContext('openTab("12"); openPanel(); openView("tab:note");', ctx);
+  await settle();
+  shown("waiting");
+  const old = source;
+  computer.answer = () => ({ type: "note", note: { note, text: "Drawn once." } });
+  vm.runInContext("listen()", ctx);
+  listed();
+  await settle();
+  shown("next stream");
+  old.onerror();
+  await settle();
+  shown("old one lost");
+  computer.answer = () => null;
+  vm.runInContext('state.tabView = null; loadTabView("tab:note")', ctx);
+  await settle();
+  source.onerror();
+  await settle();
+  shown("lost");
+  computer.answer = () => ({ type: "note", note: { note, text: "Drawn twice." } });
+  vm.runInContext("listen()", ctx);
+  listed();
+  await settle();
+  shown("back");
+  process.exit(0);
+})();
+"##;
+    let Some(stdout) = run_app_js(&script) else {
+        return;
+    };
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "waiting=Loading… asked=1",
+            "next stream=Drawn once. asked=2",
+            "old one lost=Drawn once. asked=2",
+            "lost=Lost the computer before it answered. asked=3",
+            "back=Drawn twice. asked=4",
+        ],
+        "{stdout}"
+    );
+}
+
 /// A tab's own views in the panel (assets/phone/app.js, boards 189 and
 /// 190), run in Node over a page made of plain objects: the swipe from a
 /// channel's right edge opens the panel full screen, with no strip, on its
