@@ -147,11 +147,8 @@ use crate::sidebar::model::{Rules, TabModel};
 use crate::ui::menu::Filter;
 use crate::ui::{Look, Overlay, Step, Theme};
 
-#[cfg(feature = "phone")]
 pub(crate) use ci_view::with_check;
-#[cfg(feature = "phone")]
 pub use notifications_view::NoticeLook;
-#[cfg(feature = "phone")]
 pub(crate) use serve::Notice;
 pub use serve::Opening;
 pub(crate) use serve::TabMenuFrom;

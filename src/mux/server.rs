@@ -798,6 +798,7 @@ async fn run(handover: Option<Result<super::upgrade::Handover>>) -> Result<()> {
             server.handle(event);
         }
         server.draw_dirty();
+        server.frontends_screens();
         if server.upgrade_ready() {
             let mut lp = Loop {
                 rx: &mut rx,
@@ -947,6 +948,13 @@ async fn connection(stream: tokio::net::UnixStream, tx: mpsc::UnboundedSender<Ev
     if lead[0] == crate::agent::http::FIRST {
         crate::agent::http::serve(&mut r, &mut w, tx).await;
         drop(busy);
+        return;
+    }
+    if lead[0] == super::frontends::FIRST {
+        drop(busy);
+        if let Ok(stream) = r.reunite(w) {
+            super::frontends::serve(stream, tx).await;
+        }
         return;
     }
     let first = {
@@ -1331,6 +1339,7 @@ impl Server {
             | Event::FlushInput(_)
             | Event::Frame(..)
             | Event::FramesOwed(_) => {}
+            Event::Part(id, e) if self.parts.only_tells(*id, &**e) => {}
             Event::Part(id, _) => self.parts_changed(Some(*id)),
             _ => self.parts_changed(None),
         }
@@ -1610,7 +1619,7 @@ impl Server {
 
     /// Whether you're away, for pausing the lookups that only matter while
     /// you're here (GitHub, Linear, the calendar feed; `pause_when_away`
-    /// setting): no client attached, the screen locked, or idle `AWAY_MS`
+    /// setting): no client or frontend of this computer attached, the screen locked, or idle `AWAY_MS`
     /// both by the desktop's reckoning and since a key was pressed in a
     /// client, which counts for a client on another computer, whose keys the
     /// desktop never sees (src/presence.rs).
@@ -1622,7 +1631,7 @@ impl Server {
     /// daemon paused on its own reading of presence (working a note
     /// continuously).
     pub fn away_now(&self) -> bool {
-        if self.clients.is_empty() {
+        if self.clients.is_empty() && !self.frontend_is_here() {
             return true;
         }
         let w = self.part::<crate::presence::Watch>();
@@ -2643,8 +2652,10 @@ impl Server {
             tab.layout.place(area).panes
         };
         for (pane, rect) in rects {
+            let own = (rect.width.max(1), rect.height.max(1));
+            let (cols, rows) = self.frontend_size(pane).unwrap_or(own);
             if let Some(slot) = self.panes.get_mut(&pane) {
-                slot.pane.resize(rect.width.max(1), rect.height.max(1));
+                slot.pane.resize(cols, rows);
             }
         }
     }
@@ -3067,6 +3078,7 @@ impl Server {
                 break;
             }
         }
+        self.frontends_terminal_used();
     }
 
     /// M-1 to M-9: the tab at once, or, while an open tab's number is

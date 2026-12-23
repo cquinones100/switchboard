@@ -39,9 +39,9 @@ use axum::routing::{get, post};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
 
-use super::images;
 use crate::demo::phone as made_up;
 use crate::mission::remind;
+use crate::remote::images;
 
 /// The port tried first, so a frame left open finds the next run.
 pub const PORT: u16 = 4174;
@@ -145,7 +145,7 @@ impl Data {
     /// and its Pause or Resume as the server would then send them, at its
     /// limit still when it was.
     fn pilot(&mut self, paused: bool) {
-        use super::views::{PAUSE, RESUME, option_json, pause_kind};
+        use crate::remote::views::{PAUSE, RESUME, option_json, pause_kind};
         let Some(v) = self.views.iter_mut().find(|v| v["key"] == "autopilot") else {
             return;
         };
@@ -864,7 +864,7 @@ fn window(all: &[Value], before: Option<u64>) -> (Vec<Value>, u64) {
         .collect();
     let from = starts
         .len()
-        .checked_sub(super::turns::TURNS)
+        .checked_sub(crate::remote::turns::TURNS)
         .map_or(0, |i| starts[i]);
     let messages = (from..end)
         .map(|i| {

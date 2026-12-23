@@ -9,8 +9,9 @@
 //! counts them. `Reads` keeps, by cache file, when each was last asked,
 //! whether one runs and why the last one failed, which the view says in a
 //! dim line under its header while it shows the copy it kept;
-//! `phone::serve` runs the reads off the server's task and sends the view
-//! again once one answers.
+//! `shown::Reader` runs the reads off the server's task, for the phone and
+//! the core protocol's frontends alike, and the view is sent again once one
+//! answers.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -27,8 +28,8 @@ use crate::util;
 /// "Read it again" doesn't wait it out.
 pub const EVERY: Duration = Duration::from_secs(60);
 
-/// What the request audit names a PR read by its number for the phone.
-const SOURCE: &str = "phone PR view";
+/// What the request audit names a PR read by its number for a front-end.
+const SOURCE: &str = "front-end PR view";
 
 /// What a view on the phone reads again, as its view on the computer
 /// reads it.
@@ -131,7 +132,7 @@ impl Reads {
         r.running = false;
         r.failed = read.err().map(|why| {
             eprintln!(
-                "switchboard server: the phone's read of {} failed: {why}",
+                "switchboard server: the read of {} for a front-end failed: {why}",
                 file.display()
             );
             FAILED.to_string()

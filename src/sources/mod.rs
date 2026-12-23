@@ -46,6 +46,9 @@ use crate::settings::Key;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
 use crate::facts::PrFacts;
 use crate::integrations::github::Repo;
 use crate::items::{Item, ViewData};
@@ -173,6 +176,16 @@ pub struct Sources {
     kept: serve::Kept,
 }
 
+/// What the lookups last said, handed over in an upgrade.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Handed {
+    views: BTreeMap<String, ViewData>,
+    known: Vec<(PrKey, PrFacts)>,
+    known_at: HashMap<String, i64>,
+    tickets: Option<Vec<Value>>,
+    queues: queues::Queues,
+}
+
 impl Sources {
     /// The views whose lookups have waited on their answer for over
     /// `after`, by their labels (`Schedule::stuck`), for the health light.
@@ -187,10 +200,44 @@ impl Sources {
         self.known.extend(found);
     }
 
+    /// What the lookups last said, for the build after an upgrade.
+    pub(crate) fn handed(&self) -> Handed {
+        let views = self.views.iter();
+        let known = self.known.iter();
+        Handed {
+            views: views.map(|(n, v)| (n.to_string(), v.clone())).collect(),
+            known: known.map(|(k, f)| (k.clone(), f.clone())).collect(),
+            known_at: self.known_at.clone(),
+            tickets: self.kept.issues().cloned(),
+            queues: self.queues.clone(),
+        }
+    }
+
+    /// Takes it up, so a lookup that fails in this build keeps what the one
+    /// before it said.
+    pub(crate) fn take_up(&mut self, mut handed: Handed) {
+        for name in VIEWS {
+            if let Some(view) = handed.views.remove(name) {
+                self.views.insert(name, view);
+            }
+        }
+        let checks = self.views.get(CI);
+        self.checks = checks.map(|v| v.items.clone()).unwrap_or_default();
+        self.known = handed.known.into_iter().collect();
+        self.known_at = handed.known_at;
+        self.kept.take_issues(handed.tickets);
+        self.queues = handed.queues;
+    }
+
+    /// Whether what is known has yet to be put to the tabs and what lands
+    /// read, as their first tick does.
+    pub(crate) fn is_unread(&self) -> bool {
+        !self.kept.has_read_all() || (self.facts.is_empty() && !self.known.is_empty())
+    }
+
     /// When the lookups last answered for a PR, in milliseconds, by its
-    /// address; `None` when they haven't since the server started. The phone
-    /// alone asks.
-    #[cfg(any(feature = "phone", test))]
+    /// address; `None` when they haven't since the server started. The
+    /// phone and the core protocol's frontends ask.
     pub(crate) fn pr_read_at(&self, url: &str) -> Option<i64> {
         self.known_at.get(url).copied()
     }
@@ -355,6 +402,37 @@ pub(crate) fn in_columns(columns: &[&str], items: Vec<Item>) -> Vec<Item> {
 mod tests {
     use super::*;
     use crate::integrations::github::parse_name_with_owner;
+
+    #[test]
+    fn what_the_lookups_said_is_taken_up_by_a_new_build() {
+        let mut was = Sources::default();
+        let item = Item {
+            id: "ABC-8".into(),
+            ..Item::default()
+        };
+        let view = ViewData {
+            items: vec![item],
+            at: Some(5),
+            ..ViewData::default()
+        };
+        was.views.insert(CI, view.clone());
+        was.views.insert(TICKETS, view);
+        was.kept
+            .take_issues(Some(vec![serde_json::json!({ "identifier": "ABC-8" })]));
+        was.known_at.insert("https://example.com/41".into(), 7);
+        let queue = queues::Queue {
+            url: "https://example.com/queue".into(),
+            entries: vec![serde_json::json!({ "position": 1 })],
+        };
+        was.queues.by_repo.insert("acme/notes".into(), queue);
+        let text = serde_json::to_string(&was.handed()).unwrap();
+        let mut is = Sources::default();
+        is.take_up(serde_json::from_str(&text).unwrap());
+        assert_eq!(is.handed(), was.handed());
+        assert_eq!(is.checks.len(), 1);
+        assert_eq!(is.queues, was.queues);
+        assert!(is.is_unread());
+    }
 
     #[test]
     fn an_answer_leaving_a_pr_out_leaves_its_facts_as_old_as_they_were() {

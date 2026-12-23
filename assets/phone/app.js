@@ -440,7 +440,7 @@ function doing(tab) {
 }
 
 // A working tab's step, its tool and argument as the server's `Doing` holds
-// them ("Bash: cargo test", "Read: src/phone/turns.rs"), else "working", and how long it has worked
+// them ("Bash: cargo test", "Read: src/remote/turns.rs"), else "working", and how long it has worked
 // this turn ("12m"), empty for a tab whose turn has ended (in the
 // background) or isn't known; never the prompt that started the turn,
 // which the channel already shows above.
@@ -4035,7 +4035,7 @@ const TONE_OF_COLUMN = {
 };
 
 // Autopilot's run as a card over its items (board 200), from what
-// `autopilot-board` answers (src/phone/views.rs's autopilot_json): on,
+// `autopilot-board` answers (src/remote/views.rs's autopilot_json): on,
 // paused, held for failed full tests or at its limit as a chip, its tabs at once, its spend against its
 // limit as a meter, when it should be done, and Pause, or Resume lit, which
 // asks first; at its limit, red with no button; off, saying so with nothing
@@ -4119,7 +4119,7 @@ function viewItems(view) {
 
 const dollars = (n) => "$" + Number(n || 0).toFixed(2);
 
-// The Usage view (src/phone/views.rs's usage_json), drawn from its numbers:
+// The Usage view (src/remote/views.rs's usage_json), drawn from its numbers:
 // each limit a meter of the kit (board 184) in its tone, with its percent,
 // when it resets and, when its pace runs over, where that pace ends up;
 // today's and the week's spend; today's top tabs by spend, a tap on an

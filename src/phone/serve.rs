@@ -1,7 +1,6 @@
 //! The server's side of the phone app: `watch` (every Claude tab's state
 //! and last turn, streamed as a line of JSON each time they change) and
-//! `phone-pair`, the pictures a tab's Claude showed with `look` kept for
-//! the phone, and, after the server takes over from another build, the
+//! `phone-pair`, and, after the server takes over from another build, the
 //! phone app started again in its tab on this one (`Phone::after_upgrade`),
 //! since a program a pane runs keeps the build it started with. What the
 //! phone does to a tab (`prompt`, `answer`, `stop`, `remind`, `pin`,
@@ -14,9 +13,9 @@
 //! out a moment after anything happens (`SETTLE`), at most that often, and
 //! sent only when it differs from the last, so a burst of hooks costs one.
 
+use crate::remote::tab_views::tab_views_on;
 use crate::settings::Key;
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -27,43 +26,34 @@ use crate::mission::remind;
 use crate::mux::part::{Ctx, Part, To};
 use crate::mux::proto::{self, ServerMsg};
 use crate::mux::server::{Answer, Reply};
-use crate::mux::upgrade::Handover;
 use crate::mux::{PaneId, TabId};
 use crate::remote::serve::{dialog_json, prompt_json};
 use crate::sidebar::model::Rules;
 use crate::{settings, util};
 
-use crate::tabs::prs::TabPr;
-
-use super::{cli, drawer, images, looks, tab_reads, tab_views};
+use super::cli;
+use crate::remote::shown::Shown;
+use crate::remote::{drawer, looks, tab_reads, tab_views};
 
 /// How long after a change `watch` waits before it sends, so a burst of
 /// changes goes as one.
 const SETTLE: Duration = Duration::from_millis(250);
 
-/// The phone's watchers and what they were last sent, and the pictures
-/// each Claude pane's Claude showed with `look` (`looks`), the newest
-/// `looks::MOST`, handed over to a new build with the panes.
+/// The phone's watchers and what they were last sent.
 #[derive(Default)]
 pub struct Phone {
     watchers: Vec<mpsc::UnboundedSender<String>>,
     last: String,
     due: bool,
-    pub looks: HashMap<PaneId, Vec<looks::Kept>>,
     /// The views the stream last carried and when they were worked out
     /// (`phone_views`).
     views: Option<(std::time::Instant, Value)>,
-    /// The reads of a tab's PR and ticket again for the phone, shared with
-    /// the work off the task that starts and answers them.
-    reads: std::sync::Arc<std::sync::Mutex<tab_reads::Reads>>,
 }
 
 #[derive(Debug)]
 pub enum PhoneEvent {
     /// Send the watchers what changed.
     Publish,
-    /// A tab's Claude showed pictures with `look`, copied for the phone.
-    Looked { pane: PaneId, kept: looks::Kept },
     /// The app an older build ran has exited: its tab's pane starts it
     /// again on this one.
     OldExited { pane: PaneId, old: i64 },
@@ -75,12 +65,6 @@ pub enum PhoneEvent {
         seen: bool,
         until: std::time::Instant,
     },
-    /// An option the phone ran whose work off the task is done: the
-    /// server finishes it and answers the phone (`phone_finished`).
-    Finished(super::mission::Finished),
-    /// A read of a tab's PR or ticket again answered: the views open on
-    /// the phone are asked for again.
-    TabRead,
 }
 
 /// How long the app an older build ran has to stop after it is asked
@@ -93,14 +77,9 @@ const STARTING: Duration = Duration::from_secs(15);
 /// The reminder box's times with the clock time each means at `now`, as
 /// the phone's reminder sheet lists them.
 pub fn remind_times(now: &jiff::Zoned) -> Vec<Value> {
-    remind::CHOICES
-        .iter()
-        .map(|label| {
-            let clock = remind::when(label, now)
-                .map(|at| remind::clock_of(at, now))
-                .unwrap_or_default();
-            json!({ "label": label, "clock": clock })
-        })
+    let times = remind::choices_at(now).into_iter();
+    times
+        .map(|(label, clock)| json!({ "label": label, "clock": clock }))
         .collect()
 }
 
@@ -144,8 +123,12 @@ pub fn app(command: &str) {
 /// `phone-pair`: a box asking you to type the code `device` shows
 /// (board 168), over the screen of the client used last. A typed code
 /// rather than a yes, so a stray Enter pairs nothing: Enter with the
-/// right code pairs it, Esc refuses it.
-pub(crate) fn pair_ask(ctx: &mut dyn Ctx, device: &str) -> Result<Reply, String> {
+/// right code pairs it, Esc refuses it. `after` is given what came of it.
+pub(crate) fn pair_ask(
+    ctx: &mut dyn Ctx,
+    device: &str,
+    after: impl FnOnce(&mut dyn Ctx, Result<String, String>) + Send + 'static,
+) -> Result<Reply, String> {
     let client = ctx
         .latest_client()
         .ok_or("no workspace is attached to ask in; run switchboard phone pair <code>")?;
@@ -159,25 +142,31 @@ pub(crate) fn pair_ask(ctx: &mut dyn Ctx, device: &str) -> Result<Reply, String>
         client,
         Box::new(ask),
         Some(Box::new(move |ctx: &mut dyn Ctx, client, outcome| {
-            let said = match outcome {
-                crate::ui::Outcome::Picked(p) => {
-                    crate::phone::pairing::approve(&p.value, util::now_ms()).words()
-                }
-                _ => {
-                    crate::phone::pairing::cancel();
-                    "Refused the phone.".into()
-                }
+            let typed = match outcome {
+                crate::ui::Outcome::Picked(p) => Some(p.value),
+                _ => None,
             };
-            ctx.say(Some(client), &said);
+            let came = pair_answered(typed.as_deref());
+            let (Ok(said) | Err(said)) = &came;
+            ctx.say(Some(client), said);
+            after(ctx, came);
         })),
     );
     Ok(Reply::ok(""))
 }
 
-/// Whether the phone shows a tab's views: within mission control's on
-/// the phone, while both settings are on.
-fn tab_views_on() -> bool {
-    settings::is_on(Key::PHONE_VIEWS) && settings::is_on(Key::PHONE_TAB_VIEWS)
+/// The code typed for the phone waiting to pair, or none for a refusal:
+/// what came of it, in words.
+pub(crate) fn pair_answered(code: Option<&str>) -> Result<String, String> {
+    let Some(code) = code else {
+        crate::phone::pairing::cancel();
+        return Err("Refused the phone.".into());
+    };
+    let approval = crate::phone::pairing::approve(code, util::now_ms());
+    match approval {
+        crate::phone::pairing::Approval::Paired(_) => Ok(approval.words()),
+        _ => Err(approval.words()),
+    }
 }
 
 impl Part for Phone {
@@ -191,25 +180,8 @@ impl Part for Phone {
         }
     }
 
-    /// The pictures each Claude pane's Claude showed with `look`.
-    fn hand_over(&self, handover: &mut Handover) {
-        handover.phone_looks = self
-            .looks
-            .iter()
-            .map(|(pane, kept)| (*pane, kept.clone()))
-            .collect();
-    }
-
-    fn take_up(&mut self, ctx: &mut dyn Ctx, handover: &Handover) {
-        for (id, kept) in &handover.phone_looks {
-            if ctx.pane(*id).is_some() {
-                self.looks.insert(*id, kept.clone());
-            }
-        }
-    }
-
-    fn pane_closed(&mut self, pane: PaneId) {
-        self.looks.remove(&pane);
+    fn only_tells(&self, event: &(dyn std::any::Any + Send)) -> bool {
+        matches!(event.downcast_ref(), Some(PhoneEvent::Publish))
     }
 
     /// Something happened: while anyone watches, what they see is worked
@@ -245,40 +217,6 @@ impl Part for Phone {
 }
 
 impl Phone {
-    /// `look`'s pictures for the phone (`looks`): with Settings' "Phone
-    /// app" and `phone_look_pictures` on, in a tab whose Claude has a
-    /// transcript, the pictures the phone can draw among `files` copied
-    /// into its images folder off the server's task (none from a PR's
-    /// untrusted worktree), and kept on the tab's Claude pane.
-    pub(crate) fn look(ctx: &dyn Ctx, tab: Option<TabId>, files: Vec<PathBuf>, before_after: bool) {
-        if !settings::is_on(Key::PHONE) || !settings::is_on(Key::PHONE_LOOK_PICTURES) {
-            return;
-        }
-        let Some(pane) = tab.and_then(|t| ctx.tab_claude_pane(t)) else {
-            return;
-        };
-        let Some(transcript) = ctx
-            .sidebar_row(pane)
-            .filter(|r| r.claude)
-            .and_then(|r| r.transcript.clone())
-        else {
-            return;
-        };
-        let number = tab.map_or(0, |t| ctx.tab_number(t));
-        let at = util::now_ms();
-        let tx = ctx.to::<Phone>();
-        tokio::task::spawn_blocking(move || {
-            let files: Vec<PathBuf> = files
-                .into_iter()
-                .filter(|f| !f.parent().is_some_and(crate::trust::is_untrusted))
-                .collect();
-            if let Some(look) = looks::copy(&images::dir(), &files, number, before_after, at) {
-                let kept = looks::Kept { transcript, look };
-                tx.send(PhoneEvent::Looked { pane, kept });
-            }
-        });
-    }
-
     /// `watch`: the connection kept, sent the Claude tabs now and each time
     /// they change.
     pub(crate) fn watch(&mut self, ctx: &mut dyn Ctx, reply: oneshot::Sender<Answer>) {
@@ -376,16 +314,6 @@ impl Phone {
 
     fn event(&mut self, ctx: &mut dyn Ctx, event: PhoneEvent) {
         match event {
-            PhoneEvent::Looked { pane, kept } => {
-                if ctx.pane(pane).is_none() {
-                    return;
-                }
-                let all = self.looks.entry(pane).or_default();
-                all.push(kept);
-                let over = all.len().saturating_sub(looks::MOST);
-                all.drain(..over);
-                self.changed(ctx);
-            }
             PhoneEvent::OldExited { pane, old } => {
                 match ctx.replace_program(pane, Some(cli::tab_command())) {
                     Ok(()) => {
@@ -437,8 +365,6 @@ impl Phone {
                 eprintln!("switchboard server: {said}");
                 ctx.say(None, &said);
             }
-            PhoneEvent::Finished(done) => ctx.phone_finished(done),
-            PhoneEvent::TabRead => self.changed(ctx),
             PhoneEvent::Publish => {
                 self.due = false;
                 let views = self.views(ctx);
@@ -460,6 +386,7 @@ impl Phone {
     /// `phone_views` is off.
     fn snapshot(&self, ctx: &dyn Ctx, views: Option<Value>) -> Value {
         let r = Rules::now();
+        let shown_by_claudes = ctx.part::<Shown>();
         let looks_on = settings::is_on(Key::PHONE_LOOK_PICTURES);
         // A tab on a dialog before its session starts (trust this folder)
         // has no state, since no hook has run, yet waits on you: it is
@@ -498,15 +425,10 @@ impl Phone {
                     .map(|s| format!("uds:{s}"));
                 // The pictures its Claude showed in this conversation,
                 // none while Settings turns them off.
-                let shown: Vec<&looks::Look> = self
-                    .looks
-                    .get(&pane)
-                    .into_iter()
-                    .flatten()
+                let shown: Vec<&looks::Look> = file
                     .filter(|_| looks_on)
-                    .filter(|k| Some(&k.transcript) == file)
-                    .map(|k| &k.look)
-                    .collect();
+                    .map(|file| shown_by_claudes.looks_in(pane, file))
+                    .unwrap_or_default();
                 let branch = ctx.tab_branch(t.id);
                 let mut tab = json!({
                     "tab": t.id.to_string(),
@@ -548,7 +470,7 @@ impl Phone {
             // Whether the screen view is offered (Settings' phone_screen).
             "screen": settings::is_on(Key::PHONE_SCREEN),
             "remind_times": remind_times(&util::local_now()),
-            "tab_view_reads": self.reads.lock().map_or(0, |r| r.answered),
+            "tab_view_reads": ctx.part::<Shown>().reads_answered(),
         })
     }
 
@@ -566,7 +488,7 @@ impl Phone {
             .tab_current_pr(tab)
             .filter(|_| settings::is_on(Key::GITHUB))
         {
-            rows.push(tab_views::pr_row(pr.number, Self::pr_facts(ctx, tab, &pr)));
+            rows.push(tab_views::pr_row(pr.number, Shown::pr_facts(ctx, tab, &pr)));
         }
         if let Some(short) = ctx.ticket_short_any(tab) {
             rows.push(tab_views::ticket_row(&short, ctx.ticket_held(&short)));
@@ -575,16 +497,6 @@ impl Phone {
             rows.push(tab_views::note_row(&note));
         }
         Value::Array(rows)
-    }
-
-    /// What the lookups last said of the tab's PR.
-    fn pr_facts<'a>(ctx: &'a dyn Ctx, tab: TabId, pr: &TabPr) -> Option<&'a crate::facts::PrFacts> {
-        ctx.tab_pr_facts(pr).or_else(|| {
-            ctx.facts()
-                .get(&tab)
-                .and_then(|f| f.pr.as_ref())
-                .filter(|f| f.number == pr.number)
-        })
     }
 
     /// The tab's note as M-e finds it, while the phone may show it.
@@ -649,33 +561,18 @@ impl Phone {
             .pane(pane)
             .map(|slot| slot.tab)
             .ok_or_else(|| format!("no pane {pane}"))?;
-        let dir = ctx
-            .tab_path(tab)
-            .map(std::path::Path::to_path_buf)
-            .or_else(|| ctx.pane_dir(pane));
-        let reader = Reader {
-            reads: self.reads.clone(),
-            tx: ctx.to::<Phone>(),
-            again,
-        };
+        let reader = ctx.part::<Shown>().reader(ctx, again);
         match kind {
             tab_views::Kind::Pr => {
                 let pr = ctx
                     .tab_current_pr(tab)
                     .filter(|_| settings::is_on(Key::GITHUB))
                     .ok_or("This tab has no PR.")?;
-                let facts = Self::pr_facts(ctx, tab, &pr).cloned();
+                let facts = Shown::pr_facts(ctx, tab, &pr).cloned();
                 let url = facts.as_ref().map(|f| f.url.clone()).unwrap_or_default();
                 let body = ctx.pr_body_held(&url);
                 let facts_at = ctx.part::<crate::sources::Sources>().pr_read_at(&url);
-                // The PR as the PR view reads it: by its number when it
-                // isn't the branch's, as M-v opens it, else the branch's.
-                let doc = match ctx.tab_current_pr_elsewhere(tab) {
-                    Some(pr) => pr
-                        .repo
-                        .map(|repo| tab_reads::Doc::Numbered(repo, pr.number)),
-                    None => dir.map(tab_reads::Doc::Branch),
-                };
+                let doc = Shown::pr_doc(ctx, tab);
                 Ok(Box::new(move || {
                     let file = doc.as_ref().and_then(tab_reads::Doc::file);
                     let read = doc.zip(file.clone()).map(|(d, f)| reader.read(d, &f));
@@ -701,19 +598,7 @@ impl Phone {
                 }))
             }
             tab_views::Kind::Ticket => {
-                // One of a service turned off only when it was chosen for the
-                // tab, as its row lists it (`ticket_short_any`), so its view
-                // shows the copy last read and says it isn't read again.
-                let chosen = || {
-                    let kept = ctx.tab(tab)?.opts.get(crate::views::TAB_TICKET)?;
-                    crate::tickets::Ticket::parse(kept)
-                };
-                let ticket = dir
-                    .as_deref()
-                    .and_then(|d| ctx.tab_ticket_at(tab, d))
-                    .filter(|t| t.source().is_on())
-                    .or_else(chosen)
-                    .ok_or("This tab has no ticket.")?;
+                let ticket = Shown::tab_ticket(ctx, tab).ok_or("This tab has no ticket.")?;
                 let held = ctx.ticket_held(&ticket.short()).cloned();
                 Ok(Box::new(move || {
                     let file = ticket.cache_file();
@@ -743,47 +628,6 @@ impl Phone {
                 }))
             }
         }
-    }
-}
-
-/// What reads a tab's PR or ticket again for the phone, off the server's
-/// task: the reads shared with `Phone`, and its events' sender.
-struct Reader {
-    reads: std::sync::Arc<std::sync::Mutex<tab_reads::Reads>>,
-    tx: To<Phone>,
-    /// "Read it again": at once, whatever the minute.
-    again: bool,
-}
-
-impl Reader {
-    /// `doc` read again in the background when it is due and its service
-    /// is on, its answer kept in `file`, its view's cache file, and the
-    /// phone told once it answers (`PhoneEvent::TabRead`); what the view
-    /// says of the read now (`Reads::json`).
-    fn read(self, doc: tab_reads::Doc, file: &std::path::Path) -> Value {
-        let refused = doc.refused();
-        let mut reads = self.reads.lock().unwrap_or_else(|e| e.into_inner());
-        let runs = tokio::runtime::Handle::try_current().is_ok();
-        if refused.is_none() && runs && reads.start(file, self.again, std::time::Instant::now()) {
-            let (shared, tx, file) = (self.reads.clone(), self.tx, file.to_path_buf());
-            tokio::spawn(async move {
-                let read = match doc.fetch().await {
-                    Ok(copy) => tab_reads::keep(&file, &copy),
-                    Err(why) => Err(why),
-                };
-                // The lookups look again too, as they do when M-v opens, so
-                // the PR's row and the sidebar agree with what was read.
-                if read.is_ok() && !matches!(doc, tab_reads::Doc::Ticket(_)) {
-                    util::append_quietly(crate::paths::state_dir().join("github"), "\n");
-                }
-                shared
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .answer(&file, read);
-                tx.send(PhoneEvent::TabRead);
-            });
-        }
-        reads.json(file, refused)
     }
 }
 

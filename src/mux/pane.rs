@@ -755,33 +755,35 @@ impl Pane {
     /// is, in `buf`'s coordinates, when it should be shown.
     pub fn render(&self, buf: &mut Buffer, area: Rect, view: &PaneView) -> Option<(u16, u16)> {
         let visible = area.intersection(buf.area);
-        let grid = self.term.grid();
-        let (cols, rows) = (self.term.columns(), self.term.screen_lines());
-        let offset = if view.live { 0 } else { grid.display_offset() };
+        let offset = if view.live { 0 } else { self.scrolled() };
+        let rows = self.term.screen_lines();
         self.draw_lines(buf, area, -(offset as i32), rows, view.dim);
 
-        let cursor = grid.cursor.point;
-        let shown = view.focused
-            && offset == 0
-            && self.term.mode().contains(TermMode::SHOW_CURSOR)
-            && self.term.cursor_style().shape != CursorShape::Hidden;
-        if !shown {
-            return None;
-        }
-        let mut col = cursor.column.0;
-        // On a wide character's second half, it is drawn on the first.
-        if col > 0
-            && col < cols
-            && grid[cursor.line][Column(col)]
-                .flags
-                .contains(Flags::WIDE_CHAR_SPACER)
-        {
-            col -= 1;
-        }
-        let x = area.x.checked_add(u16::try_from(col).ok()?)?;
-        let y = area.y.checked_add(u16::try_from(cursor.line.0).ok()?)?;
+        let is_live = view.focused && offset == 0;
+        let (col, row) = is_live.then(|| self.live_cursor()).flatten()?;
+        let (x, y) = (area.x.checked_add(col)?, area.y.checked_add(row)?);
         (x >= visible.left() && x < visible.right() && y >= visible.top() && y < visible.bottom())
             .then_some((x, y))
+    }
+
+    /// Where the program's cursor is on its live screen, scrolled back or
+    /// not: none while it is hidden.
+    pub fn live_cursor(&self) -> Option<(u16, u16)> {
+        let grid = self.term.grid();
+        let at = grid.cursor.point;
+        let is_shown = self.term.mode().contains(TermMode::SHOW_CURSOR)
+            && self.term.cursor_style().shape != CursorShape::Hidden;
+        if !is_shown {
+            return None;
+        }
+        // On a wide character's second half, it is drawn on the first.
+        let is_second_half = at.column.0 > 0
+            && at.column.0 < self.term.columns()
+            && grid[at.line][at.column]
+                .flags
+                .contains(Flags::WIDE_CHAR_SPACER);
+        let col = at.column.0 - usize::from(is_second_half);
+        Some((u16::try_from(col).ok()?, u16::try_from(at.line.0).ok()?))
     }
 
     /// The hyperlinks (OSC 8) on the screen as `render` drew it into `area`

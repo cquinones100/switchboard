@@ -795,7 +795,7 @@ impl Server {
     /// whose pane would have the columns in front, they wait there, hidden
     /// until the tab is in front with nothing over it. In a tab running
     /// Claude, the pictures go to its channel on the phone too
-    /// (`Phone::look`), wherever they show here, but for those the pane asks
+    /// (`Shown::look`), wherever they show here, but for those the pane asks
     /// for itself for you (`--over`, the diff's), which show over it where
     /// there are no such columns.
     pub fn cmd_look(
@@ -876,10 +876,9 @@ impl Server {
         let number = tab.map_or(0, |t| self.tab_number(t));
         // Shown in the tab's channel on the phone too, wherever they go
         // here, but for ones you asked the diff for, which Claude didn't show.
-        #[cfg(feature = "phone")]
         if over.is_none() {
             let files = files.iter().map(|(f, _)| f.clone()).collect();
-            crate::phone::serve::Phone::look(self, tab, files, before_after);
+            crate::remote::shown::Shown::look(self, tab, files, before_after);
         }
         // A native client shows a PDF beside the pane too, drawing its pages
         // itself with the server's images off, when only its pictures go

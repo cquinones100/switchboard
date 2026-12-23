@@ -69,7 +69,7 @@ impl MissionView for ResourcesView {
     }
 
     fn detail(&self) -> &'static str {
-        "Every process under a tab's panes counted, the heaviest tab first, read every three seconds only while the view is in front. Enter goes to the tab. Settings' \"Resources\" (view_resources)."
+        "Every process under a tab's panes counted, the heaviest tab first, read every three seconds while the view is in front, and once a minute for an app that follows the views. Enter goes to the tab. Settings' \"Resources\" (view_resources)."
     }
 
     fn tags(&self) -> &'static [&'static str] {
@@ -102,7 +102,8 @@ impl MissionView for ResourcesView {
         m.resources_sort.sort(items);
     }
 
-    /// Its processes are read only while it shows.
+    /// Its processes are read while it shows (and once a minute for a
+    /// frontend that follows the views).
     fn while_shown(&self, s: &mut Server) {
         s.with(|p: &mut Usage, ctx| p.want_view(ctx, ViewKind::Resources));
     }

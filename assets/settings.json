@@ -247,7 +247,7 @@
     "key": "pause_when_away",
     "category": "Mission control",
     "label": "Pause lookups while away",
-    "description": "Stop asking GitHub, Linear and the calendar for mission control's views, and telling the diff's stories ahead, while no terminal is attached, or the computer has been locked, or idle 10 minutes, with no key pressed in Switchboard since (from another computer over SSH too), and catch up on return",
+    "description": "Stop asking GitHub, Linear and the calendar for mission control's views, and telling the diff's stories ahead, while no terminal or app is attached, or the computer has been locked, or idle 10 minutes, with no key pressed in Switchboard since (from another computer over SSH too), and catch up on return",
     "default": true
   },
   {
@@ -555,7 +555,7 @@
     "key": "view_resources",
     "category": "Mission control: Resources",
     "label": "Resources",
-    "description": "Mission control's Resources view: the computer's CPU and memory, and a table of the CPU and memory each tab's processes use, sorted by CPU or memory, read from the kernel every few seconds only while the view is in front, as a board of sparklines and each tab's process tree, whose menu can end a process. Off, the view and its readings are gone",
+    "description": "Mission control's Resources view: the computer's CPU and memory, and a table of the CPU and memory each tab's processes use, sorted by CPU or memory, read from the kernel every few seconds while the view is in front, and otherwise only once a minute while an app on this computer follows the views over the core protocol, as a board of sparklines and each tab's process tree, whose menu can end a process. Off, the view and its readings are gone",
     "default": true
   },
   {
@@ -1374,7 +1374,7 @@
     "key": "phone_look_pictures",
     "category": "Phone app",
     "label": "Show the pictures a tab's Claude shows on the phone",
-    "description": "While the phone app is on, each switchboard look of pictures (a PNG, JPEG, GIF or WebP, up to 20 MB) in a tab running Claude copies them into the phone app's images folder, readable only by you and removed after 30 days, and adds a message holding them to the tab's channel on the phone, each shown whole on a tap. Ones you open from the diff are left out. The pictures stay on your computer and your phone on your tailnet. Off, look copies nothing and the channel shows no such message",
+    "description": "Each switchboard look of pictures (a PNG, JPEG, GIF or WebP, up to 20 MB) in a tab running Claude copies them into the images folder in Switchboard's state, readable only by you and removed after 30 days; with this on, a message holding them is added to the tab's channel on the phone, each shown whole on a tap. Ones you open from the diff are left out. The pictures stay on your computer and your phone on your tailnet. Off, the channel shows no such message",
     "default": true
   },
   {

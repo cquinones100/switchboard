@@ -26,6 +26,13 @@
 //!    (`Run`), and is answered with an `Outcome` carrying its request's
 //!    number.
 //!
+//! A connection is one to the server's Unix socket, and each message on it a
+//! frame, both ways: the byte `TAG`, the length of what follows as a
+//! big-endian `u32` (`MAX_FRAME` at most), then the message as JSON. The
+//! server tells a frontend of this protocol from everything else that
+//! connects to that socket by the first byte. The framing is the same in
+//! every version, and a peer that sends anything else is disconnected.
+//!
 //! Every message is one JSON object, its `type` naming it. `examples/` has
 //! one of each, which `tests/examples.rs` reads and writes back unchanged, so
 //! a frontend in another language is tested against the same files.
@@ -53,6 +60,12 @@ pub use server::ServerMessage;
 /// change to a message bumps it and no field needs a default, but for what
 /// says the version itself (`Speaks`).
 pub const VERSION: u32 = 2;
+
+/// The first byte of every message's frame.
+pub const TAG: u8 = 4;
+
+/// The longest message, in bytes of its JSON.
+pub const MAX_FRAME: usize = 64 * 1024 * 1024;
 
 /// The version a `Hello` or `ServerMessage::Version` names, which is read
 /// this way first: the rest of a `Hello` of another version may not read at

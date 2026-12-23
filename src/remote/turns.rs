@@ -19,7 +19,7 @@
 //! app keeps the turns it loaded by as new ones arrive.
 
 use std::fs;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use serde::Serialize;
@@ -253,6 +253,21 @@ pub fn window(file: &Path, before: Option<u64>) -> std::io::Result<Window> {
     let mut f = fs::File::open(file)?;
     let size = f.metadata()?.len();
     read_window(&mut f, size, before, TURNS, CHUNK, BOUND, &images::dir())
+}
+
+/// When the first message at or after the line at byte `from` was written
+/// (ms): where the turns a window ends before begin.
+pub fn first_time(file: &Path, from: u64) -> std::io::Result<Option<i64>> {
+    let mut f = fs::File::open(file)?;
+    f.seek(SeekFrom::Start(from))?;
+    let images_dir = images::dir();
+    for line in BufReader::new(f.take(BOUND)).split(b'\n') {
+        let messages = parse(&line?, from, &images_dir);
+        if let Some(m) = messages.iter().find(|m| m.at != 0) {
+            return Ok(Some(m.at));
+        }
+    }
+    Ok(None)
 }
 
 /// `window` over any file, `turns` turns, read `chunk` bytes at a time

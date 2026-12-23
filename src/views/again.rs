@@ -126,16 +126,20 @@ impl Views {
     /// one beside it, whose own commands M-p lists first.
     pub(crate) fn view_in_front(ctx: &dyn Ctx, client: ClientId) -> Option<(PaneId, &'static str)> {
         let here = ctx.current_pane(client)?;
-        let opts = &ctx.pane(here)?.opts;
+        Some((here, Self::view_of_pane(ctx, here)?))
+    }
+
+    /// The view with commands of its own a pane shows, by its name.
+    pub(crate) fn view_of_pane(ctx: &dyn Ctx, pane: PaneId) -> Option<&'static str> {
+        let opts = &ctx.pane(pane)?.opts;
         let marked = |mark: &str| opts.get(mark).is_some_and(|v| v == "1");
-        let app = if marked(PR_VIEW) {
-            super::commands::PR_VIEW
+        if marked(PR_VIEW) {
+            Some(super::commands::PR_VIEW)
         } else if marked(TICKET_VIEW) {
-            super::commands::TICKET_VIEW
+            Some(super::commands::TICKET_VIEW)
         } else {
-            return None;
-        };
-        Some((here, app))
+            None
+        }
     }
 
     /// One of a view's own commands (`pr-view-read-again`), picked in M-p

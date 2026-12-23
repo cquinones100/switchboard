@@ -1194,10 +1194,12 @@ impl Autopilot {
     /// is handed back.
     pub(crate) fn run(&mut self, ctx: &mut dyn Ctx, act: Act) -> Result<Ran, Act> {
         match act {
-            Act::Skip(_) | Act::Unskip(_) => Ok(Ran::Said(self.apply(ctx, act))),
+            Act::Skip(_) | Act::Unskip(_) => {
+                Ok(self.apply(ctx, act).map_or_else(Ran::Failed, Ran::Said))
+            }
             Act::Priority(text, to) => {
                 let Some((repo, number)) = super::issues::reference_in(&text) else {
-                    return Ok(Ran::Said("It names no issue.".into()));
+                    return Ok(Ran::Failed("It names no issue.".into()));
                 };
                 let reference = format!("{repo}#{number}");
                 Ok(Ran::OffTask(Box::new(move || {
@@ -1220,9 +1222,9 @@ impl Autopilot {
                                         )
                                     });
                             }
-                            format!("{reference} is priority {to}")
+                            Ok(format!("{reference} is priority {to}"))
                         }
-                        Err(e) => format!("Couldn't label {reference}: {e:#}"),
+                        Err(e) => Err(format!("Couldn't label {reference}: {e:#}")),
                     }) as Finish
                 })))
             }
@@ -1279,21 +1281,21 @@ impl Autopilot {
 
     /// What an option of its menu changes in the mode, done and said.
     fn change(&mut self, ctx: &mut dyn Ctx, client: ClientId, act: Act) {
-        let said = self.apply(ctx, act);
+        let said = self.apply(ctx, act).unwrap_or_else(|why| why);
         ctx.mission_note(client, said);
     }
 
     /// What an option of its menu changes in the mode, done: what it says
     /// of it, empty for nothing.
-    fn apply(&mut self, ctx: &mut dyn Ctx, act: Act) -> String {
+    fn apply(&mut self, ctx: &mut dyn Ctx, act: Act) -> Result<String, String> {
         let mut said = None;
         match Mode::update(&paths::state_dir(), |m| said = line::apply(&act, m)) {
             Ok(_) => {
                 self.pilot.reset();
                 self.tick(ctx);
-                said.unwrap_or_default()
+                Ok(said.unwrap_or_default())
             }
-            Err(e) => format!("Couldn't save it: {e:#}"),
+            Err(e) => Err(format!("Couldn't save it: {e:#}")),
         }
     }
 

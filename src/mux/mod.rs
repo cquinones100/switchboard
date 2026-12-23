@@ -58,6 +58,7 @@ pub mod commands;
 pub mod compose;
 pub mod extkeys;
 pub mod frames;
+pub mod frontends;
 pub mod graphics;
 pub mod header;
 pub mod keys;

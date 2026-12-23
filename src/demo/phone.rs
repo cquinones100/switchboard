@@ -2,8 +2,8 @@
 //! (`phone::preview`): Claude tabs in every group the sidebar has, as the
 //! server's `watch` lists them (`phone::serve`'s `Phone::snapshot`), each
 //! made a sidebar tab and placed, marked and worded by the same
-//! `phone::drawer` the server's go through, and a few turns each, as
-//! `phone::turns` reads them from a transcript. One waits on a question
+//! `remote::drawer` the server's go through, and a few turns each, as
+//! `remote::turns` reads them from a transcript. One waits on a question
 //! with choices, one on a question that takes several, one finished with a
 //! long reply in Markdown, one finished on a failure, one with images you
 //! sent and a before and after its Claude showed with `look`, one with a
@@ -17,7 +17,7 @@ use crate::facts::{Checks, Landing, PrState};
 use crate::items::{Item, State, ViewData};
 use crate::mission::views::{View, ViewId, header};
 use crate::mux::TabId;
-use crate::phone::views::{self, Kind};
+use crate::remote::views::{self, Kind};
 use crate::sidebar::claude::{LoopRun, Scheduled, SessionRef};
 use crate::sidebar::model::{MergeState, Rules, TabLoop, TabModel, TabState};
 
@@ -591,7 +591,7 @@ pub fn theme_prompt(shown: usize, answers: [Option<u64>; 2]) -> Value {
 }
 
 /// The pane of the tab with a long conversation, which its channel loads a
-/// screen of turns at a time as it is scrolled up (`phone::turns`'s
+/// screen of turns at a time as it is scrolled up (`remote::turns`'s
 /// `window`).
 const LONG: u32 = 31;
 
@@ -879,9 +879,9 @@ fn made_up_note(pane: u32) -> Option<(&'static str, &'static str)> {
 }
 
 /// What of its PR, ticket and note a made-up tab has, as the server's
-/// snapshot lists them (`phone::tab_views`).
+/// snapshot lists them (`remote::tab_views`).
 fn tab_rows(pane: u32) -> Value {
-    use crate::phone::tab_views;
+    use crate::remote::tab_views;
     let mut rows = Vec::new();
     if let Some((facts, _)) = made_up_pr(pane) {
         rows.push(tab_views::pr_row(facts.number, Some(&facts)));
@@ -898,7 +898,7 @@ fn tab_rows(pane: u32) -> Value {
 /// A made-up tab's PR, ticket or note as `phone-tab` answers it, by its
 /// pane's number and the kind; none for one it hasn't.
 pub fn tab_view(pane: &str, kind: &str) -> Option<Value> {
-    use crate::phone::tab_views;
+    use crate::remote::tab_views;
     let pane: u32 = pane.parse().ok()?;
     let mut view = match kind {
         "pr" => made_up_pr(pane)
@@ -925,7 +925,7 @@ pub fn restage(tabs: &mut Vec<Value>, now_ms: i64) {
         waits: true,
     };
     let models: Vec<TabModel> = tabs.iter().map(|t| model_of(t, now_ms)).collect();
-    let placed: Vec<Value> = crate::phone::drawer::staged(&models, &r)
+    let placed: Vec<Value> = crate::remote::drawer::staged(&models, &r)
         .into_iter()
         .filter_map(|(stage, m)| {
             let at = models.iter().position(|x| std::ptr::eq(x, m))?;
@@ -934,7 +934,7 @@ pub fn restage(tabs: &mut Vec<Value>, now_ms: i64) {
             // tells the phone (`stoppable`).
             tab["stoppable"] = json!(tab["state"] == "working" && tab["prompt"].is_null());
             tab.as_object_mut()?
-                .extend(crate::phone::drawer::fields(m, stage, &r));
+                .extend(crate::remote::drawer::fields(m, stage, &r));
             Some(tab)
         })
         .collect();
@@ -974,7 +974,7 @@ fn model_of(tab: &Value, now_ms: i64) -> TabModel {
     m
 }
 
-/// Each made-up tab's turns as `phone::turns` reads them, by its pane
+/// Each made-up tab's turns as `remote::turns` reads them, by its pane
 /// (`%11`).
 pub fn turns(now_ms: i64) -> Vec<(String, Vec<Value>)> {
     TABS.iter()
@@ -990,7 +990,7 @@ pub fn turns(now_ms: i64) -> Vec<(String, Vec<Value>)> {
                     let at = now_ms - ago * 60_000;
                     if *who == "look" {
                         // A look of two is a before and after.
-                        let look = crate::phone::looks::Look {
+                        let look = crate::remote::looks::Look {
                             at,
                             images: images.iter().map(|i| i.to_string()).collect(),
                             titles: ["Before", "After"]
@@ -998,7 +998,7 @@ pub fn turns(now_ms: i64) -> Vec<(String, Vec<Value>)> {
                                 .to_vec(),
                             before_after: images.len() == 2,
                         };
-                        return json!(crate::phone::looks::message(&look));
+                        return json!(crate::remote::looks::message(&look));
                     }
                     json!({"who": who, "text": text, "images": images, "at": at})
                 })
@@ -1009,7 +1009,7 @@ pub fn turns(now_ms: i64) -> Vec<(String, Vec<Value>)> {
 }
 
 /// A made-up view's item: its row and its menu's options, each a label
-/// and what the phone does with it (`phone::views::Kind`).
+/// and what the phone does with it (`remote::views::Kind`).
 type MadeUp = (Item, Vec<(&'static str, Kind)>);
 
 /// Mission control's views as the phone's panel lists them (boards 185 to

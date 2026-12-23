@@ -318,7 +318,7 @@ impl Native {
 }
 
 /// A buffer with each cell a wide character covers left empty.
-fn drawn_cells(buf: &Buffer) -> Buffer {
+pub(in crate::mux) fn drawn_cells(buf: &Buffer) -> Buffer {
     let mut buf = buf.clone();
     let area = buf.area;
     for y in area.top()..area.bottom() {
@@ -338,7 +338,12 @@ fn drawn_cells(buf: &Buffer) -> Buffer {
 
 /// The rows of `buf` that differ from `before` (from blank with none), each
 /// as the cells that do, numbered from `first`.
-fn rows_of(buf: &Buffer, links: &Links, before: Option<&(Buffer, Links)>, first: u32) -> Vec<Row> {
+pub(in crate::mux) fn rows_of(
+    buf: &Buffer,
+    links: &Links,
+    before: Option<&(Buffer, Links)>,
+    first: u32,
+) -> Vec<Row> {
     let blank = Cell::default();
     let mut rows = Vec::new();
     for y in 0..buf.area.height {
@@ -899,7 +904,7 @@ impl Server {
     /// now on, where its browser view may open it, which goes there too.
     #[cfg(feature = "browser")]
     fn native_page(&mut self, id: ClientId, tab: TabId, address: &str, is_there: bool) {
-        use crate::browser::{TAB_BROWSE, cdp, check_address, serve};
+        use crate::browser::{TAB_BROWSE, check_address, serve};
         let (Ok(address), Some(pane)) = (check_address(address), serve::open_in(self, tab)) else {
             return;
         };
@@ -909,15 +914,31 @@ impl Server {
         if self.tab_opt(tab, TAB_BROWSE).as_ref() == Some(&address) {
             return;
         }
-        // One it is told to go to is counted as it is told.
-        if is_there {
-            let counted = address.clone();
-            tokio::task::spawn_blocking(move || cdp::count(&counted));
-        }
         if is_there && let Some(n) = self.clients.get_mut(&id).and_then(|c| c.native.as_mut()) {
             // It is there already, so it isn't told.
             let address = address.clone();
             n.pages.insert(tab, wire::Page { pane, address });
+        }
+        self.page_moved(pane, &address, is_there);
+    }
+
+    /// A browser view's page is at an address from now on, or is to go there
+    /// (`is_there` false), where the view may open it.
+    #[cfg(feature = "browser")]
+    pub(in crate::mux) fn page_moved(&mut self, pane: PaneId, address: &str, is_there: bool) {
+        use crate::browser::{TAB_BROWSE, cdp, check_address, serve};
+        let tab = self.panes.get(&pane).map(|slot| slot.tab);
+        let tab = tab.filter(|tab| serve::open_in(self, *tab) == Some(pane));
+        let (Ok(address), Some(tab)) = (check_address(address), tab) else {
+            return;
+        };
+        if self.tab_opt(tab, TAB_BROWSE).as_ref() == Some(&address) {
+            return;
+        }
+        // One it is told to go to is counted as it is told.
+        if is_there {
+            let counted = address.clone();
+            tokio::task::spawn_blocking(move || cdp::count(&counted));
         }
         self.set_tab_opt(tab, TAB_BROWSE, Some(&address));
         if let Some(view) = self.part_mut::<NativeClients>().views.get_mut(&pane) {
@@ -1014,7 +1035,7 @@ impl Server {
     /// A tab's page, held to the addresses the browser view may open, since
     /// a command in one of its panes can set the option to anything.
     #[cfg(feature = "browser")]
-    fn page_of(&self, tab: TabId) -> Option<String> {
+    pub(in crate::mux) fn page_of(&self, tab: TabId) -> Option<String> {
         use crate::browser::{BLANK, TAB_BROWSE, check_address};
         let address = self.tab_opt(tab, TAB_BROWSE)?;
         match address.as_str() {

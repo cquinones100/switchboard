@@ -443,8 +443,10 @@ impl Server {
     /// Whether a tab is the one in front in a session someone is looking at
     /// (tmux's `window_active` and `session_attached`).
     pub(crate) fn tab_in_front(&self, tab: TabId) -> bool {
-        self.session_of_tab(tab)
-            .is_some_and(|s| s.current == tab && self.clients.values().any(|c| c.session == s.name))
+        self.frontend_looks_at(tab)
+            || self.session_of_tab(tab).is_some_and(|s| {
+                s.current == tab && self.clients.values().any(|c| c.session == s.name)
+            })
     }
 
     /// A tab's panes, a Claude parked behind the diff or lazygit included:
@@ -610,6 +612,7 @@ impl Server {
     /// its finished panes, unless the done_clears setting keeps the mark
     /// until the next prompt, and a reminder come due is done with.
     pub fn mark_seen(&mut self, tab: TabId) {
+        self.frontend_tab_seen(tab);
         if setting(Key::DONE_CLEARS) != "prompt" {
             let panes = self.tab_panes(tab);
             if self.agents.seen(&panes) {
@@ -785,6 +788,11 @@ impl Server {
             tab: Some(tab),
             ask,
         };
+        // Looked at in a frontend: told there as read, with no banner.
+        if self.frontend_looks_at(tab) {
+            self.frontend_told(&notice, None, true);
+            return;
+        }
         if self.tell_app(notice) {
             return;
         }

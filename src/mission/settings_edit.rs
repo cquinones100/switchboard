@@ -204,7 +204,7 @@ impl Server {
 
     /// A setting set to `value`, written to the settings file and taken up
     /// at once; what went wrong, if anything.
-    fn set_setting(&mut self, key: &str, value: Value) -> Option<String> {
+    pub(crate) fn set_setting(&mut self, key: &str, value: Value) -> Option<String> {
         if let Err(e) = settings::Key::named(key)
             .ok_or_else(|| anyhow::anyhow!("no setting named {key}"))
             .and_then(|key| settings::write_setting(key, value))

@@ -43,7 +43,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
-use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use aws_lc_rs::signature::EcdsaKeyPair;
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Path, Request, State};
@@ -65,10 +64,10 @@ use super::identity;
 use super::pairing;
 use super::push;
 use super::tailnet::{Peer, Status, peer_from};
-use super::turns;
-use super::{images, looks};
 use crate::remote::notify::{self, Kind};
 use crate::remote::protocol::{self, How, Refused, Remote, Server};
+use crate::remote::turns;
+use crate::remote::{images, looks};
 use crate::{assets, platform, settings, util};
 
 /// Who the phone's asks name, for the server's log.
@@ -654,17 +653,11 @@ async fn me(device: Option<axum::Extension<Device>>, headers: HeaderMap) -> Resp
     .into_response()
 }
 
-fn random_bytes(n: usize) -> Option<Vec<u8>> {
-    let mut out = vec![0u8; n];
-    SystemRandom::new().fill(&mut out).ok()?;
-    Some(out)
-}
-
 /// A pairing started: a code for the phone to show, and the workspace
 /// asked to have it typed.
 async fn pair_start(device: Option<axum::Extension<Device>>) -> Response {
     let device = device_of(device);
-    let Some(bytes) = random_bytes(4) else {
+    let Some(bytes) = util::random_bytes(4) else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "no randomness").into_response();
     };
     let code = format!(
@@ -700,7 +693,7 @@ async fn pair_look(device: Option<axum::Extension<Device>>) -> Response {
     if !pairing::take_approved(&device, &pending.code, now) {
         return axum::Json(json!({"state": "waiting"})).into_response();
     }
-    let Some(token) = random_bytes(32).map(|b| URL_SAFE_NO_PAD.encode(b)) else {
+    let Some(token) = util::random_bytes(32).map(|b| URL_SAFE_NO_PAD.encode(b)) else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "no randomness").into_response();
     };
     if let Err(e) = pairing::add(&device, &token, now) {
@@ -1038,7 +1031,7 @@ async fn image(
     if claude_tab(&app, &pane).is_none() {
         return (StatusCode::NOT_FOUND, "no such Claude tab").into_response();
     }
-    let Some(random) = random_bytes(16) else {
+    let Some(random) = util::random_bytes(16) else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "no randomness").into_response();
     };
     let saved = tokio::task::spawn_blocking(move || images::save(&images::dir(), &body, &random))

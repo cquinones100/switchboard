@@ -60,6 +60,13 @@ pub trait Part: Any + Send {
     /// A pane closed: what the part kept of it goes.
     fn pane_closed(&mut self, _pane: PaneId) {}
 
+    /// Whether one of its events only sends what changed on to whoever
+    /// watches, so the other parts hear nothing of it: two parts that each
+    /// publish on a change would wake each other for good.
+    fn only_tells(&self, _event: &(dyn Any + Send)) -> bool {
+        false
+    }
+
     /// Something changed in the workspace: after any event but a key and
     /// the part's own, and after Settings are read again.
     fn changed(&mut self, _ctx: &mut dyn Ctx) {}
@@ -154,6 +161,10 @@ impl Parts {
         if let Some(slot) = self.slot_mut(id) {
             slot.part = Some(part);
         }
+    }
+
+    pub fn only_tells(&self, id: TypeId, event: &(dyn Any + Send)) -> bool {
+        self.get_dyn(id).is_some_and(|part| part.only_tells(event))
     }
 
     pub fn get_dyn(&self, id: TypeId) -> Option<&dyn Part> {
@@ -461,9 +472,10 @@ pub trait Ctx {
     /// Mission control's views as the phone shows them (src/phone/mission.rs).
     #[cfg(feature = "phone")]
     fn phone_views_now(&mut self) -> Option<serde_json::Value>;
-    /// An option the phone ran, finished on the server and answered.
-    #[cfg(feature = "phone")]
-    fn phone_finished(&mut self, done: crate::phone::mission::Finished);
+    /// An option run with no client, finished on the server and answered.
+    fn option_finished(&mut self, done: crate::remote::options::Finished);
+    fn frontends_event(&mut self, event: crate::mux::frontends::FrontendsEvent);
+    fn frontend_job_over(&mut self, job: switchboard_protocol::JobId, came: Result<String, String>);
 
     /// Shows a tip once (src/ui/tip.rs); whether it showed.
     fn tip(&mut self, name: &str, client: Option<ClientId>) -> bool;
@@ -1445,6 +1457,8 @@ pub fn registry() -> Parts {
     parts.add(crate::merge_queue::serve::MergeQueue::default());
     #[cfg(feature = "phone")]
     parts.add(crate::phone::serve::Phone::default());
+    parts.add(crate::remote::shown::Shown::default());
+    parts.add(crate::mux::frontends::Frontends::default());
     parts.add(crate::day::Day::default());
     parts.add(crate::views::Views::default());
     parts.add(crate::notes::serve::Notes);

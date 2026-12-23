@@ -369,7 +369,6 @@ impl Usage {
     /// hasn't been within `every`, a slower pace than mission control
     /// showing it keeps, since the phone app follows the server whether or
     /// not a phone has it open.
-    #[cfg(feature = "phone")]
     pub(crate) fn keep_within(&mut self, ctx: &mut dyn Ctx, kind: ViewKind, every: Duration) {
         if !settings::is_on(kind.setting()) || self.in_flight(kind) {
             return;
@@ -764,6 +763,27 @@ impl Usage {
                             .collect()
                     });
             let _ = tx.send(Event::to::<Usage>(UsageEvent::Sessions(rows)));
+        });
+    }
+
+    /// They read again for a frontend that follows the views, when they
+    /// haven't been within `every`, by the server itself: nothing a
+    /// frontend is sent starts a process.
+    pub(crate) fn keep_sessions_within(&mut self, ctx: &mut dyn Ctx, every: Duration) {
+        let is_fresh = self.sessions_at.is_some_and(|at| at.elapsed() < every);
+        if is_fresh
+            || self.sessions_busy
+            || !settings::is_on(ViewKind::Reopen.setting())
+            || tokio::runtime::Handle::try_current().is_err()
+        {
+            return;
+        }
+        self.sessions_busy = true;
+        self.sessions_at = Some(Instant::now());
+        let tx = ctx.queue();
+        tokio::task::spawn_blocking(move || {
+            let rows = crate::cmd::wt_revive::sessions_read_here();
+            let _ = tx.send(Event::to::<Usage>(UsageEvent::Sessions(Some(rows))));
         });
     }
 

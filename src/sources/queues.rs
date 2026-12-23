@@ -13,6 +13,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{TabInfo, ms_of, text};
@@ -22,7 +23,7 @@ use crate::items::{Item, State, Target};
 const ENTRY: &str = "position state enqueuedAt estimatedTimeToMerge pullRequest { number title url author { login } }";
 
 /// A repository's merge queue, as GitHub last answered.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Queue {
     pub url: String,
     pub entries: Vec<Value>,
@@ -30,7 +31,7 @@ pub struct Queue {
 
 /// Every repository's queue, and those GitHub couldn't answer for with
 /// nothing from before.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Queues {
     pub by_repo: BTreeMap<String, Queue>,
     pub unanswered: Vec<String>,

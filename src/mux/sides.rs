@@ -1,5 +1,5 @@
 //! Which side of the core protocol (crates/protocol) each command belongs
-//! to, once a frontend speaks it: the server's, sent by its name to run on a
+//! to: the server's, sent by its name to run on a
 //! thing by its exact id, or the frontend's own, which it does itself and
 //! never sends. Every `Action` and every part's palette command is sorted
 //! here, a family of them (a name ending in `:`) once, by its prefix.
@@ -8,9 +8,8 @@
 //! setting), starts work or a program, or reads what a frontend hasn't: a
 //! service, a pane's text. A view opened in a pane is among them, since the
 //! pane is there for every frontend. The frontend's own is what only moves
-//! around its screen, arranges it or opens a part of it.
-//!
-//! Nothing asks this yet: no frontend speaks the protocol.
+//! around its screen, arranges it or opens a part of it, which a frontend
+//! sending it is refused (src/mux/frontends/actions.rs).
 
 use super::keys::Action;
 

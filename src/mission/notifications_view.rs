@@ -662,7 +662,6 @@ impl Server {
     /// `notice_menu_choices` and `kept_notice`, none for a fold or a row
     /// whose service is off; else the notification's own menu, put away
     /// after what is picked.
-    #[cfg(feature = "phone")]
     pub(crate) fn notice_row_menu(&self, item: &Item) -> Option<(Vec<Choice>, Notice)> {
         if !Self::notice_history_on() {
             let list = self.item_choices(&ID, item, &[]);

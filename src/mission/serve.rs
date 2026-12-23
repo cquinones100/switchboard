@@ -206,15 +206,21 @@ pub(crate) struct PickAfter {
 
 /// What a menu's option run with no client gives (`Server::mission_run`):
 /// its words at once, work off the task whose words come once it ends,
-/// or work off the task (`OffTask`) finished on the server, which says.
+/// or work off the task (`OffTask`) finished on the server, which says; an
+/// error is what it says when it couldn't be done.
 pub enum Ran {
     Said(String),
-    Later(std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send>>),
+    Failed(String),
+    Later(
+        std::pin::Pin<Box<dyn std::future::Future<Output = Result<Option<String>, String>> + Send>>,
+    ),
     OffTask(Box<dyn FnOnce() -> Finish + Send>),
 }
 
-/// The server's part of an `OffTask`, once its work is done: what it says.
-pub(crate) type Finish = Box<dyn FnOnce(&mut dyn crate::mux::part::Ctx) -> String + Send>;
+/// The server's part of an `OffTask`, once its work is done: what it says,
+/// an error when it couldn't be done.
+pub(crate) type Finish =
+    Box<dyn FnOnce(&mut dyn crate::mux::part::Ctx) -> Result<String, String> + Send>;
 
 /// A view opened by name takes the keys: Tab's focus, wherever it was,
 /// goes to its list, and what was being typed (a filter, the views'
@@ -1263,7 +1269,6 @@ impl Server {
     /// What needs you in a view: its items, headings left out, whose state
     /// is `Attention`, in its order. The phone's list of views counts them
     /// and marks a view as the first of them.
-    #[cfg(feature = "phone")]
     pub(crate) fn needing_you(view: &View) -> Vec<&Item> {
         view.data
             .items
@@ -1521,8 +1526,8 @@ impl Server {
     /// on the client used last, naming the tab and what it is for. Once said, the tab's `@remind_said` holds its time,
     /// so it isn't said again, and one that came due while nothing could
     /// show it is said when something can. Come due in the tab in front, it
-    /// is done with once you have typed in that session since, as going to
-    /// it would have done.
+    /// is done with once you have typed in that session, or used a frontend
+    /// with the tab in front, since, as going to it would have done.
     fn announce_reminders(&mut self) {
         if !settings::is_on(settings::Key::REMINDERS) {
             return;
@@ -1555,8 +1560,13 @@ impl Server {
                     tab: Some(t.id),
                     ask: None,
                 };
-                let in_app = notify && self.tell_app(notice);
-                if notify && !in_app && tokio::runtime::Handle::try_current().is_ok() {
+                // Looked at in a frontend: told there as read, with no banner.
+                let is_seen = self.frontend_looks_at(t.id);
+                if notify && is_seen {
+                    self.frontend_told(&notice, None, true);
+                }
+                let is_told = is_seen || (notify && self.tell_app(notice));
+                if notify && !is_told && tokio::runtime::Handle::try_current().is_ok() {
                     let words = text.clone();
                     tokio::task::spawn_blocking(move || {
                         crate::platform::notify("Switchboard", &words)
@@ -1571,7 +1581,11 @@ impl Server {
             let typed_since = self.clients.values().any(|c| {
                 c.session == t.session && now - (c.activity.elapsed().as_secs() as i64) > at
             });
-            if t.current && typed_since && said == Some(at) {
+            // A frontend shows it due on the tab, said or not.
+            let is_done =
+                (t.current && typed_since && said == Some(at)) || self.frontend_used_at(t.id, at);
+            if is_done {
+                self.frontend_tab_seen(t.id);
                 if let Some(x) = self.tabs.get_mut(&t.id) {
                     for option in ["@remind_at", "@remind_note", "@remind_said"] {
                         x.opts.remove(option);
@@ -3802,10 +3816,10 @@ impl Server {
                 })
                 .await;
                 match moved {
-                    Ok(Ok(true)) => None,
-                    Ok(Ok(false)) => Some(format!("#{number} isn't waiting in the merge queue.")),
-                    Ok(Err(e)) => Some(format!("Couldn't move it: {e:#}")),
-                    Err(e) => Some(format!("Couldn't move it: {e:#}")),
+                    Ok(Ok(true)) => Ok(None),
+                    Ok(Ok(false)) => Err(format!("#{number} isn't waiting in the merge queue.")),
+                    Ok(Err(e)) => Err(format!("Couldn't move it: {e:#}")),
+                    Err(e) => Err(format!("Couldn't move it: {e:#}")),
                 }
             })),
             Do::PrLeave { common, number } => Ran::Later(Box::pin(async move {
@@ -3815,23 +3829,26 @@ impl Server {
                     })
                 })
                 .await;
-                Some(match out {
-                    Ok(Ok(_)) => format!("Took #{number} out of the merge queue."),
-                    Ok(Err(e)) => format!("Couldn't take it out: {e:#}"),
-                    Err(e) => format!("Couldn't take it out: {e:#}"),
-                })
+                match out {
+                    Ok(Ok(true)) => Ok(Some(format!("Took #{number} out of the merge queue."))),
+                    Ok(Ok(false)) => Err(format!("#{number} isn't in the merge queue.")),
+                    Ok(Err(e)) => Err(format!("Couldn't take it out: {e:#}")),
+                    Err(e) => Err(format!("Couldn't take it out: {e:#}")),
+                }
             })),
             Do::GoOnAnyway { common, .. } => Ran::Later(Box::pin(async move {
                 let gone_on = tokio::task::spawn_blocking(move || {
                     crate::merge_queue::change(&common, crate::merge_queue::full::go_on)
                 })
                 .await;
-                Some(match gone_on {
-                    Ok(Ok(true)) => "The merge queue and autopilot go on.".into(),
-                    Ok(Ok(false)) => "Nothing is held for the full tests any more.".into(),
-                    Ok(Err(e)) => format!("Couldn't go on: {e:#}"),
-                    Err(e) => format!("Couldn't go on: {e:#}"),
-                })
+                match gone_on {
+                    Ok(Ok(true)) => Ok(Some("The merge queue and autopilot go on.".into())),
+                    Ok(Ok(false)) => {
+                        Ok(Some("Nothing is held for the full tests any more.".into()))
+                    }
+                    Ok(Err(e)) => Err(format!("Couldn't go on: {e:#}")),
+                    Err(e) => Err(format!("Couldn't go on: {e:#}")),
+                }
             })),
             Do::SlackDismiss(items) => {
                 self.with(|p: &mut crate::day::Day, ctx| p.slack_dismiss(ctx, &items));
@@ -3868,10 +3885,13 @@ impl Server {
     /// its busy box, or once its work off the task is done.
     pub(crate) fn mission_ran(&mut self, client: ClientId, label: &str, ran: Ran) {
         match ran {
-            Ran::Said(note) => self.mission_note(client, note),
-            Ran::Later(work) => self.mission_busy(client, label, None, work),
+            Ran::Said(note) | Ran::Failed(note) => self.mission_note(client, note),
+            Ran::Later(work) => {
+                let work = async move { work.await.unwrap_or_else(Some) };
+                self.mission_busy(client, label, None, work);
+            }
             Ran::OffTask(work) => self.off_task(client, work, |server, client, finish| {
-                let note = finish(server);
+                let note = finish(server).unwrap_or_else(|why| why);
                 server.mission_note(client, note);
             }),
         }

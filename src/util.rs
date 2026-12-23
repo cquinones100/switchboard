@@ -202,6 +202,15 @@ pub fn truthy(value: &Value) -> bool {
     }
 }
 
+/// Bytes nobody can guess, from the system: `None` where it gives none.
+pub fn random_bytes(count: usize) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes = vec![0; count];
+    let mut from = std::fs::File::open("/dev/urandom").ok()?;
+    from.read_exact(&mut bytes).ok()?;
+    Some(bytes)
+}
+
 /// Standard base64 read back, its padding optional; `None` for anything
 /// else (a character outside the alphabet, a length no encoding gives).
 pub fn unbase64(text: &[u8]) -> Option<Vec<u8>> {
