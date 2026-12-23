@@ -680,7 +680,8 @@ const fs = require("fs");
 class Node {
   constructor(tag) {
     this.tagName = tag; this.children = []; this.parentNode = null; this.className = "";
-    this.listeners = {}; this.options = {}; this.style = {}; this.value = ""; this.text = "";
+    this.listeners = {}; this.options = {}; this.value = ""; this.text = "";
+    this.style = Object.create({ setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; } });
     this.scrollTop = 0; this.scrollHeight = 1000; this.clientHeight = 100;
     const node = this;
     this.classList = {

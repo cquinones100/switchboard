@@ -2946,7 +2946,7 @@ function composer() {
 
 const SCREEN_MS = 500; // how often the open screen is read again
 const SCREEN_ZOOM_MOST = 4;
-let screenShown = null; // { n, box, pan, term, error, ctrl, ctrlLit, field, timer, reading, again, said, zoom, data, pinch }
+let screenShown = null; // { n, index, box, pan, term, error, ctrl, ctrlLit, field, timer, reading, again, said, zoom, data, pinch }
 
 // "Show the screen", a button of the channel's, while Settings offers it.
 function screenButton(tab) {
@@ -3005,12 +3005,8 @@ function openScreen(n) {
     const text = field.value;
     if (!text) return;
     field.value = "";
-    // Given back to the field when it doesn't land, before anything typed
-    // since and after any text given back before it.
-    sendKeys({ text }, (s) => {
-      field.value = field.value.slice(0, s.back) + text + field.value.slice(s.back);
-      s.back += text.length;
-    });
+    // Given back to the tab's field when it doesn't land (`givenBack`).
+    sendKeys({ text }, (p) => p.lost.push(text));
   };
   typeIt.addEventListener("click", typeNow);
   field.addEventListener("keydown", (e) => {
@@ -3034,7 +3030,8 @@ function openScreen(n) {
     el("span", { class: "chip" }, "screen"),
   );
   const box = el("div", { class: "screen term-screen" }, head, pan, error, el("div", { class: "term-keys" }, keys, el("div", { class: "composer" }, field, typeIt)));
-  screenShown = { n, box, pan, term, error, ctrl, ctrlLit: false, field, timer: null, reading: false, again: false, said: "", zoom: 1, data: null, pinch: null };
+  screenShown = { n, index: tab.index, box, pan, term, error, ctrl, ctrlLit: false, field, timer: null, reading: false, again: false, said: "", zoom: 1, data: null, pinch: null };
+  givenBack(n);
   pinchable(pan);
   document.body.append(box);
   readScreen();
@@ -3068,27 +3065,46 @@ function pressKey(name) {
 // press waits for the one before, and once one fails the ones still waiting
 // are dropped, so Enter never lands without the ↓ before it. What failed is
 // said until the next press.
-// One line of presses for every view opened, so a view closed and opened
-// again goes on after the presses still being sent.
-const presses = { chain: Promise.resolve(), dropped: 0, back: 0 };
+// One line of presses a tab, for every view of it opened, so a view closed
+// and opened again goes on after the presses still being sent; text that
+// didn't land waits there, in the order typed, for the tab's field.
+const pressesOf = new Map();
+
+function tabPresses(n) {
+  if (!pressesOf.has(n)) pressesOf.set(n, { chain: Promise.resolve(), dropped: 0, lost: [] });
+  return pressesOf.get(n);
+}
+
+// Text that didn't land, put back at the front of the tab's open field,
+// before anything typed since.
+function givenBack(n) {
+  const p = tabPresses(n);
+  if (!p.lost.length || !screenShown || screenShown.n !== n) return;
+  screenShown.field.value = p.lost.join("") + screenShown.field.value;
+  p.lost = [];
+}
 
 function sendKeys(body, failed) {
   const shownNow = screenShown;
   if (!shownNow) return;
+  const presses = tabPresses(shownNow.n);
   shownNow.said = "";
   // Presses already made still go once the view closes; a failure then is
   // said in a toast, the view's line gone with it.
   const send = async () => {
-    if (presses.dropped !== dropped) return failed && failed(presses);
+    if (presses.dropped !== dropped) {
+      if (failed) failed(presses);
+      return givenBack(shownNow.n);
+    }
     try {
       await api("/api/tabs/" + shownNow.n + "/keys", body);
       if (screenShown === shownNow) readScreen();
     } catch (e) {
       presses.dropped++;
-      presses.back = 0;
       if (failed) failed(presses);
+      givenBack(shownNow.n);
       const words = String(e.message || e);
-      if (screenShown !== shownNow) return toast(words, true);
+      if (screenShown !== shownNow) return toast("Tab " + shownNow.index + ": " + words, true);
       shownNow.said = words;
       screenSays("");
     }
@@ -3164,6 +3180,11 @@ function drawScreen() {
   const s = screenShown;
   const d = s && s.data;
   if (!d) return;
+  // The terminal's own text and background, else the app's dark ones.
+  for (const [name, color] of [["--term-fg", d.fg], ["--term-bg", d.bg]]) {
+    if (color) s.box.style.setProperty(name, color);
+    else s.box.style.removeProperty(name);
+  }
   fitScreen();
   const [cx, cy] = d.cursor || [-1, -1];
   const rows = [];

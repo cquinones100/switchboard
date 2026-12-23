@@ -487,10 +487,16 @@ impl Remote {
             live: true,
         };
         let cursor = slot.pane.render(&mut buf, area, &view);
-        Ok(Reply::ok(format!(
-            "{}\n",
-            super::screen::json_of(&buf, cursor)
-        )))
+        let mut screen = super::screen::json_of(&buf, cursor);
+        // The text and background the pane's program is told the terminal
+        // draws in, for its cells left in them, a light terminal's too.
+        let hex = |c: Option<alacritty_terminal::vte::ansi::Rgb>| {
+            c.map(|c| format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b))
+        };
+        let colors = ctx.pane_colors();
+        screen["fg"] = serde_json::json!(hex(colors.fg));
+        screen["bg"] = serde_json::json!(hex(colors.bg));
+        Ok(Reply::ok(format!("{screen}\n")))
     }
 
     /// `claude-keys`: keys pressed in a Claude pane by name, or with `text`
