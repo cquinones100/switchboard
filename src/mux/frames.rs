@@ -22,11 +22,12 @@
 //! new image elsewhere; to Ghostty, which before 1.4 takes no frame
 //! updates, each frame whole as a new image, to the one of the view's two
 //! images its cells don't show (`SWAP`) on this computer, and in place of
-//! the image they show over SSH; a whole frame's pixels in a
+//! the image they show over SSH, or with a terminal over SSH showing them
+//! too (`graphics::cells_switch`); a whole frame's pixels in a
 //! shared-memory object the server makes for a terminal on this computer
 //! that reads one (`t=s`, Ghostty and kitty, `graphics::shared_memory`, by
-//! its client's word that it is local), inline and compressed otherwise; and as Chrome's JPEG
-//! whole to `switchboard headless`. A terminal that gets sixel has each
+//! its client's word that it is local), inline and compressed otherwise;
+//! and as Chrome's JPEG whole to `switchboard headless`. A terminal that gets sixel has each
 //! frame kept for the server to draw as sixel (src/mux/sixel), and one that
 //! gets neither is sent nothing, nor is one showing another session. Each
 //! terminal's commands are made off the server's task, on a thread of
@@ -287,7 +288,7 @@ fn arrive(
 }
 
 /// The answer to a frame when a terminal showing its pane gets each frame
-/// as a new image (`FramesWay::Whole`), which the view then sends to the
+/// as a new image (`graphics::cells_switch`), which the view then sends to the
 /// image its cells don't show and switches them to, so the picture never
 /// blanks while a frame loads; 0 otherwise, and `UNSAID` for a frame that
 /// went no further (unchanged, or refused), which says neither.
@@ -295,7 +296,7 @@ pub const SWAP: i32 = 2;
 pub const UNSAID: i32 = 1;
 
 /// Whether a frame was taken (its pane being one allowed to send
-/// pictures), and then whether a terminal gets each frame as a new image.
+/// pictures), and then whether its view's cells switch images (`SWAP`).
 pub type Taken = Option<bool>;
 
 /// A browser view's frames connection, `pane` the one its first message
@@ -696,10 +697,13 @@ impl Server {
         // Said of every terminal showing the pane, sent this frame or
         // passed over.
         let session = self.session_of_tab(tab).map(|s| s.name.clone());
-        let swap = self.clients.values().any(|c| {
-            Some(&c.session) == session.as_ref()
-                && graphics::frames_way(&c.term).is_some_and(FramesWay::switches)
-        });
+        let ways: Vec<FramesWay> = self
+            .clients
+            .values()
+            .filter(|c| Some(&c.session) == session.as_ref())
+            .filter_map(|c| graphics::frames_way(&c.term))
+            .collect();
+        let swap = graphics::cells_switch(&ways);
         let jobs: Vec<Job> = ids
             .into_iter()
             .filter_map(|client| self.frame_to(client, key, &a.frame, a.patches.as_ref()))

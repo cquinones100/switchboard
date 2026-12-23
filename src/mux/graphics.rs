@@ -625,10 +625,26 @@ impl FramesWay {
     }
 
     /// Whether the view switches its cells between two images on every
-    /// frame for the terminal (`frames::SWAP`).
+    /// frame for the terminal, where the others showing its pane let it
+    /// (`cells_switch`).
     pub fn switches(self) -> bool {
         matches!(self, FramesWay::Whole { .. })
     }
+}
+
+/// Whether a view switches its cells between two images on every frame
+/// (`frames::SWAP`), by the ways of the terminals showing its pane, which
+/// all show the same cells. A Ghostty on this computer has them switched only
+/// where no terminal is sent its frames inline (Ghostty or kitty over SSH),
+/// which would be switched to an image it was never sent whenever a frame
+/// passes it over; with one there, each frame replaces the image shown, in
+/// both. A terminal that is neither, which may blank as an image is replaced,
+/// always has them switched.
+pub fn cells_switch(ways: &[FramesWay]) -> bool {
+    let has = |way| ways.contains(&way);
+    let any_inline = has(FramesWay::Inline) || has(FramesWay::InPlace);
+    has(FramesWay::Whole { shared: false })
+        || (has(FramesWay::Whole { shared: true }) && !any_inline)
 }
 
 /// The word a client adds to what it attaches as when it runs on this
@@ -1125,16 +1141,25 @@ mod tests {
                 "over SSH, or a client too old to say"
             );
         }
-        assert!(FramesWay::Whole { shared: true }.switches());
-        assert!(
-            !FramesWay::InPlace.switches() && FramesWay::InPlace.is_whole(),
-            "a frame passed over leaves the last one showing"
-        );
         assert_eq!(
             frames_way("xterm-ghostty ghostty truecolor headless"),
             Some(FramesWay::Jpeg)
         );
         assert_eq!(frames_way("xterm-256color"), None);
+    }
+
+    #[test]
+    fn the_cells_switch_on_every_frame_only_where_no_terminal_over_ssh_shows_them() {
+        let here = FramesWay::Whole { shared: true };
+        let other = FramesWay::Whole { shared: false };
+        assert!(cells_switch(&[here]));
+        assert!(cells_switch(&[here, FramesWay::Shared, FramesWay::Jpeg]));
+        assert!(!cells_switch(&[FramesWay::InPlace]));
+        assert!(!cells_switch(&[here, FramesWay::InPlace]));
+        assert!(!cells_switch(&[here, FramesWay::Inline]));
+        assert!(cells_switch(&[other, FramesWay::InPlace]));
+        assert!(!cells_switch(&[FramesWay::Shared, FramesWay::Inline]));
+        assert!(!cells_switch(&[]));
     }
 
     #[test]
