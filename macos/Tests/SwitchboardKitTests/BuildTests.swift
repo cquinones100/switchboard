@@ -56,6 +56,9 @@ final class BuildTests: XCTestCase {
         let server = try server(at: "0.11.0 (ccccccc)")
         XCTAssertNil(server.upgrade(to: release, isStillTooOld: true))
         XCTAssertEqual(asked, ["upgrade"])
+        // Nor one that doesn't say which it is.
+        XCTAssertNil(try self.server(at: "").upgrade(to: release, isStillTooOld: true))
+        XCTAssertEqual(asked, ["upgrade", "upgrade"])
     }
 
     func testAReleaseThatIsntInstalledRestartsNothing() throws {

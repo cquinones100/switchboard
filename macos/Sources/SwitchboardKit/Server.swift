@@ -35,10 +35,11 @@ public struct Server {
                 ? said(by: ["upgrade", "--latest"], in: environment, seconds: Self.patience)
                 : said(by: ["upgrade"], seconds: 60)
         }
-        let installed = installedBuild
-        let isNewer = installed.map { app.build.isOlder(than: $0) } ?? false
-        let isOlder = installed?.isOlder(than: app.build) ?? true
-        if isOlder || (isStillTooOld && !isNewer) {
+        // One that doesn't say its version may be newer: it is left.
+        if let installed = installedBuild,
+            installed.isOlder(than: app.build)
+                || (isStillTooOld && !app.build.isOlder(than: installed))
+        {
             let failure = said(
                 by: ["update", "--tag", "v\(app.build.version)", "--force"], in: environment,
                 seconds: Self.patience)

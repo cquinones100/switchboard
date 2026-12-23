@@ -12,9 +12,10 @@
 //! clone's checkout nor what is uncommitted there matters; and only when that
 //! commit changes macos/ from the app's own, since nothing else reaches the
 //! app. An app of a newer build is left as it is: it offers to bring the
-//! server to its build itself. So is one built from a commit the binary's
-//! lacks, or from changes no commit held, which may be newer, unless the
-//! update of the app itself was asked for.
+//! server to its build itself. So, after a restart on a build from a clone,
+//! is one built from a commit the binary's lacks, or from changes no commit
+//! held, which may be newer, unless the update of the app itself was asked
+//! for. A release goes by the versions alone.
 //!
 //! An app that is open goes on running the code it started with, whoever
 //! replaced its files (install.sh and `switchboard update` do as well), so
@@ -111,9 +112,12 @@ fn from_release(app: &Path) -> Result<bool> {
 fn from_clone(app: &Path, clone: &Path, is_asked: bool) -> Result<bool> {
     let commit = behind::built_from()
         .ok_or_else(|| anyhow!("this switchboard doesn't say which commit it was built from"))?;
+    let says_yes = |args: &[&str]| worktree::git(clone, args).is_ok();
+    if !says_yes(&["cat-file", "-e", &format!("{commit}^{{commit}}")]) {
+        bail!("{} doesn't have its commit, {commit}", paths::tilde(clone));
+    }
     // An app from before the commit was written there is older.
     if let Some(its) = install::app_says(app, "SwitchboardCommit") {
-        let says_yes = |args: &[&str]| worktree::git(clone, args).is_ok();
         let has = |a: &str, b: &str| says_yes(&["merge-base", "--is-ancestor", b, a]);
         let is_newer =
             install::app_version(app).is_some_and(|v| v > Version::current()) || has(&its, &commit);

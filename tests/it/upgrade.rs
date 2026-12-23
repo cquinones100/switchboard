@@ -1541,6 +1541,13 @@ fn a_restart_builds_the_clones_app_when_it_changed() {
     update("--app");
     assert!(app_says(&app, &second));
 
+    // A clone without the server's own commit says so.
+    let (server, _app) = restart_at("0123456789ab");
+    let mut client = server.attach(120, 30);
+    client.wait_text("$");
+    server.ok(&["upgrade"]);
+    client.wait_text("The macOS app wasn't updated:");
+
     let (server, app) = restart_at(&third);
     let mut client = server.attach(120, 30);
     client.wait_text("$");
