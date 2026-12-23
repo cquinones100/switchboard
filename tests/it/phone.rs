@@ -1506,6 +1506,53 @@ const tabs = [{ pane: "%5", index: 2, name: "phone", state: "idle" }];
     );
 }
 
+/// A message whose answer was lost with the stream is given back, saying it
+/// may have gone, and taken out again once the channel shows it did;
+/// skipped without Node.
+#[test]
+fn a_message_whose_answer_is_lost_is_taken_back_out_once_the_channel_shows_it() {
+    let script = [CHANNEL_PAGE, COMPUTER, LOADED, r##"
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const tabs = [{ pane: "%5", index: 2, name: "phone", state: "idle" }];
+const was = { who: "claude", text: "Ready.", at: 1, offset: 10 };
+(async () => {
+  vm.runInContext(`state.me = { paired: true, computer: "mac" }; listen();`, ctx);
+  tell(tabs);
+  vm.runInContext("openTab('5')", ctx);
+  talk(5, [was]);
+  computer.answer = () => null;
+  const field = app.querySelector(".composer textarea");
+  field.value = "ship it";
+  field.dispatchEvent(new Event("input"));
+  app.querySelector(".composer button.send").click();
+  await wait(5);
+  console.log("sending=" + JSON.stringify(field.value));
+  source.onerror();
+  await wait(5);
+  console.log("lost=" + JSON.stringify(field.value) + " " + app.querySelector(".error").textContent);
+  vm.runInContext("listen()", ctx);
+  tell(tabs);
+  talk(5, [was, { who: "you", text: "ship it", at: 2, offset: 20 }]);
+  console.log("went=" + JSON.stringify(field.value) + " " + app.querySelectorAll(".error").length);
+  process.exit(0);
+})();
+"##]
+    .concat();
+    let Some(stdout) = run_app_js(&script) else {
+        return;
+    };
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "sending=\"\"",
+            "lost=\"ship it\" Lost the computer before it answered, so it may have been done: look before doing it again.Show the screen",
+            "went=\"\" 0",
+        ],
+        "{stdout}"
+    );
+}
+
 /// The app started while the computer's server is down says so, and opens
 /// the tab it was started for once its tabs come; skipped without Node.
 #[test]

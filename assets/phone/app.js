@@ -842,6 +842,7 @@ function post(on, message) {
     } catch (e) {
       // Refused before the computer had it.
       if (e.status === 503) e.unsure = false;
+      if (e.unsure) e.message = LOST;
       throw e;
     }
   });
@@ -891,9 +892,10 @@ function forget(on, number) {
 }
 
 // No answer comes, though what was asked may have been done.
+const LOST = "Lost the computer before it answered, so it may have been done: look before doing it again.";
 function lost(on, number) {
   const one = forget(on, number);
-  if (one) one.reject(Object.assign(new Error("Lost the computer before it answered."), { unsure: true }));
+  if (one) one.reject(Object.assign(new Error(LOST), { unsure: true }));
 }
 
 function answeredOn(on, message) {
@@ -2381,6 +2383,7 @@ function openTab(n) {
   state.loadingEarlier = false;
   state.answered = null;
   state.error = "";
+  state.maybeSent = null;
   state.unfolded = new Set();
   state.turnKeys = [];
   while (state.chosen.length) drop(0);
@@ -2428,12 +2431,25 @@ function takeTurns() {
     state.conversation = read.id;
     state.showsPictures = read.shows_pictures;
   }
+  takeMaybeSent();
   const isFirst = !state.turnsLoaded;
   state.turnsLoaded = true;
   betweenTouches(startsAgain ? renderAtEnd : render);
   betweenTouches(wantEarlier);
   const tab = current();
   if (isFirst && tab && tab.state === "done") runAction("mark-seen", onTab(n)).catch(() => {});
+}
+
+// A message whose answer was lost, found in the channel: it went, so the
+// composer lets go of what it was given back.
+function takeMaybeSent() {
+  const maybe = state.maybeSent;
+  if (!maybe) return;
+  const isIt = (m) => m.who === "you" && m.offset > maybe.after && m.text.trim() === maybe.text.trim();
+  if (!state.messages.some(isIt)) return;
+  state.maybeSent = null;
+  state.error = "";
+  betweenTouches(() => shown && shown.composer.went(maybe.text));
 }
 
 // The phone's own copies of what it just sent that the computer's messages
@@ -3487,6 +3503,8 @@ function composer() {
     resize();
     if (!answering) state.chosen = [];
     const n = state.open;
+    const places = state.messages.map((m) => (m.offset === undefined ? -1 : m.offset));
+    const after = Math.max(-1, ...places);
     try {
       if (answering) await answerTyped(text, current().prompt);
       else {
@@ -3498,8 +3516,7 @@ function composer() {
         for (const c of chosen) URL.revokeObjectURL(c.url);
         // Only while its channel is still the one open.
         if (state.open === n) {
-          const places = state.messages.map((m) => (m.offset === undefined ? -1 : m.offset));
-          state.messages.push({ who: "you", text, images, at: Date.now(), sent: true, after: Math.max(-1, ...places) });
+          state.messages.push({ who: "you", text, images, at: Date.now(), sent: true, after });
         }
         betweenTouches(renderAtEnd);
       }
@@ -3507,7 +3524,12 @@ function composer() {
       state.error = String(e.message || e);
       field.value = text;
       resize();
-      if (state.open === n) state.chosen = chosen.concat(state.chosen);
+      if (state.open === n) {
+        state.chosen = chosen.concat(state.chosen);
+        // Given back all the same, until the channel shows that it went.
+        if (e.unsure && !answering) state.maybeSent = { text, after };
+        takeMaybeSent();
+      }
       betweenTouches(render);
     } finally {
       send.disabled = false;
@@ -3517,6 +3539,13 @@ function composer() {
   let trayShown = new Set();
   let error = el("div");
   const box = el("div", { class: "composing" }, tray, error, el("div", { class: "composer" }, plus, picker, field, send));
+  // What was given back had gone after all: taken out, unless edited since.
+  box.went = (text) => {
+    if (field.value.trim() !== text.trim()) return;
+    field.value = "";
+    while (state.chosen.length) drop(0);
+    resize();
+  };
   box.sync = (tab) => {
     const p = tab.prompt;
     const free = p && p.free;

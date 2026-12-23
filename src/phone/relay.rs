@@ -407,7 +407,8 @@ impl Standing {
 
     /// Follows the tabs for as long as the process runs, telling `changed`
     /// what they were and are each time they change. What they were is kept
-    /// while the server can't be reached.
+    /// while the server can't be reached, so what is asked of one then is
+    /// said to be out of reach rather than gone.
     pub async fn follow(&self, changed: impl Fn(&[Tab], &[Tab])) {
         let mut before: Option<Vec<Tab>> = None;
         loop {
@@ -418,7 +419,6 @@ impl Standing {
             if let Err(e) = ended {
                 super::log::line(&format!("Switchboard's server: {e:#}"));
             }
-            self.tabs.send_replace(Vec::new());
             tokio::time::sleep(RETRY).await;
         }
     }
