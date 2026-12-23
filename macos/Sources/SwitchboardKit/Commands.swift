@@ -27,6 +27,20 @@ public struct KeyTable: Decodable, Equatable {
         bound = Dictionary(pairs.map { ($0[0], $0[1]) }) { first, _ in first }
     }
 
+    /// Whether a Cmd key, Cmd written as `alt`, is macOS's or a menu's.
+    func leavesToMac(_ key: Key) -> Bool {
+        if meta == .option { return true }
+        if bound[key] != nil { return false }
+        if kept.contains(key) { return true }
+        guard case .char(let scalar) = key.code, !key.mods.ctrl else { return false }
+        return KeyMap.menus.contains(scalar)
+    }
+
+    /// Whether Cmd with a character, a capital with Shift, is a menu's to take.
+    public func givesMenus(_ scalar: Unicode.Scalar) -> Bool {
+        leavesToMac(Key(.char(scalar), Mods(alt: true)))
+    }
+
     /// Whether a key typed in a web page is the workspace's: any `M-` key
     /// with Cmd, but with Option, which types and edits there, a bound one.
     public func takesFromPage(_ key: Key) -> Bool {
@@ -47,9 +61,19 @@ public struct Command: Decodable, Equatable {
     /// It can't be used now.
     public let hidden: Bool
 
-    public var title: String {
-        key == nil && !written.isEmpty ? "\(words)  \(written)" : words
-    }
+    public var title: String { key == nil ? titleWithKey : words }
+
+    /// The words with the key written after them, for an item whose own key
+    /// is the Mac's.
+    public var titleWithKey: String { written.isEmpty ? words : "\(words)  \(written)" }
+
+    public static let closeTab = "close-tab"
+
+    /// The commands with a key in every Mac app, by the character it is with
+    /// Cmd. While Cmd is `M-`, a binding on that key comes first.
+    public static let macs: [String: Unicode.Scalar] = [
+        closeTab: "w", "new-claude-tab": "t", "search-everything": "f", "settings": ",",
+    ]
 }
 
 /// The commands as the menu bar has them: a menu for each first tag with

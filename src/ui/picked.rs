@@ -32,7 +32,6 @@ impl Server {
 
     /// Runs a command picked in the palette or a native client's menu bar.
     pub(crate) fn run_entry(&mut self, client: ClientId, entry: &Entry) {
-        self.part_mut::<crate::usage::Usage>().count_pick(entry);
         // Over mission control, a pick that isn't one of its views runs
         // in the pane it was opened over, once it has closed; one that
         // reads the view in front keeps it while a view is.
