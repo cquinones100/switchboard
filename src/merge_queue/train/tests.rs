@@ -46,6 +46,9 @@ struct Fake {
     running: Mutex<Vec<String>>,
     /// Fail asking for the required checks after this many more asks.
     required_fails_after: Mutex<Option<u32>>,
+    /// The branches the full tests were started on, and what they say.
+    started: Mutex<Vec<String>>,
+    full: Mutex<(Seen, bool)>,
 }
 
 impl Forge for Fake {
@@ -147,6 +150,15 @@ impl Forge for Fake {
     fn run_url(&self, run: &str) -> String {
         format!("https://ci/{run}")
     }
+
+    async fn start_full(&self, _workflow: &str, branch: &str) -> Result<()> {
+        self.started.lock().unwrap().push(branch.to_string());
+        Ok(())
+    }
+
+    async fn full_run(&self, _: &str, _: &str, _: &str) -> Result<(Seen, bool)> {
+        Ok(self.full.lock().unwrap().clone())
+    }
 }
 
 impl Fake {
@@ -231,8 +243,11 @@ impl World {
             repo: Repo {
                 common: clone.join(".git"),
                 branch: "main".into(),
+                full_tests: Some("full.yml".into()),
             },
             fake: Fake {
+                started: Mutex::new(Vec::new()),
+                full: Mutex::new((Seen::Running, false)),
                 origin,
                 prs: Mutex::new(HashMap::new()),
                 merged: Mutex::new(Vec::new()),
@@ -339,6 +354,74 @@ impl World {
     fn branches(&self) -> String {
         crate::worktree::git(&self.fake.origin, &["branch", "--list", "ci/*"]).unwrap()
     }
+}
+
+/// Main's full tests broken, `fixes` the PRs closing their issue.
+fn break_main(w: &World, fixes: &[u64]) {
+    merge_queue::change(&w.repo.common, |q| {
+        q.full.broken = Some(merge_queue::full::Broken {
+            issue: Some(31),
+            fixes: fixes.to_vec(),
+            ..Default::default()
+        });
+    })
+    .unwrap();
+}
+
+#[test]
+fn while_main_is_broken_only_its_fix_lands_once_its_full_tests_pass() {
+    let Some(w) = World::new("broken") else {
+        return;
+    };
+    w.pr(1, "one.txt", "1\n");
+    w.pr(2, "two.txt", "2\n");
+    w.step();
+    assert_eq!(w.in_train(), [1, 2]);
+    break_main(&w, &[]);
+    let told = w.step();
+    assert_eq!(told.len(), 2, "both told they are back in line");
+    assert!(w.in_train().is_empty());
+    assert_eq!(w.queue().prs.len(), 2);
+    // Queuing the fix, or another, doesn't clear the hold.
+    w.pr(3, "three.txt", "3\n");
+    w.step();
+    assert!(w.in_train().is_empty());
+    assert!(w.queue().status(1).contains("waiting for #31"));
+    break_main(&w, &[3]);
+    w.step();
+    assert_eq!(w.in_train(), [3]);
+    assert!(w.in_ahead().is_empty());
+    w.step();
+    w.step();
+    let train = w.queue().train.unwrap();
+    assert_eq!(*w.fake.started.lock().unwrap(), [train.branch], "once");
+    assert!(
+        w.merged().is_empty(),
+        "its quick checks passing lands nothing"
+    );
+    *w.fake.full.lock().unwrap() = (Seen::Passed, true);
+    w.step();
+    w.step();
+    assert_eq!(w.merged(), [3]);
+    // The watch takes the hold off, and the rest go on.
+    merge_queue::change(&w.repo.common, |q| q.full.broken = None).unwrap();
+    w.step();
+    assert_eq!(w.in_train(), [1, 2]);
+}
+
+#[test]
+fn a_fix_whose_full_tests_skipped_a_job_holds_the_queue() {
+    let Some(w) = World::new("partial") else {
+        return;
+    };
+    w.pr(3, "three.txt", "3\n");
+    break_main(&w, &[3]);
+    w.step();
+    w.step();
+    *w.fake.full.lock().unwrap() = (Seen::Passed, false);
+    w.step();
+    assert!(w.merged().is_empty());
+    assert!(w.queue().held.unwrap().contains("skipped jobs"));
 }
 
 /// What a step told the tabs of PRs it dropped.

@@ -43,12 +43,12 @@
 //! display [-t pane] pane|tab|session|cwd|command|title
 //! list-keys | detach [-s session] | kill-server
 //! save                                   the layout now; prints its file
-//! upgrade [--latest]                     the server restarted on the build
+//! upgrade [--latest [--anyway]]          the server restarted on the build
 //!                                        installed now, keeping every pane
 //!                                        (src/mux/upgrade.rs); --latest
 //!                                        builds the latest main first, as
-//!                                        M-p's restart does, and waits
-//!                                        for it
+//!                                        M-p's restart does, waiting for
+//!                                        it; --anyway past failed tests
 //! say [-t seconds] text...               a message in a box (src/ui)
 //! picture [-t pane] <file>               the picture shown full size over
 //!                                        the pane, Esc going back; fails
@@ -274,7 +274,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "upgrade",
-        "upgrade [--latest]: restarts the server on the build installed now, keeping every pane and its program running; --latest first does what M-p's \"Restart Switchboard on the latest main\" does (brings the main clone up to date, builds it and puts the build in place), waits for it and prints what happened, exiting 1 when it didn't build or restart; only on a build made from Switchboard's clone",
+        "upgrade [--latest [--anyway]]: restarts the server on the build installed now, keeping every pane and its program running; --latest first does what M-p's \"Restart Switchboard on the latest main\" does (brings the main clone up to date, builds it and puts the build in place), waits for it and prints what happened, exiting 1 when it didn't build or restart, or when main's last full tests failed, which --anyway goes past; only on a build made from Switchboard's clone",
     ),
     ("say", "say [-t seconds] text...: a message in a box"),
     (
@@ -889,7 +889,7 @@ impl Server {
             // Taken before it reaches here, by the server's loop.
             // `upgrade` alone is answered by the server's loop, and
             // `--latest` reaches it as `upgrade-latest`.
-            "upgrade" => Err("usage: switchboard upgrade [--latest]".to_string()),
+            "upgrade" => Err("usage: switchboard upgrade [--latest [--anyway]]".to_string()),
             "restore-layout" => Err("restore-layout is answered by the server's loop".to_string()),
             other => Err(format!("no command named {other}")),
         };

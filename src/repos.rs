@@ -36,7 +36,10 @@
 //! default: while it isn't set, each of them refuses, naming how to set it
 //! (`unset_words`). `issueLabel`, for `github`, is the label an issue
 //! carries for autopilot to take it, with no default either, so autopilot
-//! takes no issues while it isn't set. `apply` is what a change
+//! takes no issues while it isn't set. `fullTests` is the file of the
+//! workflow that runs the full tests on the default branch (`full.yml`),
+//! whose failure holds the merge queue and autopilot
+//! (src/merge_queue/watch.rs); unset, nothing watches them. `apply` is what a change
 //! landed there needs to take effect, which `switchboard apply-actions`
 //! lists in place of what it would work out by itself. The file is yours
 //! and never in this repository; Settings changes it (`set_repo`), never
@@ -499,6 +502,7 @@ pub fn set_repo_in(path: &Path, repo: &str, key: &str, value: Value) -> Result<(
     let unset = (["lands", "tickets"].contains(&key) && value.as_str() == Some("unset"))
         || ([
             "issueLabel",
+            "fullTests",
             "serviceLabel",
             "serviceComment",
             "serviceCheck",
@@ -510,12 +514,14 @@ pub fn set_repo_in(path: &Path, repo: &str, key: &str, value: Value) -> Result<(
             .as_str()
             .and_then(crate::tickets::Kept::parse)
             .is_some())
-        || (key == "issueLabel" && value.as_str().is_some_and(label_ok));
+        || (key == "issueLabel" && value.as_str().is_some_and(label_ok))
+        || (key == "fullTests" && value.as_str().is_some_and(workflow_ok));
     if !unset && !tickets_ok && !valid(key, &value) {
         return Err(
             if [
                 "tickets",
                 "issueLabel",
+                "fullTests",
                 "lands",
                 "serviceLabel",
                 "serviceComment",
@@ -1636,6 +1642,32 @@ pub fn issue_label_of(entry: &Map<String, Value>) -> Option<String> {
         .and_then(Value::as_str)
         .filter(|l| label_ok(l))
         .map(|l| l.trim().to_string())
+}
+
+/// An entry's `fullTests`, when it can be a workflow's file.
+pub fn full_tests_of(entry: &Map<String, Value>) -> Option<String> {
+    entry
+        .get("fullTests")
+        .and_then(Value::as_str)
+        .filter(|w| workflow_ok(w))
+        .map(|w| w.trim().to_string())
+}
+
+/// `fullTests` of the repository at `dir`, from the files alone, as
+/// `tickets_known` reads.
+pub fn full_tests_known(dir: &Path) -> Option<String> {
+    let data = read_safely();
+    keys_known(dir).find_map(|k| full_tests_of(&entry_of(&data, &k)))
+}
+
+/// Whether `name` can be a workflow's file in `.github/workflows`, as
+/// GitHub's API takes it.
+pub fn workflow_ok(name: &str) -> bool {
+    let name = name.trim();
+    (name.ends_with(".yml") || name.ends_with(".yaml"))
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
 }
 
 /// Whether `label` can be an `issueLabel`: not empty, and nothing that

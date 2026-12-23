@@ -857,11 +857,13 @@ impl Server {
             .landing
             .repos
             .iter()
-            .any(|r| r.prs.busy() || r.prs.held.is_some());
+            .any(|r| r.prs.busy() || r.prs.held.is_some() || !r.prs.full.is_empty());
         let merge_queue = queued
             || crate::repos::read_safely().values().any(|e| {
-                e.as_object().and_then(crate::repos::lands_of)
-                    == Some(crate::repos::Way::SwitchboardQueue)
+                e.as_object().is_some_and(|e| {
+                    crate::repos::lands_of(e) == Some(crate::repos::Way::SwitchboardQueue)
+                        || crate::repos::full_tests_of(e).is_some()
+                })
             });
         if !settings::is_on(Key::LANDING_QUEUE) && !enabled(LANDING) && !merge_queue {
             self.part_mut::<Sources>().landing = Read::default();
@@ -882,9 +884,12 @@ impl Server {
                 sessions: t.sessions.clone(),
             })
             .collect();
+        let mode = &self.part::<crate::autopilot::Autopilot>().mode;
+        let pilot = (settings::is_on(Key::AUTOPILOT) && mode.on && mode.set_up())
+            .then(|| mode.repo.clone());
         let tx = self.tx.clone();
         tokio::task::spawn_blocking(move || {
-            let read = landing::landing_of(&places);
+            let read = landing::landing_of(&places, pilot.as_deref());
             let _ = tx.send(Event::to::<Sources>(Answer::Landing(read)));
         });
     }

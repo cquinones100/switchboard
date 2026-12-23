@@ -2016,6 +2016,7 @@ mod tests {
             next: "Later".into(),
             paused: false,
             away: false,
+            held: None,
             ready_only: false,
             skipped: 0,
             spend_limit: 0.0,

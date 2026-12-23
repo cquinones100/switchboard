@@ -981,6 +981,12 @@ fn states_query(refs: &[(String, Repo, u64)]) -> String {
     format!("query {{ {} }}", asked.join(" "))
 }
 
+/// `priority_label(n)` made on `repo` when it has none yet.
+pub async fn ensure_priority_label(repo: &Repo, n: u8) -> Result<()> {
+    let about = "The order Switchboard's autopilot takes issues in: 1 first, none as 3";
+    ensure_label(repo, &priority_label(n), "c5def5", about).await
+}
+
 /// Gives issue `number` of `repo` priority `to`: its other priority
 /// labels taken off, and `priority_label(to)` put on (made on the
 /// repository the first time) unless it is there.
@@ -1017,13 +1023,7 @@ pub async fn set_priority(repo: &Repo, number: u64, to: u8) -> Result<()> {
         }
     }
     if !names.iter().any(|n| n.eq_ignore_ascii_case(&wanted)) {
-        ensure_label(
-            repo,
-            &wanted,
-            "c5def5",
-            "The order Switchboard's autopilot takes issues in: 1 first, none as 3",
-        )
-        .await?;
+        ensure_priority_label(repo, to).await?;
         github::rest(
             "POST",
             &format!("/repos/{repo}/issues/{number}/labels"),

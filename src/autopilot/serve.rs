@@ -261,6 +261,17 @@ fn autopilot_left(
 }
 
 /// When a file last changed, in ms; `None` when it isn't there.
+/// The failed full tests of the repository at `repo`'s default branch,
+/// while they hold autopilot (src/merge_queue/full.rs): a small file read.
+fn broken_in(repo: &Path) -> Option<super::pilot::Broken> {
+    let full = crate::merge_queue::read(&repo.join(".git")).full;
+    let issue = full.holds()?.issue;
+    let name = crate::sources::repo::origin_of(repo);
+    Some(super::pilot::Broken {
+        issue: issue.zip(name).map(|(n, name)| format!("{name}#{n}")),
+    })
+}
+
 fn modified_ms(path: &Path) -> Option<i64> {
     let at = std::fs::metadata(path).ok()?.modified().ok()?;
     Some(at.duration_since(UNIX_EPOCH).ok()?.as_millis() as i64)
@@ -1468,6 +1479,7 @@ impl Autopilot {
         // opens nothing for now.
         let held_off = summary.paused
             || summary.away
+            || summary.held.is_some()
             || (summary.spend_limit > 0.0 && summary.spent >= summary.spend_limit)
             || (summary.weekly_limit > 0
                 && summary
@@ -1637,6 +1649,7 @@ impl Autopilot {
             .and_then(|v| v.as_str().and_then(super::pilot::close_after));
         self.pilot.source = mode.source();
         self.pilot.label = mode.issue_label().unwrap_or_default();
+        self.pilot.broken = (on && mode.on).then(|| broken_in(&mode.repo)).flatten();
         let check = self.pilot.check(
             &mode,
             on,
@@ -2701,6 +2714,10 @@ impl Autopilot {
     fn autopilot_open(&mut self, ctx: &mut dyn Ctx, mode: &Mode, item: Item) {
         if !settings::is_on(Key::AUTOPILOT) || !mode.on || mode.paused || Self::autopilot_away(ctx)
         {
+            return;
+        }
+        // The full tests failed since the look began.
+        if broken_in(&mode.repo).is_some_and(|b| !b.is_fix(&item.text)) {
             return;
         }
         let Some(client) = ctx.latest_client() else {

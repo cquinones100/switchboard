@@ -458,6 +458,7 @@ impl Server {
             field => {
                 let title = match field {
                     "issueLabel" => format!("{name}: the label autopilot takes issues by"),
+                    "fullTests" => format!("{name}: the workflow of its full tests"),
                     "serviceLabel" => format!("{name}: the label the service merges by"),
                     "serviceComment" => {
                         format!("{name}: the comment that hands a PR to the service")
@@ -466,6 +467,8 @@ impl Server {
                 };
                 let about = if field == "issueLabel" {
                     "One GitHub label, with no quotes; empty for none, so autopilot takes no issues."
+                } else if field == "fullTests" {
+                    "The workflow's file in .github/workflows, such as full.yml, started by hand too (workflow_dispatch); empty for none."
                 } else if field == "serviceLabel" {
                     "The one GitHub label the service merges a PR by; empty for none."
                 } else if field == "serviceComment" {

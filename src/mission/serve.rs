@@ -3358,7 +3358,7 @@ impl Server {
                     self.mission_ran(client, label, ran);
                 }
             }
-            act @ Do::PrLeave { .. } => {
+            act @ (Do::PrLeave { .. } | Do::GoOnAnyway { .. }) => {
                 let Some(question) = choices::question(&act) else {
                     return;
                 };
@@ -3819,6 +3819,20 @@ impl Server {
                     Ok(Ok(_)) => format!("Took #{number} out of the merge queue."),
                     Ok(Err(e)) => format!("Couldn't take it out: {e:#}"),
                     Err(e) => format!("Couldn't take it out: {e:#}"),
+                })
+            })),
+            Do::GoOnAnyway { common, .. } => Ran::Later(Box::pin(async move {
+                let gone_on = tokio::task::spawn_blocking(move || {
+                    crate::merge_queue::change(&common, |q| {
+                        crate::merge_queue::full::go_on(&mut q.full)
+                    })
+                })
+                .await;
+                Some(match gone_on {
+                    Ok(Ok(true)) => "The merge queue and autopilot go on.".into(),
+                    Ok(Ok(false)) => "Nothing is held for the full tests any more.".into(),
+                    Ok(Err(e)) => format!("Couldn't go on: {e:#}"),
+                    Err(e) => format!("Couldn't go on: {e:#}"),
                 })
             })),
             Do::SlackDismiss(items) => {

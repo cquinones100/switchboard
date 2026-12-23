@@ -1,0 +1,692 @@
+//! The watch of the default branch's full tests (`full`), one step at a
+//! time as the trains are (`train`): each step looks once at the runs of
+//! the workflow repos.json's `fullTests` names, keeping nothing but the
+//! queue's file.
+//!
+//! The same workflow may run a few jobs on a push and all of them by the
+//! hour, so a run counts only when it is full: a pass is one with no job
+//! skipped, and a failure one that wasn't a push, or skipped none (a failed
+//! job skips those that wait on it, so a skip alone doesn't say). The newest
+//! full run that ended decides; one cancelled says nothing.
+//!
+//! A failed run's failed jobs run once more first, so a test that fails now
+//! and then stops nothing: passing then, the run counts as passed, its flaky
+//! tests kept beside it. Failing again, it holds the queue at once
+//! (`Broken`), and then an issue is filed on the repository, assigned to
+//! you, with autopilot's label and priority 1, tried again on each step
+//! until GitHub takes it. The issue carries `MARK`, by which one still open
+//! from an earlier break, or from a step that ended before it was recorded,
+//! is found and used again, a comment naming the new run. Its words are the
+//! repository's own (tests, commits, PR numbers), never a PR's title, since
+//! a Claude works from them.
+//!
+//! The fix is a PR closing that issue. The hold goes once one merges into
+//! the default branch, however it was merged, or a newer full run passes; a
+//! run from before the fix landed is not judged. Gone on past, the same
+//! failures hold nothing again until a full run passes.
+
+use anyhow::Result;
+use serde_json::{Value, json};
+
+use super::full::{Again, Broken, Passed, named};
+use super::train::{GitHub, Repo, SOURCE};
+use crate::autopilot::issues;
+use crate::integrations::github;
+
+/// What the issue's body carries to be found by.
+pub const MARK: &str = "<!-- switchboard: full tests -->";
+
+/// How long a second try may take before the run is given up on, for the
+/// next one to say.
+const AGAIN_MS: i64 = 3 * 60 * 60 * 1000;
+
+/// The most tests and PRs an issue lists.
+const LISTED: usize = 50;
+
+/// One run of the workflow on the default branch.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Run {
+    pub id: u64,
+    pub attempt: u64,
+    pub event: String,
+    pub status: String,
+    pub conclusion: String,
+    pub commit: String,
+    pub url: String,
+    /// When it was made, and last changed (ms).
+    pub created: i64,
+    pub updated: i64,
+}
+
+impl Run {
+    /// Whether it ended passing or failing; `None` while it runs, or for
+    /// one that says nothing (cancelled, skipped).
+    fn ended(&self) -> Option<bool> {
+        match (self.status.as_str(), self.conclusion.as_str()) {
+            ("completed", "success") => Some(true),
+            ("completed", "failure" | "timed_out" | "startup_failure") => Some(false),
+            _ => None,
+        }
+    }
+}
+
+/// A job of a run's latest attempt.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Job {
+    pub id: u64,
+    pub name: String,
+    pub conclusion: String,
+}
+
+/// Whether every one of a run's jobs ran.
+pub fn all_ran(jobs: &[Job]) -> bool {
+    !jobs.is_empty() && jobs.iter().all(|j| j.conclusion != "skipped")
+}
+
+/// An issue filed for an earlier break, still open.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Filed {
+    pub number: u64,
+    /// Its body names this break's run already.
+    pub names_run: bool,
+}
+
+/// The PRs that close an issue: those open, and when one merged (ms).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Fixes {
+    pub open: Vec<u64>,
+    pub merged: Option<i64>,
+}
+
+/// What the watch asks of GitHub, apart so the tests can answer it.
+#[allow(async_fn_in_trait)]
+pub trait Main {
+    /// The workflow's latest runs on `branch`.
+    async fn runs(&self, workflow: &str, branch: &str) -> Result<Vec<Run>>;
+    async fn run(&self, id: u64) -> Result<Run>;
+    async fn jobs(&self, run: u64) -> Result<Vec<Job>>;
+    /// The tests a failed job's log names; none when it can't say.
+    async fn failed_tests(&self, job: u64) -> Vec<String>;
+    async fn run_again(&self, run: u64) -> Result<()>;
+    /// What landed after `from` up to `to`, a Markdown link each.
+    async fn landed(&self, from: &str, to: &str) -> Result<Vec<String>>;
+    async fn filed(&self, run_url: &str) -> Result<Option<Filed>>;
+    async fn file(&self, title: &str, body: &str, label: Option<&str>) -> Result<u64>;
+    async fn comment(&self, issue: u64, body: &str) -> Result<()>;
+    async fn fixes(&self, issue: u64, branch: &str) -> Result<Fixes>;
+}
+
+/// One step for the repository at `at`, whose issues autopilot takes by
+/// `label`: what to tell you, once a break.
+pub async fn step(
+    at: &Repo,
+    workflow: &str,
+    label: Option<&str>,
+    main: &impl Main,
+    now: i64,
+) -> Result<Option<String>> {
+    fix_landed(at, main).await?;
+    second_try(at, main, now).await?;
+    judge(at, workflow, main, now).await?;
+    report(at, label, main).await
+}
+
+/// The PRs closing the break's issue looked at: the hold goes once one of
+/// them merged.
+async fn fix_landed(at: &Repo, main: &impl Main) -> Result<()> {
+    let Some(broken) = super::read(&at.common).full.broken else {
+        return Ok(());
+    };
+    let Some(issue) = broken.issue else {
+        return Ok(());
+    };
+    let fixes = main.fixes(issue, &at.branch).await?;
+    super::change(&at.common, |q| {
+        // One merged before the break (its issue opened again) fixed
+        // another.
+        if let Some(merged) = fixes.merged.filter(|m| *m > broken.at) {
+            q.full.broken = None;
+            q.full.since = merged;
+        } else if let Some(b) = q.full.broken.as_mut() {
+            b.fixes = fixes.open;
+        }
+    })?;
+    Ok(())
+}
+
+/// The failed run's second try, once it ended.
+async fn second_try(at: &Repo, main: &impl Main, now: i64) -> Result<()> {
+    let Some(again) = super::read(&at.common).full.again else {
+        return Ok(());
+    };
+    let run = main.run(again.run).await?;
+    if again.since == 0 {
+        return try_again(at, main, &run, again.names, now).await;
+    }
+    let ended = run.ended().filter(|_| run.attempt > again.attempt);
+    match ended {
+        Some(true) => passed(at, &run, again.names),
+        Some(false) => {
+            let names = failures(main, &run).await?;
+            broke(at, &run, names, now)
+        }
+        None if run.status == "completed" && run.attempt > again.attempt
+            || now - again.since > AGAIN_MS =>
+        {
+            super::change(&at.common, |q| q.full.again = None)?;
+            Ok(())
+        }
+        None => Ok(()),
+    }
+}
+
+/// Runs a failed run's failed jobs again, or, once GitHub has refused
+/// `TRIES` times, takes the one failure as it is.
+async fn try_again(
+    at: &Repo,
+    main: &impl Main,
+    run: &Run,
+    names: Vec<String>,
+    now: i64,
+) -> Result<()> {
+    let asked = main.run_again(run.id).await;
+    let refused = super::change(&at.common, |q| {
+        let before = q.full.again.as_ref().map_or(0, |a| a.refused);
+        let refused = before + u32::from(asked.is_err());
+        q.full.again = Some(Again {
+            run: run.id,
+            attempt: run.attempt,
+            names: names.clone(),
+            since: if asked.is_ok() { now } else { 0 },
+            refused,
+        });
+        refused
+    })?;
+    match asked {
+        Err(_) if refused >= super::TRIES => broke(at, run, names, now),
+        asked => asked,
+    }
+}
+
+/// The newest full run that ended since the last one judged.
+async fn judge(at: &Repo, workflow: &str, main: &impl Main, now: i64) -> Result<()> {
+    let full = super::read(&at.common).full;
+    if full.again.is_some() {
+        return Ok(());
+    }
+    let mut runs = main.runs(workflow, &at.branch).await?;
+    // The broken run's failed jobs run again by hand.
+    if let Some(b) = &full.broken
+        && let Some(run) = runs
+            .iter()
+            .find(|r| r.id == b.run && r.attempt > b.attempt && r.ended() == Some(true))
+    {
+        passed(at, run, Vec::new())?;
+        return Ok(());
+    }
+    runs.retain(|r| {
+        r.id > full.last
+            && !full.light.contains(&r.id)
+            && r.created >= full.since
+            && r.ended().is_some()
+    });
+    runs.sort_by_key(|r| std::cmp::Reverse(r.id));
+    for run in runs {
+        let jobs = main.jobs(run.id).await?;
+        let ok = run.ended() == Some(true);
+        if !(all_ran(&jobs) || (!ok && run.event != "push")) {
+            super::change(&at.common, |q| q.full.light.push(run.id))?;
+            continue;
+        }
+        if ok {
+            return passed(at, &run, Vec::new());
+        }
+        let names = names_of(main, &jobs).await;
+        let known = full
+            .broken
+            .as_ref()
+            .is_some_and(|b| !b.went_on || names.iter().all(|n| b.names.contains(n)));
+        judged(at, run.id)?;
+        if known {
+            return Ok(());
+        }
+        // Someone ran it again already.
+        if run.attempt > 1 {
+            return broke(at, &run, names, now);
+        }
+        return try_again(at, main, &run, names, now).await;
+    }
+    Ok(())
+}
+
+/// Full run `run` judged, the light ones before it no longer worth keeping.
+fn judged(at: &Repo, run: u64) -> Result<()> {
+    super::change(&at.common, |q| {
+        q.full.last = q.full.last.max(run);
+        let last = q.full.last;
+        q.full.light.retain(|id| *id > last);
+    })?;
+    Ok(())
+}
+
+/// The full tests passed: nothing is held any more.
+fn passed(at: &Repo, run: &Run, flaky: Vec<String>) -> Result<()> {
+    judged(at, run.id)?;
+    if !flaky.is_empty() {
+        eprintln!(
+            "merge queue: the full tests of {} passed on their second try ({}): {}",
+            at.branch,
+            run.url,
+            flaky.join(", ")
+        );
+    }
+    super::change(&at.common, |q| {
+        q.full.again = None;
+        q.full.broken = None;
+        q.full.passed = Some(Passed {
+            run: run.id,
+            commit: run.commit.clone(),
+            at: run.updated,
+            flaky,
+        });
+    })?;
+    Ok(())
+}
+
+/// The full tests failed twice: the queue and autopilot are held.
+fn broke(at: &Repo, run: &Run, names: Vec<String>, now: i64) -> Result<()> {
+    judged(at, run.id)?;
+    super::change(&at.common, |q| {
+        q.full.again = None;
+        q.full.broken = Some(Broken {
+            run: run.id,
+            attempt: run.attempt,
+            commit: run.commit.clone(),
+            url: run.url.clone(),
+            names,
+            at: now,
+            ..Broken::default()
+        });
+    })?;
+    Ok(())
+}
+
+/// Files the break's issue while it has none, and says so once, whether
+/// or not GitHub took it.
+async fn report(at: &Repo, label: Option<&str>, main: &impl Main) -> Result<Option<String>> {
+    let full = super::read(&at.common).full;
+    let Some(broken) = full.holds() else {
+        return Ok(None);
+    };
+    let filed = match broken.issue {
+        Some(issue) => Ok(issue),
+        None => file(at, label, main, broken, full.passed.as_ref()).await,
+    };
+    let first = super::change(&at.common, |q| {
+        q.full.broken.as_mut().is_some_and(|b| {
+            b.issue = filed.as_ref().ok().copied();
+            !std::mem::replace(&mut b.told, true)
+        })
+    })?;
+    let words = format!(
+        "{}'s full tests failed twice: {}. Its merge queue is held and autopilot paused until {}.",
+        at.branch,
+        named(&broken.names),
+        match &filed {
+            Ok(issue) => format!("a PR closing #{issue} lands"),
+            Err(e) => format!("they pass (couldn't file an issue, trying again: {e})"),
+        }
+    );
+    match filed {
+        Err(e) if !first => Err(e),
+        _ => Ok(first.then_some(words)),
+    }
+}
+
+/// The issue for a break: one still open from before, told of this run, or
+/// a new one.
+async fn file(
+    at: &Repo,
+    label: Option<&str>,
+    main: &impl Main,
+    broken: &Broken,
+    passed: Option<&Passed>,
+) -> Result<u64> {
+    let names = postable(at, &broken.names)?;
+    if let Some(open) = main.filed(&broken.url).await? {
+        if !open.names_run {
+            let words = format!(
+                "The full tests of `{}` failed again, on both tries of [this run]({}):\n\n{}",
+                at.branch,
+                broken.url,
+                listed(&names)
+            );
+            main.comment(open.number, &words).await?;
+        }
+        return Ok(open.number);
+    }
+    let landed = match passed {
+        Some(p) => main.landed(&p.commit, &broken.commit).await?,
+        None => Vec::new(),
+    };
+    let title: String = format!("BUG: {}'s full tests fail: {}", at.branch, named(&names))
+        .chars()
+        .take(120)
+        .collect();
+    main.file(&title, &body(&at.branch, broken, &names, &landed), label)
+        .await
+}
+
+/// The failed tests as an issue may name them: in Switchboard's clone,
+/// those leak-check finds something in left out, as anything it posts
+/// there is checked.
+fn postable(at: &Repo, names: &[String]) -> Result<Vec<String>> {
+    let clone = at.common.parent().unwrap_or(&at.common);
+    if !crate::dev::is_switchboard_clone_remembered(clone) {
+        return Ok(names.to_vec());
+    }
+    let words = crate::cmd::leak_check::read_words(&crate::cmd::leak_check::words_file())
+        .map_err(anyhow::Error::msg)?;
+    Ok(names
+        .iter()
+        .filter(|n| issues::leaks_in(std::slice::from_ref(n), &words).is_empty())
+        .cloned()
+        .collect())
+}
+
+/// Failed tests as a Markdown list, the ones past `LISTED` counted.
+fn listed(names: &[String]) -> String {
+    let mut lines: Vec<String> = names
+        .iter()
+        .take(LISTED)
+        .map(|n| format!("- `{n}`"))
+        .collect();
+    if names.len() > LISTED {
+        lines.push(format!("- {} more, in the run", names.len() - LISTED));
+    }
+    if lines.is_empty() {
+        lines.push("- in the run's log".into());
+    }
+    lines.join("\n")
+}
+
+/// The issue's body, which is the plan autopilot's Claude works from.
+fn body(branch: &str, broken: &Broken, names: &[String], landed: &[String]) -> String {
+    let landed = match landed {
+        [] => "What landed since they last passed isn't known.".to_string(),
+        landed => format!("Landed since they last passed:\n\n{}", landed.join("\n")),
+    };
+    format!(
+        "## Today\n\n\
+         The full tests of `{branch}` fail: [this run]({url}) failed, and so did its failed jobs run once more. \
+         Until the fix lands, or a later full run passes, Switchboard's merge queue lands no other PR and autopilot starts no other work.\n\n\
+         Failed:\n\n{failed}\n\n{landed}\n\n\
+         ## Change\n\n\
+         Find what broke these tests, in the changes above first, and fix it.\n\n\
+         ## Acceptance criteria\n\n\
+         - The full tests pass on the fix, merged onto `{branch}` as it is.\n\n{MARK}\n",
+        url = broken.url,
+        failed = listed(names),
+    )
+}
+
+async fn failures(main: &impl Main, run: &Run) -> Result<Vec<String>> {
+    Ok(names_of(main, &main.jobs(run.id).await?).await)
+}
+
+/// What failed in a run's jobs: each failed job's tests by its log, or the
+/// job where its log names none.
+async fn names_of(main: &impl Main, jobs: &[Job]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let failed = jobs
+        .iter()
+        .filter(|j| matches!(j.conclusion.as_str(), "failure" | "timed_out"));
+    for job in failed {
+        let mut names = main.failed_tests(job.id).await;
+        if names.is_empty() {
+            names.push(job.name.clone());
+        }
+        for name in names.iter().map(|n| plain(n)) {
+            if !name.is_empty() && !out.contains(&name) {
+                out.push(name);
+            }
+        }
+    }
+    out
+}
+
+/// A name from a log with nothing in it but what a test's or a job's has,
+/// since it goes in an issue a Claude reads.
+fn plain(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || " _:-./(),".contains(*c))
+        .take(160)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// The PR a squash merge's subject ends with (`… (#12)`).
+fn pr_of(subject: &str) -> Option<u64> {
+    let (_, rest) = subject.trim_end().rsplit_once("(#")?;
+    rest.strip_suffix(')')?.parse().ok()
+}
+
+fn text(v: &Value, at: &str) -> String {
+    v.pointer(at)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn ms(v: &Value, at: &str) -> Option<i64> {
+    let time: jiff::Timestamp = v.pointer(at)?.as_str()?.parse().ok()?;
+    Some(time.as_millisecond())
+}
+
+fn list(v: &Value, key: &str) -> Vec<Value> {
+    v.get(key)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// A run as GitHub gives it.
+pub fn run_of(v: &Value) -> Run {
+    let number = |key: &str| v.get(key).and_then(Value::as_u64).unwrap_or(0);
+    Run {
+        id: number("id"),
+        attempt: number("run_attempt").max(1),
+        event: text(v, "/event"),
+        status: text(v, "/status"),
+        conclusion: text(v, "/conclusion"),
+        commit: text(v, "/head_sha"),
+        url: text(v, "/html_url"),
+        created: ms(v, "/created_at").unwrap_or(0),
+        updated: ms(v, "/updated_at").unwrap_or(0),
+    }
+}
+
+/// The runs of the repository's own `branch` in GitHub's answer: a PR's is
+/// listed under its head branch's name, which a fork may call the same.
+pub fn runs_of(answer: &Value, repo: &str) -> Vec<Run> {
+    list(answer, "workflow_runs")
+        .iter()
+        .filter(|r| text(r, "/head_repository/full_name").eq_ignore_ascii_case(repo))
+        .map(run_of)
+        .filter(|r| !r.event.starts_with("pull_request"))
+        .collect()
+}
+
+/// The PRs closing an issue in GitHub's answer, those of `repo` onto
+/// `branch`.
+fn fixes_of(answer: &Value, repo: &str, branch: &str) -> Fixes {
+    let mut fixes = Fixes::default();
+    let nodes = answer
+        .pointer("/repository/issue/closedByPullRequestsReferences/nodes")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for pr in nodes {
+        let ours = text(&pr, "/repository/nameWithOwner").eq_ignore_ascii_case(repo)
+            && text(&pr, "/baseRefName") == branch;
+        if !ours {
+            continue;
+        }
+        match text(&pr, "/state").as_str() {
+            "OPEN" => fixes.open.extend(pr.get("number").and_then(Value::as_u64)),
+            "MERGED" => fixes.merged = fixes.merged.max(ms(&pr, "/mergedAt")),
+            _ => {}
+        }
+    }
+    fixes
+}
+
+const FIXES: &str = "query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { issue(number: $number) {
+    closedByPullRequestsReferences(first: 50, includeClosedPrs: true) {
+      nodes { number state mergedAt baseRefName repository { nameWithOwner } }
+    }
+  } }
+}";
+
+impl GitHub {
+    fn named(&self) -> Result<github::Repo> {
+        github::parse_name_with_owner(&self.repo)
+            .ok_or_else(|| anyhow::anyhow!("{} isn't a GitHub repository", self.repo))
+    }
+
+    /// The signed-in account's name.
+    async fn me(&self) -> Result<String> {
+        Ok(text(
+            &github::rest("GET", "/user", None, SOURCE).await?,
+            "/login",
+        ))
+    }
+}
+
+impl Main for GitHub {
+    async fn runs(&self, workflow: &str, branch: &str) -> Result<Vec<Run>> {
+        let path = format!(
+            "repos/{}/actions/workflows/{workflow}/runs?branch={}&per_page=50",
+            self.repo,
+            crate::views::search::encode(branch)
+        );
+        Ok(runs_of(
+            &github::rest("GET", &path, None, SOURCE).await?,
+            &self.repo,
+        ))
+    }
+
+    async fn run(&self, id: u64) -> Result<Run> {
+        let path = format!("repos/{}/actions/runs/{id}", self.repo);
+        Ok(run_of(&github::rest("GET", &path, None, SOURCE).await?))
+    }
+
+    async fn jobs(&self, run: u64) -> Result<Vec<Job>> {
+        let path = format!(
+            "repos/{}/actions/runs/{run}/jobs?filter=latest&per_page=100",
+            self.repo
+        );
+        let answer = github::rest("GET", &path, None, SOURCE).await?;
+        Ok(list(&answer, "jobs")
+            .iter()
+            .map(|j| Job {
+                id: j.get("id").and_then(Value::as_u64).unwrap_or(0),
+                name: text(j, "/name"),
+                conclusion: text(j, "/conclusion"),
+            })
+            .collect())
+    }
+
+    async fn failed_tests(&self, job: u64) -> Vec<String> {
+        let path = format!("repos/{}/actions/jobs/{job}/logs", self.repo);
+        match github::rest("GET", &path, None, SOURCE).await {
+            Ok(Value::String(log)) => crate::cmd::wait_ci::failing_tests(&log)
+                .unwrap_or_default()
+                .into_iter()
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    async fn run_again(&self, run: u64) -> Result<()> {
+        super::train::Forge::rerun(self, &run.to_string()).await
+    }
+
+    async fn landed(&self, from: &str, to: &str) -> Result<Vec<String>> {
+        let path = format!("repos/{}/compare/{from}...{to}?per_page=100", self.repo);
+        let answer = github::rest("GET", &path, None, SOURCE).await?;
+        let link = |commit: &Value| {
+            let message = text(commit, "/commit/message");
+            let sha = text(commit, "/sha");
+            let repo = &self.repo;
+            match pr_of(message.lines().next().unwrap_or_default()) {
+                Some(n) => format!("- [#{n}](https://github.com/{repo}/pull/{n})"),
+                None => format!(
+                    "- [{}](https://github.com/{repo}/commit/{sha})",
+                    sha.get(..9).unwrap_or(&sha)
+                ),
+            }
+        };
+        Ok(list(&answer, "commits")
+            .iter()
+            .rev()
+            .take(LISTED)
+            .map(link)
+            .collect())
+    }
+
+    async fn filed(&self, run_url: &str) -> Result<Option<Filed>> {
+        let path = format!(
+            "repos/{}/issues?state=open&creator={}&per_page=100",
+            self.repo,
+            self.me().await?
+        );
+        let answer = github::rest("GET", &path, None, SOURCE).await?;
+        Ok(answer
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|i| i.get("pull_request").is_none())
+            .find(|i| text(i, "/body").contains(MARK))
+            .map(|i| Filed {
+                number: i.get("number").and_then(Value::as_u64).unwrap_or(0),
+                names_run: text(i, "/body").contains(run_url),
+            }))
+    }
+
+    async fn file(&self, title: &str, body: &str, label: Option<&str>) -> Result<u64> {
+        let repo = self.named()?;
+        issues::ensure_priority_label(&repo, 1).await?;
+        let priority = issues::priority_label(1);
+        let labels: Vec<&str> = label.into_iter().chain([priority.as_str()]).collect();
+        let asked = json!({
+            "title": title,
+            "body": body,
+            "labels": labels,
+            "assignees": [self.me().await?],
+        });
+        let path = format!("repos/{}/issues", self.repo);
+        let made = github::rest("POST", &path, Some(&asked), SOURCE).await?;
+        made.get("number")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| anyhow::anyhow!("GitHub's answer names no issue"))
+    }
+
+    async fn comment(&self, issue: u64, body: &str) -> Result<()> {
+        let path = format!("repos/{}/issues/{issue}/comments", self.repo);
+        github::rest("POST", &path, Some(&json!({ "body": body })), SOURCE).await?;
+        Ok(())
+    }
+
+    async fn fixes(&self, issue: u64, branch: &str) -> Result<Fixes> {
+        let repo = self.named()?;
+        let asked = json!({ "owner": repo.owner, "name": repo.name, "number": issue });
+        let answer = github::graphql(FIXES, asked, SOURCE).await?;
+        Ok(fixes_of(&answer, &self.repo, branch))
+    }
+}
+
+#[cfg(test)]
+mod tests;

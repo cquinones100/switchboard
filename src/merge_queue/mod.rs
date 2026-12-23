@@ -24,16 +24,21 @@
 //! train's failed jobs were run again, which a red train is once before it
 //! is dropped or split; and what
 //! holds the queue when it can't go on by itself (no CI on a train, a merge
-//! GitHub refused), cleared by any change to the queue.
+//! GitHub refused), cleared by any change to the queue; and what is known of the
+//! default branch's full tests (`full`, found by `watch`), whose failure
+//! holds everything but its fix until that lands.
 //!
 //! `train` runs it, one step at a time from the workspace's server
 //! (`serve`), off the server's task; `land-lock` changes it from the
 //! command line and mission control's Landing view.
 
+pub mod full;
 #[cfg(feature = "merge-queue")]
 pub mod serve;
 #[cfg(feature = "merge-queue")]
 pub mod train;
+#[cfg(feature = "merge-queue")]
+pub mod watch;
 
 use crate::settings::Key;
 use std::io;
@@ -73,6 +78,11 @@ pub struct Queue {
     /// the next that doesn't.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failed: Option<String>,
+    /// The default branch's full tests, where repos.json's `fullTests`
+    /// names their workflow, and the hold their failure puts on the queue,
+    /// which no change to the queue clears.
+    #[serde(skip_serializing_if = "full::Full::is_empty")]
+    pub full: full::Full,
 }
 
 /// How many times in a row a train's push or a merge may fail, as a
@@ -123,6 +133,20 @@ pub struct Train {
     /// Built from a red train's split, which a train ahead ended before it
     /// is tested gives back to the splits.
     pub split: bool,
+    /// The default branch's fix, tested alone by the full tests, which
+    /// decide it rather than the checks of its push.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub full: Option<FullRun>,
+}
+
+/// The full tests started by hand on the fix's train.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FullRun {
+    /// Their workflow's file.
+    pub workflow: String,
+    /// GitHub took the request.
+    pub asked: bool,
 }
 
 /// A red train's failed jobs run again: the GitHub Actions run, their
@@ -245,9 +269,20 @@ impl Queue {
             return format!("testing next {}", t.branch);
         }
         if let Some(line) = self.line(number) {
+            let place = format!("queued {line} of {}", self.prs.len());
+            // Not "held", which a landing's watch ends on: this one goes by
+            // itself, the PR still in line.
+            let waits = self
+                .full
+                .holds()
+                .filter(|b| !b.fixes.contains(&number))
+                .map(|b| match b.issue {
+                    Some(issue) => format!("{place} · waiting for #{issue} to fix the full tests"),
+                    None => format!("{place} · waiting for the full tests to be fixed"),
+                });
             return match &self.held {
-                Some(held) => format!("held {held} · queued {line} of {}", self.prs.len()),
-                None => format!("queued {line} of {}", self.prs.len()),
+                Some(held) => format!("held {held} · {place}"),
+                None => waits.unwrap_or(place),
             };
         }
         if self.merged.iter().any(|m| m.number == number) {
@@ -416,6 +451,9 @@ pub fn command(command: &str, args: &[String], common: &Path, here: &Path) -> Op
             let queue = read(common);
             if let Some(held) = &queue.held {
                 println!("held\t{held}");
+            }
+            if let Some(b) = queue.full.holds() {
+                println!("full tests failed\t{}", b.url);
             }
             for p in &queue.prs {
                 let place = if queue.in_train(p.number) {

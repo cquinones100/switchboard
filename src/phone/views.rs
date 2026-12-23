@@ -76,7 +76,7 @@ pub fn kind_of(act: &Do, label: &str, pane_of: &dyn Fn(TabId) -> Option<String>)
         | Do::Autopilot(Act::Skip(_) | Act::Unskip(_)) => Some(Kind::Run(None)),
         // Asked in mission control; one whose question can't be put has
         // nothing to run.
-        Do::PrLeave { .. } | Do::Autopilot(Act::Priority(..)) => {
+        Do::PrLeave { .. } | Do::GoOnAnyway { .. } | Do::Autopilot(Act::Priority(..)) => {
             choices::question(act).map(|q| Kind::Run(Some(q)))
         }
         // Work started in a tab, which the phone asks about first.

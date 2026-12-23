@@ -1,0 +1,344 @@
+//! The watch against a queue file of the test's own, GitHub played by
+//! `Fake`: its runs, their jobs and the issues filed.
+
+use std::cell::{Cell, RefCell};
+
+use super::*;
+use crate::merge_queue::{self, full, full::Full};
+use crate::tabs::git::tests::Scratch;
+
+#[derive(Default)]
+struct Fake {
+    runs: RefCell<Vec<Run>>,
+    /// The runs that skipped a job.
+    light: RefCell<Vec<u64>>,
+    /// The tests every failed job's log names.
+    failing: RefCell<Vec<String>>,
+    reruns: RefCell<Vec<u64>>,
+    rerun_refused: Cell<bool>,
+    file_refused: Cell<bool>,
+    open: RefCell<Option<Filed>>,
+    issues: RefCell<Vec<(String, String, Option<String>)>>,
+    comments: RefCell<Vec<(u64, String)>>,
+    fixes: RefCell<Fixes>,
+}
+
+impl Main for Fake {
+    async fn runs(&self, _workflow: &str, _branch: &str) -> Result<Vec<Run>> {
+        Ok(self.runs.borrow().clone())
+    }
+
+    async fn run(&self, id: u64) -> Result<Run> {
+        let runs = self.runs.borrow();
+        Ok(runs.iter().find(|r| r.id == id).cloned().unwrap())
+    }
+
+    async fn jobs(&self, run: u64) -> Result<Vec<Job>> {
+        let failed = self.run(run).await?.conclusion == "failure";
+        let job = |id: u64, name: &str, conclusion: &str| Job {
+            id,
+            name: name.into(),
+            conclusion: conclusion.into(),
+        };
+        let last = if self.light.borrow().contains(&run) {
+            "skipped"
+        } else {
+            "success"
+        };
+        let tests = if failed { "failure" } else { "success" };
+        Ok(vec![job(1, "Tests", tests), job(2, "Clippy", last)])
+    }
+
+    async fn failed_tests(&self, _job: u64) -> Vec<String> {
+        self.failing.borrow().clone()
+    }
+
+    async fn run_again(&self, run: u64) -> Result<()> {
+        if self.rerun_refused.get() {
+            return Err(anyhow::anyhow!("GitHub answered 403"));
+        }
+        self.reruns.borrow_mut().push(run);
+        Ok(())
+    }
+
+    async fn landed(&self, _from: &str, _to: &str) -> Result<Vec<String>> {
+        Ok(vec!["- [#8](https://github.com/me/r/pull/8)".into()])
+    }
+
+    async fn filed(&self, _run_url: &str) -> Result<Option<Filed>> {
+        Ok(self.open.borrow().clone())
+    }
+
+    async fn file(&self, title: &str, body: &str, label: Option<&str>) -> Result<u64> {
+        if self.file_refused.get() {
+            return Err(anyhow::anyhow!("GitHub answered 502"));
+        }
+        self.issues
+            .borrow_mut()
+            .push((title.into(), body.into(), label.map(str::to_string)));
+        *self.open.borrow_mut() = Some(Filed {
+            number: 31,
+            names_run: true,
+        });
+        Ok(31)
+    }
+
+    async fn comment(&self, issue: u64, body: &str) -> Result<()> {
+        self.comments.borrow_mut().push((issue, body.into()));
+        Ok(())
+    }
+
+    async fn fixes(&self, _issue: u64, _branch: &str) -> Result<Fixes> {
+        Ok(self.fixes.borrow().clone())
+    }
+}
+
+struct World {
+    _scratch: Scratch,
+    repo: Repo,
+    fake: Fake,
+    now: Cell<i64>,
+}
+
+impl World {
+    fn new(name: &str) -> World {
+        let scratch = Scratch::new(&format!("watch-{name}"));
+        let common = scratch.0.join(".git");
+        std::fs::create_dir_all(&common).unwrap();
+        World {
+            repo: Repo {
+                common,
+                branch: "main".into(),
+                full_tests: Some("full.yml".into()),
+            },
+            fake: Fake {
+                failing: RefCell::new(vec!["phone::stops".into()]),
+                ..Fake::default()
+            },
+            now: Cell::new(1_000),
+            _scratch: scratch,
+        }
+    }
+
+    /// Run `id` as GitHub has it now.
+    fn run(&self, id: u64, attempt: u64, conclusion: &str) {
+        let mut runs = self.fake.runs.borrow_mut();
+        runs.retain(|r| r.id != id);
+        runs.push(Run {
+            id,
+            attempt,
+            event: "schedule".into(),
+            status: if conclusion.is_empty() {
+                "in_progress"
+            } else {
+                "completed"
+            }
+            .into(),
+            conclusion: conclusion.into(),
+            commit: format!("c{id}"),
+            url: format!("https://ci/{id}"),
+            created: id as i64 * 100,
+            updated: id as i64 * 100 + 50,
+        });
+    }
+
+    fn look(&self) -> Option<String> {
+        self.now.set(self.now.get() + 1_000);
+        util_step(self).unwrap()
+    }
+
+    fn full(&self) -> Full {
+        merge_queue::read(&self.repo.common).full
+    }
+
+    /// Run `id` failing on both tries.
+    fn breaks(&self, id: u64) -> Option<String> {
+        self.run(id, 1, "failure");
+        assert_eq!(self.look(), None, "its failed jobs run again first");
+        self.run(id, 2, "failure");
+        self.look()
+    }
+}
+
+fn util_step(w: &World) -> Result<Option<String>> {
+    crate::util::block_on(step(
+        &w.repo,
+        "full.yml",
+        Some("ready"),
+        &w.fake,
+        w.now.get(),
+    ))
+}
+
+#[test]
+fn a_run_failing_twice_holds_and_files_one_issue_and_says_so_once() {
+    let w = World::new("twice");
+    w.run(1, 1, "success");
+    assert_eq!(w.look(), None);
+    assert_eq!(w.full().passed.unwrap().run, 1);
+    let said = w.breaks(2).unwrap();
+    assert!(said.contains("stops") && said.contains("#31"), "{said}");
+    assert_eq!(*w.fake.reruns.borrow(), [2]);
+    let broken = w.full().holds().cloned().unwrap();
+    assert_eq!((broken.run, broken.issue), (2, Some(31)));
+    assert_eq!(broken.names, ["phone::stops"]);
+    {
+        let issues = w.fake.issues.borrow();
+        let (title, body, label) = &issues[0];
+        assert!(title.contains("stops"), "{title}");
+        assert!(body.contains("- `phone::stops`") && body.contains("https://ci/2"));
+        assert!(body.contains("/pull/8") && body.contains(MARK), "{body}");
+        assert_eq!(label.as_deref(), Some("ready"));
+    }
+    // Looked at again, and a newer run failing while it is broken.
+    assert_eq!(w.look(), None);
+    w.run(3, 1, "failure");
+    assert_eq!(w.look(), None);
+    assert_eq!(w.fake.issues.borrow().len(), 1);
+    assert_eq!(*w.fake.reruns.borrow(), [2]);
+}
+
+#[test]
+fn a_second_try_that_passes_holds_nothing_and_keeps_what_was_flaky() {
+    let w = World::new("flaky");
+    w.run(2, 1, "failure");
+    w.look();
+    assert!(w.full().holds().is_none());
+    w.run(2, 2, "");
+    assert_eq!(w.look(), None, "still running");
+    assert!(w.full().again.is_some());
+    w.run(2, 2, "success");
+    assert_eq!(w.look(), None);
+    let full = w.full();
+    assert!(full.broken.is_none() && full.again.is_none());
+    assert_eq!(full.passed.unwrap().flaky, ["phone::stops"]);
+    assert!(w.fake.issues.borrow().is_empty());
+}
+
+#[test]
+fn a_run_that_skipped_a_job_or_was_cancelled_says_nothing() {
+    let w = World::new("light");
+    w.breaks(2);
+    w.fake.light.borrow_mut().push(3);
+    w.run(3, 1, "success");
+    w.run(4, 1, "cancelled");
+    w.look();
+    assert!(w.full().holds().is_some());
+    assert_eq!(w.full().light, [3]);
+    w.run(5, 1, "success");
+    w.look();
+    assert!(w.full().broken.is_none(), "a full one passing ends it");
+    assert!(w.full().light.is_empty());
+}
+
+#[test]
+fn a_push_s_quick_checks_failing_is_no_full_run() {
+    let w = World::new("push");
+    w.fake.light.borrow_mut().push(2);
+    w.run(2, 1, "failure");
+    w.fake.runs.borrow_mut()[0].event = "push".into();
+    w.look();
+    assert!(w.full().again.is_none());
+}
+
+#[test]
+fn the_hold_goes_once_the_fix_lands_and_a_run_from_before_it_is_passed_over() {
+    let w = World::new("fixed");
+    w.breaks(2);
+    w.fake.fixes.borrow_mut().open = vec![40];
+    w.look();
+    assert_eq!(w.full().holds().unwrap().fixes, [40]);
+    let merged = w.now.get() + 500;
+    *w.fake.fixes.borrow_mut() = Fixes {
+        open: Vec::new(),
+        merged: Some(merged),
+    };
+    // Made before the fix landed, ended failing after.
+    w.run(5, 1, "failure");
+    w.look();
+    let full = w.full();
+    assert!(full.broken.is_none() && full.again.is_none(), "{full:?}");
+    assert_eq!(full.since, merged);
+}
+
+#[test]
+fn an_issue_github_refuses_is_filed_later_and_said_once() {
+    let w = World::new("refused");
+    w.fake.file_refused.set(true);
+    let said = w.breaks(2).unwrap();
+    assert!(said.contains("couldn't file an issue"), "{said}");
+    assert!(w.full().holds().is_some(), "held all the same");
+    assert!(util_step(&w).is_err());
+    w.fake.file_refused.set(false);
+    assert_eq!(w.look(), None);
+    assert_eq!(w.full().broken.unwrap().issue, Some(31));
+}
+
+#[test]
+fn an_issue_still_open_is_used_again_with_a_comment() {
+    let w = World::new("again");
+    *w.fake.open.borrow_mut() = Some(Filed {
+        number: 12,
+        names_run: false,
+    });
+    w.breaks(2);
+    assert_eq!(w.full().broken.unwrap().issue, Some(12));
+    assert!(w.fake.issues.borrow().is_empty());
+    assert_eq!(w.fake.comments.borrow().len(), 1);
+}
+
+#[test]
+fn gone_on_past_the_same_failures_hold_nothing_and_a_new_one_does() {
+    let w = World::new("goon");
+    w.breaks(2);
+    merge_queue::change(&w.repo.common, |q| full::go_on(&mut q.full)).unwrap();
+    w.run(3, 1, "failure");
+    w.look();
+    assert!(w.full().again.is_none() && w.full().holds().is_none());
+    w.fake.failing.borrow_mut().push("notes::saves".into());
+    assert!(w.breaks(4).is_some());
+    assert_eq!(w.full().holds().unwrap().run, 4);
+}
+
+#[test]
+fn a_second_try_github_keeps_refusing_leaves_the_failure_standing() {
+    let w = World::new("norerun");
+    w.fake.rerun_refused.set(true);
+    w.run(2, 1, "failure");
+    assert!(util_step(&w).is_err());
+    assert!(util_step(&w).is_err());
+    assert!(w.look().is_some());
+    assert!(w.full().holds().is_some());
+}
+
+#[test]
+fn github_s_answers_are_read_for_this_repository_alone() {
+    let run = |id: u64, event: &str, from: &str| {
+        json!({ "id": id, "event": event, "head_repository": { "full_name": from },
+                "created_at": "2026-01-01T00:00:00Z" })
+    };
+    let answer = json!({ "workflow_runs": [
+        run(1, "schedule", "me/r"), run(2, "push", "them/r"), run(3, "pull_request", "me/r"),
+    ] });
+    let runs = runs_of(&answer, "me/r");
+    assert_eq!(runs.iter().map(|r| r.id).collect::<Vec<_>>(), [1]);
+    assert_eq!(runs[0].created, 1_767_225_600_000);
+    let pr = |n: u64, state: &str, repo: &str, base: &str| {
+        json!({ "number": n, "state": state, "baseRefName": base, "mergedAt": "2026-01-01T00:00:00Z",
+                "repository": { "nameWithOwner": repo } })
+    };
+    let answer = json!({ "repository": { "issue": { "closedByPullRequestsReferences": { "nodes": [
+        pr(5, "OPEN", "me/r", "main"), pr(6, "OPEN", "them/r", "main"),
+        pr(7, "MERGED", "me/r", "next"), pr(8, "CLOSED", "me/r", "main"),
+    ] } } } });
+    let fixes = fixes_of(&answer, "me/r", "main");
+    assert_eq!(fixes.open, [5]);
+    assert_eq!(fixes.merged, None);
+}
+
+#[test]
+fn a_name_from_a_log_and_a_squash_s_pr_are_read_plainly() {
+    assert_eq!(plain("a::b `x` <!-- c\u{1b}"), "a::b x -- c");
+    assert_eq!(pr_of("Fix it (#12345)"), Some(12345));
+    assert_eq!(pr_of("Fix #12345"), None);
+}

@@ -1,0 +1,158 @@
+//! The full tests of a repository's default branch, as the merge queue
+//! keeps them in `pr.queue` beside its trains: when they last passed, and
+//! the break that holds the queue and autopilot. The queue tests only what
+//! it lands, so a repository whose PRs and trains run a few quick checks
+//! runs its full tests on the default branch by themselves; repos.json's
+//! `fullTests` names their workflow, `watch` looks at its runs, and this
+//! module is what the rest of the workspace reads of them.
+//!
+//! The hold is apart from the queue's own (`Queue::held`), which any change
+//! to the queue clears: this one goes only when the fix lands, a later full
+//! run passes, or you choose "Go on anyway". It is in the queue's file, so a
+//! server restarting keeps it.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+/// How many failed tests a line names before it counts the rest.
+const NAMED: usize = 2;
+
+/// What is known of the default branch's full tests.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Full {
+    /// The last full run that passed.
+    pub passed: Option<Passed>,
+    /// The newest full run judged: only a newer one says anything new.
+    pub last: u64,
+    /// The runs newer than it that weren't full (a job skipped), so each
+    /// is asked about once.
+    pub light: Vec<u64>,
+    /// The failed run whose failed jobs run once more.
+    pub again: Option<Again>,
+    pub broken: Option<Broken>,
+    /// When the last fix landed (ms): a run from before it tested a
+    /// default branch without it.
+    pub since: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Passed {
+    pub run: u64,
+    pub commit: String,
+    /// When it ended (ms).
+    pub at: i64,
+    /// What failed on its first try and passed on its second.
+    pub flaky: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Again {
+    pub run: u64,
+    /// The attempt that failed: a higher one is the second try.
+    pub attempt: u64,
+    pub names: Vec<String>,
+    /// When it was asked for (ms); 0 while GitHub hasn't taken it.
+    pub since: i64,
+    /// How many times in a row GitHub didn't.
+    pub refused: u32,
+}
+
+/// A full run that failed on both tries.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Broken {
+    pub run: u64,
+    pub attempt: u64,
+    pub commit: String,
+    pub url: String,
+    /// The tests that failed, or the jobs where a log names none.
+    pub names: Vec<String>,
+    /// When the hold began (ms).
+    pub at: i64,
+    /// The issue filed for it.
+    pub issue: Option<u64>,
+    /// The open PRs that close that issue, the only ones the queue lands.
+    pub fixes: Vec<u64>,
+    /// You were told of it.
+    pub told: bool,
+    /// You chose to go on: nothing is held for these failures.
+    pub went_on: bool,
+}
+
+impl Full {
+    /// The break that holds the queue and autopilot, if one does.
+    pub fn holds(&self) -> Option<&Broken> {
+        self.broken.as_ref().filter(|b| !b.went_on)
+    }
+
+    /// Whether something is under way that the next look may end.
+    pub fn waiting(&self) -> bool {
+        self.again.is_some() || self.broken.is_some()
+    }
+
+    /// Nothing known, as before a repository sets `fullTests`.
+    pub fn is_empty(&self) -> bool {
+        *self == Full::default()
+    }
+}
+
+/// "Go on anyway": the hold taken off for this break, a later run failing
+/// the same tests holding nothing until one passes. Whether there was one.
+pub fn go_on(full: &mut Full) -> bool {
+    let Some(broken) = full.broken.as_mut().filter(|b| !b.went_on) else {
+        return false;
+    };
+    broken.went_on = true;
+    true
+}
+
+/// The failed tests in a few words: `one, two and 3 more`, each by the
+/// last part of its path.
+pub fn named(names: &[String]) -> String {
+    let short = |n: &String| n.rsplit("::").next().unwrap_or(n).to_string();
+    let shown: Vec<String> = names.iter().take(NAMED).map(short).collect();
+    match names.len().saturating_sub(NAMED) {
+        0 if shown.is_empty() => "a job".to_string(),
+        0 => shown.join(" and "),
+        more => format!("{} and {more} more", shown.join(", ")),
+    }
+}
+
+/// The break in the repository at `dir` (its main clone), whose fix hasn't
+/// landed, gone on past or not, for the restart onto its default branch. A small
+/// file read.
+pub fn broken_at(dir: &Path) -> Option<Broken> {
+    super::read(&dir.join(".git")).full.broken
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failures_are_named_by_their_last_part_and_counted_past_two() {
+        let names = |list: &[&str]| list.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(named(&names(&["phone::stops"])), "stops");
+        assert_eq!(named(&names(&["a::one", "two"])), "one and two");
+        assert_eq!(
+            named(&names(&["one", "two", "c", "d"])),
+            "one, two and 2 more"
+        );
+        assert_eq!(named(&[]), "a job");
+    }
+
+    #[test]
+    fn going_on_takes_the_hold_off_and_keeps_the_failure() {
+        let mut full = Full::default();
+        assert!(!go_on(&mut full), "nothing to go on past");
+        full.broken = Some(Broken::default());
+        assert!(full.holds().is_some());
+        assert!(go_on(&mut full));
+        assert!(full.holds().is_none() && full.broken.is_some());
+        assert!(!go_on(&mut full), "once");
+    }
+}

@@ -1369,7 +1369,8 @@ impl Server {
             } => {
                 // Answered once the build it restarts on has taken over.
                 if super::upgrade::asks_latest(&args) {
-                    self.latest_command(reply);
+                    let anyway = args.iter().any(|a| a == super::upgrade::ANYWAY);
+                    self.latest_command(reply, anyway);
                     return;
                 }
                 if super::upgrade::asks_upgrade(&args) {

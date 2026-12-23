@@ -43,6 +43,12 @@
 //! and unmarked as it goes off; between the two a tab's own menu decides
 //! for it.
 //!
+//! While the repository's full tests have failed on its default branch
+//! (`Broken`, src/merge_queue/full.rs), it opens a tab for nothing but the
+//! issue filed to fix them, past its slots and cap, since tabs whose PRs
+//! wait on that fix to land would hold every one. The mode itself isn't
+//! paused, so your own pause stays as you left it either way.
+//!
 //! A tab back in the main clone once queue-and-clean has landed it leaves
 //! the mode, and, unless the autopilot_close setting says never, is closed for you
 //! (autopilot.js's `afterLanding`): marked landed (`@autopilot_left`, the
@@ -281,14 +287,49 @@ pub struct Job {
     pub issues_on: bool,
     /// The label an issue carries to be taken.
     pub label: String,
+    /// The only issue to open, by its reference, while the full tests are
+    /// broken.
+    pub only: Option<String>,
+}
+
+/// The default branch's full tests failed: the reference of the issue
+/// filed to fix them (`owner/name#7`), once there is one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Broken {
+    pub issue: Option<String>,
+}
+
+impl Broken {
+    /// Whether an item's first line is that issue's.
+    pub fn is_fix(&self, text: &str) -> bool {
+        self.issue.as_deref().is_some_and(|i| names(i, text))
+    }
+
+    /// Why it opens nothing else, for its heading.
+    fn words(&self) -> String {
+        match &self.issue {
+            Some(issue) => format!("held: the full tests failed, so only {issue} opens"),
+            None => "held: the full tests failed".into(),
+        }
+    }
+}
+
+/// Whether an item's first line names the issue `reference`.
+fn names(reference: &str, text: &str) -> bool {
+    text.split_once(": ")
+        .is_some_and(|(named, _)| named.eq_ignore_ascii_case(reference))
 }
 
 impl Job {
     /// The first item the queue gives, if any; `state` is the state
     /// directory, whose claims file says which items wt started lately.
     pub fn first(&self, notes: &Path, state: &Path) -> Result<Option<Item>, String> {
+        let opens = |i: &Item| {
+            !self.retrying.contains(&i.text)
+                && self.only.as_ref().is_none_or(|only| names(only, &i.text))
+        };
         self.items(notes, state)
-            .map(|items| items.into_iter().find(|i| !self.retrying.contains(&i.text)))
+            .map(|items| items.into_iter().find(opens))
     }
 
     /// Every item the queue gives, in the order it opens them.
@@ -699,6 +740,8 @@ pub struct Pilot {
     /// reads from repos.json before each check; why it takes none, else.
     pub source: Result<Sources, String>,
     pub label: String,
+    /// The default branch's full tests failed, read before each check too.
+    pub broken: Option<Broken>,
     /// The items of its tabs still open, never taken again while there.
     held: Vec<Key>,
     /// How many of its tabs work and how many are open, at the last check.
@@ -732,6 +775,7 @@ pub const ISSUES_OFF: &str =
 impl Default for Pilot {
     fn default() -> Pilot {
         Pilot {
+            broken: None,
             opening: false,
             last_open: None,
             recent: HashMap::new(),
@@ -1026,6 +1070,7 @@ impl Pilot {
             sources: source.clone().ok(),
             issues_on: mode.issues_on(),
             label: label.clone(),
+            only: self.broken.as_ref().and_then(|b| b.issue.clone()),
         };
         // The item it will take next, read again for mission control.
         let mut skipped: Vec<&String> = skip.iter().collect();
@@ -1061,7 +1106,13 @@ impl Pilot {
         {
             return out;
         }
-        if busy >= mode.slots as usize || open >= mode.cap as usize {
+        let held_off = match &self.broken {
+            Some(broken) => {
+                broken.issue.is_none() || self.held.iter().any(|(_, item)| broken.is_fix(item))
+            }
+            None => busy >= mode.slots as usize || open >= mode.cap as usize,
+        };
+        if held_off {
             return out;
         }
         let today = day_of(now_ms);
@@ -1164,7 +1215,10 @@ impl Pilot {
                 // Said once, and only with none of its tabs open: while some
                 // still work, the view's heading says nothing more starts, nor
                 // while an item whose start failed waits to be tried again.
-                if !self.empty_said && self.counts.1 == 0 && self.retrying(mode, now_ms).is_empty()
+                if !self.empty_said
+                    && self.broken.is_none()
+                    && self.counts.1 == 0
+                    && self.retrying(mode, now_ms).is_empty()
                 {
                     self.empty_said = true;
                     out.said = Some(format!(
@@ -1288,6 +1342,7 @@ impl Pilot {
             next: self.next.text.clone(),
             paused: mode.paused,
             away,
+            held: self.broken.as_ref().map(Broken::words),
             ready_only: mode.ready_only,
             skipped: mode.skipped_here().count(),
             spend_limit: mode.spend_limit,
@@ -1296,7 +1351,10 @@ impl Pilot {
             weekly: self.next.weekly,
             lands_alone: mode.land_without_asking,
             hands_free: mode.hands_free,
-            drained: (self.empty.is_some() || read_empty) && !self.next.failed && self.counts.1 > 0,
+            drained: (self.empty.is_some() || read_empty)
+                && !self.next.failed
+                && self.broken.is_none()
+                && self.counts.1 > 0,
             way: None,
         }
     }
@@ -1435,6 +1493,7 @@ mod tests {
             sources: Some(Sources::Issues),
             issues_on: true,
             label: "autopilot".into(),
+            only: None,
         };
         let texts = |job: &Job| -> Vec<String> {
             job.items(&dir, &dir)
@@ -1485,6 +1544,7 @@ mod tests {
             sources: Some(Sources::Issues),
             issues_on: true,
             label: "autopilot".into(),
+            only: None,
         }
     }
 
@@ -1611,6 +1671,7 @@ mod tests {
             sources: Some(Sources::Note),
             issues_on: true,
             label: String::new(),
+            only: None,
         };
         let found = job.find(&dir, &dir, 0);
         let _ = std::fs::remove_dir_all(&dir);
@@ -1679,6 +1740,7 @@ mod tests {
             sources: Some(Sources::Note),
             issues_on: true,
             label: String::new(),
+            only: None,
         };
         let item = |found: Found| matches!(found, Found::Item(Some(ref i)) if i.text == "One");
 
@@ -1931,6 +1993,43 @@ mod tests {
         fn tab(&mut self, t: TabId) -> &mut Mine {
             self.tabs.iter_mut().find(|m| m.tab == t).unwrap()
         }
+    }
+
+    #[test]
+    fn broken_full_tests_open_only_the_fix_past_the_slots_and_leave_your_pause_alone() {
+        let mut w = World::new();
+        assert_eq!(w.settle(), 3, "every slot full");
+        let looks = |w: &mut World| {
+            w.now += 1_000;
+            let (mode, tabs) = (&w.mode, &w.tabs);
+            let here = w.here.as_deref();
+            let check = w
+                .pilot
+                .check(mode, true, None, tabs, false, w.now, Some(w.mtime), here);
+            check.open
+        };
+        w.pilot.broken = Some(Broken::default());
+        assert!(looks(&mut w).is_none(), "nothing until its issue is filed");
+        w.pilot.broken = Some(Broken {
+            issue: Some("me/r#31".into()),
+        });
+        let job = looks(&mut w).expect("the fix, past the slots");
+        assert_eq!(job.only.as_deref(), Some("me/r#31"));
+        let opened = w.pilot.opened(&w.mode, Found::Item(None), job.mtime, w.now);
+        assert_eq!(opened.said, None, "held, not out of work");
+        w.now += RECENT_MS;
+        w.mode.paused = true;
+        assert!(looks(&mut w).is_none(), "your own pause holds it too");
+        w.mode.paused = false;
+        assert!(w.pilot.summary(&w.mode, false).held.is_some());
+        let mut fix = mine(200, (w.now / 1000) as f64, TabState::Working, true);
+        fix.item = Some("me/r#31: BUG: main's full tests fail".into());
+        fix.note = Some(ID.into());
+        w.tabs.push(fix);
+        assert!(looks(&mut w).is_none(), "one tab for the fix");
+        w.pilot.broken = None;
+        w.tabs.clear();
+        assert_eq!(w.settle(), 3, "and it goes on by itself");
     }
 
     // test/tmux-sidebar.test.js's "autopilot keeps 3 tabs

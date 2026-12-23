@@ -69,7 +69,8 @@ impl Server {
                 .collect();
             queues::queue_items(&one, &infos)
         };
-        let items = landing::view_items(&self.part::<Sources>().landing.repos, &queued, &tabs);
+        let items =
+            landing::view_items(&self.part::<Sources>().landing.repos, &queued, &tabs, keep);
         let unanswered = &self.part::<Sources>().queues.unanswered;
         let error = github
             .then(|| {

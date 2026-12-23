@@ -89,6 +89,12 @@ pub enum Do {
         common: PathBuf,
         number: u64,
     },
+    /// The merge queue's hold for `branch`'s failed full tests taken off
+    /// (src/merge_queue/full.rs), asked first.
+    GoOnAnyway {
+        common: PathBuf,
+        branch: String,
+    },
     /// The tab closed, asked first.
     CloseTab(TabId),
     /// Every merged tab closed and its worktree removed, asked first.
@@ -459,6 +465,9 @@ pub(crate) fn add_hand_offs(out: &mut Vec<Choice>, handoff: Option<Handoff>, ctx
 pub fn question(act: &Do) -> Option<String> {
     match act {
         Do::PrLeave { number, .. } => Some(format!("Take #{number} out of the merge queue?")),
+        Do::GoOnAnyway { branch, .. } => Some(format!(
+            "Land PRs and start work again with {branch}'s full tests failing?"
+        )),
         Do::Autopilot(crate::autopilot::Act::Priority(text, to)) => {
             crate::autopilot::issues::priority_question(text, *to)
         }

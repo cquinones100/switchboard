@@ -3,7 +3,9 @@
 //! there only while something lands, or while a client has it in front.
 //! Each landing a row of stage cells, its way's columns, and the chosen
 //! one's detail under the board; a row's menu moves it in Switchboard's
-//! merge queue or takes it out, opens GitHub's, or goes to its tab.
+//! merge queue or takes it out, opens GitHub's, or goes to its tab. A
+//! default branch whose full tests failed is a row of its own, leading its
+//! section, whose menu goes on anyway (src/merge_queue/full.rs).
 
 use ratatui::style::Style;
 use ratatui::text::Span;
@@ -31,11 +33,17 @@ pub const ID: ViewId = ViewId::new("landing");
 pub struct LandingView;
 
 impl MissionView for LandingView {
-    /// Each repository's merge queue on GitHub.
+    /// Going on past failed full tests, and each repository's merge queue
+    /// on GitHub.
     fn whole_acts(&self, items: &[Item], _shown: &[Item], f: &Facts) -> Vec<(String, Whole)> {
         if !f.github {
             return Vec::new();
         }
+        let held = items.iter().filter_map(|i| {
+            let act = go_on_anyway(&i.data["broken"])?;
+            let repo = text(&i.data["broken"], "/repo");
+            Some((format!("{GO_ON} in {repo}"), Whole::Do(act)))
+        });
         let mut queues: Vec<&str> = items
             .iter()
             .filter_map(|i| i.data.pointer("/queue/queueUrl")?.as_str())
@@ -43,16 +51,14 @@ impl MissionView for LandingView {
             .collect();
         queues.sort_unstable();
         queues.dedup();
-        queues
-            .iter()
-            .map(|url| {
-                let label = match (queues.len(), repo_of_github(url)) {
-                    (1, _) | (_, None) => "Open the merge queue on GitHub".to_string(),
-                    (_, Some(repo)) => format!("Open {repo}'s merge queue on GitHub"),
-                };
-                (label, Whole::Do(Do::Open(url.to_string())))
-            })
-            .collect()
+        let on_github = queues.iter().map(|url| {
+            let label = match (queues.len(), repo_of_github(url)) {
+                (1, _) | (_, None) => "Open the merge queue on GitHub".to_string(),
+                (_, Some(repo)) => format!("Open {repo}'s merge queue on GitHub"),
+            };
+            (label, Whole::Do(Do::Open(url.to_string())))
+        });
+        held.chain(on_github).collect()
     }
 
     fn id(&self) -> ViewId {
@@ -142,7 +148,18 @@ impl MissionView for LandingView {
 
     fn item_choices(&self, item: &Item, ctx: &Ctx<'_>) -> Vec<Choice> {
         let mut out = Vec::new();
-        if item.data.get("prqueue").is_some_and(Value::is_object) {
+        if let Some(broken) = item.data.get("broken").filter(|b| b.is_object()) {
+            let run = text(broken, "/url").to_string();
+            let issue = text(broken, "/issueUrl").to_string();
+            if !issue.is_empty() {
+                out.push(choice('i', "Open the issue to fix it", Do::Open(issue)));
+            }
+            if !run.is_empty() {
+                out.push(choice('o', "Open the failed run", Do::Open(run.clone())));
+                out.push(choice('y', "Copy the run's link", Do::Copy(run)));
+            }
+            out.extend(go_on_anyway(broken).map(|act| choice('a', GO_ON, act)));
+        } else if item.data.get("prqueue").is_some_and(Value::is_object) {
             // A PR in Switchboard's merge queue.
             let q = &item.data["prqueue"];
             let common = PathBuf::from(text(q, "/common"));
@@ -246,6 +263,16 @@ impl MissionView for LandingView {
     fn act(&self, _s: &mut Server, _client: ClientId, _item: &str, _act: &str) -> Option<String> {
         None
     }
+}
+
+const GO_ON: &str = "Go on anyway: land and start other work";
+
+/// Going on past the failure a row shows, while it holds anything.
+fn go_on_anyway(broken: &Value) -> Option<Do> {
+    (broken.get("held")?.as_bool()?).then(|| Do::GoOnAnyway {
+        common: PathBuf::from(text(broken, "/common")),
+        branch: text(broken, "/branch").to_string(),
+    })
 }
 
 /// UX 2.0's Landing view, as board 193 draws it and board 45 lays it out:
