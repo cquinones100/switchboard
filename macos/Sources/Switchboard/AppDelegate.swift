@@ -22,7 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private lazy var actions = Actions(
         Actions.Outside(
             send: { [weak self] in self?.connection?.send($0) },
-            openLink: { [weak self] in self?.server?.open($0, from: nil) },
+            openLink: { [weak self] in if WebLink.url($0.absoluteString) != nil { self?.server?.open($0, from: nil) } },
             show: { [weak self] in self?.preview($0) },
             window: { [unowned self] in overWindow },
             welcomed: { [weak self] in self?.welcomed() },
