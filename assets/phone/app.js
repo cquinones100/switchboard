@@ -310,17 +310,19 @@ function api(path, body) {
 }
 
 // A request given up after `ms`, so one stalled on a network gone quiet
-// fails rather than waiting for good.
+// fails rather than waiting for good. Given up, it may still have been done
+// (its answer lost), which the error says (`unsure`).
 async function requestWithin(path, body, ms) {
   const stop = typeof AbortController === "function" ? new AbortController() : null;
   const timer = setTimeout(() => stop && stop.abort(), ms);
+  const givenUp = () => Object.assign(new Error("the computer didn't answer"), { unsure: true });
   try {
     const data = await request(path, body, stop && stop.signal);
     // Given up partway through its answer, which then reads as none.
-    if (stop && stop.signal.aborted) throw new Error("the computer didn't answer");
+    if (stop && stop.signal.aborted) throw givenUp();
     return data;
   } catch (e) {
-    if (stop && stop.signal.aborted) throw new Error("the computer didn't answer");
+    if (stop && stop.signal.aborted) throw givenUp();
     throw e;
   } finally {
     clearTimeout(timer);
@@ -3149,7 +3151,10 @@ function sendKeys(body, failed) {
       presses.dropped++;
       if (failed) failed(presses);
       givenBack(shownNow.n);
-      const words = String(e.message || e);
+      // A press whose answer never came may have landed all the same.
+      const words = e.unsure
+        ? "the computer didn't answer, so it may have taken the key: check the screen before pressing it again"
+        : String(e.message || e);
       if (screenShown !== shownNow) return toast("Tab " + shownNow.index + ": " + words, true);
       shownNow.said = words;
       screenSays("");
@@ -3162,6 +3167,10 @@ function sendKeys(body, failed) {
 
 // What the view says: a press's failure, kept until the next press, else
 // why the screen can't be read.
+function screenRead() {
+  screenSays("");
+}
+
 function screenSays(words) {
   if (!screenShown) return;
   const said = screenShown.said || words;
@@ -3188,13 +3197,15 @@ async function readScreen() {
     if (typeof data.now === "number") screenClock = data.now - Date.now();
     if (screenShown !== shownNow) return;
     shownNow.data = data;
-    screenSays("");
     // Drawn between touches, so a pinch or a tap on the screen isn't cut
-    // short, the newest screen read drawn once the finger lifts.
+    // short, the newest screen read drawn once the finger lifts, its line
+    // of why it can't be read with it.
+    betweenTouches(screenRead);
     betweenTouches(drawScreen);
   } catch (e) {
     if (screenShown !== shownNow) return;
-    screenSays(String(e.message || e));
+    const words = String(e.message || e);
+    betweenTouches(() => screenShown === shownNow && screenSays(words));
   } finally {
     shownNow.reading = false;
   }

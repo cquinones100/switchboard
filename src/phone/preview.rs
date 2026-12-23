@@ -9,7 +9,8 @@
 //! phone.json, and nothing read from the state directory. Every route the
 //! app calls answers from the made-up data in memory, and what the app
 //! does changes only that (an answer clears its question, a message adds a
-//! turn, a tab working replies a moment later); no tab, server or service
+//! turn, a tab working replies a moment later, the keys pressed on the form
+//! only its screen shows answer or cancel it); no tab, server or service
 //! is reached. The stream (`/api/events`) sends the tabs as the real one
 //! does, `live` false while the frame's "Server goes offline" holds.
 //!
