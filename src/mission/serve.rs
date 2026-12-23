@@ -267,7 +267,7 @@ impl Server {
     /// M-Space: mission control, or, when it is open, closed.
     pub fn toggle_mission(&mut self, client: ClientId) {
         if self.mission_in_front(client) {
-            self.mission_close(client);
+            self.leave_mission(client, |s, c| s.mission_close(c));
         } else {
             self.open_mission(client, Opening::Tabs);
         }
@@ -507,6 +507,42 @@ impl Server {
             own.after_show_in(m, kept);
         }
         self.mission_prepare(client);
+    }
+
+    /// Does `then`, which closes mission control with whatever is open over
+    /// it: after a question when a box there holds what would be lost, and
+    /// not at all while a wait is up, which no key closes either (what a
+    /// refused Slack reply opens again belongs over mission control).
+    pub(crate) fn leave_mission(
+        &mut self,
+        client: ClientId,
+        then: impl FnOnce(&mut Server, ClientId) + Send + 'static,
+    ) {
+        const ASKS: &str = "leave-mission";
+        let Some(c) = self.clients.get(&client) else {
+            return;
+        };
+        let layers = c.overlays.layers.iter().rev();
+        let over: Vec<_> = layers
+            .map(|l| &l.overlay)
+            .take_while(|o| o.kind() != "mission")
+            .collect();
+        if !c.overlays.kinds().contains(&"mission") {
+            return then(self, client);
+        }
+        if over.iter().any(|o| ["busy", ASKS].contains(&o.kind())) {
+            return;
+        }
+        if !over.iter().any(|o| o.unsaved()) {
+            return then(self, client);
+        }
+        let question = "Close mission control and lose what isn't saved in the box over it?";
+        let question = Confirm::new(question).named(ASKS);
+        self.ask(client, question, |server, client, yes| {
+            if yes {
+                then(server, client);
+            }
+        });
     }
 
     /// Closes mission control on a client, and whatever is open over it.
@@ -1566,7 +1602,7 @@ impl Server {
             .is_some_and(|c| c.overlays.top() == Some("find-key"));
         match &parsed.input {
             Input::Key(k) if Some(*k) == close_key && !finding => {
-                self.mission_close(client);
+                self.leave_mission(client, |s, c| s.mission_close(c));
                 None
             }
             _ if !top => Some(parsed),
@@ -2362,23 +2398,11 @@ impl Server {
             .clients
             .get(&client)
             .is_none_or(|c| c.overlays.top() != Some("mission"));
-        if covered && act != Act::Close {
-            return;
-        }
-        // One with changes not saved asks first, the window staying up, any
-        // over it closed for its question.
-        if let Some(c) = self.clients.get_mut(&client).filter(|_| covered) {
-            let mut over = c.overlays.layers.iter_mut().rev();
-            let asks = over
-                .by_ref()
-                .take_while(|l| l.overlay.kind() != "mission")
-                .find_map(|l| (!l.overlay.lets_close()).then_some(l.id));
-            if let Some(asks) = asks {
-                let above = c.overlays.layers.iter().rev();
-                let above: Vec<u64> = above.map(|l| l.id).take_while(|id| *id != asks).collect();
-                self.close_layers(client, |l| above.contains(&l.id));
-                return self.mission_changed();
+        if covered {
+            if act == Act::Close {
+                self.leave_mission(client, |s, c| s.mission_close(c));
             }
+            return;
         }
         let Some(m) = self.mission_mut(client) else {
             return;

@@ -40,6 +40,8 @@ pub struct Ask {
     title: String,
     hint: String,
     field: Field,
+    /// What it started with.
+    was: String,
     /// The index of the field's first row among the box's lines.
     field_line: usize,
     /// Whether Enter on an empty line takes it.
@@ -59,6 +61,7 @@ impl Ask {
             title: title.into(),
             hint: hint.into(),
             field: Field::new(),
+            was: String::new(),
             field_line: 0,
             empty: false,
             form: Form::new(Part::Line, Part::Close),
@@ -71,6 +74,7 @@ impl Ask {
     /// What it starts with, to change rather than type again.
     pub fn text(mut self, text: impl Into<String>) -> Ask {
         let text = text.into();
+        self.was = text.clone();
         if let Some(boxed) = self.boxed.as_mut() {
             boxed.field = Field::new().multi_line().with_text(text);
             return self;
@@ -171,6 +175,10 @@ impl Ask {
 }
 
 impl Overlay for Ask {
+    fn unsaved(&self) -> bool {
+        self.typed() != self.was
+    }
+
     fn drawn(&self) -> Option<&crate::ui::draw::Drawn> {
         self.drawn.as_ref()
     }

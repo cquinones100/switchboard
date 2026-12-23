@@ -499,11 +499,23 @@ fn a_wait_in_each_window_ends_in_its_own() {
     });
     let reply = top(&native, Window::Mission).unwrap().id;
     native.type_text("On it");
+    // Closing the window asks before the reply is lost.
+    native.send(FromNative::Mission(Act::Close));
+    native.wait("the question", |c| {
+        top(c, Window::Mission)
+            .is_some_and(|b| matches!(b.what, What::Described(Described::Question(_))))
+    });
+    act(&mut native, Window::Mission, describe::Act::No);
+    native.wait("the reply still", |c| {
+        top(c, Window::Mission).is_some_and(|b| b.id == reply)
+    });
     key(&mut native, "Enter");
     native.wait("it being sent", |c| {
         top(c, Window::Mission).is_some_and(|b| b.id != reply)
     });
     let sending = top(&native, Window::Mission).unwrap().id;
+    // Nothing closes the window until it ends.
+    native.send(FromNative::Mission(Act::Close));
     // A link opened from the workspace's own Notifications window meanwhile.
     native.wait("mission control in front", mission_in_front);
     native.send(FromNative::Front(Window::Main));
@@ -1037,17 +1049,30 @@ fn a_click_outside_a_box_drawn_as_cells_is_the_boxs_own() {
     assert!(says(&native, "Words"));
     act(&mut native, Window::Mission, describe::Act::Close);
     native.wait("it closed", |c| top(c, Window::Mission).is_none());
-    // So does the window's own close button.
+    // So does closing the window, or a command that would.
     server.ok(&["press", "new-routine"]);
     native.wait("the box again", |c| says(c, "New routine"));
     native.type_text("Words");
     native.wait("what was typed again", |c| says(c, "Words"));
+    let asks = |c: &NativeClient| {
+        top(c, Window::Mission)
+            .is_some_and(|s| matches!(s.what, What::Described(Described::Question(_))))
+    };
+    for closes in [
+        FromNative::Mission(Act::Close),
+        FromNative::Run("new-tab".into()),
+    ] {
+        native.send(closes);
+        native.wait("the question", asks);
+        act(&mut native, Window::Mission, describe::Act::No);
+        native.wait("what was typed still", |c| says(c, "Words"));
+    }
     native.send(FromNative::Mission(Act::Close));
-    native.settle();
-    assert!(says(&native, "Words"));
-    native.send(FromNative::Mission(Act::Close));
-    native.wait("the window closed", |c| c.boxes.front == Window::Main);
-    assert!(top(&native, Window::Mission).is_none());
+    native.wait("the question again", asks);
+    act(&mut native, Window::Mission, describe::Act::Yes);
+    native.wait("the window closed", |c| {
+        c.mission.is_none() && c.boxes.front == Window::Main
+    });
 }
 
 #[test]

@@ -1378,8 +1378,8 @@ impl SettingsBox {
 }
 
 impl Overlay for SettingsBox {
-    fn lets_close(&mut self) -> bool {
-        self.leaving.is_some() || matches!(self.cancel(), Step::Close(_))
+    fn unsaved(&self) -> bool {
+        self.changed()
     }
 
     /// A hand over a part a click presses (only Leave and Stay while the

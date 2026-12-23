@@ -103,6 +103,10 @@ impl AnswerBox {
 }
 
 impl Overlay for AnswerBox {
+    fn unsaved(&self) -> bool {
+        !self.field.text().trim().is_empty()
+    }
+
     fn drawn(&self) -> Option<&crate::ui::draw::Drawn> {
         self.drawn.as_ref()
     }

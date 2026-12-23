@@ -37,14 +37,21 @@ impl Server {
         // reads the view in front keeps it while a view is.
         let reads_the_view = matches!(&entry.action, crate::mux::keys::Action::Part(c) if crate::mux::part::command(c).is_some_and(|(_, c)| c.reads_view))
             && crate::views::Views::shown_in_mission(self, client);
-        if self.mission_in_front(client) && !entry.action.in_mission() && !reads_the_view {
-            self.mission_close(client);
-        }
         let action = entry.action.clone();
-        self.reopens_with(
-            client,
-            std::sync::Arc::new(move |s, c| s.act(c, action.clone())),
-        );
-        self.act(client, entry.action.clone());
+        let run = move |server: &mut Server, client| {
+            let again = action.clone();
+            server.reopens_with(
+                client,
+                std::sync::Arc::new(move |s, c| s.act(c, again.clone())),
+            );
+            server.act(client, action);
+        };
+        if self.mission_in_front(client) && !entry.action.in_mission() && !reads_the_view {
+            return self.leave_mission(client, |server, client| {
+                server.mission_close(client);
+                run(server, client);
+            });
+        }
+        run(self, client);
     }
 }

@@ -321,9 +321,12 @@ impl RoutineForm {
         form::close_with(usize::from(run_now), &self.draft)
     }
 
+    fn typed(&self) -> bool {
+        self.draft != self.opened || !self.adding.trim().is_empty()
+    }
+
     fn cancel(&mut self) -> Step {
-        let typed = self.draft != self.opened || !self.adding.trim().is_empty();
-        if typed && !self.leaving {
+        if self.typed() && !self.leaving {
             self.leaving = true;
             return Step::Redraw;
         }
@@ -757,8 +760,8 @@ fn input(
 }
 
 impl Overlay for RoutineForm {
-    fn lets_close(&mut self) -> bool {
-        matches!(self.cancel(), Step::Close(_))
+    fn unsaved(&self) -> bool {
+        self.typed()
     }
 
     fn drawn(&self) -> Option<&crate::ui::draw::Drawn> {

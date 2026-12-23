@@ -14,7 +14,7 @@ use switchboard::mux::input::{Key, Mouse, MouseButton, MouseKind};
 use switchboard::mux::native::VERSION;
 use switchboard::mux::native::wire::{
     Boxes, Command, Data, FromNative, History, Keys, Mission, Notice, Page, Row, Screen, ToNative,
-    Waiting, What,
+    Waiting, What, Window,
 };
 use switchboard::mux::proto::{self, ClientMsg, ServerMsg};
 
@@ -714,11 +714,13 @@ fn a_note_opened_by_its_path_shows_its_picture_in_the_apps_quick_look() {
     native.previews.clear();
     let (code, _, err) = server.run(&["open-note", "/etc/passwd"]);
     assert_eq!((code, err.contains("no note")), (1, true), "{err}");
-    // Over mission control, which closes for it.
+    // The workspace's window comes to the front for it, mission control's
+    // left open.
     server.ok(&["press", "mission-control"]);
     native.wait("mission control", |c| c.mission.is_some());
     server.ok(&["open-note", &note.to_string_lossy()]);
     native.wait_text("map");
+    native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
     native.wait("Notes in front", |c| c.screen.title.contains("Notes"));
     native.settle();
     native.type_text("\n");
@@ -728,12 +730,13 @@ fn a_note_opened_by_its_path_shows_its_picture_in_the_apps_quick_look() {
     assert_eq!(desktop_log(&server), "");
 
     let first = server.list()["sessions"][0]["tabs"][0]["id"].clone();
-    server.ok(&["press", "mission-control"]);
-    native.wait("mission control", |c| c.mission.is_some());
+    native.send(FromNative::Front(Window::Mission));
+    native.wait("mission control", |c| c.boxes.front == Window::Mission);
     server.ok(&["switch-client", "-a", "-t", first.as_str().unwrap()]);
-    native.wait("the tab alone", |c| {
-        c.mission.is_none() && c.screen.title.contains("home")
+    native.wait("the tab in front", |c| {
+        c.boxes.front == Window::Main && c.screen.title.contains("home")
     });
+    assert!(native.mission.is_some());
 }
 
 #[test]

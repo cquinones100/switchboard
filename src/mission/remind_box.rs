@@ -322,6 +322,11 @@ fn field(
 }
 
 impl Overlay for RemindBox {
+    fn unsaved(&self) -> bool {
+        let was = self.set.as_ref().map_or("", |s| s.1.as_str());
+        !self.typed.text().trim().is_empty() || self.note.text() != was
+    }
+
     fn drawn(&self) -> Option<&crate::ui::draw::Drawn> {
         self.form.drawn.as_ref()
     }

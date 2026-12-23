@@ -541,6 +541,10 @@ impl ReplyBox {
 }
 
 impl Overlay for ReplyBox {
+    fn unsaved(&self) -> bool {
+        !self.text.field.text().trim().is_empty()
+    }
+
     fn drawn(&self) -> Option<&Drawn> {
         self.drawn.as_ref()
     }
