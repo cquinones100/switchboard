@@ -1,5 +1,7 @@
-//! The keys as the macOS app takes them. There Cmd is `M-` (`M-d` is
-//! Cmd-d) and Option types letters, but some Cmd keys are macOS's or every
+//! The keys as the macOS app takes them, by which key is its `M-`
+//! (`mac_meta_key`, `Meta`). With Option, every key is pressed as in a
+//! terminal and Cmd is macOS's. With Cmd (`M-d` is Cmd-d), Option types
+//! letters, but some Cmd keys are macOS's or every
 //! Mac app's (`KEPT`), so a binding on one of those moves: Ctrl is added,
 //! or Shift where it has Ctrl already, and again until it lands on a key
 //! neither kept nor bound (`M-c` is Ctrl-Cmd-c, `M-Space`
@@ -10,18 +12,19 @@
 //! and the menu bar's list (`commands`) shows a command's key by the same
 //! table (`Pressed`), in the Mac's marks (`marks`).
 //!
-//! Keys here are written as everywhere else, Cmd as Alt, so a table of them
+//! Keys here are written as everywhere else, `M-` as Alt, so a table of them
 //! is compared with the bindings' as it is. The keys the Mac keeps with
 //! Option (Cmd-Option-h and the rest) have no such writing: no binding can
 //! land on one, and the app leaves every key with both to macOS.
 
 use std::collections::{HashMap, HashSet};
 
-use super::wire::Keys;
+use super::wire::{Keys, Meta};
 use crate::mux::input::{Key, KeyCode, Mods};
 use crate::mux::keys::Bindings;
+use crate::settings::{self, Key as Setting};
 
-/// The keys left to macOS and what every Mac app does with them.
+/// The Cmd keys left to macOS and what every Mac app does with them.
 const KEPT: [&str; 13] = [
     "M-c",
     "M-v",
@@ -38,16 +41,40 @@ const KEPT: [&str; 13] = [
     "C-M-Space",
 ];
 
-fn kept() -> impl Iterator<Item = Key> {
-    KEPT.iter().filter_map(|k| Key::parse(k))
+impl Meta {
+    /// Settings' choice, as last read.
+    pub(super) fn chosen() -> Meta {
+        settings::cached(Setting::MAC_META_KEY)
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or(Meta::Option)
+    }
+
+    /// The `M-` keys that aren't the app's.
+    fn kept(self) -> impl Iterator<Item = Key> {
+        let kept: &[&str] = match self {
+            Meta::Option => &[],
+            Meta::Cmd => &KEPT,
+        };
+        kept.iter().filter_map(|k| Key::parse(k))
+    }
+
+    fn mark(self) -> char {
+        match self {
+            Meta::Option => '⌥',
+            Meta::Cmd => '⌘',
+        }
+    }
 }
 
 /// What each bound or kept key is pressed as in the app; one with nowhere left to
 /// move to isn't in it.
-pub(super) struct Pressed(HashMap<Key, Key>);
+pub(super) struct Pressed {
+    pub(super) meta: Meta,
+    keys: HashMap<Key, Key>,
+}
 
 impl Pressed {
-    pub(super) fn new(bindings: &Bindings) -> Pressed {
+    pub(super) fn new(bindings: &Bindings, meta: Meta) -> Pressed {
         // The prefix's own keys too, one table for both, so a key is
         // pressed the same way after the prefix as alone.
         let bound: HashSet<Key> = bindings
@@ -57,12 +84,12 @@ impl Pressed {
             .chain([&bindings.prefix_key])
             .map(Key::normalized)
             .collect();
-        let kept: HashSet<Key> = kept().collect();
+        let kept: HashSet<Key> = meta.kept().collect();
         let (mut moving, staying): (Vec<Key>, Vec<Key>) =
             bound.iter().partition(|k| kept.contains(k));
         moving.sort_by_key(Key::notation);
         // The bindings' first, so none gives way to a key with none.
-        moving.extend(self::kept().filter(|k| !bound.contains(k)));
+        moving.extend(meta.kept().filter(|k| !bound.contains(k)));
         let mut taken = bound.clone();
         let mut pressed: HashMap<Key, Key> = staying.into_iter().map(|k| (k, k)).collect();
         for key in moving {
@@ -73,16 +100,20 @@ impl Pressed {
                 pressed.insert(key, to);
             }
         }
-        Pressed(pressed)
+        Pressed {
+            meta,
+            keys: pressed,
+        }
     }
 
     /// What the app needs to send the keys: the ones it leaves to macOS, and
     /// each bound key as it is pressed, with the key it is.
     pub(super) fn table(&self) -> Keys {
-        let mut bound: Vec<(Key, Key)> = self.0.iter().map(|(key, to)| (*to, *key)).collect();
+        let mut bound: Vec<(Key, Key)> = self.keys.iter().map(|(key, to)| (*to, *key)).collect();
         bound.sort_by_key(|(_, key)| key.notation());
         Keys {
-            kept: kept().collect(),
+            meta: self.meta,
+            kept: self.meta.kept().collect(),
             bound,
         }
     }
@@ -94,8 +125,8 @@ impl Pressed {
             .split(' ')
             .map(|k| {
                 let key = Key::parse(k)?.normalized();
-                let is_free = !kept().any(|k| k == key);
-                self.0.get(&key).copied().or(is_free.then_some(key))
+                let is_free = !self.meta.kept().any(|k| k == key);
+                self.keys.get(&key).copied().or(is_free.then_some(key))
             })
             .collect()
     }
@@ -115,13 +146,20 @@ fn further(key: Key) -> Option<Key> {
     (moved != key).then_some(moved)
 }
 
-/// A key in the Mac's marks: `⌃⇧⌘Space`.
-pub(super) fn marks(key: &Key) -> String {
+/// A key in the Mac's marks: `⌃⇧⌘Space`, or `⌃⌥⇧Space` with Option.
+pub(super) fn marks(key: &Key, meta: Meta) -> String {
     let key = key.normalized();
     let is_capital = matches!(key.code, KeyCode::Char(c) if c.is_uppercase());
     let is_shifted = key.mods.shift || is_capital || key.code == KeyCode::BackTab;
     let mut out = String::new();
-    for (is_held, mark) in [(key.mods.ctrl, '⌃'), (is_shifted, '⇧'), (key.mods.alt, '⌘')] {
+    let alt = (key.mods.alt, meta.mark());
+    let shift = (is_shifted, '⇧');
+    // macOS writes them in this order: ⌃⌥⇧⌘.
+    let held = match meta {
+        Meta::Option => [alt, shift],
+        Meta::Cmd => [shift, alt],
+    };
+    for (is_held, mark) in std::iter::once((key.mods.ctrl, '⌃')).chain(held) {
         if is_held {
             out.push(mark);
         }
@@ -154,8 +192,13 @@ mod tests {
     use serde_json::json;
 
     fn pressed(bindings: &Bindings, key: &str) -> Option<String> {
-        let keys = Pressed::new(bindings).sequence(key)?;
-        Some(keys.iter().map(marks).collect::<Vec<_>>().join(" "))
+        pressed_with(Meta::Cmd, bindings, key)
+    }
+
+    fn pressed_with(meta: Meta, bindings: &Bindings, key: &str) -> Option<String> {
+        let keys = Pressed::new(bindings, meta).sequence(key)?;
+        let marked = keys.iter().map(|k| marks(k, meta));
+        Some(marked.collect::<Vec<_>>().join(" "))
     }
 
     fn with(config: serde_json::Value) -> Bindings {
@@ -185,6 +228,43 @@ mod tests {
         ] {
             assert_eq!(pressed(&bindings, key).as_deref(), Some(shown), "{key}");
         }
+    }
+
+    #[test]
+    fn with_option_every_key_is_pressed_as_in_a_terminal() {
+        let bindings = with(json!({ "root": { "C-M-c": "new-tab", "M-q": "zoom" } }));
+        for (key, shown) in [
+            ("M-d", "⌥D"),
+            ("M-c", "⌥C"),
+            ("M-w", "⌥W"),
+            ("M-q", "⌥Q"),
+            ("M-Space", "⌥Space"),
+            ("C-M-c", "⌃⌥C"),
+            ("C-M-S-h", "⌃⌥⇧H"),
+            ("M-H", "⌥⇧H"),
+            ("S-F10", "⇧F10"),
+            ("M-b d", "⌥B D"),
+        ] {
+            let pressed = pressed_with(Meta::Option, &bindings, key);
+            assert_eq!(pressed.as_deref(), Some(shown), "{key}");
+        }
+        let table = Pressed::new(&bindings, Meta::Option).table();
+        assert_eq!((table.meta, table.kept.len()), (Meta::Option, 0));
+        assert!(!table.bound.is_empty());
+        assert!(table.bound.iter().all(|(pressed, key)| pressed == key));
+    }
+
+    #[test]
+    fn the_setting_is_option_by_default_and_this_computers_own() {
+        let all = settings::schema();
+        let own = all
+            .iter()
+            .find(|o| o.key == Setting::MAC_META_KEY.as_str())
+            .unwrap();
+        let read = |v: &serde_json::Value| serde_json::from_value::<Meta>(v.clone()).unwrap();
+        assert_eq!(read(&own.default), Meta::Option);
+        assert!(own.valid(&json!(Meta::Cmd)));
+        assert!(settings::is_computer(Setting::MAC_META_KEY));
     }
 
     #[test]
@@ -221,7 +301,7 @@ mod tests {
 
     #[test]
     fn the_table_undoes_the_rule_and_no_key_in_it_is_kept_or_twice() {
-        let table = Pressed::new(&Bindings::default()).table();
+        let table = Pressed::new(&Bindings::default(), Meta::Cmd).table();
         let key = |k: &str| Key::parse(k).unwrap();
         assert!(table.bound.contains(&(key("C-M-c"), key("M-c"))));
         assert!(table.bound.contains(&(key("M-d"), key("M-d"))));

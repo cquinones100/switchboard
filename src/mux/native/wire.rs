@@ -17,7 +17,7 @@ pub use crate::ui::windows::Window;
 use switchboard_ui::describe::{Act, Described};
 
 /// This protocol's version, which each side names as a client attaches.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 /// What a native client sends.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,7 +27,7 @@ pub enum FromNative {
     /// sends for them (src/mux/passthrough.rs).
     Key(Key),
     /// A key for the program in the pane alone, which no binding takes (one
-    /// pressed with Option, which isn't the app's `M-`).
+    /// pressed with Option while Cmd is the app's `M-`).
     Program(Key),
     /// The mouse, its movement with no button held too, the wheel a press a
     /// notch.
@@ -129,7 +129,7 @@ pub enum ToNative {
     /// it places it again.
     Forget(Vec<u64>),
     /// How the keys are pressed, as the client attaches and as the bindings
-    /// change.
+    /// or `mac_meta_key` change.
     Keys(Keys),
     /// The palette's commands, for the menu bar.
     Commands(Vec<Command>),
@@ -139,11 +139,20 @@ pub enum ToNative {
     Waiting(Waiting),
 }
 
-/// How the workspace's keys are pressed in the app, Cmd written as Alt
+/// The key the app takes as `M-`, the values of Settings' `mac_meta_key`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Meta {
+    Option,
+    Cmd,
+}
+
+/// How the workspace's keys are pressed in the app, `M-` written as Alt
 /// (src/mux/native/mac_keys.rs).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Keys {
-    /// The keys left to macOS and the app's own menus.
+    pub meta: Meta,
+    /// The `M-` keys left to macOS and the app's own menus.
     pub kept: Vec<Key>,
     /// Each bound key, as it is pressed and the key to send for it. One in
     /// neither is sent as it is.

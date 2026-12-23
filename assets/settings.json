@@ -974,6 +974,24 @@
     "default": "auto"
   },
   {
+    "key": "mac_meta_key",
+    "category": "Sessions",
+    "label": "The macOS app's M- key",
+    "description": "The key the macOS app takes as M-. Option presses every binding as in a terminal (⌥w is M-w) and leaves the Cmd keys to macOS and the app's menus, so Option types no accented letters; Cmd takes M-d as ⌘D, moves a binding off the keys every Mac app has (M-w is ⌃⌘W) and lets Option type letters. The app follows a change at once",
+    "choices": [
+      {
+        "value": "option",
+        "label": "Option, as in the terminal"
+      },
+      {
+        "value": "cmd",
+        "label": "Cmd"
+      }
+    ],
+    "default": "option",
+    "scope": "computer"
+  },
+  {
     "key": "pane_clipboard",
     "category": "Sessions",
     "label": "Programs in panes copy",

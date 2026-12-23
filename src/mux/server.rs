@@ -1510,6 +1510,7 @@ impl Server {
     /// changed, a tab's own menu deciding for it meanwhile.
     pub(crate) fn settings_reloaded(&mut self, first: bool, land_changed: bool) {
         self.parts_changed(None);
+        self.native_keys_changed();
         if land_changed {
             let work: Vec<TabId> = self
                 .tabs

@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use super::mac_keys::{Pressed, marks};
-use super::wire::{Command, ToNative};
+use super::wire::{Command, Keys, Meta, ToNative};
 use crate::mux::input::{Key, KeyCode};
 use crate::mux::part::CtxExt;
 use crate::mux::proto::ServerMsg;
@@ -40,8 +40,9 @@ pub struct InFront {
 #[derive(Default)]
 pub(super) struct Menu {
     /// What was in front as it was last made; `None` has it and the keys
-    /// sent again.
+    /// made again.
     made_for: Option<InFront>,
+    keys: Option<Keys>,
     sent: Option<Vec<Command>>,
     /// What each command in it runs, and what the front app last answered.
     front: Vec<FrontEntry>,
@@ -50,8 +51,8 @@ pub(super) struct Menu {
 }
 
 impl Server {
-    /// Has every native client sent the keys and its commands again, the
-    /// bindings having changed.
+    /// Has every native client sent the keys and its commands again where
+    /// they differ, the bindings or the settings having changed.
     pub(crate) fn native_keys_changed(&mut self) {
         for c in self.clients.values_mut() {
             if let Some(n) = c.native.as_mut() {
@@ -75,9 +76,11 @@ impl Server {
             return;
         }
         if n.menu.made_for.replace(front).is_none() {
-            let _ = c.tx.send(ServerMsg::Native(ToNative::Keys(
-                Pressed::new(&self.bindings).table(),
-            )));
+            let keys = Pressed::new(&self.bindings, Meta::chosen()).table();
+            if n.menu.keys.as_ref() != Some(&keys) {
+                n.menu.keys = Some(keys.clone());
+                let _ = c.tx.send(ServerMsg::Native(ToNative::Keys(keys)));
+            }
         }
         // At once without the app's, which come as it answers.
         self.send_native_commands(id, None);
@@ -145,7 +148,7 @@ impl Server {
             return;
         }
         let commands = self.commands_for(id, front.as_ref());
-        let list = listed(&commands, &Pressed::new(&self.bindings));
+        let list = listed(&commands, &Pressed::new(&self.bindings, Meta::chosen()));
         let Some(c) = self.clients.get_mut(&id) else {
             return;
         };
@@ -203,7 +206,7 @@ fn listed(commands: &palette::Commands, pressed: &Pressed) -> Vec<Command> {
         words: f.item.text.clone(),
         menu: menu(&f.item.tags),
         key: None,
-        written: in_app(&f.item.key),
+        written: in_app(&f.item.key, pressed.meta),
         hidden: f.hidden,
     });
     let entries = commands.entries.iter().map(|e| {
@@ -217,7 +220,11 @@ fn listed(commands: &palette::Commands, pressed: &Pressed) -> Vec<Command> {
                 [key] => Some(key),
                 _ => None,
             },
-            written: keys.iter().map(marks).collect::<Vec<_>>().join(" "),
+            written: keys
+                .iter()
+                .map(|k| marks(k, pressed.meta))
+                .collect::<Vec<_>>()
+                .join(" "),
             hidden: e.hidden,
         }
     });
@@ -226,12 +233,12 @@ fn listed(commands: &palette::Commands, pressed: &Pressed) -> Vec<Command> {
 
 /// An app's own key in the Mac's marks, but for a plain character, or keys
 /// typed one after another (`dd`), which are as the app says them.
-fn in_app(key: &str) -> String {
+fn in_app(key: &str, meta: Meta) -> String {
     let marked = |k: &str| {
         let notation = k.replace("Ctrl-", "C-").replace("Shift-", "S-");
         match Key::parse(&notation) {
             Some(key) if !(key.mods.is_empty() && matches!(key.code, KeyCode::Char(_))) => {
-                marks(&key)
+                marks(&key, meta)
             }
             _ => k.to_string(),
         }
@@ -254,7 +261,7 @@ mod tests {
             front: Vec::new(),
             entries,
         };
-        let list = listed(&commands, &Pressed::new(&bindings));
+        let list = listed(&commands, &Pressed::new(&bindings, Meta::Cmd));
         assert_eq!(
             names,
             list.iter().map(|c| c.name.clone()).collect::<Vec<_>>()
@@ -284,7 +291,7 @@ mod tests {
             ("n", "n"),
             ("", ""),
         ] {
-            assert_eq!(in_app(key), shown, "{key}");
+            assert_eq!(in_app(key, Meta::Cmd), shown, "{key}");
         }
     }
 }

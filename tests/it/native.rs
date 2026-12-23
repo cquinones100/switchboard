@@ -13,8 +13,8 @@ use switchboard::mux::TabId;
 use switchboard::mux::input::{Key, Mouse, MouseButton, MouseKind};
 use switchboard::mux::native::VERSION;
 use switchboard::mux::native::wire::{
-    Boxes, Command, Data, FromNative, History, Keys, Mission, Notice, Page, Row, Screen, ToNative,
-    Waiting, What, Window,
+    Boxes, Command, Data, FromNative, History, Keys, Meta, Mission, Notice, Page, Row, Screen,
+    ToNative, Waiting, What, Window,
 };
 use switchboard::mux::proto::{self, ClientMsg, ServerMsg};
 
@@ -276,7 +276,7 @@ fn a_screen_names_its_tab_and_says_whether_it_is_light() {
 
 #[test]
 fn the_menu_bar_lists_the_palettes_commands_by_the_keys_they_are_pressed_with() {
-    let server = TestServer::start();
+    let server = TestServer::start_with_settings(r#"{"mac_meta_key": "cmd"}"#);
     let mut native = NativeClient::attach(&server, 100, 24);
     native.wait("the commands", |c| !c.commands.is_empty());
     let list = native.commands.clone();
@@ -314,6 +314,23 @@ fn the_menu_bar_lists_the_palettes_commands_by_the_keys_they_are_pressed_with() 
     let keys = native.keys.clone().unwrap();
     assert_eq!(pressed(&keys, "M-c"), Key::parse("C-M-S-c"));
     assert_eq!(pressed(&keys, "M-d"), None);
+}
+
+#[test]
+fn the_keys_and_the_menu_bar_follow_the_m_key_as_its_setting_changes() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 100, 24);
+    let shows = |c: &NativeClient, meta: Meta, written: &str| {
+        let is_marked = |c: &Command| c.name == "focus-claude" && c.written == written;
+        c.keys.as_ref().is_some_and(|k| k.meta == meta) && c.commands.iter().any(is_marked)
+    };
+    native.wait("Option's keys", |c| shows(c, Meta::Option, "⌥C"));
+    let keys = native.keys.clone().unwrap();
+    assert!(keys.kept.is_empty() && keys.bound.iter().all(|(p, k)| p == k));
+    common::write_settings(&server.home, serde_json::json!({ "mac_meta_key": "cmd" }));
+    native.wait("Cmd's keys", |c| shows(c, Meta::Cmd, "⌃⌘C"));
+    common::write_settings(&server.home, serde_json::json!({}));
+    native.wait("Option's again", |c| shows(c, Meta::Option, "⌥C"));
 }
 
 #[test]

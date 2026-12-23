@@ -1,21 +1,36 @@
 import AppKit
 
-/// How the workspace's keys are pressed, Cmd written as `alt`
+/// How the workspace's keys are pressed, `M-` written as `alt`
 /// (src/mux/native/mac_keys.rs, where the rule that moves one off a key the
 /// Mac keeps is).
 public struct KeyTable: Decodable, Equatable {
-    /// The keys left to macOS and the app's own menus.
+    /// The key that is `M-`, as Settings' `mac_meta_key` has it.
+    public enum Meta: String, Decodable {
+        case option, cmd
+
+        var flag: NSEvent.ModifierFlags { self == .option ? .option : .command }
+    }
+
+    public let meta: Meta
+    /// The `M-` keys left to macOS and the app's own menus.
     public let kept: Set<Key>
     /// Each bound key by how it is pressed.
     public let bound: [Key: Key]
 
-    private enum Name: String, CodingKey { case kept, bound }
+    private enum Name: String, CodingKey { case meta, kept, bound }
 
     public init(from decoder: Decoder) throws {
         let table = try decoder.container(keyedBy: Name.self)
+        meta = try table.decode(Meta.self, forKey: .meta)
         kept = Set(try table.decode([Key].self, forKey: .kept))
         let pairs = try table.decode([[Key]].self, forKey: .bound).filter { $0.count == 2 }
         bound = Dictionary(pairs.map { ($0[0], $0[1]) }) { first, _ in first }
+    }
+
+    /// Whether a key typed in a web page is the workspace's: any `M-` key
+    /// with Cmd, but with Option, which types and edits there, a bound one.
+    public func takesFromPage(_ key: Key) -> Bool {
+        key.mods.alt && (meta == .cmd || bound[key.normalized] != nil)
     }
 }
 
@@ -92,8 +107,8 @@ extension KeyTable {
         pattern: #"(?<![\w-])(C-)?M-(S-)?((?:Space|Enter|BTab|Tab|Escape|Esc|BSpace|Delete|Left|Right|Up|Down|Home|End|PPage|NPage|IC|DC|F\d+)\b|\S(?![A-Za-z0-9]))"#)
 
     /// The words with each `M-` key in them in the Mac's marks, as the table
-    /// has it pressed: `M-d` is `⌘D`, and `M-c`, moved off the Mac's own,
-    /// `⌃⌘C`.
+    /// has it pressed: `M-d` is `⌥D`, or with Cmd `⌘D`, and `M-c`, moved off
+    /// the Mac's own, `⌃⌘C`.
     public static func marking(_ table: KeyTable?, in words: String) -> String {
         let text = NSMutableString(string: words)
         let all = NSRange(location: 0, length: text.length)
@@ -115,9 +130,10 @@ extension KeyTable {
             }
             if case .function(let number) = pressed.code { mark = "F\(number)" }
             if pressed.code == .named("BackTab") { mark = "⇥" }
-            let held =
-                (pressed.mods.ctrl ? "⌃" : "") + (isShifted ? "⇧" : "")
-                + (pressed.mods.alt ? "⌘" : "")
+            let isCmd = table?.meta == .cmd
+            let (ctrl, shift) = (pressed.mods.ctrl ? "⌃" : "", isShifted ? "⇧" : "")
+            let alt = pressed.mods.alt ? (isCmd ? "⌘" : "⌥") : ""
+            let held = isCmd ? ctrl + shift + alt : ctrl + alt + shift
             text.replaceCharacters(in: found.range, with: held + mark)
         }
         return text as String

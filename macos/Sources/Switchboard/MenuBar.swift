@@ -23,6 +23,7 @@ final class MenuBar: NSObject {
     /// How many of the app's own items lead the bar: its menu, Edit, View.
     private let leading = 3
     private var shown = CommandMenus([])
+    private var meta = KeyTable.Meta.option
     private var bar: [NSMenuItem] = []
 
     override init() {
@@ -62,11 +63,12 @@ final class MenuBar: NSObject {
 
     @objc private func barOpened(_ notification: Notification) { opening() }
 
-    /// Shows the commands the server lists, none with no server.
-    func show(_ commands: [Command]) {
+    /// Shows the commands the server lists, none with no server, their
+    /// `M-` keys as `meta`'s.
+    func show(_ commands: [Command], meta: KeyTable.Meta) {
         let now = CommandMenus(commands)
-        if now == shown { return }
-        shown = now
+        if now == shown, meta == self.meta { return }
+        (shown, self.meta) = (now, meta)
         if let menu = app.submenu { fill(menu, with: now.app, from: 2) }
         if let menu = help.submenu { fill(menu, with: now.help, from: 0) }
         bar = place(now.bar, in: menu, at: leading, over: bar)
@@ -112,7 +114,7 @@ final class MenuBar: NSObject {
             item.representedObject = command.name
             item.title = command.title
             item.isEnabled = !command.hidden
-            let (key, modifiers) = command.key?.equivalent ?? ("", [])
+            let (key, modifiers) = command.key?.equivalent(meta) ?? ("", [])
             item.keyEquivalent = key
             item.keyEquivalentModifierMask = modifiers
             item.allowsAutomaticKeyEquivalentLocalization = false
