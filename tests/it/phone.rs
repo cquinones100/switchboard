@@ -4018,6 +4018,29 @@ mod preview_server {
     }
 
     #[test]
+    fn a_route_that_takes_no_body_waits_for_one_still_on_its_way() {
+        use std::io::Read;
+        let at = preview(&assets());
+        let mut stream = std::net::TcpStream::connect(at).unwrap();
+        write!(
+            stream,
+            "POST /api/tabs/16/stop HTTP/1.1\r\nHost: {at}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n"
+        )
+        .unwrap();
+        let moment = || {
+            std::thread::sleep(common::deadline(Duration::from_millis(100)) - Instant::now());
+        };
+        moment();
+        stream.write_all(b"{}").unwrap();
+        // Read once a reset has had time to arrive, which loses an answer
+        // not read yet.
+        moment();
+        let mut out = String::new();
+        stream.read_to_string(&mut out).unwrap();
+        assert!(out.starts_with("HTTP/1.1 200"), "{out}");
+    }
+
+    #[test]
     fn an_answer_clears_the_made_up_question_and_offline_holds_until_back() {
         let at = preview(&assets());
         let tab = |tabs: &Value| {
