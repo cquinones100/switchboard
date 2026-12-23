@@ -116,11 +116,13 @@ fn from_clone(app: &Path, clone: &Path, is_asked: bool) -> Result<bool> {
     if !says_yes(&["cat-file", "-e", &format!("{commit}^{{commit}}")]) {
         bail!("{} doesn't have its commit, {commit}", paths::tilde(clone));
     }
+    if install::app_version(app).is_some_and(|v| v > Version::current()) {
+        return Ok(false);
+    }
     // An app from before the commit was written there is older.
     if let Some(its) = install::app_says(app, "SwitchboardCommit") {
         let has = |a: &str, b: &str| says_yes(&["merge-base", "--is-ancestor", b, a]);
-        let is_newer =
-            install::app_version(app).is_some_and(|v| v > Version::current()) || has(&its, &commit);
+        let is_newer = has(&its, &commit);
         let is_same = says_yes(&["diff", "--quiet", &its, &commit, "--", "macos"]);
         let is_older = has(&commit, &its);
         if is_newer || is_same || !(is_older || is_asked) {

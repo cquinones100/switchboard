@@ -249,6 +249,9 @@ pub fn main(args: Vec<String>) -> ExitCode {
             _ => return usage(),
         }
     }
+    if app_only.is_some() && (check || force || tag.is_some()) {
+        return usage();
+    }
     let code = if setup_only {
         run_setup(&exe_or_self(), "Running Switchboard's setup…")
     } else {

@@ -710,7 +710,7 @@ fn an_app_already_replaced_is_only_opened_again_and_a_newer_one_is_left() {
     std::fs::write(&installed, app_plist("99.0.0", "yes")).unwrap();
     app.kill().unwrap();
     app.wait().unwrap();
-    thread::sleep(Duration::from_millis(1100));
+    thread::sleep(Duration::from_millis(1100) * common::patience());
     let program = home.join("Applications/Switchboard.app/Contents/MacOS/Switchboard");
     let mut app = start_app(&program);
     let out = update();
@@ -719,7 +719,7 @@ fn an_app_already_replaced_is_only_opened_again_and_a_newer_one_is_left() {
 
     // Replaced whole under it, as install.sh and `switchboard update` do:
     // macOS lets nothing change a file of an app that has run.
-    thread::sleep(Duration::from_millis(1100));
+    thread::sleep(Duration::from_millis(1100) * common::patience());
     let bundle = home.join("Applications/Switchboard.app");
     std::fs::rename(&bundle, home.join("old.app")).unwrap();
     std::fs::create_dir_all(program.parent().unwrap()).unwrap();
