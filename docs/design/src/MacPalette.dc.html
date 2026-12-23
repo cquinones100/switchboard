@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The palette</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.desk{--pop:rgba(50,50,56,.94);--sel:rgba(255,255,255,.13);--win:#1e1e21;--side:rgba(44,44,50,.86);--pane:#16161a;--line:rgba(255,255,255,.09);--t:rgba(255,255,255,.88);--d:rgba(255,255,255,.55);--f:rgba(255,255,255,.32);--fill:rgba(255,255,255,.08);--card:#2a2a2e;--seg:#5b5b61;--blue:#0a84ff;--orange:#ff9f0a;--green:#30d158;--purple:#bf5af2;--red:#ff453a;--code:#dcdce0;
+width:1280px;height:868px;position:relative;overflow:hidden;background:radial-gradient(120% 90% at 20% 0%,#45507a 0%,#2b2f4b 45%,#17182a 100%);font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',Inter,system-ui,sans-serif;font-size:13px;line-height:18px;color:var(--t);-webkit-font-smoothing:antialiased}
+.desk.light{--pop:rgba(250,250,252,.95);--sel:rgba(0,0,0,.1);--win:#fff;--side:rgba(238,238,243,.9);--pane:#fbfbfc;--line:rgba(0,0,0,.1);--t:rgba(0,0,0,.86);--d:rgba(0,0,0,.54);--f:rgba(0,0,0,.34);--fill:rgba(0,0,0,.055);--card:#fff;--seg:#fff;--blue:#007aff;--orange:#c86a00;--green:#1f9d42;--purple:#8e3fc7;--red:#d70015;--code:#2b2b30;background:radial-gradient(120% 90% at 20% 0%,#cfdcf5 0%,#b8c3e4 45%,#98a3c8 100%)}
+.desk *{box-sizing:border-box}
+.index{position:absolute;top:2px;right:24px;font-size:11px;line-height:16px;color:var(--d);text-decoration:none}
+.window{position:absolute;left:24px;top:24px;width:1232px;height:820px;border-radius:12px;background:var(--win);box-shadow:0 0 0 .5px rgba(0,0,0,.5),inset 0 0 0 .5px var(--line),0 24px 60px rgba(0,0,0,.42);display:flex;overflow:hidden}
+.side{width:268px;flex:none;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column}
+.lights{height:52px;flex:none;display:flex;align-items:center;gap:8px;padding:0 14px 0 20px}
+.lights i{width:12px;height:12px;border-radius:50%}
+.lights .new{margin-left:auto}
+.icon{width:28px;height:28px;border-radius:7px;display:flex;align-items:center;justify-content:center;color:var(--d)}
+.icon svg,.st svg{display:block;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.find{margin:0 12px 6px;height:28px;border-radius:7px;background:var(--fill);display:flex;align-items:center;gap:7px;padding:0 9px;color:var(--d)}
+.find kbd{margin-left:auto}
+kbd{font:500 11px/16px -apple-system,BlinkMacSystemFont,'SF Pro Text',Inter,sans-serif;color:var(--f);white-space:nowrap}
+.list{padding:0 10px;flex:1;overflow:hidden}
+.group{display:flex;align-items:center;height:26px;margin-top:8px;padding:0 10px;font-size:11px;font-weight:600;color:var(--d)}
+.group span{margin-left:auto;font-weight:500}
+.row{display:flex;gap:9px;height:44px;align-items:center;padding:0 10px;border-radius:8px}
+.row .st{width:16px;flex:none;display:flex;justify-content:center}
+.row .w{min-width:0;flex:1}
+.row b{display:block;font-weight:500;line-height:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row small{display:block;font-size:11px;line-height:15px;color:var(--d);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row.on{background:var(--sel)}
+.foot{height:40px;flex:none;border-top:1px solid var(--line);display:flex;align-items:center;gap:8px;padding:0 20px;font-size:11px;color:var(--d)}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.bar{height:52px;flex:none;display:flex;align-items:center;padding:0 12px 0 18px;border-bottom:1px solid var(--line);gap:12px}
+.title{width:252px;flex:none}
+.title b{display:block;font-size:14px;font-weight:600;line-height:18px}
+.title small{display:block;font-size:11px;line-height:14px;color:var(--d);white-space:nowrap}
+.segs{display:flex;padding:2px;border-radius:8px;background:var(--fill);margin:0 auto}
+.segs span{height:24px;padding:0 13px;border-radius:6px;display:flex;align-items:center;font-size:12px;font-weight:500;color:var(--d)}
+.segs .on{background:var(--seg);color:var(--t);box-shadow:0 1px 2px rgba(0,0,0,.22)}
+.tools{display:flex;gap:2px}
+.panes{flex:1;display:flex;gap:10px;padding:10px;min-height:0}
+.pane{border-radius:10px;background:var(--pane);box-shadow:0 0 0 1px var(--line);display:flex;flex-direction:column;overflow:hidden;min-width:0}
+.pane.keys{box-shadow:0 0 0 2.5px var(--blue)}
+.cap{height:30px;flex:none;display:flex;align-items:center;gap:7px;padding:0 12px;font-size:11px;font-weight:500;color:var(--d);border-bottom:1px solid var(--line)}
+.cap kbd{margin-left:auto}
+.grid{flex:1;min-height:0;overflow:hidden;padding:12px 14px;font:12.5px/18px 'SF Mono','JetBrains Mono',ui-monospace,monospace;white-space:pre;color:var(--code)}
+.grid s{text-decoration:none;color:var(--d)}.grid .g{color:var(--green)}.grid .r{color:var(--red)}.grid .o{color:var(--orange)}.grid b{font-weight:700}
+.ask{margin:0 12px 12px;flex:none;border-radius:12px;background:var(--card);box-shadow:0 0 0 .5px var(--line),0 8px 26px rgba(0,0,0,.24);padding:14px}
+.ask h3{margin:0 0 2px;font-size:13px;line-height:18px;font-weight:600;display:flex;gap:8px;align-items:center}
+.ask h3 i{width:8px;height:8px;border-radius:50%;background:var(--orange)}
+.ask p{margin:0 0 10px 16px;font:12px/18px 'SF Mono','JetBrains Mono',ui-monospace,monospace;color:var(--d)}
+.opt{height:32px;border-radius:7px;display:flex;align-items:center;gap:10px;padding:0 10px}
+.opt .n{width:18px;height:18px;border-radius:5px;background:var(--fill);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:var(--d)}
+.opt kbd{margin-left:auto}
+.opt.on{background:var(--blue);color:#fff;font-weight:500}
+.opt.on .n{background:rgba(255,255,255,.24);color:#fff}.opt.on kbd{color:rgba(255,255,255,.85)}
+.ask .opt.on{background:var(--sel);color:var(--t)}.ask .opt.on .n{background:var(--fill);color:var(--d)}.ask .opt.on kbd{color:var(--d)}
+.over{position:absolute;inset:0;border-radius:12px}
+.pop{position:absolute;border-radius:14px;background:var(--pop);backdrop-filter:blur(40px) saturate(1.6);box-shadow:0 0 0 .5px rgba(0,0,0,.5),inset 0 0 0 .5px var(--line),0 24px 60px rgba(0,0,0,.45);overflow:hidden}
+.item{display:flex;align-items:center;gap:10px;height:32px;margin:0 8px;padding:0 10px;border-radius:7px;white-space:nowrap}
+.item kbd{margin-left:auto}.item em{font-style:normal;color:var(--d);font-size:12px}
+.item.on{background:var(--blue);color:#fff}.item.on kbd,.item.on em{color:rgba(255,255,255,.85)}
+.item.off{color:var(--f)}
+.sep{height:1px;background:var(--line);margin:6px 18px}
+.btn{height:28px;padding:0 16px;border-radius:7px;background:var(--fill);display:flex;align-items:center;gap:8px;font-weight:500}
+.btn.go{background:var(--blue);color:#fff}.btn.go kbd{color:rgba(255,255,255,.85)}
+.caret{display:inline-block;width:2px;height:18px;background:var(--blue);vertical-align:-3px}
+.badge{position:absolute;padding:0 6px;height:18px;border-radius:5px;background:var(--t);color:var(--win);font-size:11px;font-weight:600;line-height:18px;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+</style>
+</helmet>
+<div class="desk {{mode}}">
+<a class="index" href="Index.dc.html">index</a>
+<div class="window">
+<div class="side">
+<div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i>
+<div class="icon new"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 2.500a3.700 3.700 0 0 0-3.700 3.700c0 3.300-1.300 4.300-1.300 4.300h10s-1.300-1-1.300-4.300A3.700 3.700 0 0 0 8 2.500M6.800 13h2.400"></path></svg></div><div class="icon"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"></path></svg></div></div>
+<div class="find"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="5" cy="5" r="3.6"></circle><path d="M8 8l3 3"></path></svg>Find a tab<kbd>⌥J</kbd></div>
+<div class="list">
+<sc-for list="{{groups}}" as="g" hint-placeholder-count="4"><div class="group" style="{{g.style}}">{{g.name}}<span>{{g.count}}</span></div><sc-for list="{{g.tabs}}" as="t" hint-placeholder-count="3"><div class="{{t.cls}}"><div class="st" style="{{t.tone}}"><svg width="14" height="14" viewBox="0 0 14 14"><path d="{{t.mark}}"></path></svg></div><div class="w"><b>{{t.name}}</b><small>{{t.sub}}</small></div><kbd>{{t.key}}</kbd></div></sc-for></sc-for>
+</div>
+<div class="foot">Mission Control<kbd>⌥Space</kbd></div>
+</div>
+<div class="main">
+<div class="bar">
+<div class="title"><b>stable note IDs</b><small>notes · stable-note-ids · PR 212</small></div>
+<div class="segs"><span class="on">Claude</span><span>Diff</span><span>PR</span><span>Ticket</span><span>Note</span><span>History</span></div>
+<div class="tools">
+<div class="icon"><svg width="16" height="16" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"></rect><path d="M9.5 3v10"></path></svg></div>
+<div class="icon"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M5.5 5.5h5v5h-5zM5.5 5.5H4A1.7 1.7 0 1 1 5.5 4zM10.500 5.500V4A1.700 1.700 0 1 1 12 5.500zM10.500 10.500H12a1.700 1.700 0 1 1-1.500 1.500zM5.500 10.500V12A1.700 1.700 0 1 1 4 10.500z"></path></svg></div>
+</div>
+</div>
+<div class="panes">
+<div class="pane" style="flex:1.62">
+<div class="cap">Claude<kbd>Opus 5.5 · auto mode</kbd></div>
+<div class="grid"><s>&gt;</s> keep a note's ID when its title changes
+
+● Each note takes an ID as it is first saved, and links
+  use it, so a renamed note keeps its links.
+
+● <b>Update</b>(src/notes/id.rs)
+  <s>⎿</s>  Added 14 lines, removed 3 lines
+<s>     21 </s><span class="r">-   let id = slug(&amp;title);
+</span><s>     21 </s><span class="g">+   let id = note.id.unwrap_or_else(new_id);</span>
+
+● <b>Bash</b>(cargo test notes::)
+<s>  ⎿  </s><span class="g">test result: ok. 42 passed; 0 failed</span>
+
+● The tests pass. Pushing the branch so the PR has it.
+
+● <b>Bash</b>(git push origin stable-note-ids)
+<s>  ⎿  </s><span class="o">Waiting for your answer</span></div>
+<div class="ask">
+<h3><i></i>Claude wants to run a command</h3><p>git push origin stable-note-ids</p>
+<div class="opt on"><span class="n">1</span>Allow once<kbd>↩</kbd></div>
+<div class="opt"><span class="n">2</span>Always allow git push in this project</div>
+<div class="opt"><span class="n">3</span>No, and tell Claude what to do instead<kbd>esc</kbd></div>
+</div>
+</div>
+<div class="pane" style="flex:1">
+<div class="cap">zsh<kbd>⌥→</kbd></div>
+<div class="grid"><s>~/notes</s> cargo run
+   Compiling notes v0.4.0
+    Finished in 3.1s
+     Running target/debug/notes
+<span class="g">✓</span> 128 notes read
+<span class="g">✓</span> serving on localhost:4010
+
+<s>10:41:07</s> GET /notes         200
+<s>10:41:09</s> GET /notes/8e1f2a7 200
+<s>10:41:15</s> PUT /notes/8e1f2a7 200</div>
+</div>
+</div>
+</div>
+</div>
+<div class="pop" style="left:330px;top:120px;width:620px;height:494px;">
+<div style="height:56px;display:flex;align-items:center;padding:0 20px;font-size:19px;color:var(--d);border-bottom:1px solid var(--line)"><span class="caret" style="height:22px;margin-right:2px"></span>What do you want to do?</div>
+<div style="padding:8px 0"><div class="item on" style="height:36px">Show what this branch changes<em>Git</em><kbd>⌥D</kbd></div><div class="item" style="height:36px">Open the tab's PR<em>GitHub</em><kbd>⌥V</kbd></div><div class="item" style="height:36px">Work on a ticket…<em>Tickets</em><kbd>⌥⇧W</kbd></div><div class="item" style="height:36px">New tab running Claude…<em>Tabs</em><kbd>⌘T</kbd></div><div class="item" style="height:36px">Close this tab<em>Tabs</em><kbd>⌘W</kbd></div><div class="item" style="height:36px">Reopen a closed tab…<em>Tabs</em><kbd>⌘⇧T</kbd></div><div class="item" style="height:36px">Find in this pane<em>Panes</em><kbd>⌘F</kbd></div><div class="item" style="height:36px">Remind me about this tab…<em>Tabs</em><kbd></kbd></div><div class="item" style="height:36px">Mission Control<em>Go</em><kbd>⌥Space</kbd></div><div class="item" style="height:36px">Settings<em>Switchboard</em><kbd>⌘,</kbd></div></div>
+<div style="position:absolute;left:0;right:0;bottom:0;height:58px;border-top:1px solid var(--line);padding:10px 20px;color:var(--d);font-size:12px;line-height:18px">The branch against its PR's base, side by side, with the story of the change.<br>Opens beside Claude.</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":868}}'>
+class Component extends DCLogic {
+renderVals() {
+// A LOOK OF THE MAC'S OWN: the system's font, materials, accent and shapes; only a pane's grid is a terminal's.
+const mode = 'dark';
+const MARK = { ask: 'M7 1.500a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11M7 4.200v3.300M7 9.700v.1', work: 'M7 1.500A5.500 5.500 0 1 1 1.500 7', land: 'M7 12V2.500M3 6.500l4-4 4 4', idle: 'M7 3.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7' };
+const tab = (kind, tone, n, name, sub, on) => ({ cls: on ? 'row on' : 'row', mark: MARK[kind], tone: 'color:var(--' + tone + ')', name, sub, key: '⌥' + n });
+const group = (name, tone, tabs) => ({ name, count: tabs.length, style: 'color:var(--' + tone + ')', tabs });
+const groups = [
+  group('Needs You', 'orange', [tab('ask', 'orange', 2, 'stable note IDs', 'Asks to run git push', true), tab('ask', 'orange', 6, 'review PR 41', 'Asks: which fixture?'), tab('ask', 'orange', 4, 'full titles', '2 of 401 tests failed')]),
+  group('Working', 'd', [tab('work', 'd', 1, 'planning', 'Watching fork parity'), tab('work', 'd', 3, 'M-d uncommitted', 'Editing diffview.lua'), tab('work', 'd', 7, 'Rust port notes', 'Reading upgrade.rs')]),
+  group('Landing', 'd', [tab('land', 'purple', 5, 'benchmark harness', '2nd in the queue')]),
+  group('Idle', 'd', [tab('idle', 'f', 8, 'handoff', '58 minutes'), tab('idle', 'f', 9, 'oncall watch', '14 minutes')]),
+];
+return { mode, groups };
+}
+}
+</script>
+</body>
+</html>

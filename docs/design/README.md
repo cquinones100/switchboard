@@ -1,6 +1,6 @@
 # The design of UX 2.0
 
-The boards of the UX 2.0 design, "Switchboard UX", as web pages: each one a screen of the workspace (160 × 45 cells), of Slack or the phone app, or of the native macOS app's windows, with made-up data. GitHub Pages serves them at https://cquinones100.github.io/switchboard/design/, starting from the kit's first board, every page beside a sidebar of them all. Drawn from the boards' sources in [`src/`](https://github.com/cquinones100/switchboard/tree/main/docs/design/src) on 2026-12-22 by the `design-docs` project skill (`.claude/skills/design-docs/`), which writes every page again: a board is changed in its source, never in its page.
+The boards of the UX 2.0 design, "Switchboard UX", as web pages: each one a screen of the workspace (160 × 45 cells), of Slack or the phone app, or of the native macOS app's windows, with made-up data. GitHub Pages serves them at https://cquinones100.github.io/switchboard/design/, starting from the kit's first board, every page beside a sidebar of them all. Drawn from the boards' sources in [`src/`](https://github.com/cquinones100/switchboard/tree/main/docs/design/src) on 2026-12-23 by the `design-docs` project skill (`.claude/skills/design-docs/`), which writes every page again: a board is changed in its source, never in its page.
 
 ## The kit and the index
 
@@ -445,6 +445,18 @@ The relay's DM, threads and Home tab.
 - [239. A mission control view with a pane beside it in the native app, PRs: the source list, the board of columns, and the chosen PR's description in a third column whose edge drags](https://cquinones100.github.io/switchboard/design/239.html)
 - [240. A tab torn out into a window of its own: its header and its pane, with no sidebar; in the main window's sidebar its row keeps its state's mark and carries ⧉ at its right edge, and choosing it brings that window forward](https://cquinones100.github.io/switchboard/design/240.html)
 - [241. The native macOS app's icon: a window with the sidebar's tabs, a pane and a prompt, in the phone app's colors](https://cquinones100.github.io/switchboard/design/241.html)
+
+## Proposal: the mac app's own look
+
+- [242. The Mac app's main window in a look of its own: the system's font, colors and materials, only what is inside a pane a terminal's; the pane with the keys ringed in the accent and the tab in front grey meanwhile; what Claude asks a card over its pane, answered with 1 to 3, Return or Esc](https://cquinones100.github.io/switchboard/design/242.html)
+- [243. The same window in light mode, as macOS switches it](https://cquinones100.github.io/switchboard/design/243.html)
+- [244. A tab's menu from the Mac app's sidebar: what Claude asks first, then the tab's own actions, each with its key where it has one; the menu has the keys, so its chosen option is filled with the accent and the tab's row, in the accent until it opened, is grey](https://cquinones100.github.io/switchboard/design/244.html)
+- [245. Option held in the Mac app: every button that has one wears the key that presses it, until Option is let go](https://cquinones100.github.io/switchboard/design/245.html)
+- [246. The Mac app's palette: every action by what it does, its group, and its key where it has one, the Mac's own on Cmd (⌘T, ⌘W, ⌘F) and the terminal's on Option](https://cquinones100.github.io/switchboard/design/246.html)
+- [247. An action that needs more, in the Mac app: one form drawn from what the server says it needs, the choices for the field with the keys under it; ⌘Return starts it, Esc cancels](https://cquinones100.github.io/switchboard/design/247.html)
+- [248. A question before something risky, in the Mac app: a sheet naming what would end, one on screen in another frontend included; Return is yes, at the right, red for what it ends and ringed in the accent since it has the keys, and Esc is no](https://cquinones100.github.io/switchboard/design/248.html)
+- [249. Mission control in the Mac app: its views in a source list, the tabs as cards in columns by what they are doing, the chosen one ringed; Return opens its actions, as in every view, and M the view's menu](https://cquinones100.github.io/switchboard/design/249.html)
+- [250. Mission control's PRs in the Mac app: the list grouped by what each waits on, the chosen PR read beside it; Return opens what can be done to it](https://cquinones100.github.io/switchboard/design/250.html)
 
 ## Other boards
 
