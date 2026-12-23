@@ -664,6 +664,7 @@ impl TestClient {
                 term: term.into(),
                 xpixel: 0,
                 ypixel: 0,
+                scale: None,
                 cwd: cwd.map(|d| d.to_string_lossy().into_owned()),
                 native: None,
                 quick_look: false,
@@ -709,13 +710,19 @@ impl TestClient {
 
     /// A resize from a terminal that says its window's size in pixels too.
     pub fn resize_pixels(&mut self, cols: u16, rows: u16, xpixel: u16, ypixel: u16) {
+        self.resize_on(cols, rows, (xpixel, ypixel), None);
+    }
+
+    /// One that says the scale of the screen its window is on too.
+    pub fn resize_on(&mut self, cols: u16, rows: u16, pixels: (u16, u16), scale: Option<u16>) {
         self.term.resize(cols, rows);
         self.stream
             .write_all(&proto::encode_client(&ClientMsg::Resize {
                 cols,
                 rows,
-                xpixel,
-                ypixel,
+                xpixel: pixels.0,
+                ypixel: pixels.1,
+                scale,
             }))
             .unwrap();
     }
@@ -902,6 +909,7 @@ pub fn open_frames_saying(server: &TestServer, pane: &str, resting: Option<bool>
             pane: pane.into(),
             resting,
             pauses: true,
+            windows: false,
         }))
         .unwrap();
     stream

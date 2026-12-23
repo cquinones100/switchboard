@@ -118,6 +118,15 @@ impl Header {
         if self.editing.is_some() { 2 } else { 1 }
     }
 
+    /// The zoom shown, the keys given back to the page as the chip they were
+    /// on goes.
+    pub fn set_zoom(&mut self, zoom: u16) {
+        self.zoom = zoom;
+        if zoom == 100 && self.focus == Some(Button::Zoom) {
+            self.focus = None;
+        }
+    }
+
     fn zoom_text(&self) -> Option<String> {
         (self.zoom != 100).then(|| format!("{}%", self.zoom))
     }

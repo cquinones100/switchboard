@@ -69,6 +69,7 @@ impl NativeClient {
                 term: "test-app".into(),
                 xpixel: cols * 10,
                 ypixel: rows * 20,
+                scale: None,
                 cwd: None,
                 native: Some(version),
                 quick_look,
@@ -247,6 +248,7 @@ fn a_native_client_gets_data_while_a_terminal_gets_escapes_and_both_type_in_one_
         rows: 40,
         xpixel: 1200,
         ypixel: 800,
+        scale: None,
     };
     native
         .stream

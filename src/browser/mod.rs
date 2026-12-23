@@ -30,12 +30,14 @@ use crate::settings::{self, Key};
 
 pub mod address;
 pub mod cdp;
+mod chrome;
 pub mod frames;
 pub mod header;
 pub mod hints;
 pub mod serve;
 pub mod typing;
 pub mod view;
+pub mod zoom;
 
 /// What the setting being off says.
 pub const OFF: &str = "The browser view is off: turn on \"Browser view\" (browser_view) in Settings to show a page beside the pane";

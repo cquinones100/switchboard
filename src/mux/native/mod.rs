@@ -76,12 +76,13 @@ use tokio::sync::{mpsc, oneshot};
 use unicode_width::UnicodeWidthStr;
 
 use super::compose::{Frame, Links};
+use super::frames::Takes;
 use super::input::{self, Input, Parsed};
 use super::part::{Ctx, Part};
 use super::proto::{self, ServerMsg, ToView};
 use super::server::{Answer, Client, ClientId, Event, Server};
 use super::sixel::place::Drawn;
-use super::terminal::Colors;
+use super::terminal::{Colors, Window};
 use super::upgrade::Handover;
 use super::{MouseReporting, PaneId, PaneModes, TabId};
 use crate::ui::pointer::Pointer;
@@ -464,8 +465,9 @@ struct View {
     tx: Tx,
     /// How its Chrome is, as it said when it connected or was last told.
     chrome: ViewChrome,
-    /// Whether it takes `ToView::Pause`.
-    pauses: bool,
+    takes: Takes,
+    /// The window it was last told shows its tab.
+    window: Option<Window>,
     /// Whether it was told anything: a new connection always is, since a
     /// view starting waits to hear whether to start Chrome.
     told: bool,
@@ -496,10 +498,11 @@ pub enum NativeEvent {
         pane: PaneId,
         /// Whether the view has Chrome closed.
         resting: bool,
-        /// Whether it takes `ToView::Pause`.
-        pauses: bool,
+        takes: Takes,
         tx: Tx,
     },
+    /// The browser view of this pane kept another zoom for its site.
+    Zoomed(PaneId),
     Pictures(PicturesEvent),
     /// Something of a notification's to do now (src/mux/native/notices.rs).
     Later(notices::Later),
@@ -534,7 +537,7 @@ impl Part for NativeClients {
             NativeEvent::View {
                 pane,
                 resting,
-                pauses,
+                takes,
                 tx,
             } => {
                 let view = View {
@@ -544,7 +547,8 @@ impl Part for NativeClients {
                     } else {
                         ViewChrome::Drawing
                     },
-                    pauses,
+                    takes,
+                    window: None,
                     told: false,
                     moves: 0,
                 };
@@ -569,6 +573,13 @@ impl Part for NativeClients {
             }
             #[cfg(not(feature = "browser"))]
             NativeEvent::Went { .. } => {}
+            NativeEvent::Zoomed(from) => {
+                for (_, view) in self.views.iter().filter(|(pane, _)| **pane != from) {
+                    if view.takes.windows {
+                        let _ = view.tx.send(ServerMsg::View(ToView::Zoom));
+                    }
+                }
+            }
             NativeEvent::Later(event) => {
                 ctx.when_back::<NativeClients>(move |ctx| ctx.native_later(event));
             }
@@ -918,18 +929,26 @@ impl Server {
 
     /// Has each browser view close Chrome while a native client has its tab
     /// in front and no terminal does, stop drawing its page while nobody has,
-    /// and start again once a terminal does.
+    /// and start again once a terminal does; and tells it the window of that
+    /// terminal, the one used last of several.
     fn rest_browser_views(&mut self) {
         if self.part::<NativeClients>().views.is_empty() {
             return;
         }
-        // Each tab in front of a client, and whether of a terminal.
-        let mut fronts: HashMap<TabId, bool> = HashMap::new();
+        // Each tab in front of a client, and the terminal it is in front of.
+        let mut fronts: HashMap<TabId, Option<&Client>> = HashMap::new();
         for c in self.clients.values() {
             if let Some(tab) = self.session(&c.session).map(|s| s.current) {
-                *fronts.entry(tab).or_default() |= c.native.is_none();
+                let front = fronts.entry(tab).or_default();
+                if c.native.is_none() && front.is_none_or(|f| f.activity <= c.activity) {
+                    *front = Some(c);
+                }
             }
         }
+        let fronts: HashMap<TabId, Option<Window>> = fronts
+            .into_iter()
+            .map(|(tab, front)| (tab, front.map(|c| c.window)))
+            .collect();
         let tabs: HashMap<PaneId, TabId> = self.panes.iter().map(|(p, s)| (*p, s.tab)).collect();
         // One starting in a tab nobody has in front rests while the app
         // alone shows its session.
@@ -958,15 +977,23 @@ impl Server {
                 return false;
             };
             let closed = view.chrome == ViewChrome::Closed || starting.contains(pane);
-            let chrome = match fronts.get(tab) {
-                Some(true) => ViewChrome::Drawing,
-                Some(false) => ViewChrome::Closed,
+            let front = fronts.get(tab);
+            let chrome = match front {
+                Some(Some(_)) => ViewChrome::Drawing,
+                Some(None) => ViewChrome::Closed,
                 None if closed => ViewChrome::Closed,
-                None if view.pauses => ViewChrome::Paused,
+                None if view.takes.pauses => ViewChrome::Paused,
                 None => ViewChrome::Drawing,
             };
+            // Kept as it was while no terminal shows it.
+            let window = front.copied().flatten().or(view.window).unwrap_or_default();
+            let new_window = (view.takes.windows && view.window != Some(window)).then(|| {
+                view.window = Some(window);
+                ToView::Window(window)
+            });
             if view.told && view.chrome == chrome {
-                return !view.tx.is_closed();
+                return new_window.is_none_or(|w| view.tx.send(ServerMsg::View(w)).is_ok())
+                    && !view.tx.is_closed();
             }
             (view.told, view.chrome) = (true, chrome);
             let say = match chrome {
@@ -977,7 +1004,7 @@ impl Server {
             // Whether to have Chrome is said first, as a starting view waits
             // for it.
             let at = at.get(pane).map(|at| ToView::At(at.clone()));
-            [Some(say), at]
+            [Some(say), at, new_window]
                 .into_iter()
                 .flatten()
                 .all(|say| view.tx.send(ServerMsg::View(say)).is_ok())

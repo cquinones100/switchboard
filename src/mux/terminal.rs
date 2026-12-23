@@ -17,6 +17,10 @@
 //! cell. The panes keep the cell the window's pixels make, so the apps lay
 //! pictures out as before.
 //!
+//! Each terminal's own cell is kept with the client too, with the scale of
+//! the screen its window is on (`Window`), for the browser view its tab
+//! shows, since two terminals' may differ (src/browser/zoom.rs).
+//!
 //! Its colours: the text's, the background's and the sixteen of its
 //! palette, asked with OSC 10, 11 and 4 as it attaches (`queries`) and
 //! read from its answers among the keys it sends (`Server::terminal_reply`),
@@ -34,7 +38,18 @@ pub use switchboard_ui::terminal::{Colors, ask, queries};
 
 use alacritty_terminal::vte::ansi::Rgb;
 
-use super::server::Server;
+use serde::{Deserialize, Serialize};
+
+use super::server::{ClientId, Server};
+
+/// A terminal's window, as its client says it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Window {
+    /// A cell's width and height in pixels.
+    pub cell: Option<(u16, u16)>,
+    /// Device pixels to a point of the screen it is on, in hundredths.
+    pub scale: Option<u16>,
+}
 
 /// What the server keeps of the terminal attached last.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -78,6 +93,17 @@ pub fn draws_sixel(raw: &[u8]) -> Option<bool> {
 }
 
 impl Server {
+    /// A client's window as it said it, its cell given to every pane.
+    pub(super) fn client_window(&mut self, id: ClientId, window: Window) {
+        if let Some(c) = self.clients.get_mut(&id) {
+            c.dirty |= c.window != window;
+            c.window = window;
+        }
+        if let Some(cell) = window.cell {
+            self.terminal_cell(cell);
+        }
+    }
+
     /// A cell's size as a terminal said it: kept for the panes to come and
     /// given to every pane's PTY now, when it changed.
     pub fn terminal_cell(&mut self, cell: (u16, u16)) {
