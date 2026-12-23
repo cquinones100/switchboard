@@ -19,7 +19,8 @@
 //! which it answers on `/api/say`. The server says what a phone sees and
 //! may do, and refuses the rest (src/mux/frontends/limits.rs). Beside it
 //! are a picture from the phone's photo library, handed to the server to be
-//! kept until a message names it, a Claude tab's screen and the keys pressed
+//! kept until a message names it, the pictures sent and shown, read of the
+//! server by the process's own connection, a Claude tab's screen and the keys pressed
 //! in it, asked for with commands that refuse a pane not running Claude
 //! (a pane is taken only when the server lists it as a Claude tab's), and
 //! the phone disconnecting itself (asked about first in the app): its own
@@ -48,8 +49,9 @@ use axum::routing::{get, post};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
+use switchboard_protocol::PictureId;
 use switchboard_protocol::action::{Target, names};
-use switchboard_protocol::frontend::{FrontendMessage, Run};
+use switchboard_protocol::frontend::{FrontendMessage, Run, Wanted};
 use switchboard_protocol::server::Reply;
 use switchboard_protocol::state::{ClaudeState, Tab};
 use tokio::sync::mpsc;
@@ -272,6 +274,7 @@ fn routes(app: Arc<App>) -> Router {
             "/api/tabs/{pane}/image",
             post(image).layer(DefaultBodyLimit::max(images::MAX_BYTES)),
         )
+        .route("/api/pictures/{id}", get(picture))
         .route("/api/tabs/{pane}/screen", get(screen))
         .route("/api/tabs/{pane}/keys", post(keys))
         .route("/api/push/key", get(push_key))
@@ -882,6 +885,37 @@ async fn image(
         Some(Answered::Reply(Reply::Refused { why })) => refused(StatusCode::BAD_REQUEST, &why),
         _ => refused(StatusCode::SERVICE_UNAVAILABLE, relay::DOWN),
     }
+}
+
+/// A picture sent to a Claude or shown by one, read of the server, which
+/// says whether a phone may see it. It comes by a request of its own, never
+/// on an app's stream, where a large one would hold up what comes after it.
+async fn picture(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
+    let wanted = Wanted::Picture {
+        picture: PictureId(id),
+    };
+    let ask = |request| FrontendMessage::Ask { request, wanted };
+    match app.standing.ask(ask).await {
+        Some(Answered::Reply(reply)) => picture_file(reply),
+        _ => refused(StatusCode::SERVICE_UNAVAILABLE, relay::DOWN),
+    }
+}
+
+/// A picture read, as a file the phone keeps: its id is never another's.
+pub(super) fn picture_file(reply: Reply) -> Response {
+    let read = match reply {
+        Reply::Picture { media, data, .. } => util::unbase64(data.as_bytes()).map(|b| (media, b)),
+        _ => None,
+    };
+    let Some((media, bytes)) = read else {
+        return (StatusCode::NOT_FOUND, "Not here").into_response();
+    };
+    let kept = "private, max-age=2592000, immutable";
+    let headers = [
+        (header::CONTENT_TYPE, media.as_str()),
+        (header::CACHE_CONTROL, kept),
+    ];
+    (headers, bytes).into_response()
 }
 
 /// Why the screen view can't go on: the tab is gone from the stream, its

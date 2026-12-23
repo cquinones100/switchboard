@@ -919,69 +919,9 @@ async function runAgreed(action, on, given) {
 const offersOn = async (on) => (await askFor({ type: "offers", on })).offers;
 const choicesOf = (offers, action, need) => ((offers.find((o) => o.action === action) || { choices: {} }).choices[need] || []);
 
-// ── Pictures ──
-// A picture is asked for by its id as it is first drawn, and kept while its
-// tab is open, so a channel drawn again asks for none twice.
-const pictures = new Map(); // id → { url, wait }
-
-function pictureUrl(id) {
-  const kept = pictures.get(id);
-  if (kept) return kept.wait;
-  const one = { url: null, wait: null };
-  one.wait = askFor({ type: "picture", picture: id }).then(
-    ({ media, data }) => {
-      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
-      one.url = URL.createObjectURL(new Blob([bytes], { type: media }));
-      if (pictures.get(id) !== one) URL.revokeObjectURL(one.url);
-      return one.url;
-    },
-    (e) => {
-      // Asked for again when drawn again, but for one that is gone.
-      if (!e.refused) pictures.delete(id);
-      return null;
-    },
-  );
-  pictures.set(id, one);
-  return one.wait;
-}
-
-// One sent from here, shown from what was chosen.
-function keepPicture(id, url) {
-  pictures.set(id, { url, wait: Promise.resolve(url) });
-}
-
-function letPicturesGo() {
-  for (const { url } of pictures.values()) if (url) URL.revokeObjectURL(url);
-  pictures.clear();
-}
-
-// An image element showing a picture, asked for once it comes near the
-// screen where the browser can tell.
-const nearing =
-  typeof IntersectionObserver === "function"
-    ? new IntersectionObserver((entries) => {
-        for (const { isIntersecting, target } of entries) {
-          if (!isIntersecting) continue;
-          nearing.unobserve(target);
-          showIn(target);
-        }
-      }, { rootMargin: "400px" })
-    : null;
-
-async function showIn(img) {
-  const url = await pictureUrl(img.pictureId);
-  if (url) img.setAttribute("src", url);
-}
-
-function picture(id, attrs) {
-  const kept = pictures.get(id);
-  const img = el("img", { ...attrs, src: kept && kept.url });
-  img.pictureId = id;
-  if (kept && kept.url) return img;
-  if (nearing) nearing.observe(img);
-  else showIn(img);
-  return img;
-}
+// A picture sent or shown, by its id: a request of its own, which the
+// browser keeps, so a large one holds up nothing on the stream.
+const pictureAt = (id) => "/api/pictures/" + encodeURIComponent(id);
 
 // The computer's name (phone.json's `name`, else its host name) in its own
 // color, which tells this computer's app from another's on the phone.
@@ -1429,7 +1369,7 @@ function drawerList() {
   const searching = words.length > 0;
   const filtered = !searching && repoFilter !== null;
   const all = groups(words, filtered ? (t) => t.repo === repoFilter : null);
-  if (!state.tabs.length) list.append(el("div", { class: "empty" }, "No tab is running Claude."));
+  if (!state.tabs.length) list.append(el("div", { class: "empty" }, state.live || state.lastHeard ? "No tab is running Claude." : "Switchboard can't be reached on the computer."));
   else if (searching && !all.length) {
     list.append(
       el("div", { class: "empty" }, "No tab matches ", el("b", {}, state.search.trim())),
@@ -2236,6 +2176,16 @@ function openOpened() {
   return true;
 }
 
+// The tab the app started for, once the first tabs come, unless something
+// else has been opened since.
+function openWanted() {
+  const n = state.wanted;
+  state.wanted = null;
+  if (!n || state.open || state.menu || state.panel || !state.tabs.some((t) => number(t) === n)) return false;
+  openTab(n);
+  return true;
+}
+
 async function setReminder(n, when, note, refused) {
   if (!when) {
     refused.replaceChildren(el("span", {}, "Choose a time, or type one."));
@@ -2374,7 +2324,7 @@ function drawerParts() {
     el("button", { class: "icon new-tab", "aria-label": "New tab", onclick: () => newTabSheet(null) }, "+"),
     el("button", { class: "icon phone-menu", "aria-label": "This phone's menu", "aria-haspopup": "menu", onclick: () => phoneMenu() }, "⋯"),
   );
-  const offline = el("div", { class: "offline-slot" }, state.live ? null : el("div", { class: "offline-line" }, reconnecting() ? "Reconnecting…" : "Last heard " + ago(state.lastHeard) + " · trying again"));
+  const offline = el("div", { class: "offline-slot" }, state.live ? null : el("div", { class: "offline-line" }, reconnecting() ? "Reconnecting…" : (state.lastHeard ? "Last heard " + ago(state.lastHeard) : "Not heard from yet") + " · trying again"));
   return { box, head, offline, list: drawerList() };
 }
 
@@ -2421,6 +2371,7 @@ function openTab(n) {
   const overAView = history.state && history.state.view;
   if (overAView) return closePanel(() => openTab(n));
   state.open = n;
+  state.wanted = null;
   state.messages = [];
   state.turnsLoaded = false;
   state.from = 0;
@@ -2433,7 +2384,6 @@ function openTab(n) {
   state.unfolded = new Set();
   state.turnKeys = [];
   while (state.chosen.length) drop(0);
-  letPicturesGo();
   state.full = null;
   state.whole = false;
   setAddress(n);
@@ -2463,10 +2413,8 @@ function takeTurns() {
   // The pictures Claude shows turned off (or on) on the computer: the turns
   // loaded by scrolling up hold them too, so none stay.
   const isTurned = isSame && read.shows_pictures !== state.showsPictures;
-  if (isTurned) {
-    letPicturesGo();
-    betweenTouches(() => wholeShown && wholeShown.remove());
-  }
+  // One of Claude's shown whole goes with them.
+  if (isTurned && state.messages.some((m) => m.who === "look" && m.images.includes(state.full))) state.full = null;
   const keeps = isSame && !isTurned && read.from > state.from && reaches;
   // Taken again, a channel scrolled up to read stays where it is.
   const startsAgain = !isSame || (read.from > state.from && !keeps);
@@ -2984,7 +2932,7 @@ function message(m, i, all) {
           const shot = el(
             "button",
             { class: "shot", "aria-label": "Show " + (title ? title : "the image") + " whole", onclick: () => { state.full = name; render(); } },
-            picture(name, { alt: m.who === "you" ? "An image you sent" : "A picture Claude showed" }),
+            el("img", { src: pictureAt(name), alt: m.who === "you" ? "An image you sent" : "A picture Claude showed", loading: "lazy" }),
           );
           return title ? el("figure", { class: "titled" }, shot, el("figcaption", {}, title)) : shot;
         }),
@@ -3039,7 +2987,7 @@ function full() {
     state.full = null;
     render();
   };
-  return zoomable(picture(name, { alt: "The image, whole", draggable: "false" }), closed, () => state.full === name);
+  return zoomable(el("img", { src: pictureAt(name), alt: "The image, whole", draggable: "false" }), closed, () => state.full === name);
 }
 
 // The box an image (or a diagram) is shown whole in, from its element, with
@@ -3547,7 +3495,7 @@ function composer() {
         for (const c of chosen) images.push(await upload(n, c.file));
         const given = { ...(text ? { words: [text] } : {}), ...(images.length ? { pictures: images } : {}) };
         await runAction("message", onPane(n), given);
-        chosen.forEach((c, i) => keepPicture(images[i], c.url));
+        for (const c of chosen) URL.revokeObjectURL(c.url);
         // Only while its channel is still the one open.
         if (state.open === n) {
           const places = state.messages.map((m) => (m.offset === undefined ? -1 : m.offset));
@@ -3988,7 +3936,6 @@ function toDrawer() {
   state.open = null;
   setAddress("");
   followShown();
-  letPicturesGo();
   render();
 }
 
@@ -5278,7 +5225,7 @@ function takeStreamed() {
   if (state.menu && state.menu.panel) staleMenu();
   else if (state.menu && state.menu.pane !== null && !state.tabs.some((t) => number(t) === state.menu.pane)) closeMenu();
   if (!state.views) closePanel();
-  if (openOpened()) return readFresh(isHeld);
+  if (openOpened() || (isHeld && openWanted())) return readFresh(isHeld);
   render();
   drawPanel();
   reloadTabView();
@@ -5571,7 +5518,7 @@ function turnedAway() {
 // forgotten, so no swipe brings it back.
 function putAway() {
   holding = holdingNothing();
-  letPicturesGo();
+  state.wanted = null;
   state.tabs = [];
   state.views = null;
   if (state.menu) closeMenu();
@@ -5629,7 +5576,11 @@ async function start() {
   const carried = takeCarriedTap();
   const wanted = carried ? carried.was : decodeURIComponent(location.hash.slice(1));
   if (wanted && state.tabs.some((t) => number(t) === wanted)) openTab(wanted);
-  else render();
+  else {
+    // With the computer's server down, opened once its tabs come.
+    state.wanted = (!hasTabs && wanted) || null;
+    render();
+  }
   takeTurns();
   edgeSwipe();
   hintPanel();

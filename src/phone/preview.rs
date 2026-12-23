@@ -37,13 +37,14 @@ use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde_json::{Value, json};
-use switchboard_protocol::frontend::FrontendMessage;
+use switchboard_protocol::PictureId;
+use switchboard_protocol::frontend::{FrontendMessage, Wanted};
 use switchboard_protocol::server::ServerMessage;
 use switchboard_protocol::state::{Holds, Part};
 use tokio::sync::{broadcast, mpsc, watch};
 
 use super::relay::{self, AppEvent, Opening};
-use super::web::{events_of, refused};
+use super::web::{events_of, picture_file, refused};
 use crate::mux::PaneId;
 use crate::mux::frontends::making;
 use crate::remote::images;
@@ -232,6 +233,7 @@ fn routes(preview: Arc<Preview>) -> Router {
             "/api/tabs/{pane}/image",
             post(image).layer(DefaultBodyLimit::max(images::MAX_BYTES)),
         )
+        .route("/api/pictures/{id}", get(picture))
         .route("/api/tabs/{pane}/screen", get(screen))
         .route("/api/tabs/{pane}/keys", post(keys))
         .route("/api/disconnect", post(disconnect))
@@ -661,6 +663,16 @@ async fn image(
     match preview.made().keep_image(&body) {
         Ok(id) => axum::Json(json!({"id": id})).into_response(),
         Err(why) => refused(StatusCode::BAD_REQUEST, &why),
+    }
+}
+
+async fn picture(State(preview): State<Arc<Preview>>, UrlPath(id): UrlPath<String>) -> Response {
+    let wanted = Wanted::Picture {
+        picture: PictureId(id),
+    };
+    match preview.made().reply_to(&wanted) {
+        Ok(reply) => picture_file(reply),
+        Err(why) => refused(StatusCode::NOT_FOUND, &why),
     }
 }
 

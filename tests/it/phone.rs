@@ -1506,6 +1506,43 @@ const tabs = [{ pane: "%5", index: 2, name: "phone", state: "idle" }];
     );
 }
 
+/// The app started while the computer's server is down says so, and opens
+/// the tab it was started for once its tabs come; skipped without Node.
+#[test]
+fn an_app_started_with_the_server_down_opens_its_tab_once_it_is_back() {
+    let script = [CHANNEL_PAGE, COMPUTER, LOADED, r##"
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+(async () => {
+  await wait(5);
+  ctx.location.hash = "#5";
+  computer.route = () => Promise.resolve({ ok: true, status: 200, json: async () => ({ paired: true, computer: "mac" }) });
+  vm.runInContext("start()", ctx);
+  await wait(5);
+  heard({ stream: "stream", screen: true });
+  heard({ live: false });
+  await wait(5);
+  console.log("down=" + app.querySelector(".offline-line").textContent + "|" + app.querySelector(".empty").textContent);
+  tell([{ pane: "%5", index: 2, name: "phone", state: "idle" }]);
+  await wait(5);
+  console.log("back=" + vm.runInContext("state.open + ' ' + state.live", ctx));
+  process.exit(0);
+})();
+"##]
+    .concat();
+    let Some(stdout) = run_app_js(&script) else {
+        return;
+    };
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "down=Not heard from yet · trying again|Switchboard can't be reached on the computer.",
+            "back=5 true",
+        ],
+        "{stdout}"
+    );
+}
+
 /// Pasting into the composer (assets/phone/app.js's `composer`) adds the
 /// clipboard's PNG, JPEG, GIF and WebP images to the ones waiting over it,
 /// as + does, leaving its text to paste as the browser would, and adds none
@@ -4609,6 +4646,28 @@ mod preview_server {
         assert_eq!(note["note"]["title"], "Plan - Orders Migration");
     }
 
+    /// A picture comes by a request of its own, never on the stream.
+    #[test]
+    fn the_preview_hands_out_its_pictures_by_their_ids() {
+        let at = preview(&assets());
+        let (_app, first) = App::open(at, &[11, 12, 13, 14, 15, 16, 31]);
+        let mut ids = Vec::new();
+        for part in first["messages"].as_array().unwrap() {
+            for held in part["parts"].as_array().into_iter().flatten() {
+                let said = held["conversation"]["messages"].as_array();
+                let pictures = said.into_iter().flatten();
+                let pictures = pictures.flat_map(|m| m["pictures"].as_array().unwrap().clone());
+                ids.extend(pictures.map(|p| p["id"].as_str().unwrap().to_string()));
+            }
+        }
+        assert!(!ids.is_empty(), "a made-up tab shows one: {first}");
+        let (status, body) = http(at, "GET", &format!("/api/pictures/{}", ids[0]), None);
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("<svg"), "{body}");
+        let (status, _) = http(at, "GET", "/api/pictures/none.png", None);
+        assert_eq!(status, 404);
+    }
+
     /// The preview stamps app.js with its own build, as the phone server
     /// stamps app.js and sw.js.
     #[test]
@@ -4908,7 +4967,6 @@ fn a_look_with_the_setting_off_reaches_nothing_on_the_phone() {
 #[test]
 fn a_looks_pictures_show_in_the_channel_and_whole_on_a_tap() {
     let script = [CHANNEL_PAGE, COMPUTER, LOADED, r##"
-computer.answer = () => refuse("It is no longer kept.");
 vm.runInContext(`
   state.me = { paired: true, computer: "mac" };
   listen();
@@ -4925,6 +4983,7 @@ const messages = [
 vm.runInContext("state.messages = " + JSON.stringify(messages) + "; render(true);", ctx);
 const shots = app.querySelectorAll("button.shot");
 console.log("shots=" + shots.length);
+console.log("from=" + app.querySelectorAll("img").map((i) => i.src).join(","));
 console.log("titles=" + app.querySelectorAll("figcaption").map((c) => c.textContent).join(","));
 shots[1].click();
 console.log("whole=" + vm.runInContext("state.full", ctx));
@@ -4936,7 +4995,12 @@ console.log("whole=" + vm.runInContext("state.full", ctx));
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(
         lines,
-        ["shots=2", "titles=tab-3 Before,tab-3 After", "whole=b.png"],
+        [
+            "shots=2",
+            "from=/api/pictures/a.png,/api/pictures/b.png",
+            "titles=tab-3 Before,tab-3 After",
+            "whole=b.png",
+        ],
         "{stdout}"
     );
 }

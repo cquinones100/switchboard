@@ -232,7 +232,7 @@ impl Made {
         Some((ServerMessage::Outcome { request, outcome }, replies))
     }
 
-    fn reply_to(&self, wanted: &Wanted) -> Result<Reply, String> {
+    pub fn reply_to(&self, wanted: &Wanted) -> Result<Reply, String> {
         let gone = "It isn't there any more.";
         Ok(match wanted {
             Wanted::Earlier { pane, before } => {

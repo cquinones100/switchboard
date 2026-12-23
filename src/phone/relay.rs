@@ -14,7 +14,7 @@
 //! whether or not an app is open: a tab that starts waiting, and a reminder
 //! that comes due, is known from its states. It also asks what no app's
 //! stream can: a phone paired, which has no stream yet, and a picture sent
-//! by an app, which comes as its own request.
+//! by an app or drawn in it, each a request of its own.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
