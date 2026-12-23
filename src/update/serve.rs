@@ -394,20 +394,24 @@ impl Updates {
 
 /// After a restart on a new build, the installed macOS app brought to it too
 /// (`super::app`), off the server's task and in a process of its own, since
-/// it may build the app for minutes. Only what stops it is said.
+/// it may build the app for minutes. Only what stops it is said. Not after a
+/// server with a state of its own, whose home, and app, are your workspace's.
 pub fn bring_app(ctx: &mut dyn Ctx) {
-    let is_wanted = super::install::installed_app().is_some() && !crate::demo::running();
+    let is_wanted = super::install::installed_app().is_some()
+        && !crate::demo::running()
+        && !crate::setup::state_of_its_own();
     let Some(binary) = crate::mux::upgrade::binary().filter(|_| is_wanted) else {
         return;
     };
-    if tokio::runtime::Handle::try_current().is_err() {
-        return;
-    }
     let tx = ctx.answers(None);
-    tokio::task::spawn_blocking(move || {
+    // A thread of its own, since the runtime waits for a blocking task as the
+    // server ends, which would hold its lock until the build was done.
+    std::thread::spawn(move || {
         let ran = Process::new(binary)
             .args(["update", "--app-after-restart"])
             .stdin(Stdio::null())
+            // It goes on when the server ends, with no one to read it.
+            .stdout(Stdio::null())
             .output();
         let why = match ran {
             Ok(ran) if ran.status.success() => return,

@@ -15,6 +15,14 @@ public final class Connection {
         case ended(String?)
         /// The server went away without a word.
         case gone
+
+        public var isServerTooOld: Bool {
+            switch self {
+            case .serverTooOld: true
+            case .otherVersion(let version): version <= Wire.version
+            case .ended, .gone: false
+            }
+        }
     }
 
     /// How long the server has to answer an attach.

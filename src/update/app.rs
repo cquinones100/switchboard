@@ -52,7 +52,7 @@ pub fn bring_to_this_build(is_asked: bool) -> Result<()> {
         .ok_or_else(|| anyhow!("there is no {} in ~/Applications", install::MAC_BUNDLE))?;
     let is_replaced = match latest::checkout() {
         Some(checkout) => from_clone(&app, &checkout.dir, is_asked)?,
-        None if super::looks_by_itself() => from_release(&app)?,
+        None if super::is_release_build() || super::looks_by_itself() => from_release(&app)?,
         None => bail!("this switchboard was built from source, and its clone isn't known"),
     };
     // Listed now, since one may have been opened, or quit, while the new one

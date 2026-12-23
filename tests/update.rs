@@ -639,6 +639,7 @@ fn a_restart_brings_an_installed_app_to_its_build_and_opens_it_again() {
         ("SWITCHBOARD_UPDATES", "on"),
         ("GH_TOKEN", ""),
         ("GITHUB_TOKEN", ""),
+        ("SWITCHBOARD_STATE_DIR", ""),
     ]);
     let opened = server.home.join("opened");
     for opener in ["open", "gio", "xdg-open"] {

@@ -61,12 +61,19 @@ final class BuildTests: XCTestCase {
         XCTAssertEqual(same.upgrade(to: release, isStillTooOld: true), "it failed\n")
     }
 
-    func testAnAppBuiltFromACloneHasTheCloneBuilt() throws {
-        XCTAssertNil(
-            try server(at: "0.10.0 (ccccccc)").upgrade(to: fromClone, isStillTooOld: false))
-        XCTAssertNil(
-            try server(at: "0.10.0 (aaaaaaa)").upgrade(to: fromClone, isStillTooOld: false))
-        XCTAssertEqual(asked, ["upgrade", "upgrade --latest", "upgrade"])
+    func testAnAppBuiltFromACloneHasTheCloneBuiltOnceTheBinaryIsntEnough() throws {
+        let server = try server(at: "0.10.0 (ccccccc)")
+        XCTAssertNil(server.upgrade(to: fromClone, isStillTooOld: false))
+        XCTAssertEqual(asked, ["upgrade"])
+        XCTAssertNil(server.upgrade(to: fromClone, isStillTooOld: true))
+        XCTAssertEqual(asked, ["upgrade", "upgrade --latest"])
+    }
+
+    func testOnlyAServerOfNoNewerProtocolIsTooOld() {
+        XCTAssertTrue(Connection.End.serverTooOld.isServerTooOld)
+        XCTAssertTrue(Connection.End.otherVersion(Wire.version - 1).isServerTooOld)
+        XCTAssertFalse(Connection.End.otherVersion(Wire.version + 1).isServerTooOld)
+        XCTAssertFalse(Connection.End.gone.isServerTooOld)
     }
 
     func testTheAppIsUpdatedByTheBinary() throws {

@@ -103,8 +103,8 @@ public struct Status: Equatable {
                     title: "The switchboard program is too old for the app",
                     detail: isRelease
                         ? """
-                        The server was restarted on it and still can't draw for the app. \
-                        Upgrading again installs the app's own build of it first.
+                        The app's own release of it was installed and the server restarted on it, \
+                        and it still can't draw for the app.
                         """
                         : """
                         The server was restarted on the latest main and still can't draw for the \

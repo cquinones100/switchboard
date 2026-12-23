@@ -1497,6 +1497,7 @@ fn a_restart_builds_the_clones_app_when_it_changed() {
         let (server, _bin) = TestServer::start_from_copy_with_env(&[
             ("SWITCHBOARD_MAIN_CLONE", main.to_str().unwrap()),
             ("SWITCHBOARD_BUILT_FROM", built),
+            ("SWITCHBOARD_STATE_DIR", ""),
         ]);
         let trusted = server.home.join(".config/switchboard/trusted-dirs");
         std::fs::create_dir_all(trusted.parent().unwrap()).unwrap();

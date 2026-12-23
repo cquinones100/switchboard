@@ -23,21 +23,19 @@ public struct Server {
     /// didn't. The installed binary is first replaced by the app's release
     /// when it is older, or when a restart on it was tried and wasn't enough
     /// (`isStillTooOld`). No release has the commit of an app built from a
-    /// clone: unless the binary is of it, the clone's latest main is built and
-    /// restarted on (`switchboard upgrade --latest`), after a restart on the
-    /// binary, since only a server itself built from a clone can.
+    /// clone, so then the clone's latest main is built and restarted on
+    /// (`switchboard upgrade --latest`), which puts it in place of the binary:
+    /// never while the binary itself will do.
     public func upgrade(to app: AppBuild?, isStillTooOld: Bool) -> String? {
         guard let app else { return said(by: ["upgrade"], seconds: 60) }
         // git, and what the setup looks for, are on your shell's PATH.
         let environment = ShellEnvironment.read(from: environment) ?? environment
-        let installed = installedBuild
         guard app.isRelease else {
-            let failure = said(by: ["upgrade"], seconds: 60)
-            let isTheApps = app.build.commit != nil && installed?.commit == app.build.commit
-            return isTheApps || failure != nil
-                ? failure
-                : said(by: ["upgrade", "--latest"], in: environment, seconds: Self.patience)
+            return isStillTooOld
+                ? said(by: ["upgrade", "--latest"], in: environment, seconds: Self.patience)
+                : said(by: ["upgrade"], seconds: 60)
         }
+        let installed = installedBuild
         if isStillTooOld || installed?.isOlder(than: app.build) != false {
             let failure = said(
                 by: ["update", "--tag", "v\(app.build.version)", "--force"], in: environment,

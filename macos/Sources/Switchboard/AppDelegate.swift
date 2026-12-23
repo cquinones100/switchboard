@@ -36,8 +36,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let spotlight = Spotlight()
     /// Chosen in Spotlight before the workspace showed.
     private var chosen: Spotlight.Chosen?
-    /// Whether the server was upgraded for the attach under way.
-    private var wasUpgraded = false
+    /// How often the server was upgraded for the attach under way: once on
+    /// the installed binary, and again, by itself, when that wasn't enough.
+    private var upgrades = 0
     private let build = AppBuild(info: Bundle.main.infoDictionary ?? [:])
     /// Whether the installed app was updated for it.
     private var wasAppUpdated = false
@@ -205,9 +206,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func act(_ remedy: Status.Remedy) {
         switch remedy {
         case .tryAgain, .open:
-            (wasUpgraded, wasAppUpdated) = (false, false)
+            (upgrades, wasAppUpdated) = (0, false)
             attach()
-        case .upgrade: upgrade()
+        case .upgrade:
+            upgrades = 0
+            upgrade()
         case .updateApp: updateApp()
         }
     }
@@ -272,7 +275,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case .screen where window.contentView !== workspace: break
         default: return workspace.take(message)
         }
-        (wasUpgraded, wasAppUpdated) = (false, false)
+        (upgrades, wasAppUpdated) = (0, false)
         // In the window first, whose title and appearance the screen sets.
         window.contentView = workspace
         workspace.take(message)
@@ -295,9 +298,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func end(_ why: Connection.End) {
+        if why.isServerTooOld, upgrades == 1 { return upgrade() }
         show(
             .after(
-                why, wasUpgraded: wasUpgraded, wasAppUpdated: wasAppUpdated,
+                why, wasUpgraded: upgrades > 0, wasAppUpdated: wasAppUpdated,
                 isRelease: build?.isRelease ?? false))
     }
 
@@ -305,12 +309,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let server else { return attach() }
         show(.upgrading)
         let app = build
-        let isStillTooOld = wasUpgraded
+        let isStillTooOld = upgrades > 0
         DispatchQueue.global(qos: .userInitiated).async {
             let failure = server.upgrade(to: app, isStillTooOld: isStillTooOld)
             DispatchQueue.main.async {
                 if let failure { return self.show(.notUpgraded(failure)) }
-                self.wasUpgraded = true
+                self.upgrades += 1
                 self.attach()
             }
         }
