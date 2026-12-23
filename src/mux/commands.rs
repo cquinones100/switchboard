@@ -432,15 +432,15 @@ pub const USAGE: &[(&str, &str)] = &[
 pub const TAKES_STDIN: &[&str] = &["hook"];
 
 /// A command's arguments: its flags, with or without a value, and the rest.
-struct Args {
+pub(super) struct Args {
     flags: Vec<(char, Option<String>)>,
-    rest: Vec<String>,
+    pub(super) rest: Vec<String>,
 }
 
 impl Args {
     /// Reads `-x` flags (those in `with_value` take the next argument) up to
     /// the first argument that isn't one, or `--`.
-    fn parse(args: &[String], with_value: &str) -> Result<Args, String> {
+    pub(super) fn parse(args: &[String], with_value: &str) -> Result<Args, String> {
         let mut flags = Vec::new();
         let mut i = 0;
         while i < args.len() {
@@ -490,7 +490,7 @@ impl Args {
         self.flags.iter().any(|(g, _)| *g == f)
     }
 
-    fn value(&self, f: char) -> Option<&str> {
+    pub(super) fn value(&self, f: char) -> Option<&str> {
         self.flags
             .iter()
             .rev()
@@ -602,6 +602,7 @@ impl Server {
             "respawn-pane" => self.cmd_respawn(rest, cwd, caller),
             "respawn-program" => self.cmd_respawn_program(rest, cwd, caller),
             "move-in-place" => self.cmd_move_in_place(caller),
+            "clear-worktree" => self.cmd_clear_worktree(rest, caller),
             "send-keys" => self.cmd_send_keys(rest, caller),
             "capture-pane" => self.cmd_capture(rest, caller),
             "select-pane" => self.cmd_select_pane(rest, caller),
@@ -901,7 +902,7 @@ impl Server {
             })
     }
 
-    fn pane_from(&self, a: &Args, caller: Option<PaneId>) -> Result<PaneId, String> {
+    pub(super) fn pane_from(&self, a: &Args, caller: Option<PaneId>) -> Result<PaneId, String> {
         match a.value('t') {
             Some(t) => match self.parse_target(t)? {
                 Target::Pane(p) => Ok(p),
@@ -1329,9 +1330,8 @@ impl Server {
     /// tab. Switchboard's own programs (Notes, the worktree commands, the
     /// landing lock, the Slack relay) ask without `by_hand` and keep doing
     /// what they need. Arguments it can't read, or a target it can't find,
-    /// are left to the command, which fails with the same error and no box,
-    /// since a mistyped command is no refusal.
-    fn refuse_by_hand(
+    /// are left to the command, which fails with the same error and no box.
+    pub(super) fn refuse_by_hand(
         &self,
         name: &str,
         rest: &[String],
@@ -1343,8 +1343,8 @@ impl Server {
             // `answer` presses a prompt's option for whoever asks, so it
             // isn't one more way for a Claude to approve what it asked
             // permission for; send-keys typed in a pane still reaches any
-            // pane, as before. `move-in-place` takes off marks a pane may not.
-            "answer" | "move-in-place" => Err(format!(
+            // pane. The other two change marks a pane may not.
+            "answer" | "move-in-place" | "clear-worktree" => Err(format!(
                 "switchboard {name} is asked by Switchboard's own programs, not typed in a pane"
             )),
             "set" => {

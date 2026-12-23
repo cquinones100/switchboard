@@ -1972,7 +1972,7 @@ mod tests {
             "the items of the tabs still open are never taken again"
         );
 
-        // queue-and-clean's cleanup takes the worktree away under the pane:
+        // The worktree taken away under the pane:
         // landing, it keeps its place and its item.
         w.tab(first).in_worktree = false;
         w.tab(first).in_main = false;

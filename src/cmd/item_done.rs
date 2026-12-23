@@ -43,7 +43,10 @@
 //!    off in Settings, the commit not there yet) is said and leaves the rest
 //!    to go on, since the work is safe either way;
 //! 4. removes the worktree from the main clone, deletes the branch (`-D`,
-//!    since a squash leaves it looking unmerged).
+//!    since a squash leaves it looking unmerged). Run by the Claude that
+//!    works in the worktree, in a Switchboard pane, it leaves both to the
+//!    restart that follows (`cmd::leave_worktree`), so none of that Claude's
+//!    commands runs from a directory that is gone.
 //!
 //! The tick comes before the removal, so an item is never unticked with
 //! its worktree gone, which autopilot and `wt` would take as free. It
@@ -59,7 +62,9 @@ use std::process::ExitCode;
 
 use crate::autopilot::issues::{self, Closed};
 use crate::cmd::landing;
+use crate::cmd::leave_worktree::Cleared;
 use crate::integrations::github::Repo;
+use crate::mux::socket;
 use crate::notes::format::{Doc, toggle_check};
 use crate::notes::render;
 use crate::notes::store::notes_dir;
@@ -71,7 +76,8 @@ use crate::{util, worktree};
 const USAGE: &str = "Usage: switchboard item-done --says '<what it does now>' [--hash <commit>] [--already-on <branch>] [--merged-pr-head <commit>] [--checked-in <branch>] [--without-asking] [--close-issue] [<worktree>]\n\n\
      Ticks the item the worktree's branch was started for, with its Done line,\n\
      or closes the GitHub issue it was started from with that line as its comment,\n\
-     then removes the worktree and its branch once nothing in them would be lost.\n\n  \
+     then removes the worktree and its branch once nothing in them would be lost,\n\
+     or, run by the Claude working there in a pane, leaves that to switchboard respawn.\n\n  \
      --says            what the item does now, in prose, ending the Done line\n  \
      --hash            the commit that did it (the worktree's HEAD by default)\n  \
      --already-on      the item was found done on that branch\n  \
@@ -150,7 +156,13 @@ pub fn main(args: Vec<String>) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match run(&given, &notes_dir(), &close_on_github, &merged_on_github) {
+    match run(
+        &given,
+        &notes_dir(),
+        &close_on_github,
+        &merged_on_github,
+        &left_to_the_restart,
+    ) {
         Ok(lines) => {
             for line in lines {
                 println!("{line}");
@@ -199,8 +211,31 @@ fn merged_on_github(main: &Path, branch: &str, commit: &str) -> Result<bool, Str
 /// What asks GitHub for a merged PR's head, `merged_on_github` but in tests.
 type Merged<'a> = &'a dyn Fn(&Path, &str, &str) -> Result<bool, String>;
 
+/// Whether the restart of this pane is to remove the worktree: asked of the
+/// server by a Claude in a pane, which keeps it only for the worktree that
+/// pane's Claude works in. Never for a main clone whose path queue-and-clean
+/// can't put in the restart's command (a single quote in it), which no
+/// restart follows.
+fn left_to_the_restart(cleared: &Cleared) -> bool {
+    let run_by_claude = std::env::var("CLAUDE_CODE_SESSION_ID").is_ok_and(|id| !id.is_empty());
+    let restart_follows =
+        run_by_claude && socket::in_pane() && !cleared.main.to_string_lossy().contains('\'');
+    restart_follows
+        && serde_json::to_string(cleared)
+            .is_ok_and(|json| socket::ask_ok(&["clear-worktree", &json]).is_ok())
+}
+
+/// What leaves the removal to the restart, `left_to_the_restart` but in tests.
+type Leave<'a> = &'a dyn Fn(&Cleared) -> bool;
+
 /// The steps, as the module's opening says; the lines to print.
-fn run(given: &Given, notes: &Path, close: Close, merged: Merged) -> Result<Vec<String>, String> {
+fn run(
+    given: &Given,
+    notes: &Path,
+    close: Close,
+    merged: Merged,
+    left: Leave,
+) -> Result<Vec<String>, String> {
     let git = |dir: &Path, args: &[&str]| {
         worktree::git(dir, args).map_err(|e| format!("git {}: {}", args[0], first_line(&e)))
     };
@@ -337,14 +372,24 @@ fn run(given: &Given, notes: &Path, close: Close, merged: Merged) -> Result<Vec<
             given, &top, landed, &hash, &done, &repo, number, close,
         ));
     }
-    let top_text = top.to_string_lossy().into_owned();
-    git(&main, &["worktree", "remove", &top_text])
-        .map_err(|e| e.replacen("git worktree:", "git worktree remove:", 1))?;
-    out.push(format!("removed: {top_text}"));
-    git(&main, &["branch", "-D", &branch])
-        .map_err(|e| e.replacen("git branch:", "git branch -D:", 1))?;
-    out.push(format!("deleted: {branch}"));
-    out.push(format!("main clone: {}", main.display()));
+    let cleared = Cleared {
+        tree: top,
+        main,
+        branch,
+        head,
+    };
+    let tree = cleared.tree.display();
+    if left(&cleared) {
+        out.push(format!(
+            "left for the restart: {tree} and {}, which switchboard respawn removes",
+            cleared.branch
+        ));
+    } else {
+        cleared.remove()?;
+        out.push(format!("removed: {tree}"));
+        out.push(format!("deleted: {}", cleared.branch));
+    }
+    out.push(format!("main clone: {}", cleared.main.display()));
     Ok(out)
 }
 
@@ -795,6 +840,11 @@ mod tests {
         panic!("no issue to close")
     }
 
+    /// Outside a pane: removed here.
+    fn now(_: &Cleared) -> bool {
+        false
+    }
+
     fn given_for(wt: &Path) -> Given {
         Given {
             says: "It copies.".into(),
@@ -812,7 +862,7 @@ mod tests {
     fn a_landed_worktree_is_ticked_removed_and_its_branch_deleted() {
         let (dir, main, wt, notes) = landed_setup("landed");
         git_scratch(&wt, &["push", "-q", "origin", "HEAD:main"]);
-        let out = run(&given_for(&wt), &notes, &never, &merged).unwrap();
+        let out = run(&given_for(&wt), &notes, &never, &merged, &now).unwrap();
         assert!(out.iter().any(|l| l.starts_with("ticked:")), "{out:?}");
         assert!(!wt.exists(), "the worktree is removed");
         assert!(
@@ -825,14 +875,38 @@ mod tests {
     }
 
     #[test]
+    fn a_worktree_left_to_the_restart_is_ticked_and_stays() {
+        let (dir, main, wt, notes) = landed_setup("restart");
+        git_scratch(&wt, &["push", "-q", "origin", "HEAD:main"]);
+        let asked = std::cell::RefCell::new(None);
+        let left = |c: &Cleared| {
+            *asked.borrow_mut() = Some(c.clone());
+            true
+        };
+        let out = run(&given_for(&wt), &notes, &never, &merged, &left).unwrap();
+        assert!(out.iter().any(|l| l.starts_with("ticked:")), "{out:?}");
+        assert!(
+            out.iter().any(|l| l.starts_with("left for the restart:")),
+            "{out:?}"
+        );
+        assert!(!out.iter().any(|l| l.starts_with("removed:")), "{out:?}");
+        assert!(wt.exists());
+        assert!(worktree::branch_exists(&main, "note/copy"));
+        let cleared = asked.into_inner().unwrap();
+        assert_eq!(cleared.branch, "note/copy");
+        assert_eq!(cleared.head, git_scratch(&wt, &["rev-parse", "HEAD"]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn work_on_no_remote_is_neither_ticked_nor_removed() {
         let (dir, main, wt, notes) = landed_setup("unlanded");
-        let err = run(&given_for(&wt), &notes, &never, &merged).unwrap_err();
+        let err = run(&given_for(&wt), &notes, &never, &merged, &now).unwrap_err();
         assert!(err.contains("would lose them"), "{err}");
         for itself in ["note/copy^0", "note/copy@{0}", "heads/note/copy"] {
             let mut given = given_for(&wt);
             given.already_on = Some(itself.into());
-            let err = run(&given, &notes, &never, &merged).unwrap_err();
+            let err = run(&given, &notes, &never, &merged, &now).unwrap_err();
             assert!(err.contains("would lose them"), "{itself}: {err}");
         }
         assert!(wt.exists());
@@ -851,7 +925,7 @@ mod tests {
         git_scratch(&main, &["fetch", "-q", "origin"]);
         let origin = dir.join("origin.git");
         git_scratch(&origin, &["branch", "-D", "note/copy"]);
-        let err = run(&given_for(&wt), &notes, &never, &merged).unwrap_err();
+        let err = run(&given_for(&wt), &notes, &never, &merged, &now).unwrap_err();
         assert!(err.contains("would lose them"), "{err}");
         assert!(wt.exists());
         let _ = std::fs::remove_dir_all(&dir);
@@ -868,18 +942,18 @@ mod tests {
         );
         git_scratch(&main, &["push", "-q", "origin", "main"]);
         assert!(
-            run(&given_for(&wt), &notes, &never, &merged).is_err(),
+            run(&given_for(&wt), &notes, &never, &merged, &now).is_err(),
             "no proof without the PR"
         );
         let mut given = given_for(&wt);
         given.merged_pr_head = Some(git_scratch(&wt, &["rev-parse", "HEAD"]));
         assert!(
-            run(&given, &notes, &never, &unmerged).is_err(),
+            run(&given, &notes, &never, &unmerged, &now).is_err(),
             "no proof while GitHub names no merged PR with that head"
         );
-        let err = run(&given, &notes, &never, &unreachable).unwrap_err();
+        let err = run(&given, &notes, &never, &unreachable, &now).unwrap_err();
         assert!(err.contains("GitHub couldn't say"), "{err}");
-        run(&given, &notes, &never, &merged).unwrap();
+        run(&given, &notes, &never, &merged, &now).unwrap();
         assert!(!wt.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -911,7 +985,7 @@ mod tests {
         given.hash = Some(squash);
         given.close_issue = true;
         given.merged_pr_head = Some(git_scratch(&wt, &["rev-parse", "HEAD"]));
-        let out = run(&given, &notes, &close, &merged).unwrap();
+        let out = run(&given, &notes, &close, &merged, &now).unwrap();
         assert!(
             out.contains(&"closed: acme/widgets#12".to_string()),
             "{out:?}"
@@ -938,7 +1012,7 @@ mod tests {
         let mut given = given_for(&wt);
         given.hash = Some(git_scratch(&main, &["rev-parse", "--short", "HEAD"]));
         given.close_issue = true;
-        let out = run(&given, &notes, &never, &unmerged).unwrap();
+        let out = run(&given, &notes, &never, &unmerged, &now).unwrap();
         assert!(
             out.iter()
                 .any(|l| l.contains("doesn't hold this branch's work")),
@@ -956,7 +1030,7 @@ mod tests {
         git_scratch(&main, &["push", "-q", "origin", "main"]);
         let mut given = given_for(&wt);
         given.checked_in = Some("main".into());
-        run(&given, &notes, &never, &merged).unwrap();
+        run(&given, &notes, &never, &merged, &now).unwrap();
         assert!(!wt.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -971,7 +1045,7 @@ mod tests {
             &["config", "branch.note/copy.wtnTarget", "integration"],
         );
         git_scratch(&wt, &["push", "-q", ".", "HEAD:integration"]);
-        run(&given_for(&wt), &notes, &never, &merged).unwrap();
+        run(&given_for(&wt), &notes, &never, &merged, &now).unwrap();
         assert!(!wt.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -989,7 +1063,7 @@ mod tests {
             &main,
             &["remote", "set-url", "origin", "/nowhere/at/all.git"],
         );
-        run(&given_for(&wt), &notes, &never, &merged).unwrap();
+        run(&given_for(&wt), &notes, &never, &merged, &now).unwrap();
         assert!(!wt.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1000,7 +1074,7 @@ mod tests {
         for own in ["note/copy", "HEAD", "refs/heads/note/copy"] {
             let mut given = given_for(&wt);
             given.checked_in = Some(own.into());
-            assert!(run(&given, &notes, &never, &merged).is_err(), "{own}");
+            assert!(run(&given, &notes, &never, &merged, &now).is_err(), "{own}");
         }
         assert!(wt.exists());
         let _ = std::fs::remove_dir_all(&dir);
@@ -1013,7 +1087,7 @@ mod tests {
         git_scratch(&main, &["add", "copy.txt"]);
         git_scratch(&main, &["commit", "-q", "-m", "Copy the reply, squashed"]);
         git_scratch(&main, &["push", "-q", "origin", "main"]);
-        run(&given_for(&wt), &notes, &never, &merged).unwrap();
+        run(&given_for(&wt), &notes, &never, &merged, &now).unwrap();
         assert!(!wt.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1027,7 +1101,7 @@ mod tests {
             NOTE.replace("FEAT: Copy the reply", "FEAT: Reworded"),
         )
         .unwrap();
-        let err = run(&given_for(&wt), &notes, &never, &merged).unwrap_err();
+        let err = run(&given_for(&wt), &notes, &never, &merged, &now).unwrap_err();
         assert!(err.contains("no item reading"), "{err}");
         assert!(wt.exists());
         let _ = std::fs::remove_dir_all(&dir);
@@ -1091,7 +1165,7 @@ mod tests {
             close_issue: true,
             ..given_for(&wt)
         };
-        let out = run(&given, &notes, &close, &merged).unwrap();
+        let out = run(&given, &notes, &close, &merged, &now).unwrap();
         assert!(
             out.contains(&"closed: acme/widgets#12".to_string()),
             "{out:?}"
@@ -1129,7 +1203,7 @@ mod tests {
             close_issue: true,
             ..given_for(&wt)
         };
-        let out = run(&given, &notes, &close, &merged).unwrap();
+        let out = run(&given, &notes, &close, &merged, &now).unwrap();
         assert!(
             out.contains(&"left open: other/thing#9: GitHub is off in Settings".to_string()),
             "{out:?}"
@@ -1146,7 +1220,7 @@ mod tests {
             close_issue: true,
             ..given_for(&wt)
         };
-        let out = run(&given, &notes, &never, &merged).unwrap();
+        let out = run(&given, &notes, &never, &merged, &now).unwrap();
         assert!(out.iter().all(|l| !l.contains("#42")), "{out:?}");
         let _ = std::fs::remove_dir_all(&dir);
 
@@ -1163,7 +1237,7 @@ mod tests {
             says: leaky.clone(),
             ..given_for(&wt)
         };
-        let out = run(&given, &notes, &never, &merged).unwrap();
+        let out = run(&given, &notes, &never, &merged, &now).unwrap();
         assert!(
             out.iter()
                 .any(|l| l.starts_with("left open: acme/widgets#12: leak-check found")),
@@ -1185,7 +1259,7 @@ mod tests {
             ..given_for(&wt)
         };
         let closed = |_: &Repo, _: u64, _: &str, _: &str| Ok(Closed::Closed);
-        let out = run(&given, &notes, &closed, &merged).unwrap();
+        let out = run(&given, &notes, &closed, &merged, &now).unwrap();
         assert!(
             out.contains(&"closed: acme/widgets#12".to_string()),
             "{out:?}"
@@ -1203,7 +1277,7 @@ mod tests {
             says: format!("It follows #{} and {}-123.", 481, "WID"),
             ..given_for(&wt)
         };
-        let out = run(&given, &notes, &never, &merged).unwrap();
+        let out = run(&given, &notes, &never, &merged, &now).unwrap();
         assert!(
             out.contains(&format!(
                 "left open: acme/widgets#12: leak-check found ticket ID \"{}-123\" in its comment",
@@ -1225,7 +1299,7 @@ mod tests {
             ..given_for(&wt)
         };
         let closed = |_: &Repo, _: u64, _: &str, _: &str| Ok(Closed::Closed);
-        let out = run(&given, &notes, &closed, &merged).unwrap();
+        let out = run(&given, &notes, &closed, &merged, &now).unwrap();
         assert!(
             out.contains(&"closed: acme/widgets#12".to_string()),
             "{out:?}"
@@ -1237,7 +1311,7 @@ mod tests {
             &main,
             &["config", "branch.issue/12-x.wtnIssue", "acme/widgets#12"],
         );
-        let out = run(&given_for(&wt), &notes, &never, &merged).unwrap();
+        let out = run(&given_for(&wt), &notes, &never, &merged, &now).unwrap();
         assert!(
             out.contains(
                 &"left open: acme/widgets#12: --close-issue not given, so not asked to close it"

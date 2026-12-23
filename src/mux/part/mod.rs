@@ -313,6 +313,11 @@ pub trait Ctx {
     fn agent_seen(&mut self, tab: TabId);
     fn native_later(&mut self, event: crate::mux::native::notices::Later);
     fn ui_event(&mut self, event: crate::ui::UiEvent);
+    fn respawn_checked(
+        &mut self,
+        leaving: crate::mux::respawn::Leaving,
+        found: Result<(), String>,
+    ) -> Result<(), String>;
     fn upgrade_event(&mut self, event: crate::mux::upgrade::UpgradeEvent);
 
     /// The Claude panes' states and options (src/agent).

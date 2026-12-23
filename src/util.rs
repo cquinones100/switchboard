@@ -5,6 +5,24 @@
 use std::fs;
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
+/// Whether every one of `pids` has ended within `wait`.
+pub fn ended(pids: &[u32], wait: std::time::Duration) -> bool {
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        // Signal 0 only asks whether the process is still there.
+        let alive = pids
+            .iter()
+            .any(|p| unsafe { libc::kill(*p as libc::pid_t, 0) } == 0);
+        if !alive {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
 #[cfg(test)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

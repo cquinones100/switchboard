@@ -1407,8 +1407,10 @@ impl Server {
                     self.restore_layout_asked(super::persist::Asker::Command(reply), file);
                     return;
                 }
-                // `preview` and `notes-index`, answered off this task.
-                let Some(reply) = super::native::asked(&args, &cwd, &self.tx, reply) else {
+                // Previews, notes' index, a worktree's removal: off this task.
+                let Some(reply) = super::native::asked(&args, &cwd, &self.tx, reply)
+                    .and_then(|r| self.respawn_asked(&args, &cwd, pane.as_deref(), r))
+                else {
                     return;
                 };
                 // Answered once its fields are checked, off this task.

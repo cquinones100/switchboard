@@ -35,6 +35,7 @@ mod health;
 mod land_lock;
 mod lazygit_beside;
 mod leak_check;
+mod leave_worktree;
 mod links;
 mod mission;
 mod mission_links;

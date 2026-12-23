@@ -142,6 +142,17 @@ pub fn main_clone(dir: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Whether `dir` is in one of the empty folders Claude Code moves a session
+/// to when the directory it worked in is gone (`~/.claude-empty-<random>`)
+/// and never takes away.
+fn claude_made_for_a_gone_dir(dir: &Path) -> bool {
+    dir.components().any(|c| {
+        c.as_os_str()
+            .to_string_lossy()
+            .starts_with(".claude-empty-")
+    })
+}
+
 /// The directories Claude sessions ran in, the most recent first, as
 /// wt-revive's cache has them.
 fn recent_session_dirs() -> Vec<PathBuf> {
@@ -230,6 +241,9 @@ fn offered(
     let mut out = Vec::new();
     for dir in candidates {
         if dir.as_os_str().is_empty() || !dir.is_dir() {
+            continue;
+        }
+        if claude_made_for_a_gone_dir(&dir) {
             continue;
         }
         // Never someone else's PR, checked out untrusted (src/trust.rs), for
@@ -2112,6 +2126,22 @@ mod tests {
         let recent = [picked.clone(), gone, older.clone(), tab.clone()];
         let with = offered(&here, &[], &panes, &recent, &[], Wanted::Any);
         assert_eq!(with[..4], [picked, older, tab, here]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_empty_folders_claude_code_leaves_behind_are_never_offered() {
+        let dir = std::env::temp_dir().join(format!("sb-offered-empty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let [here, empty, worked] =
+            ["here", ".claude-empty-5qR8fC/shell", "worked"].map(|n| dir.join(n));
+        for d in [&here, &empty, &worked] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let seen = [empty.clone(), worked.clone()];
+        let list = offered(&here, &[], &seen, &seen, &seen, Wanted::Any);
+        assert_eq!(list[..2], [worked, here]);
+        assert!(!list.contains(&empty), "{list:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

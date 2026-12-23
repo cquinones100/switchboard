@@ -20,15 +20,28 @@
 //! (`PROGRAM_MARKS`), so a shell started where Notes ran isn't taken for
 //! Notes, nor allowed what Notes was. The tab's `@tab_dir` goes too: the
 //! tab is handed to other work, which is about the directory it starts in.
+//!
+//! Claude resumed (`claude --resume`) in a pane whose worktree `item-done`
+//! cleared (`@cleared_worktree`) has that worktree checked again off the
+//! server's task, and is refused when something would be lost; else the
+//! worktree goes once the old Claude has ended and before the new one starts
+//! (src/cmd/leave_worktree.rs). Only that mark names what is removed, never
+//! the command.
+//!
 //! Handed a worktree's work (`wt`, `wtb`), it takes `@land` from
 //! Settings' `land_without_asking` as a new tab opening one does.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
 
+use tokio::sync::oneshot;
+
 use super::PaneId;
-use super::server::Server;
+use super::commands::Args;
+use super::part::CtxExt;
+use super::server::{Answer, Reply, Server};
+use crate::cmd::leave_worktree::{CLEARED, Cleared};
 use crate::sidebar::Sidebar;
 
 /// Pane options that say what the program in it is or may do, set by that
@@ -45,7 +58,9 @@ use crate::sidebar::Sidebar;
 /// (`@browse_view`), a file's view beside the pane (`@view_file`, `@view_file_path`), the checks view's and a
 /// CI log's marks (`@checks_view`, `@ci_log`), and a view's following
 /// (`@view_follows`, src/views/again.rs), and what the diff's cursor is on
-/// (`@diff_here`, which M-c pastes into the tab's Claude). They go
+/// (`@diff_here`, which M-c pastes into the tab's Claude), and the worktree
+/// `item-done` cleared for this Claude's restart to remove
+/// (`@cleared_worktree`). They go
 /// when the program does: at a respawn, and when a restart brings the pane
 /// back as a shell.
 pub const PROGRAM_MARKS: &[&str] = &[
@@ -71,6 +86,7 @@ pub const PROGRAM_MARKS: &[&str] = &[
     crate::views::serve::CHECKS_VIEW,
     crate::views::again::CI_LOG,
     crate::diff::HERE,
+    CLEARED,
 ];
 
 /// The tab options about the work a tab was doing, which go when it is
@@ -97,7 +113,134 @@ pub const MOVED_IN_PLACE: &[&str] = &[
     super::server::LAND_WORK,
 ];
 
+/// A Claude's restart waiting on the check of the worktree it removes.
+pub struct Leaving {
+    pane: PaneId,
+    dir: PathBuf,
+    /// What resumes the conversation.
+    command: Vec<String>,
+    cleared: Cleared,
+}
+
 impl Server {
+    /// `clear-worktree <cleared>`, which `item-done` alone asks, once nothing
+    /// in the worktree would be lost: kept on the caller's pane for its
+    /// restart to remove, when that pane's Claude works in it.
+    pub(super) fn cmd_clear_worktree(
+        &mut self,
+        rest: &[String],
+        caller: Option<PaneId>,
+    ) -> std::result::Result<Reply, String> {
+        let pane = caller.ok_or("clear-worktree: run it in a Switchboard pane")?;
+        let json = rest.first().ok_or("clear-worktree: which worktree?")?;
+        let cleared: Cleared =
+            serde_json::from_str(json).map_err(|e| format!("clear-worktree: {e}"))?;
+        if !self.claude_works_in(pane, &cleared.tree) {
+            return Err(format!(
+                "clear-worktree: {pane}'s Claude doesn't work in {}",
+                cleared.tree.display()
+            ));
+        }
+        self.set_pane_opt(pane, CLEARED, Some(json));
+        Ok(Reply::ok(""))
+    }
+
+    /// Takes a `respawn-program` that resumes Claude in a pane with a
+    /// cleared worktree, checked again off this task before anything ends
+    /// (`respawn_checked`), or gives back the reply of any other command.
+    pub(super) fn respawn_asked(
+        &mut self,
+        args: &[String],
+        cwd: &Path,
+        caller: Option<&str>,
+        reply: oneshot::Sender<Answer>,
+    ) -> Option<oneshot::Sender<Answer>> {
+        let Some(leaving) = self.leaving(args, cwd, caller) else {
+            return Some(reply);
+        };
+        let cleared = leaving.cleared.clone();
+        self.in_background(
+            move || cleared.check(),
+            move |ctx, found| {
+                let done = ctx.respawn_checked(leaving, found);
+                let answer = done.map_or_else(Reply::fail, |()| Reply::ok(""));
+                let _ = reply.send(Answer::Reply(answer));
+            },
+        );
+        None
+    }
+
+    /// A restart that removes a worktree; `None` for any other command, one
+    /// refused included, which `command` then refuses.
+    fn leaving(&self, args: &[String], cwd: &Path, caller: Option<&str>) -> Option<Leaving> {
+        let (name, rest) = args.split_first()?;
+        if name != "respawn-program" {
+            return None;
+        }
+        let from = caller
+            .and_then(|p| p.parse::<PaneId>().ok())
+            .filter(|p| self.panes.contains_key(p));
+        if caller.is_some() && self.refuse_by_hand(name, rest, from).is_err() {
+            return None;
+        }
+        let a = Args::parse(rest, "tc").ok()?;
+        let pane = self.pane_from(&a, from).ok()?;
+        let (program, words) = a.rest.split_first()?;
+        if program != "claude" || !crate::cmd::respawn::allowed(program, words) {
+            return None;
+        }
+        let kept = self.panes.get(&pane)?.opts.get(CLEARED)?;
+        let cleared: Cleared = serde_json::from_str(kept).ok()?;
+        let outside = |d: &PathBuf| !d.starts_with(&cleared.tree);
+        Some(Leaving {
+            pane,
+            dir: a
+                .value('c')
+                .map(|d| super::commands::resolve(cwd, d))
+                .filter(outside)
+                .unwrap_or_else(|| cleared.main.clone()),
+            command: crate::cmd::respawn::command_for(
+                program,
+                words,
+                crate::setup::plugin::statusline_wanted,
+            ),
+            cleared,
+        })
+    }
+
+    /// The worktree checked: Claude ended, and started again once the
+    /// worktree is removed, or kept running and told what would be lost.
+    pub(crate) fn respawn_checked(
+        &mut self,
+        leaving: Leaving,
+        found: std::result::Result<(), String>,
+    ) -> std::result::Result<(), String> {
+        let Leaving {
+            pane,
+            dir,
+            command,
+            cleared,
+        } = leaving;
+        found.map_err(|why| {
+            format!(
+                "the worktree {} has changed since item-done cleared it, so nothing was restarted or removed ({why}); undo that and run this again, or land it and run switchboard item-done first",
+                cleared.name()
+            )
+        })?;
+        let slot = self
+            .panes
+            .get(&pane)
+            .ok_or_else(|| format!("no pane {pane}"))?;
+        let pids: Vec<u32> = [slot.pane.pid(), slot.pane.foreground_pgid()]
+            .into_iter()
+            .flatten()
+            .collect();
+        let exe = crate::util::exe().map_err(|e| format!("{e:#}"))?;
+        let command = cleared.then(&exe, &pids, command);
+        self.respawn_pane(pane, Some(dir), Some(command), true)
+            .map_err(|e| format!("{e:#}"))
+    }
+
     /// Ends `pane`'s program (with `kill`; without, one still running is
     /// refused) and starts `command` in its place (the login shell when
     /// `None`), in `cwd` (the pane's directory when `None`), at the pane's

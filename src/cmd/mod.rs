@@ -28,6 +28,7 @@ pub mod land_open_pr;
 pub mod land_squash;
 pub mod landing;
 pub mod leak_check;
+pub mod leave_worktree;
 pub mod notify;
 pub mod platform;
 pub mod pr_risk;
@@ -162,6 +163,11 @@ pub const COMMANDS: &[Command] = &[
         about: "Replace a pane's program with another, as /wt hands a tab over",
     },
     Command {
+        name: "leave-worktree",
+        run: leave_worktree::main,
+        about: "Remove a landed worktree once the Claude that worked in it has ended, then resume it (run by switchboard respawn)",
+    },
+    Command {
         name: "setting",
         run: setting::main,
         about: "One of the workspace's settings, as Settings reads it; with a value (or --reset), changes it",
@@ -290,7 +296,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "item-done",
         run: item_done::main,
-        about: "Tick the item a landed worktree was started for, with its Done line, then remove the worktree and its branch",
+        about: "Tick the item a landed worktree was started for, with its Done line, then remove the worktree and its branch, or leave them to the pane's restart",
     },
     Command {
         name: "landing",
