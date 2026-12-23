@@ -826,19 +826,21 @@ pub fn landing_rows(
                 json!(label.unwrap_or_default()),
             ));
         }
-        let tests = crate::repos::full_tests_of(&crate::repos::entry_of(&data, repo));
-        items.push(row(
-            "fullTests",
-            "  Full tests".into(),
-            tests.clone().unwrap_or_else(|| "not set".into()),
-            match tests.as_deref() {
-                Some(file) => format!(
-                    "{file} failing twice on the default branch holds the merge queue and autopilot until its fix lands"
-                ),
-                None => "The workflow that runs the full tests on the default branch; not set, nothing watches them".to_string(),
-            },
-            json!(tests.unwrap_or_default()),
-        ));
+        if set == Some(Way::SwitchboardQueue) {
+            let tests = crate::repos::full_tests_of(&crate::repos::entry_of(&data, repo));
+            items.push(row(
+                "fullTests",
+                "  Full tests".into(),
+                tests.clone().unwrap_or_else(|| "not set".into()),
+                match tests.as_deref() {
+                    Some(file) => format!(
+                        "{file} failing twice on the default branch holds the merge queue and autopilot until its fix lands"
+                    ),
+                    None => "The workflow that runs the full tests on the default branch; not set, nothing watches them".to_string(),
+                },
+                json!(tests.unwrap_or_default()),
+            ));
+        }
         if set == Some(Way::Service) {
             let full = crate::repos::entry_of(&data, repo);
             for (field, title, about) in [
@@ -1036,16 +1038,12 @@ mod tests {
                 ("acme/direct", "direct, gone"),
                 ("  Tickets", "github"),
                 ("  Issue label", "ready"),
-                ("  Full tests", "not set"),
                 ("acme/new", "not set"),
                 ("  Tickets", "not set"),
-                ("  Full tests", "not set"),
                 ("acme/queue", "github-queue"),
                 ("  Tickets", "not set"),
-                ("  Full tests", "not set"),
                 ("acme/service", "service"),
                 ("  Tickets", "not set"),
-                ("  Full tests", "not set"),
                 ("  Service label", "merge-ready"),
                 ("  Service comment", "not set"),
                 ("  Service check", "not set"),
@@ -1054,37 +1052,42 @@ mod tests {
         );
         assert_eq!(rows[0].state, State::Attention);
         assert!(
-            rows[4]
+            rows[3]
                 .detail
                 .contains("nothing lands until you choose how"),
             "{}",
-            rows[4].detail
+            rows[3].detail
         );
-        assert_eq!(rows[4].data["repo_setting"]["value"], "unset");
-        assert_eq!(rows[4].data["unset"], true);
-        assert_eq!(rows[4].state, State::Attention);
+        assert_eq!(rows[3].data["repo_setting"]["value"], "unset");
+        assert_eq!(rows[3].data["unset"], true);
+        assert_eq!(rows[3].state, State::Attention);
         assert!(
-            rows[7]
+            rows[5]
                 .detail
                 .starts_with("✗ main has no merge queue on GitHub"),
             "{}",
-            rows[7].detail
+            rows[5].detail
         );
-        assert_eq!(rows[7].state, State::Attention, "a way not set up");
+        assert_eq!(rows[5].state, State::Attention, "a way not set up");
         assert!(
-            rows[10]
+            rows[7]
                 .detail
                 .starts_with("✗ the label or comment and the check"),
             "{}",
-            rows[10].detail
+            rows[7].detail
         );
         assert_eq!(rows[0].data["repo_setting"]["field"], "lands");
         assert_eq!(rows[1].data["repo_setting"]["field"], "tickets");
-        assert_eq!(rows[14].data["repo_setting"]["field"], "serviceComment");
+        assert_eq!(rows[10].data["repo_setting"]["field"], "serviceComment");
         assert!(
             rows.iter()
                 .all(|r| r.group.as_deref() == Some(REPOSITORIES))
         );
+        let queue =
+            json!({ "acme/queue": { "lands": "switchboard-queue", "fullTests": "full.yml" } });
+        let rows = landing_rows(&repos[..1], Ok(queue.as_object().unwrap().clone()), &setup);
+        assert_eq!(rows[2].data["repo_setting"]["field"], "fullTests");
+        assert_eq!(rows[2].data["value"], "full.yml");
         let broken = landing_rows(&repos[..1], Err("bad".into()), &setup);
         assert_eq!(broken[0].data["value"], "unreadable");
         assert_eq!(broken.len(), 1);

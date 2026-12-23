@@ -12,8 +12,8 @@
 //! with the setting off, `land-lock pr-status` says the queue is held for
 //! it (`merge_queue::stopped`), so a watch ends saying why.
 //!
-//! A repository whose repos.json entry names its full tests (`fullTests`)
-//! has them watched too (`watch::step`), each `WATCH`th poll, and every
+//! A repository landing by this queue whose repos.json entry names its full
+//! tests (`fullTests`) has them watched too (`watch::step`), each `WATCH`th poll, and every
 //! poll while a failed run's second try or a break waits. The watch goes
 //! before the train's step, in the same task, so a break holds the queue at
 //! once. A break is said once, in the workspace and through `notify`. With
@@ -76,7 +76,7 @@ async fn look(at: &train::Repo, forge: &train::GitHub) -> anyhow::Result<Option<
         // A repos.json that can't be read now, or couldn't when the
         // repository was, says nothing of it.
         let unset = crate::repos::read().is_ok_and(|data| {
-            crate::repos::full_tests_of(&crate::repos::entry_of(&data, &forge.repo)).is_none()
+            crate::repos::watched_tests_of(&crate::repos::entry_of(&data, &forge.repo)).is_none()
         });
         if !unset {
             return Ok(None);

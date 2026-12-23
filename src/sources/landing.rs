@@ -51,7 +51,8 @@ pub struct RepoLanding {
     /// Switchboard's merge queue of PRs onto the default branch
     /// (src/merge_queue).
     pub prs: crate::merge_queue::Queue,
-    /// The workflow of its full tests, repos.json's `fullTests`.
+    /// The workflow of its full tests, while they are watched
+    /// (`repos::watched_tests_of`).
     pub full_tests: Option<String>,
     /// The tab each of its PRs was queued from (`tab_of`).
     pub pr_tabs: HashMap<u64, TabId>,
@@ -143,7 +144,7 @@ fn repo_landing(root: &Path, common: &Path) -> RepoLanding {
         .unwrap_or_else(|| common.to_string_lossy().into_owned());
     let set = crate::repos::entry_of(&crate::repos::read_safely(), &key);
     let method = crate::repos::lands_of(&set);
-    let full_tests = crate::repos::full_tests_of(&set);
+    let full_tests = crate::repos::watched_tests_of(&set);
     let prs = crate::merge_queue::read(common);
     let pr_records = prs
         .prs
@@ -506,14 +507,10 @@ fn our_queue_items(r: &RepoLanding, tabs: &[ViewTab]) -> Vec<Item> {
         }
         (None, None) => format!("{} queued", q.prs.len()),
     };
-    let way = match r.method {
-        Some(way) if q.prs.is_empty() => way,
-        _ => Way::SwitchboardQueue,
-    };
     let mut items = vec![header(
         &format!("{}:prqueue", r.common.display()),
         &r.name,
-        way,
+        Way::SwitchboardQueue,
         r.branch.as_deref().unwrap_or("the default branch"),
         q.prs.len(),
         &(right + &full_words(&q.full)),

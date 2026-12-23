@@ -100,6 +100,11 @@ impl Main for Fake {
         Ok(())
     }
 
+    async fn reopen(&self, _issue: u64) -> Result<()> {
+        self.fixes.borrow_mut().set_aside = false;
+        Ok(())
+    }
+
     async fn fixes(&self, _issue: u64, _branch: &str) -> Result<Fixes> {
         if self.deleted.get() {
             return Err(gone("Could not resolve to an Issue"));
@@ -265,8 +270,8 @@ fn the_hold_goes_once_the_fix_lands_and_a_run_from_before_it_is_passed_over() {
     assert_eq!(w.full().holds().unwrap().fixes, [40]);
     let merged = w.now.get() + 500;
     *w.fake.fixes.borrow_mut() = Fixes {
-        open: Vec::new(),
         merged: Some(merged),
+        ..Fixes::default()
     };
     // Made before the fix landed, ended failing after.
     w.run(5, 1, "failure");
@@ -409,6 +414,20 @@ fn the_newest_failed_run_run_again_by_hand_ends_the_break_and_an_older_one_doesn
 }
 
 #[test]
+fn an_issue_set_aside_while_it_holds_is_opened_again_and_not_once_gone_on_past() {
+    let w = World::new("aside");
+    w.breaks(2);
+    w.fake.fixes.borrow_mut().set_aside = true;
+    w.look();
+    assert!(!w.fake.fixes.borrow().set_aside, "opened again");
+    assert_eq!(w.fake.comments.borrow().len(), 1);
+    merge_queue::change(&w.repo.common, full::go_on).unwrap();
+    w.fake.fixes.borrow_mut().set_aside = true;
+    w.look();
+    assert!(w.fake.fixes.borrow().set_aside, "yours to close by then");
+}
+
+#[test]
 fn a_deleted_issue_is_filed_again_and_a_pass_still_ends_the_break() {
     let w = World::new("deleted");
     w.breaks(2);
@@ -448,13 +467,14 @@ fn github_s_answers_are_read_for_this_repository_alone() {
         json!({ "number": n, "state": state, "baseRefName": base, "mergedAt": "2026-01-01T00:00:00Z",
                 "repository": { "nameWithOwner": repo } })
     };
-    let answer = json!({ "repository": { "issue": { "closedByPullRequestsReferences": { "nodes": [
+    let answer = json!({ "repository": { "issue": { "state": "CLOSED", "stateReason": "DUPLICATE", "closedByPullRequestsReferences": { "nodes": [
         pr(5, "OPEN", "me/r", "main"), pr(6, "OPEN", "them/r", "main"),
         pr(7, "MERGED", "me/r", "next"), pr(8, "CLOSED", "me/r", "main"),
     ] } } } });
     let fixes = fixes_of(&answer, "me/r", "main");
     assert_eq!(fixes.open, [5]);
     assert_eq!(fixes.merged, None);
+    assert!(fixes.set_aside);
 }
 
 #[test]

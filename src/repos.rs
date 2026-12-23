@@ -39,7 +39,8 @@
 //! takes no issues while it isn't set. `fullTests` is the file of the
 //! workflow that runs the full tests on the default branch (`full.yml`),
 //! whose failure holds the merge queue and autopilot
-//! (src/merge_queue/watch.rs); unset, nothing watches them. `apply` is what a change
+//! (src/merge_queue/watch.rs); unset, or with another way of landing, whose
+//! PRs Switchboard can't hold, nothing watches them. `apply` is what a change
 //! landed there needs to take effect, which `switchboard apply-actions`
 //! lists in place of what it would work out by itself. The file is yours
 //! and never in this repository; Settings changes it (`set_repo`), never
@@ -1651,6 +1652,13 @@ pub fn full_tests_of(entry: &Map<String, Value>) -> Option<String> {
         .and_then(Value::as_str)
         .filter(|w| workflow_ok(w))
         .map(|w| w.trim().to_string())
+}
+
+/// The full tests watched for an entry's repository: its `fullTests` where
+/// it lands by Switchboard's merge queue, the one way their failure can
+/// hold.
+pub fn watched_tests_of(entry: &Map<String, Value>) -> Option<String> {
+    full_tests_of(entry).filter(|_| lands_of(entry) == Some(Way::SwitchboardQueue))
 }
 
 /// Whether `name` can be a workflow's file in `.github/workflows`, as

@@ -860,10 +860,8 @@ impl Server {
             .any(|r| r.prs.busy() || r.prs.held.is_some() || !r.prs.full.is_empty());
         let merge_queue = queued
             || crate::repos::read_safely().values().any(|e| {
-                e.as_object().is_some_and(|e| {
-                    crate::repos::lands_of(e) == Some(crate::repos::Way::SwitchboardQueue)
-                        || crate::repos::full_tests_of(e).is_some()
-                })
+                e.as_object().and_then(crate::repos::lands_of)
+                    == Some(crate::repos::Way::SwitchboardQueue)
             });
         if !settings::is_on(Key::LANDING_QUEUE) && !enabled(LANDING) && !merge_queue {
             self.part_mut::<Sources>().landing = Read::default();

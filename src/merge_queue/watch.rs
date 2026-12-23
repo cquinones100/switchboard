@@ -24,7 +24,9 @@
 //!
 //! The fix is a PR closing that issue. The hold goes once one merges into
 //! the default branch, however it was merged, or a newer full run passes; a
-//! run from before the fix landed is not judged. Gone on past, the same
+//! run from before the fix landed is not judged. The issue closed as a
+//! duplicate or not planned while it holds is opened again, since nothing
+//! else says what lands. Gone on past, the same
 //! failures hold nothing again until a full run passes.
 
 use anyhow::Result;
@@ -98,6 +100,8 @@ pub struct Filed {
 pub struct Fixes {
     pub open: Vec<u64>,
     pub merged: Option<i64>,
+    /// The issue was closed as a duplicate or not planned.
+    pub set_aside: bool,
 }
 
 /// What the watch asks of GitHub, apart so the tests can answer it.
@@ -116,6 +120,7 @@ pub trait Main {
     async fn filed(&self, run_url: &str) -> Result<Option<Filed>>;
     async fn file(&self, title: &str, body: &str, label: Option<&str>) -> Result<u64>;
     async fn comment(&self, issue: u64, body: &str) -> Result<()>;
+    async fn reopen(&self, issue: u64) -> Result<()>;
     async fn fixes(&self, issue: u64, branch: &str) -> Result<Fixes>;
 }
 
@@ -161,6 +166,15 @@ async fn fix_landed(at: &Repo, main: &impl Main) -> Result<()> {
         }
         fixes => fixes?,
     };
+    let landed = fixes.merged.is_some_and(|m| m > broken.at);
+    if fixes.set_aside && !landed && !broken.went_on {
+        main.reopen(issue).await?;
+        let words = format!(
+            "Opened again: `{}`'s full tests still fail, and until a PR closing this issue lands or they pass, the merge queue lands nothing else. \"Go on anyway\" in Switchboard's Landing view stops waiting for it.",
+            at.branch
+        );
+        main.comment(issue, &words).await?;
+    }
     super::change(&at.common, |q| {
         // One merged before the break (its issue opened again) fixed
         // another.
@@ -585,6 +599,9 @@ fn fixes_of(answer: &Value, repo: &str, branch: &str) -> Fixes {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    let issue = |key: &str| text(answer, &format!("/repository/issue/{key}"));
+    fixes.set_aside = issue("state") == "CLOSED"
+        && matches!(issue("stateReason").as_str(), "DUPLICATE" | "NOT_PLANNED");
     for pr in nodes {
         let ours = text(&pr, "/repository/nameWithOwner").eq_ignore_ascii_case(repo)
             && text(&pr, "/baseRefName") == branch;
@@ -602,6 +619,8 @@ fn fixes_of(answer: &Value, repo: &str, branch: &str) -> Fixes {
 
 const FIXES: &str = "query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { issue(number: $number) {
+    state
+    stateReason(enableDuplicate: true)
     closedByPullRequestsReferences(first: 50, includeClosedPrs: true) {
       nodes { number state mergedAt baseRefName repository { nameWithOwner } }
     }
@@ -736,6 +755,13 @@ impl Main for GitHub {
     async fn comment(&self, issue: u64, body: &str) -> Result<()> {
         let path = format!("repos/{}/issues/{issue}/comments", self.repo);
         github::rest("POST", &path, Some(&json!({ "body": body })), SOURCE).await?;
+        Ok(())
+    }
+
+    async fn reopen(&self, issue: u64) -> Result<()> {
+        let path = format!("repos/{}/issues/{issue}", self.repo);
+        let open = json!({ "state": "open", "state_reason": "reopened" });
+        github::rest("PATCH", &path, Some(&open), SOURCE).await?;
         Ok(())
     }
 
