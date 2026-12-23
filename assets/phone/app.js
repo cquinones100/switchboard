@@ -315,7 +315,10 @@ async function requestWithin(path, body, ms) {
   const stop = typeof AbortController === "function" ? new AbortController() : null;
   const timer = setTimeout(() => stop && stop.abort(), ms);
   try {
-    return await request(path, body, stop && stop.signal);
+    const data = await request(path, body, stop && stop.signal);
+    // Given up partway through its answer, which then reads as none.
+    if (stop && stop.signal.aborted) throw new Error("the computer didn't answer");
+    return data;
   } catch (e) {
     if (stop && stop.signal.aborted) throw new Error("the computer didn't answer");
     throw e;
@@ -3174,6 +3177,8 @@ async function readScreen() {
   shownNow.reading = true;
   try {
     const data = await requestWithin("/api/tabs/" + shownNow.n + "/screen", undefined, SCREEN_WAIT_MS);
+    // An answer cut off is a read that failed, the last good screen kept.
+    if (!data || !Array.isArray(data.lines)) throw new Error("the screen couldn't be read");
     if (screenShown !== shownNow) return;
     shownNow.data = data;
     screenSays("");

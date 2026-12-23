@@ -356,7 +356,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "claude-keys",
-        "claude-keys [-t pane] [-s from] [-l] key: a key pressed in a pane running Claude by its name (Escape, BTab, Up, C-c), one an ask, refusing a word that names none, or with -l the words typed as they are, with no Enter and no control character; refused for a pane not running Claude and while phone_screen is off; -s names who asked (phone), written in the server's log without what was typed",
+        "claude-keys [-t pane] [-s from] [-l] key: a key pressed in a pane running Claude by its name (Escape, BTab, Up, C-c), one an ask, refusing a word that names none, or with -l the words typed as they are, with no Enter and no control character; refused for a pane not running Claude, while phone_screen is off and typed in a pane; -s names who asked (phone), written in the server's log without what was typed",
     ),
     (
         "watch",

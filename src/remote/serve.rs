@@ -311,10 +311,9 @@ impl Remote {
                 return Err("its Claude is showing a prompt: answer that first".into());
             }
             (true, None) if waiting && self.scrolled_back(ctx, pane) => {
-                return Err(format!(
-                    "its Claude's view is scrolled up past what it waits on: scroll it down at the computer{}",
-                    on_its_screen()
-                ));
+                return Err(
+                    "its Claude's view is scrolled up past what it waits on: scroll it down at the computer".into(),
+                );
             }
             // The folder trust dialog before its session starts, which Enter
             // would confirm unseen, is answered as one, its footer read as an
@@ -327,7 +326,7 @@ impl Remote {
             (true, None) if self.unread_prompt(ctx, pane) => {
                 return Err(format!(
                     "its Claude is showing a prompt the phone can't read: answer it at the computer{}",
-                    on_its_screen()
+                    on_its_screen(how.from)
                 ));
             }
             (true, _) if reply.trim().is_empty() => return Err("nothing to send".into()),
@@ -338,13 +337,13 @@ impl Remote {
             (true, _) if self.dialog(ctx, pane).is_some() => {
                 return Err(format!(
                     "its Claude is showing a dialog: answer it at the computer{}",
-                    on_its_screen()
+                    on_its_screen(how.from)
                 ));
             }
             (true, _) if !how.after_draft && self.draft(ctx, pane).is_some() => {
                 return Err(format!(
                     "its Claude has a draft in its prompt box, which would go with this: send it or clear it at the computer{}",
-                    on_its_screen()
+                    on_its_screen(how.from)
                 ));
             }
             (true, _) => {
@@ -851,10 +850,11 @@ impl Remote {
     }
 }
 
-/// Where else a prompt the phone can't read is answered: its screen,
-/// while Settings' `phone_screen` is on.
-fn on_its_screen() -> &'static str {
-    if settings::is_on(settings::Key::PHONE_SCREEN) {
+/// Where else the phone answers what it can't: the tab's screen, asked by
+/// the phone while Settings' `phone_screen` is on, never another
+/// front-end (the macOS app's notifications), which has no such view.
+fn on_its_screen(from: Option<&str>) -> &'static str {
+    if from == Some("phone") && settings::is_on(settings::Key::PHONE_SCREEN) {
         " or on the tab's screen"
     } else {
         ""

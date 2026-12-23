@@ -2795,7 +2795,8 @@ switchboard claude-keys [-t pane] [-s from] [-l] key
                                          Claude, or with -l type the words as
                                          they are, with no Enter and no
                                          control character; refused as
-                                         claude-screen is, -s names who asked
+                                         claude-screen is and typed in a pane
+                                         (as answer is), -s names who asked
                                          (phone), written in the server's log
                                          without what was typed
 switchboard watch                        every Claude tab's state, last turn
