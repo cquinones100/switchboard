@@ -150,6 +150,13 @@ pub trait Overlay: AsAny + Send {
 
     fn mouse(&mut self, mouse: Mouse, look: &Look) -> Step;
 
+    /// Asked to close with what is under it (mission control's window): false
+    /// when it asks first, as one with changes not saved does, the second
+    /// asking being the answer.
+    fn lets_close(&mut self) -> bool {
+        true
+    }
+
     /// Text pasted while it is up.
     fn paste(&mut self, _text: &str, _look: &Look) -> Step {
         Step::Same

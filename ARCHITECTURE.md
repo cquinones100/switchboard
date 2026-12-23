@@ -42,6 +42,7 @@ switchboard <command>     ──┘            ├─ background tasks: GitHub, 
   | `Answer`, `Reply` | client | what was chosen or typed on a notification, with its prompt's id |
   | `Page` | client | a tab and the address its page moved to |
   | `Go` | client | a tab and what was typed in its page's address bar |
+  | `Shut` | client | a tab whose page was closed by its button or key |
   | `Program` | client | a key past the bindings |
   | `Copy`, `Commands` | client | nothing: the pane's selection and the commands are asked for |
   | `Run` | client | a command's name |

@@ -2365,6 +2365,21 @@ impl Server {
         if covered && act != Act::Close {
             return;
         }
+        // One with changes not saved asks first, the window staying up, any
+        // over it closed for its question.
+        if let Some(c) = self.clients.get_mut(&client).filter(|_| covered) {
+            let mut over = c.overlays.layers.iter_mut().rev();
+            let asks = over
+                .by_ref()
+                .take_while(|l| l.overlay.kind() != "mission")
+                .find_map(|l| (!l.overlay.lets_close()).then_some(l.id));
+            if let Some(asks) = asks {
+                let above = c.overlays.layers.iter().rev();
+                let above: Vec<u64> = above.map(|l| l.id).take_while(|id| *id != asks).collect();
+                self.close_layers(client, |l| above.contains(&l.id));
+                return self.mission_changed();
+            }
+        }
         let Some(m) = self.mission_mut(client) else {
             return;
         };

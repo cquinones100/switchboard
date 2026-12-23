@@ -1378,6 +1378,10 @@ impl SettingsBox {
 }
 
 impl Overlay for SettingsBox {
+    fn lets_close(&mut self) -> bool {
+        self.leaving.is_some() || matches!(self.cancel(), Step::Close(_))
+    }
+
     /// A hand over a part a click presses (only Leave and Stay while the
     /// question before leaving is up), the arrow elsewhere.
     fn pointer(&self, col: u16, row: u16, _look: &Look) -> Option<Pointer> {

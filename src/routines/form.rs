@@ -757,6 +757,10 @@ fn input(
 }
 
 impl Overlay for RoutineForm {
+    fn lets_close(&mut self) -> bool {
+        matches!(self.cancel(), Step::Close(_))
+    }
+
     fn drawn(&self) -> Option<&crate::ui::draw::Drawn> {
         self.form.drawn.as_ref()
     }

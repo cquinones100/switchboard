@@ -1037,6 +1037,17 @@ fn a_click_outside_a_box_drawn_as_cells_is_the_boxs_own() {
     assert!(says(&native, "Words"));
     act(&mut native, Window::Mission, describe::Act::Close);
     native.wait("it closed", |c| top(c, Window::Mission).is_none());
+    // So does the window's own close button.
+    server.ok(&["press", "new-routine"]);
+    native.wait("the box again", |c| says(c, "New routine"));
+    native.type_text("Words");
+    native.wait("what was typed again", |c| says(c, "Words"));
+    native.send(FromNative::Mission(Act::Close));
+    native.settle();
+    assert!(says(&native, "Words"));
+    native.send(FromNative::Mission(Act::Close));
+    native.wait("the window closed", |c| c.boxes.front == Window::Main);
+    assert!(top(&native, Window::Mission).is_none());
 }
 
 #[test]
