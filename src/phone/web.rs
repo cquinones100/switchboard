@@ -307,7 +307,9 @@ async fn headers(req: Request, next: Next) -> Response {
         header::STRICT_TRANSPORT_SECURITY,
         HeaderValue::from_static("max-age=31536000"),
     );
-    if api {
+    // A picture's id is never reused, so it alone may be kept, by the
+    // phone's browser alone.
+    if api && !h.contains_key(header::CACHE_CONTROL) {
         h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
     res
@@ -1311,6 +1313,32 @@ mod tests {
             .unwrap();
         assert!(body.ends_with(b"globalThis[\"mermaid\"] = globalThis.__esbuild_esm_mermaid_nm[\"mermaid\"].default;\n"));
         assert!(before_pairing("/mermaid.min.js", &Method::GET));
+    }
+
+    /// A picture is kept by the phone's browser, and nothing else asked of
+    /// the api is.
+    #[tokio::test]
+    async fn only_a_picture_is_kept_by_the_browser() {
+        use tower_service::Service;
+        let read = || async {
+            picture_file(Reply::Picture {
+                picture: PictureId("a.png".into()),
+                media: "image/png".into(),
+                data: util::base64(b"png"),
+            })
+        };
+        let mut router = Router::new()
+            .route("/api/pictures/a.png", get(read))
+            .route("/api/me", get(|| async { "me" }))
+            .layer(middleware::from_fn(headers));
+        for (path, kept) in [
+            ("/api/pictures/a.png", "private, max-age=2592000, immutable"),
+            ("/api/me", "no-store"),
+        ] {
+            let asked = Request::get(path).body(axum::body::Body::empty()).unwrap();
+            let answer = router.call(asked).await.unwrap();
+            assert_eq!(answer.headers()[header::CACHE_CONTROL], kept, "{path}");
+        }
     }
 
     /// What a browser reads when its request's headers arrive, then its
