@@ -230,6 +230,11 @@ async function whileSending(work) {
   }
 }
 
+// One line of presses a tab, for every view of it opened, so a view closed
+// and opened again goes on after the presses still being sent; text that
+// didn't land waits there, in the order typed, for the tab's field.
+const pressesOf = new Map();
+
 function busy() {
   const field = app.querySelector(".composer textarea");
   const drafting = (!!field && field.value.trim() !== "") || state.chosen.length > 0;
@@ -237,7 +242,9 @@ function busy() {
   const prompt = tab && tab.prompt;
   const partlyAnswered = !!prompt && !!prompt.multi && prompt.options.some((o) => o.checked);
   // The screen view open, its keys and what is typed there going with a reload.
-  return drafting || partlyAnswered || !!state.menu || !!screenShown || sending > 0 || toasts > 0 || !!unwinding || isTouched();
+  // Text a tab's screen didn't take, waiting for its field.
+  const textLost = [...pressesOf.values()].some((p) => p.lost.length > 0);
+  return drafting || partlyAnswered || !!state.menu || !!screenShown || textLost || sending > 0 || toasts > 0 || !!unwinding || isTouched();
 }
 
 function reloadWhenFree() {
@@ -3065,21 +3072,18 @@ function pressKey(name) {
 // press waits for the one before, and once one fails the ones still waiting
 // are dropped, so Enter never lands without the ↓ before it. What failed is
 // said until the next press.
-// One line of presses a tab, for every view of it opened, so a view closed
-// and opened again goes on after the presses still being sent; text that
-// didn't land waits there, in the order typed, for the tab's field.
-const pressesOf = new Map();
 
 function tabPresses(n) {
-  if (!pressesOf.has(n)) pressesOf.set(n, { chain: Promise.resolve(), dropped: 0, lost: [] });
+  if (!pressesOf.has(n)) pressesOf.set(n, { chain: Promise.resolve(), dropped: 0, waiting: 0, lost: [] });
   return pressesOf.get(n);
 }
 
 // Text that didn't land, put back at the front of the tab's open field,
-// before anything typed since.
+// before anything typed since, all at once when the presses dropped with
+// it have all been given up, so it keeps the order typed.
 function givenBack(n) {
   const p = tabPresses(n);
-  if (!p.lost.length || !screenShown || screenShown.n !== n) return;
+  if (!p.lost.length || p.waiting > 0 || !screenShown || screenShown.n !== n) return;
   screenShown.field.value = p.lost.join("") + screenShown.field.value;
   p.lost = [];
 }
@@ -3092,6 +3096,7 @@ function sendKeys(body, failed) {
   // Presses already made still go once the view closes; a failure then is
   // said in a toast, the view's line gone with it.
   const send = async () => {
+    presses.waiting--;
     if (presses.dropped !== dropped) {
       if (failed) failed(presses);
       return givenBack(shownNow.n);
@@ -3110,6 +3115,7 @@ function sendKeys(body, failed) {
     }
   };
   const dropped = presses.dropped;
+  presses.waiting++;
   presses.chain = presses.chain.then(send);
 }
 

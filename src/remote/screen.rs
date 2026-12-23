@@ -13,6 +13,7 @@ use ratatui::style::{Color, Modifier};
 use serde_json::{Value, json};
 
 use crate::mux::input::Key;
+use crate::mux::terminal::Colors;
 
 /// A run's look, as bits of `lines`' fourth field.
 const BOLD: u8 = 1;
@@ -21,14 +22,43 @@ const UNDERLINE: u8 = 4;
 const REVERSED: u8 = 8;
 const DIM: u8 = 16;
 
-/// A color as `#rrggbb`, or `null` for the terminal's own.
-fn color(c: Color) -> Value {
+/// A color as `#rrggbb`, or `null` for the terminal's own: one of the
+/// sixteen ANSI colors as the terminal's palette has it when it said so
+/// (`palette`, OSC 4), else xterm's.
+fn color(c: Color, palette: &Colors) -> Value {
+    if c == Color::Reset {
+        return Value::Null;
+    }
+    let [r, g, b] = match ansi_index(c).and_then(|i| palette.get(i)) {
+        Some(rgb) => [rgb.r, rgb.g, rgb.b],
+        None => switchboard_ui::theme::rgb(c),
+    };
+    json!(format!("#{r:02x}{g:02x}{b:02x}"))
+}
+
+/// Which of the palette's sixteen an ANSI color is.
+fn ansi_index(c: Color) -> Option<usize> {
+    let named = [
+        Color::Black,
+        Color::Red,
+        Color::Green,
+        Color::Yellow,
+        Color::Blue,
+        Color::Magenta,
+        Color::Cyan,
+        Color::Gray,
+        Color::DarkGray,
+        Color::LightRed,
+        Color::LightGreen,
+        Color::LightYellow,
+        Color::LightBlue,
+        Color::LightMagenta,
+        Color::LightCyan,
+        Color::White,
+    ];
     match c {
-        Color::Reset => Value::Null,
-        c => {
-            let [r, g, b] = switchboard_ui::theme::rgb(c);
-            json!(format!("#{r:02x}{g:02x}{b:02x}"))
-        }
+        Color::Indexed(n) if n < 16 => Some(usize::from(n)),
+        c => named.iter().position(|&n| n == c),
     }
 }
 
@@ -50,7 +80,7 @@ fn look(m: Modifier) -> u8 {
 /// `[text, fg, bg, look]`, a wide character's blank second half left out,
 /// so a run's text is what is drawn and the front-end lays it out in a
 /// monospaced font with wide characters taking two columns.
-pub fn json_of(buf: &Buffer, cursor: Option<(u16, u16)>) -> Value {
+pub fn json_of(buf: &Buffer, cursor: Option<(u16, u16)>, palette: &Colors) -> Value {
     use unicode_width::UnicodeWidthStr;
     let area = buf.area;
     let lines: Vec<Value> = (area.top()..area.bottom())
@@ -83,7 +113,9 @@ pub fn json_of(buf: &Buffer, cursor: Option<(u16, u16)>) -> Value {
             }
             Value::Array(
                 runs.into_iter()
-                    .map(|(text, fg, bg, bits)| json!([text, color(fg), color(bg), bits]))
+                    .map(|(text, fg, bg, bits)| {
+                        json!([text, color(fg, palette), color(bg, palette), bits])
+                    })
                     .collect(),
             )
         })
@@ -136,7 +168,7 @@ mod tests {
         buf.set_string(0, 0, "❯ 1. Yes", Style::new().fg(Color::Indexed(4)));
         buf.set_string(2, 1, "No", Style::new().add_modifier(Modifier::BOLD));
         buf.set_string(0, 2, "界x", Style::new());
-        let v = json_of(&buf, Some((3, 1)));
+        let v = json_of(&buf, Some((3, 1)), &Colors::default());
         assert_eq!(
             (v["cols"].as_u64(), v["rows"].as_u64()),
             (Some(10), Some(3))
@@ -152,7 +184,21 @@ mod tests {
             v["lines"][2][0][0], "界x",
             "a wide character's second half left out, the blanks after it too"
         );
-        assert_eq!(json_of(&buf, None)["cursor"], Value::Null);
+        assert_eq!(
+            json_of(&buf, None, &Colors::default())["cursor"],
+            Value::Null
+        );
+        let mut palette = Colors::default();
+        palette.ansi[4] = Some(switchboard_ui::terminal::Rgb {
+            r: 0x61,
+            g: 0xaf,
+            b: 0xef,
+        });
+        assert_eq!(
+            json_of(&buf, None, &palette)["lines"][0][0][1],
+            "#61afef",
+            "the terminal's own blue"
+        );
     }
 
     #[test]

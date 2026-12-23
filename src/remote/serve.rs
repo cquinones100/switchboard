@@ -487,13 +487,14 @@ impl Remote {
             live: true,
         };
         let cursor = slot.pane.render(&mut buf, area, &view);
-        let mut screen = super::screen::json_of(&buf, cursor);
-        // The text and background the pane's program is told the terminal
-        // draws in, for its cells left in them, a light terminal's too.
+        // The colors the pane's program is told the terminal draws in: its
+        // palette for the ANSI colors, and its text and background for the
+        // cells left in them, a light terminal's too.
+        let colors = ctx.pane_colors();
+        let mut screen = super::screen::json_of(&buf, cursor, &colors);
         let hex = |c: Option<alacritty_terminal::vte::ansi::Rgb>| {
             c.map(|c| format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b))
         };
-        let colors = ctx.pane_colors();
         screen["fg"] = serde_json::json!(hex(colors.fg));
         screen["bg"] = serde_json::json!(hex(colors.bg));
         Ok(Reply::ok(format!("{screen}\n")))
