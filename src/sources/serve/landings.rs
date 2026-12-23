@@ -9,8 +9,8 @@ use crate::sources::{LANDING, Sources, enabled, landing, queues};
 
 impl Server {
     /// Mission control's Landing view, with the view_landing setting on:
-    /// there only while something lands in a repository a tab is in, while
-    /// `keep` (a client has it in front, so it doesn't vanish under you once
+    /// there only while something lands in a repository a tab is in, while a
+    /// default branch's full tests have failed, while `keep` (a client has it in front, so it doesn't vanish under you once
     /// the last landing ends), or while the merge queues can't be asked of
     /// GitHub, saying why. Built from what the server holds: the landing
     /// queues last read, the merge queues last asked about, and the tabs.

@@ -557,6 +557,19 @@ fn is_rate_limited(response: &Response, message: &str) -> bool {
             || message.to_lowercase().contains("rate limit"))
 }
 
+/// Whether GitHub turned a request down for what it asked, which asking
+/// again won't change, rather than failing at it (offline, a rate limit, an
+/// error of its own).
+pub fn refused(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<ServiceError>()
+        .is_some_and(|e| match e.kind {
+            ErrorKind::NotFound => true,
+            ErrorKind::Failed => e.message.starts_with("GitHub answered 4"),
+            _ => false,
+        })
+}
+
 fn check_status(response: &Response, credential: &Credential) -> Result<()> {
     if response.ok() {
         return Ok(());

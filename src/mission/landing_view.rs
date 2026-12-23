@@ -36,9 +36,6 @@ impl MissionView for LandingView {
     /// Going on past failed full tests, and each repository's merge queue
     /// on GitHub.
     fn whole_acts(&self, items: &[Item], _shown: &[Item], f: &Facts) -> Vec<(String, Whole)> {
-        if !f.github {
-            return Vec::new();
-        }
         let held = items.iter().filter_map(|i| {
             let act = go_on_anyway(&i.data["broken"])?;
             let repo = text(&i.data["broken"], "/repo");
@@ -47,7 +44,7 @@ impl MissionView for LandingView {
         let mut queues: Vec<&str> = items
             .iter()
             .filter_map(|i| i.data.pointer("/queue/queueUrl")?.as_str())
-            .filter(|u| !u.is_empty())
+            .filter(|u| f.github && !u.is_empty())
             .collect();
         queues.sort_unstable();
         queues.dedup();

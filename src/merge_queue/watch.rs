@@ -316,9 +316,9 @@ async fn try_again(
         let Some(again) = q.full.again.as_mut() else {
             return 0;
         };
-        match asked.is_ok() {
-            true => again.since = now,
-            false => again.refused += 1,
+        match &asked {
+            Ok(()) => again.since = now,
+            Err(e) => again.refused += u32::from(github::refused(e)),
         }
         again.refused
     })?;

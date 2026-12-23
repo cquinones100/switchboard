@@ -66,7 +66,7 @@ pub struct Again {
     pub names: Vec<String>,
     /// When GitHub took it (ms); 0 until then.
     pub since: i64,
-    /// How many times in a row GitHub didn't.
+    /// How many times GitHub refused it.
     pub refused: u32,
 }
 

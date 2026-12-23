@@ -15,7 +15,8 @@ struct Fake {
     /// The tests every failed job's log names.
     failing: RefCell<Vec<String>>,
     reruns: RefCell<Vec<u64>>,
-    rerun_refused: Cell<bool>,
+    /// What GitHub answers a request to run a run again.
+    rerun_fails: Cell<Option<u16>>,
     file_refused: Cell<bool>,
     open: RefCell<Option<Filed>>,
     issues: RefCell<Vec<(String, String, Option<String>)>>,
@@ -76,8 +77,17 @@ impl Main for Fake {
     }
 
     async fn run_again(&self, run: u64) -> Result<()> {
-        if self.rerun_refused.get() {
-            return Err(anyhow::anyhow!("GitHub answered 403"));
+        if self.offline.get() {
+            return Err(anyhow::anyhow!("no route to host"));
+        }
+        if let Some(status) = self.rerun_fails.get() {
+            let words = format!("GitHub answered {status}");
+            return Err(crate::net::ServiceError::new(
+                crate::net::ErrorKind::Failed,
+                "GitHub",
+                words,
+            )
+            .into());
         }
         self.reruns.borrow_mut().push(run);
         Ok(())
@@ -403,7 +413,7 @@ fn a_log_that_can_t_be_read_is_read_again_and_names_its_job_only_after_three() {
 #[test]
 fn a_second_try_whose_answer_was_lost_is_waited_for() {
     let w = World::new("lost");
-    w.fake.rerun_refused.set(true);
+    w.fake.rerun_fails.set(Some(403));
     w.run(2, 1, "failure");
     assert!(util_step(&w).is_err());
     w.run(2, 2, "");
@@ -565,7 +575,7 @@ fn a_deleted_issue_is_filed_again_and_a_pass_still_ends_the_break() {
 #[test]
 fn a_second_try_github_keeps_refusing_leaves_the_failure_standing() {
     let w = World::new("norerun");
-    w.fake.rerun_refused.set(true);
+    w.fake.rerun_fails.set(Some(403));
     w.run(2, 1, "failure");
     assert!(util_step(&w).is_err());
     assert_eq!(w.full().last, 2, "kept with its second try");
@@ -578,6 +588,20 @@ fn a_second_try_github_keeps_refusing_leaves_the_failure_standing() {
     assert!(w.full().holds().is_some());
     let body = w.fake.issues.borrow()[0].1.clone();
     assert!(body.contains("a flaky test isn't ruled out"), "{body}");
+}
+
+#[test]
+fn a_second_try_github_fails_at_is_asked_for_until_it_takes_it() {
+    let w = World::new("outage");
+    w.fake.rerun_fails.set(Some(502));
+    w.run(2, 1, "failure");
+    for _ in 0..2 * merge_queue::TRIES {
+        assert!(util_step(&w).is_err());
+    }
+    assert!(w.full().holds().is_none());
+    w.fake.rerun_fails.set(None);
+    w.look();
+    assert_eq!(*w.fake.reruns.borrow(), [2]);
 }
 
 #[test]
