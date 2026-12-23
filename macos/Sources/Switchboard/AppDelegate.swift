@@ -208,6 +208,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func focusChanged() {
         menuBar.isWorkspaceInFront = window.isKeyWindow
+        // What is up over a window has its keys.
+        var keyed = NSApp.keyWindow
+        while let over = keyed?.sheetParent ?? keyed?.parent { keyed = over }
+        actions.isWorkspaceInFront = keyed === window
         if window.contentView === workspace { workspace.focusChanged() }
     }
 

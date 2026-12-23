@@ -166,6 +166,17 @@ final class ActionsTests: XCTestCase {
         guard case .command(let name) = row.does else { return XCTFail("\(row)") }
         _ = palette.panel.press(try key(enter))
         XCTAssertEqual(sent.suffix(2), [.picked(name), .run(name)])
+
+        // The server gone, nothing is left that only it would run.
+        actions.openPalette()
+        palette = try XCTUnwrap(actions.palette)
+        let hasActions = {
+            palette.model.palette.rows.contains { if case .action = $0.does { true } else { false } }
+        }
+        XCTAssertTrue(hasActions())
+        process?.terminate()
+        try wait("the commands alone") { !hasActions() }
+        XCTAssertFalse(palette.model.palette.rows.isEmpty)
         actions.stop()
         connection?.close()
     }

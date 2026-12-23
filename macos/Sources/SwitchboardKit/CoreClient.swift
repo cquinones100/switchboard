@@ -31,6 +31,8 @@ public final class CoreClient {
     private var requests: Core.RequestId = 0
     private var asked: [Core.RequestId: (Core.Reply) -> Void] = [:]
     private var ran: [Core.RequestId: (Core.Outcome) -> Bool] = [:]
+    /// The longest picture the server takes (src/remote/images.rs).
+    private static let longestPicture = 20 * 1024 * 1024
     private var looked: Core.Looking?
 
     /// Says hello. `told` and `end` run on the main queue, `end` once and
@@ -66,7 +68,11 @@ public final class CoreClient {
 
     private func finish(_ why: Connection.End) {
         if socket == nil { return }
+        let (unanswered, unfinished) = (asked, ran)
         close()
+        for reply in unanswered.values { reply(.refused(why: "The server went before it answered.")) }
+        let lost = "The server went before it answered, so this may not have run."
+        for came in unfinished.values where !came(.refused(why: lost)) { told(.refused(lost)) }
         end(why)
     }
 
@@ -97,7 +103,7 @@ public final class CoreClient {
     /// first, says it has dealt with it.
     public func run(
         _ action: String, on: Core.Target, given: [String: [String]] = [:],
-        came: ((Core.Outcome) -> Bool)? = nil
+        came: @escaping (Core.Outcome) -> Bool = { _ in false }
     ) {
         let request = next()
         ran[request] = came
@@ -113,6 +119,9 @@ public final class CoreClient {
     public func give(
         picture name: String, _ data: Data, kept: @escaping (Result<Core.PictureId, Refusal>) -> Void
     ) {
+        if data.count > Self.longestPicture {
+            return kept(.failure(Refusal(why: "\(name) is over 20 MB.")))
+        }
         let request = next()
         asked[request] = { reply in
             switch reply {

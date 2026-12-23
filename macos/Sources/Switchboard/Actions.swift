@@ -37,6 +37,9 @@ final class Actions {
     private static let longest = 30.0
 
     var inFront = InFront() { didSet { if inFront != oldValue { look() } } }
+    /// Whether the workspace's window has the keys, or what is up over it:
+    /// over mission control's, its tab isn't looked at.
+    var isWorkspaceInFront = false { didSet { if isWorkspaceInFront != oldValue { look() } } }
     var commands: [Command] = [] { didSet { updatePalette() } }
 
     private(set) var palette: (panel: KeyPanel, model: PaletteModel)?
@@ -103,10 +106,10 @@ final class Actions {
         showQuestion()
         said.jobs = []
         drawSaid()
-        if let model = form?.model, model.isRunning {
-            model.isRunning = false
-            model.wrong = "The server went before it answered, so this may not have run."
-        }
+        // Until it is back the palette has the server's commands alone.
+        (offers, asked) = ([:], [])
+        palette?.model.waiting = nil
+        updatePalette()
         switch why {
         case .otherVersion, .serverTooOld: outside.end(why)
         case .ended, .gone: again()
@@ -123,7 +126,7 @@ final class Actions {
     /// The panes are left out while the window is drawn over the native
     /// connection, which gives them their sizes.
     private func look() {
-        client?.look(at: Core.Looking(tab: inFront.tab, focused: NSApp.isActive))
+        client?.look(at: Core.Looking(tab: inFront.tab, focused: isWorkspaceInFront && NSApp.isActive))
     }
 
     private func take(_ told: CoreClient.Told) {
@@ -133,7 +136,10 @@ final class Actions {
                 said.jobs = client?.underWay ?? []
                 drawSaid()
             }
-            if client?.welcome != nil { outside.welcomed() }
+            if client?.welcome != nil {
+                delay = Self.shortest
+                outside.welcomed()
+            }
             askOffers()
             updatePalette()
         case .ask(let question):
@@ -392,6 +398,8 @@ final class Actions {
         showQuestion()
     }
 
+    private static let notAnswering = "The server isn't answering. Try again in a moment."
+
     private func runForm() {
         guard let model = form?.model else { return }
         if let missing = model.form.missing {
@@ -400,10 +408,12 @@ final class Actions {
             return NSSound.beep()
         }
         guard let client else {
-            model.wrong = "The server isn't answering. Try again in a moment."
+            model.wrong = Self.notAnswering
             return
         }
         if model.isRunning { return }
+        model.runsOnceKept = model.keeping > 0
+        if model.runsOnceKept { return }
         (model.isRunning, model.wrong) = (true, nil)
         let ready = model.form
         // It stays up until it has run, so a refusal loses nothing typed.
@@ -465,12 +475,21 @@ final class Actions {
                     model.wrong = "\(file.lastPathComponent) can't be read."
                     continue
                 }
-                self?.client?.give(picture: file.lastPathComponent, data) { kept in
+                guard let client = self?.client else {
+                    model.wrong = Self.notAnswering
+                    continue
+                }
+                model.keeping += 1
+                client.give(picture: file.lastPathComponent, data) { kept in
+                    model.keeping -= 1
                     switch kept {
                     case .success(let id):
                         model.form.fields[at].add(picture: id, named: file.lastPathComponent)
-                    case .failure(let refusal): model.wrong = refusal.why
+                    case .failure(let refusal): (model.wrong, model.runsOnceKept) = (refusal.why, false)
                     }
+                    guard let self, model.runsOnceKept, model.keeping == 0, self.form?.model === model
+                    else { return }
+                    self.runForm()
                 }
             }
         }

@@ -7,6 +7,10 @@ final class FormModel: ObservableObject {
     @Published var wrong: String?
     /// Whether it was sent and isn't answered yet.
     @Published var isRunning = false
+    /// How many pictures the server hasn't said it has yet, and whether it
+    /// runs once it has them all.
+    @Published var keeping = 0
+    @Published var runsOnceKept = false
 
     init(_ form: ActionForm) { self.form = form }
 }
@@ -35,7 +39,7 @@ struct FormView: View {
                     words: "Cancel", key: "esc", isMain: false,
                     hasKeys: model.form.focus == .cancel, act: cancel)
                 PanelButton(
-                    words: model.isRunning ? "Running…" : "Run", key: "⌘↩", isMain: true, hasKeys: model.form.focus == .run,
+                    words: model.isRunning || model.runsOnceKept ? "Running…" : "Run", key: "⌘↩", isMain: true, hasKeys: model.form.focus == .run,
                     act: run)
             }
             .padding(.top, 14)
@@ -84,7 +88,7 @@ struct FormView: View {
 
     private func pictures(_ field: ActionForm.Field, _ at: Int, _ hasKeys: Bool) -> some View {
         Button { addPictures(at) } label: {
-            Text(field.pictures.isEmpty ? "Add pictures…" : field.pictures.joined(separator: ", "))
+            Text(model.keeping > 0 ? "Adding…" : field.pictures.isEmpty ? "Add pictures…" : field.pictures.joined(separator: ", "))
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
                 .modifier(FieldLook(hasKeys: hasKeys))
