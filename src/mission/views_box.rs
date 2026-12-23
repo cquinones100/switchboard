@@ -75,6 +75,8 @@ pub struct ViewsBox {
     entries: Vec<Entry>,
     picked: Vec<String>,
     layout: Layout,
+    /// Both as it opened.
+    was: (Vec<String>, Layout),
     /// The chosen entry or layout, the one under the mouse, and where each
     /// was drawn.
     form: Form<Target>,
@@ -102,6 +104,7 @@ impl ViewsBox {
         (
             ViewsBox {
                 entries,
+                was: (picked.clone(), choice.layout),
                 picked,
                 layout: choice.layout,
                 form: Form::new(Target::Entry(cursor), Target::Close),
@@ -411,6 +414,10 @@ impl ViewsBox {
 }
 
 impl Overlay for ViewsBox {
+    fn unsaved(&self) -> bool {
+        (&self.picked, self.layout) != (&self.was.0, self.was.1)
+    }
+
     fn drawn(&self) -> Option<&crate::ui::draw::Drawn> {
         self.form.drawn.as_ref()
     }

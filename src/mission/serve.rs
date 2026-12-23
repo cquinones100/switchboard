@@ -510,7 +510,8 @@ impl Server {
     }
 
     /// Does `then`, which closes mission control with whatever is open over
-    /// it: after a question when a box there holds what would be lost, and
+    /// it, or those boxes alone: after a question when one of them holds
+    /// what would be lost, which a second close leaves to be answered, and
     /// not at all while a wait is up, which no key closes either (what a
     /// refused Slack reply opens again belongs over mission control).
     pub(crate) fn leave_mission(
@@ -536,7 +537,7 @@ impl Server {
         if !over.iter().any(|o| o.unsaved()) {
             return then(self, client);
         }
-        let question = "Close mission control and lose what isn't saved in the box over it?";
+        let question = "Lose what isn't saved in the box over mission control?";
         let question = Confirm::new(question).named(ASKS);
         self.ask(client, question, |server, client, yes| {
             if yes {
@@ -550,10 +551,9 @@ impl Server {
         let Some(c) = self.clients.get(&client) else {
             return;
         };
-        let kinds = c.overlays.kinds();
-        let Some(at) = kinds.iter().position(|k| *k == "mission") else {
+        if !c.overlays.kinds().contains(&"mission") {
             return;
-        };
+        }
         let leaving = c.overlays.find::<Mission>().map(left).unwrap_or_default();
         let shown = c
             .overlays
@@ -561,9 +561,18 @@ impl Server {
             .filter(|m| m.walk_unsettled())
             .map(Mission::view_shown);
         self.settle_view_left(client, shown);
+        self.close_over_mission(client);
+        self.close_overlays(client, "mission");
+        for then in leaving {
+            then(self);
+        }
+    }
+
+    /// Closes the boxes over mission control, which stays.
+    pub(crate) fn close_over_mission(&mut self, client: ClientId) {
         // One that closing opens in its place (a reply's box behind its
         // question) goes too, rather than staying up over the pane.
-        for _ in at..at + 9 {
+        for _ in 0..9 {
             let layers = self.clients.get(&client).map(|c| &c.overlays.layers);
             let top = layers.and_then(|l| l.last());
             let Some(over) = top.filter(|l| l.overlay.kind() != "mission") else {
@@ -571,10 +580,6 @@ impl Server {
             };
             let id = over.id;
             self.close_layers(client, |l| l.id == id);
-        }
-        self.close_overlays(client, "mission");
-        for then in leaving {
-            then(self);
         }
     }
 

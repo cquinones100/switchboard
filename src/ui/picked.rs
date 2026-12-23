@@ -48,17 +48,17 @@ impl Server {
             server.act(client, action);
         };
         let closes = !entry.action.in_mission() && !reads_the_view;
-        // A step along the trail, or a tab the view names, may close it.
-        let may_close = closes
-            || reads_the_view
-            || matches!(
-                entry.action,
-                Action::TabBack | Action::TabForward | Action::LastTab
-            );
-        if self.mission_in_front(client) && may_close {
+        if self.mission_in_front(client) {
+            // Over a box there holding what isn't saved, any command waits
+            // on its question, since what it opens may close mission
+            // control later; in a terminal that box has the keys.
+            let boxes = self.clients.get(&client).map(|c| &c.overlays.layers);
+            let holds = boxes.is_some_and(|l| l.iter().any(|l| l.overlay.unsaved()));
             return self.leave_mission(client, move |server, client| {
                 if closes {
                     server.mission_close(client);
+                } else if holds {
+                    server.close_over_mission(client);
                 }
                 run(server, client);
             });

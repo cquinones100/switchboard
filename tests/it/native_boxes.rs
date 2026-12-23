@@ -1079,6 +1079,7 @@ fn a_click_outside_a_box_drawn_as_cells_is_the_boxs_own() {
         FromNative::Mission(Act::Close),
         FromNative::Run("new-tab".into()),
         FromNative::Run("tab-back".into()),
+        FromNative::Run("tab-trail".into()),
     ] {
         native.send(closes);
         native.wait("the question", asks);
@@ -1091,6 +1092,30 @@ fn a_click_outside_a_box_drawn_as_cells_is_the_boxs_own() {
     native.wait("the window closed", |c| {
         c.mission.is_none() && c.boxes.front == Window::Main
     });
+}
+
+#[test]
+fn views_picked_and_not_shown_are_asked_about_before_mission_control_closes() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    server.ok(&["press", "mission-control"]);
+    native.wait("mission control", mission_in_front);
+    key(&mut native, "m");
+    native.wait("its menu", |c| menu(c, Window::Mission).is_some());
+    pick(&mut native, "Several views at once");
+    native.wait("the box", |c| {
+        top(c, Window::Mission).is_some_and(|s| matches!(s.what, What::Cells(_)))
+    });
+    let asks = |c: &NativeClient| {
+        top(c, Window::Mission)
+            .is_some_and(|s| matches!(s.what, What::Described(Described::Question(_))))
+    };
+    key(&mut native, "Space");
+    native.send(FromNative::Mission(Act::Close));
+    native.wait("the question", asks);
+    act(&mut native, Window::Mission, describe::Act::Yes);
+    native.wait("the window closed", |c| c.mission.is_none());
 }
 
 #[test]
