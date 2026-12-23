@@ -37,7 +37,7 @@
 use anyhow::Result;
 use serde_json::{Value, json};
 
-use super::full::{Again, Broken, Passed, mended, named};
+use super::full::{Again, Broken, Full, Passed, mended, named};
 use super::train::{GitHub, Repo, SOURCE};
 use crate::autopilot::issues;
 use crate::integrations::github;
@@ -332,9 +332,33 @@ async fn judge(at: &Repo, workflow: &str, main: &impl Main, now: i64) -> Result<
             _ => {}
         }
     }
+    let mut tested_nothing = Vec::new();
+    newest(at, workflow, main, now, &full, &mut tested_nothing).await?;
+    // Only once what they repeat was looked for: a step that failed looks
+    // from the start again.
+    super::change(&at.common, |q| {
+        let last = q.full.last;
+        q.full
+            .light
+            .extend(tested_nothing.iter().filter(|id| **id > last));
+    })?;
+    Ok(())
+}
+
+/// Judges the newest full run not judged yet, passing over the others: those
+/// that tested nothing go to `tested_nothing`.
+async fn newest(
+    at: &Repo,
+    workflow: &str,
+    main: &impl Main,
+    now: i64,
+    full: &Full,
+    tested_nothing: &mut Vec<u64>,
+) -> Result<()> {
     for page in 1..=PAGES {
         let mut runs = main.runs(workflow, &at.branch, page).await?;
-        let is_last_page = runs.len() < PAGE;
+        // Not by a page's length, since a fork's runs are left out of it.
+        let nothing_older = runs.is_empty() || runs.iter().any(|r| r.id <= full.last);
         runs.retain(|r| {
             r.id > full.last
                 && !full.light.contains(&r.id)
@@ -346,12 +370,15 @@ async fn judge(at: &Repo, workflow: &str, main: &impl Main, now: i64) -> Result<
         for (i, run) in runs.iter().enumerate() {
             let jobs = main.jobs(run.id).await?;
             let ok = run.ended() == Some(true);
-            let tested_nothing = !ok && ran(&jobs) == 1 && jobs.len() > 1 && {
+            let only_chose = !ok && ran(&jobs) == 1 && jobs.len() > 1 && {
                 full.chooses || chooses(at, main, &runs).await?
             };
-            let failed_in_full = !ok && run.event != "push" && !tested_nothing;
-            if !(all_ran(&jobs) || failed_in_full) {
-                repeats |= tested_nothing;
+            if only_chose {
+                repeats = true;
+                tested_nothing.push(run.id);
+                continue;
+            }
+            if !(all_ran(&jobs) || (!ok && run.event != "push")) {
                 super::change(&at.common, |q| {
                     q.full.light.push(run.id);
                     q.full.chooses |= ok;
@@ -364,7 +391,7 @@ async fn judge(at: &Repo, workflow: &str, main: &impl Main, now: i64) -> Result<
             return failed(at, main, run, &jobs, &runs[i + 1..], now).await;
         }
         // The failure those runs repeat may be further back.
-        if !repeats || is_last_page {
+        if !repeats || nothing_older {
             break;
         }
     }

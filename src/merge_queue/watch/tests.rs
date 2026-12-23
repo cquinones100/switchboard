@@ -4,7 +4,7 @@
 use std::cell::{Cell, RefCell};
 
 use super::*;
-use crate::merge_queue::{self, full, full::Full};
+use crate::merge_queue::{self, full};
 use crate::tabs::git::tests::Scratch;
 
 #[derive(Default)]
@@ -38,7 +38,9 @@ impl Main for Fake {
         let mut runs = self.runs.borrow().clone();
         runs.sort_by_key(|r| std::cmp::Reverse(r.id));
         let before = PAGE * (page as usize - 1);
-        Ok(runs.into_iter().skip(before).take(PAGE).collect())
+        // A fork's run is on the first page, which is left out of it.
+        let page = runs.into_iter().skip(before).take(PAGE);
+        Ok(page.filter(|r| r.event != "pull_request").collect())
     }
 
     async fn run(&self, id: u64) -> Result<Run> {
@@ -480,8 +482,14 @@ fn a_failure_behind_pages_of_runs_repeating_it_is_found_and_ends_by_hand() {
         w.run(id, 1, "failure");
         w.fake.light.borrow_mut().push(id);
     }
+    w.fake.runs.borrow_mut().last_mut().unwrap().event = "pull_request".into();
+    // The log that names what failed can't be read at first.
+    w.fake.unread.set(true);
+    assert!(util_step(&w).is_err());
+    w.fake.unread.set(false);
     assert!(w.look().is_some());
     assert_eq!(w.full().broken.unwrap().run, 2);
+    assert_eq!(w.full().light.len(), 66, "each asked about once");
     w.run(2, 3, "success");
     w.look();
     assert!(w.full().broken.is_none(), "though it is on no first page");

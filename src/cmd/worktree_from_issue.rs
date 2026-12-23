@@ -89,8 +89,14 @@ pub fn run(
         .first()
         .map(String::as_str)
         .unwrap_or(worktree::DEFAULT_WORKTREE_DIR);
-    refused_by_source(Sources::Issues)?;
     let root = worktree::repo_root().map_err(|e| e.to_string())?;
+    // An autopilot working a note leaves this one to you.
+    let fixes_the_full_tests = crate::work::serve::main_clone(&root)
+        .and_then(|clone| crate::merge_queue::full::broken_at(&clone))
+        .is_some_and(|b| b.issue == Some(number));
+    if !fixes_the_full_tests {
+        refused_by_source(Sources::Issues)?;
+    }
     // Started by autopilot, the queue's search decides, by the repository's
     // issueLabel in repos.json; by hand, any open issue of the repository.
     let by_autopilot = in_autopilot_tab();
