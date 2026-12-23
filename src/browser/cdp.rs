@@ -932,8 +932,8 @@ pub async fn drive(
         sharp: true,
         painting: true,
     };
-    // Whether the page is looked at (`Ask::Shown`), whether the address it
-    // was sent to is still loading, and when one not looked at is hidden.
+    // Whether the page is looked at (`Ask::Shown`), whether it is still
+    // loading, and when one not looked at is hidden.
     let (mut shown, mut loading) = (true, true);
     let mut hide_at: Option<tokio::time::Instant> = None;
     let mut size = size;
@@ -1329,11 +1329,18 @@ pub async fn drive(
                             }
                         }
                     }
+                    // The view's own page sent somewhere, however it was (a
+                    // link, back, a reload), and there: hidden only then.
+                    "Page.frameStartedLoading" | "Page.frameStoppedLoading"
+                        if main_frame.is_some() && params["frameId"].as_str() == main_frame.as_deref() =>
+                    {
+                        loading = v["method"] == "Page.frameStartedLoading";
+                        let grace = if loading { LOAD_GRACE } else { LOADED_GRACE };
+                        hide_at = (!shown).then(|| tokio::time::Instant::now() + grace);
+                    }
                     // The view's own page only, not a new tab held.
                     "Page.loadEventFired" if v["sessionId"].as_str() == conn.session.as_deref() => {
                         tell(Update::Loaded);
-                        loading = false;
-                        hide_at = (!shown).then(|| tokio::time::Instant::now() + LOADED_GRACE);
                         // The title the page set, which the target's info
                         // may not carry yet.
                         conn.call("Runtime.evaluate", json!({ "expression": "document.title", "returnByValue": true }), true, Some(Waiting::Title)).await;
@@ -1851,12 +1858,16 @@ mod tests {
             <script>const say = () => document.title = document.visibilityState;\
             say(); document.addEventListener('visibilitychange', say)</script>";
 
-    /// Answers every request with `page`.
+    /// Answers every request with `page`, one for `/slow` a second later.
     async fn serve_page(listener: tokio::net::TcpListener, page: &'static str) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         while let Ok((mut tcp, _)) = listener.accept().await {
             tokio::spawn(async move {
-                let _ = tcp.read(&mut [0; 4096]).await;
+                let mut asked = [0; 4096];
+                let _ = tcp.read(&mut asked).await;
+                if asked.starts_with(b"GET /slow ") {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
                 let answer = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
                     page.len()
@@ -2033,12 +2044,32 @@ mod tests {
         frames
     }
 
+    /// Reads a view's updates until its page says it is hidden: how many
+    /// frames came once it had loaded.
+    async fn frames_once_loaded(updates: &mut UnboundedReceiver<Update>) -> usize {
+        let read = async {
+            let (mut loaded, mut frames) = (false, 0);
+            loop {
+                match updates.recv().await {
+                    Some(Update::Loaded) => loaded = true,
+                    Some(Update::Frame(_)) if loaded => frames += 1,
+                    Some(Update::Address(a)) if a.contains("#hidden") => return frames,
+                    Some(_) => {}
+                    None => panic!("the view ended"),
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(60), read)
+            .await
+            .expect("never hidden")
+    }
+
     /// Two views on a page that moves without end, the first's window over
     /// the second's: each stops while hidden, and goes on where it was.
     #[test]
     fn a_page_nobody_looks_at_stops_until_it_is_shown_and_keeps_its_place() {
         const MOVING: &str = "<!doctype html><title>moving</title>\
-            <body style='margin:0;height:9000px'><input id=i>\
+            <body style='margin:0;height:9000px'><input id=i><img src=/slow>\
             <div id=d style='position:fixed;top:0;width:99px;height:99px'></div><script>\
             let n = 0;\
             const say = () => history.replaceState(null, '', '#' + [document.visibilityState, scrollY, i.value, n].join('-'));\
@@ -2072,7 +2103,11 @@ mod tests {
                 let back = until_says(updates, "visible-1200-typed").await;
                 let step = |t: &str| t.rsplit('-').next().unwrap().parse::<u32>().unwrap();
                 assert!(step(&back) - step(&left) < 10, "{left}, then {back}");
+                // Left as it loads again, it is drawn until it has.
+                asks.send(Ask::Reload).unwrap();
+                until_says(updates, "visible-1200-typed-0").await;
                 asks.send(Ask::Shown(false)).unwrap();
+                assert!(frames_once_loaded(updates).await > 0, "hidden as it loaded");
             }
         });
     }
