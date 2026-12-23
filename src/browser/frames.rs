@@ -113,6 +113,9 @@ pub struct Frames {
     /// so it takes where the page went on it; one from before it did would
     /// close the connection at it.
     pub counts: bool,
+    /// Whether this connection's server has said the window that shows the
+    /// view, so it takes a zoom changed (`zoomed`), as above.
+    pub windows: bool,
     heard: Arc<dyn Fn(Heard) + Send + Sync>,
 }
 
@@ -142,6 +145,7 @@ impl Frames {
             resting: false,
             paused: false,
             counts: false,
+            windows: false,
             heard,
         }
     }
@@ -166,6 +170,15 @@ impl Frames {
         self.conn
             .as_mut()
             .is_some_and(|(stream, _)| stream.write_all(&proto::encode_client(&went)).is_ok())
+    }
+
+    /// Tells the server the site's zoom was changed, for the other views.
+    pub fn zoomed(&mut self) {
+        if self.windows
+            && let Some((stream, _)) = &mut self.conn
+        {
+            let _ = stream.write_all(&proto::encode_client(&ClientMsg::Zoomed));
+        }
     }
 
     /// A frame Chrome sent, in place of one still waiting.
@@ -325,6 +338,7 @@ impl Frames {
             pane: self.pane.clone(),
             resting: Some(self.resting),
             pauses: true,
+            windows: true,
         };
         let Ok(reader) = stream.try_clone() else {
             self.retry_at = Instant::now() + RETRY;
@@ -342,6 +356,7 @@ impl Frames {
         self.looks = [None, None];
         self.answered = false;
         self.counts = false;
+        self.windows = false;
         self.conn = Some((stream, n));
     }
 }

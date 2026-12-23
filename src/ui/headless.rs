@@ -761,6 +761,7 @@ impl Client {
             term: attached_as(term),
             xpixel: pixels(cols, CELL.0),
             ypixel: pixels(rows, CELL.1),
+            scale: u16::try_from(SCALE * 100).ok(),
             cwd: None,
             native: None,
             quick_look: false,

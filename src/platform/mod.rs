@@ -2,7 +2,8 @@
 //! rest never asks which it runs on. macOS answers through the commands it
 //! ships with (`security`, `pbcopy`, `osascript`, `ioreg`, `caffeinate`,
 //! `lsappinfo`, `open`, and `sandbox-exec` for a sealed try, whose rules
-//! are `sandbox`'s); Linux through the desktop's own D-Bus services
+//! are `sandbox`'s) and, for the scale of a terminal's screen, its own
+//! frameworks (`screen`); Linux through the desktop's own D-Bus services
 //! (the Secret Service, notifications, logind) and the tools a desktop ships
 //! with, so nothing has to be installed for any of it, which is why Linux
 //! has no sealed try. `switchboard platform <what>` gives the shell scripts
@@ -25,6 +26,7 @@ use macos as os;
 compile_error!("Switchboard runs on macOS and Linux");
 
 pub mod sandbox;
+pub mod screen;
 
 /// "macOS" or "Linux", for words shown to the person.
 pub const NAME: &str = os::NAME;

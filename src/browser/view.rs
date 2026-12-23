@@ -32,19 +32,15 @@
 //! (`super::click_point`), the wheel scrolls it, and the workspace's M-g
 //! gives the keys back to the tab's pane.
 //!
-//! The page is sized to the pane's cells in pixels as the terminal reports
-//! them (the PTY's pixel size), two device pixels to a CSS pixel on a
-//! screen whose cells are 14 pixels wide or more, and again when the pane
-//! resizes. Each address the page goes to is kept as the tab's
-//! `@tab_browse`, when the view may open it, and counted in the request
-//! audit.
+//! The page is sized to the pane's cells in pixels, at the scale of the
+//! terminal's screen and the site's zoom, which C-=, C-- and C-0 change
+//! (`super::zoom`), and again when any of them changes. Each address the
+//! page goes to is kept as the tab's `@tab_browse`, when the view may open
+//! it, and counted in the request audit.
 
 use std::io::{self, Write};
 use std::process::ExitCode;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{
@@ -52,14 +48,15 @@ use crossterm::event::{
 };
 use crossterm::terminal;
 use switchboard_ui::events::{self, Next};
-use tokio::sync::mpsc::UnboundedSender;
 
-use super::cdp::{self, Ask, KeyPress, Size, Update, Vim};
+use super::cdp::{self, Ask, KeyPress, Update, Vim};
+use super::chrome::Chrome;
 use super::frames::{Frames, Heard};
 use super::header::{Header, Press};
 use super::hints::{self, Hints};
 use crate::mux::graphics;
 use crate::mux::proto::ToView;
+use crate::mux::terminal::Window;
 use crate::ui::pointer::Pointer;
 
 /// Whether an ask reloads the page: the header's button, or `r`.
@@ -112,11 +109,13 @@ fn find_note(typed: &str, answer: Option<(bool, usize)>) -> String {
 /// again.
 const SETTLE: Duration = Duration::from_millis(250);
 
-/// How far j and k scroll the page, in CSS pixels.
+/// How far j and k scroll the page, and a turn of the wheel, in CSS pixels
+/// at 100%: as far on the screen at any zoom.
 const SCROLL: f64 = 80.0;
+const WHEEL: f64 = 120.0;
 
 /// What the view waits on.
-enum In {
+pub(super) enum In {
     Term(Event),
     /// An update of the page, by the number of the Chrome it is open in
     /// (`Chrome::nth`), so one closed says nothing more.
@@ -200,8 +199,13 @@ pub enum Act {
 pub struct Viewer {
     pub cols: u16,
     pub rows: u16,
-    /// A cell's size in device pixels.
+    /// A cell's size in device pixels: the window's below, else the PTY's.
     pub cell: (u16, u16),
+    pub pty_cell: (u16, u16),
+    /// The window of the terminal that shows the view (`super::zoom`).
+    pub window: Window,
+    /// Whether you changed the site's zoom, not kept yet.
+    pub zoomed: bool,
     /// The header line: its buttons and the address bar.
     pub head: Header,
     /// The pointer the page's CSS gives what the mouse is over.
@@ -237,6 +241,9 @@ impl Viewer {
             cols,
             rows,
             cell,
+            pty_cell: cell,
+            window: Window::default(),
+            zoomed: false,
             head: Header::new(cols, address),
             page_pointer: Pointer::Arrow,
             hover_at: None,
@@ -248,11 +255,6 @@ impl Viewer {
             find: None,
             found: None,
         }
-    }
-
-    /// Device pixels to a CSS pixel.
-    pub fn scale(&self) -> f64 {
-        if self.cell.0 >= 14 { 2.0 } else { 1.0 }
     }
 
     /// The page's rows: all but the header, as many as the placeholders
@@ -268,40 +270,14 @@ impl Viewer {
             .min(switchboard_ui::placeholder::MARKS.len() as u16)
     }
 
-    /// The page's size for the pane as it is.
-    pub fn size(&self) -> Size {
-        let device = (
-            u32::from(self.page_cols()) * u32::from(self.cell.0),
-            u32::from(self.page_rows().max(1)) * u32::from(self.cell.1),
-        );
-        let scale = self.scale();
-        Size {
-            css: (
-                (f64::from(device.0) / scale) as u32,
-                (f64::from(device.1) / scale) as u32,
-            ),
-            scale,
-            device,
-        }
-    }
-
-    pub fn resize(&mut self, cols: u16, rows: u16, cell: (u16, u16)) -> Ask {
-        self.cols = cols;
-        self.rows = rows;
-        self.cell = cell;
-        self.head.cols = cols;
-        Ask::Resize(self.size())
-    }
-
     /// What the header asked, as the view's act.
-    fn act(press: Press) -> Act {
+    fn act(&mut self, press: Press) -> Act {
         match press {
             Press::Back => Act::Ask(Ask::Back),
             Press::Forward => Act::Ask(Ask::Forward),
             Press::Reload => Act::Ask(Ask::Reload),
             Press::Go(url) => Act::Ask(Ask::Navigate(url)),
-            // The zoom arrives with the next commit; until then 100% stays.
-            Press::ZoomReset => Act::Same,
+            Press::ZoomReset => self.zoom_to(100),
             Press::Close => Act::Quit,
             Press::Redraw => Act::Redraw,
             Press::Repaint => Act::Repaint,
@@ -310,8 +286,10 @@ impl Viewer {
     }
 
     pub fn key(&mut self, key: KeyEvent) -> Act {
-        // What was said of a copy goes with the next key.
-        let said = self.hints.is_none() && self.head.note.take().is_some();
+        // What was said of a copy goes with the next key; the find field,
+        // drawn as a note too, stays until it closes.
+        let kept = self.hints.is_some() || self.find.is_some();
+        let said = !kept && self.head.note.take().is_some();
         let act = self.key_on(key);
         if !said {
             return act;
@@ -329,6 +307,9 @@ impl Viewer {
         }
         if key.code == KeyCode::Esc && key.modifiers.contains(KeyModifiers::ALT) {
             return Act::Quit;
+        }
+        if let Some(act) = self.zoom_key(key) {
+            return act;
         }
         if let Some(hints) = &mut self.hints {
             return match hints.key(key) {
@@ -348,14 +329,17 @@ impl Viewer {
             return self.find_key(key);
         }
         if key.code == KeyCode::F(6) && self.head.editing.is_none() {
-            return Self::act(self.head.toggle_focus());
+            let press = self.head.toggle_focus();
+            return self.act(press);
         }
         let was_editing = self.head.editing.is_some();
         if let Some(press) = self.head.key(key) {
-            return Self::ended(was_editing, self.head.editing.is_some(), Self::act(press));
+            let act = self.act(press);
+            return Self::ended(was_editing, self.head.editing.is_some(), act);
         }
         if key.code == KeyCode::Char('l') && key.modifiers == KeyModifiers::CONTROL {
-            return Self::act(self.head.edit());
+            let press = self.head.edit();
+            return self.act(press);
         }
         // What the drag chose, copied, as ⌘C does in a browser (⌘ doesn't
         // reach a terminal's programs); with nothing chosen the page gets it.
@@ -428,8 +412,8 @@ impl Viewer {
                     });
                 }
                 // As Vimium scrolls, a short way down or up.
-                KeyCode::Char('j') => return vim(Vim::By(SCROLL), k),
-                KeyCode::Char('k') => return vim(Vim::By(-SCROLL), k),
+                KeyCode::Char('j') => return vim(Vim::By(SCROLL / self.zoom()), k),
+                KeyCode::Char('k') => return vim(Vim::By(-SCROLL / self.zoom()), k),
                 _ => {}
             }
         }
@@ -521,9 +505,13 @@ impl Viewer {
         Act::Repaint
     }
 
+    /// The labels gone, with their note or what was said of a copy; the
+    /// find field, a note too, stays while it has the keys.
     pub fn put_hints_away(&mut self) {
         self.hints = None;
-        self.head.note = None;
+        if self.find.is_none() {
+            self.head.note = None;
+        }
     }
 
     /// What is drawn over the page: the labels, and the address bar's
@@ -544,7 +532,8 @@ impl Viewer {
     /// the page, unless a button has the keys.
     pub fn paste(&mut self, text: &str) -> Act {
         if self.head.editing.is_some() {
-            Self::act(self.head.paste(text))
+            let press = self.head.paste(text);
+            self.act(press)
         } else if self.head.focus.is_some() || text.is_empty() {
             Act::Same
         } else {
@@ -580,7 +569,12 @@ impl Viewer {
         self.over_header = m.row < self.head.rows();
         if m.row < self.head.rows() {
             let was_editing = self.head.editing.is_some();
-            let act = Self::act(self.head.mouse(m));
+            let press = self.head.mouse(m);
+            // The address edited takes the keys from the find field.
+            if self.head.editing.is_some() && self.find.take().is_some() {
+                self.head.note = None;
+            }
+            let act = self.act(press);
             return Self::ended(was_editing, self.head.editing.is_some(), act);
         }
         let lit = self.head.hover.take().is_some() | std::mem::take(&mut self.head.hint_hover);
@@ -630,8 +624,11 @@ impl Viewer {
                     modifiers,
                 }
             }
-            MouseEventKind::ScrollDown => Ask::Wheel { x, y, dy: 120.0 },
-            MouseEventKind::ScrollUp => Ask::Wheel { x, y, dy: -120.0 },
+            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
+                let down = m.kind == MouseEventKind::ScrollDown;
+                let dy = if down { WHEEL } else { -WHEEL } / self.zoom();
+                Ask::Wheel { x, y, dy }
+            }
             _ => return if lit { Act::Redraw } else { Act::Same },
         };
         if ended {
@@ -945,6 +942,7 @@ pub fn run() -> ExitCode {
     // Hung up or ended by the workspace, the view closes its page in the
     // views' Chrome (and Chrome, with the last) as M-Esc does.
     events::end_on_signals();
+    viewer.read_zoom();
     // The terminal taken first, so Ctrl-C while Chrome starts is a key
     // rather than a signal that would leave Chrome holding the profile.
     let screen = match Screen::enter() {
@@ -1068,6 +1066,7 @@ pub fn run() -> ExitCode {
                 if !awake && !page.open && !frames.paused {
                     frames.rest(false);
                     led = true;
+                    viewer.read_zoom();
                     page.start(tabs.clone(), viewer.size());
                 }
                 awake |= !frames.paused;
@@ -1094,7 +1093,7 @@ pub fn run() -> ExitCode {
                         (moves, frames.counts) = (0, true);
                         to
                     }
-                    ToView::Rest | ToView::Pause | ToView::Wake => continue,
+                    _ => continue,
                 };
                 viewer.put_hints_away();
                 viewer.head.address = to.clone();
@@ -1103,12 +1102,27 @@ pub fn run() -> ExitCode {
                 led = true;
                 if awake && !page.open {
                     frames.rest(false);
+                    viewer.read_zoom();
                     page.start(to, viewer.size());
                 } else {
                     page.ask(Ask::Navigate(to));
                 }
                 Act::Redraw
             }
+            In::Frames(Heard::View(ToView::Window(window))) => {
+                frames.windows = true;
+                let labeled = viewer.hints.is_some();
+                viewer.shown_in(window);
+                // Another view may have zoomed the site with no connection
+                // to say so on.
+                let act = viewer.read_zoom();
+                if labeled && viewer.hints.is_none() {
+                    Act::Repaint
+                } else {
+                    act
+                }
+            }
+            In::Frames(Heard::View(ToView::Zoom)) => viewer.read_zoom(),
             In::Frames(heard) => {
                 if let Some(to) = frames.heard(heard) {
                     show(&mut viewer, ids[to]);
@@ -1127,9 +1141,8 @@ pub fn run() -> ExitCode {
             In::Term(Event::Resize(..)) => {
                 let (c, r, cell) = pane_size();
                 viewer.put_hints_away();
-                let ask = viewer.resize(c, r, cell);
-                draw_all(&viewer, ids[frames.shown]);
-                Act::Ask(ask)
+                viewer.resize(c, r, cell);
+                Act::Repaint
             }
             In::Term(Event::Paste(text)) => viewer.paste(&text),
             In::Hangup => {
@@ -1167,6 +1180,7 @@ pub fn run() -> ExitCode {
                 viewer.put_hints_away();
                 viewer.head.address = a;
                 viewer.head.said = None;
+                viewer.read_zoom();
                 Act::Redraw
             }
             In::Page(_, Update::History { back, forward }) => {
@@ -1217,9 +1231,14 @@ pub fn run() -> ExitCode {
             if awake {
                 viewer.head.said = None;
                 frames.rest(false);
+                viewer.read_zoom();
                 page.start(viewer.head.address.clone(), viewer.size());
             }
         }
+        if viewer.keep_zoom() {
+            frames.zoomed();
+        }
+        page.fit(viewer.size());
         if let Act::Ask(a) | Act::RedrawAsk(a) | Act::RepaintAsk(a) = &act
             && leads(a)
         {
@@ -1283,119 +1302,6 @@ pub fn run() -> ExitCode {
     let _ = crate::mux::socket::ask(&["set", "-u", super::TAB_BROWSE]);
     drop(screen);
     ExitCode::SUCCESS
-}
-
-/// This computer's Chrome started for the views, or found running.
-fn launch(size: Size) -> Result<cdp::Launched, String> {
-    let chrome = cdp::find_chrome().ok_or(cdp::NEEDS_CHROME)?;
-    cdp::launch(&chrome, &super::profile_dir(), size.css, size.scale)
-}
-
-/// The view's page in Chrome, which may be closed and started again.
-struct Chrome {
-    tx: Sender<In>,
-    /// Counts the times it was started.
-    nth: u32,
-    open: bool,
-    /// Whether the page is drawn once it has loaded, asked again as it starts.
-    shown: bool,
-    asks: UnboundedSender<Ask>,
-    /// The last page's thread.
-    task: Option<JoinHandle<()>>,
-    /// Whether that thread is still starting Chrome.
-    starting: Arc<AtomicBool>,
-}
-
-impl Chrome {
-    fn closed(tx: Sender<In>, shown: bool) -> Chrome {
-        Chrome {
-            tx,
-            nth: 0,
-            open: false,
-            shown,
-            asks: tokio::sync::mpsc::unbounded_channel().0,
-            task: None,
-            starting: Arc::default(),
-        }
-    }
-
-    /// Asks the page something; nothing while it is closed.
-    fn ask(&self, ask: Ask) {
-        let _ = self.asks.send(ask);
-    }
-
-    /// Starts Chrome, or finds it running, and opens the page, on the page's
-    /// thread, once the last page has closed; why it couldn't be is said in
-    /// the header, the view still hearing the server.
-    fn start(&mut self, address: String, size: Size) {
-        let before = self.task.take();
-        let start = move || {
-            if let Some(before) = before {
-                let _ = before.join();
-                cdp::wait_closed(&super::profile_dir());
-            }
-            launch(size)
-        };
-        self.run(start, address, size);
-    }
-
-    /// The page driven on a runtime of its own in the Chrome `launch`
-    /// gives, its updates sent to the view.
-    fn run(
-        &mut self,
-        launch: impl FnOnce() -> Result<cdp::Launched, String> + Send + 'static,
-        address: String,
-        size: Size,
-    ) {
-        let (asks, asked) = tokio::sync::mpsc::unbounded_channel::<Ask>();
-        self.asks = asks;
-        self.ask(Ask::Shown(self.shown));
-        self.nth += 1;
-        self.open = true;
-        let (nth, tx) = (self.nth, self.tx.clone());
-        let starting = Arc::new(AtomicBool::new(true));
-        self.starting = starting.clone();
-        self.task = Some(std::thread::spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(|_| "Couldn't start the view's runtime".to_string());
-            let launched = launch();
-            starting.store(false, Ordering::Relaxed);
-            match launched.and_then(|l| Ok((l, rt?))) {
-                Ok((l, rt)) => {
-                    rt.block_on(cdp::drive(l.ws, l.launched, address, size, asked, |u| {
-                        let _ = tx.send(In::Page(nth, u));
-                    }));
-                }
-                Err(e) => {
-                    let _ = tx.send(In::Unstarted(nth, e));
-                }
-            }
-        }));
-    }
-
-    /// Closes the page, and Chrome with the last view's; nothing more is
-    /// heard from it.
-    fn close(&mut self) {
-        self.ask(Ask::Close { grace: false });
-        self.open = false;
-        self.nth += 1;
-    }
-
-    /// Waits for the page asked to close to have, 2 seconds at most once
-    /// Chrome has started, since one left as it starts would hold the
-    /// profile, and as long as a start may take at most.
-    fn wait_closed(&self) {
-        let now = Instant::now();
-        let (mut until, last) = (now + Duration::from_secs(2), now + cdp::START_TIMEOUT);
-        while self.task.as_ref().is_some_and(|t| !t.is_finished()) && Instant::now() < until {
-            if self.starting.load(Ordering::Relaxed) {
-                until = (Instant::now() + Duration::from_secs(2)).min(last);
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
 }
 
 /// The terminal's input, and its end, told to the view as they come.
@@ -1557,6 +1463,11 @@ mod tests {
         v.open_find();
         assert_eq!(v.key(key(KeyCode::Esc, KeyModifiers::NONE)), Act::Redraw);
         assert_eq!(v.head.note, None);
+        // A click on the address closes it, so the keys go where they show.
+        v.open_find();
+        v.mouse(click(20, 0));
+        assert!(v.head.editing.is_some());
+        assert_eq!((v.find.as_deref(), v.head.note.as_deref()), (None, None));
     }
 
     #[test]

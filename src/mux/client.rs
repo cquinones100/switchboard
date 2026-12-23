@@ -76,6 +76,9 @@ struct Size {
     rows: u16,
     xpixel: u16,
     ypixel: u16,
+    /// The scale of the screen its window is on, where it is known
+    /// (`platform::screen`).
+    scale: Option<u16>,
 }
 
 impl Size {
@@ -86,6 +89,7 @@ impl Size {
             rows,
             xpixel: 0,
             ypixel: 0,
+            scale: None,
         }
     }
 }
@@ -169,8 +173,10 @@ pub fn attach(session: Option<String>) -> Result<ExitCode> {
     // in between is still sent and a signal still puts the terminal back.
     let (signals, signal_pipe) =
         Signals::install().context("couldn't set up the signal handlers")?;
-    let size = measure(libc::STDOUT_FILENO);
     let term = attaching_as(|name| std::env::var(name).ok());
+    let local = term.split(' ').any(|w| w == super::graphics::LOCAL);
+    let app = local.then(|| std::env::var("TERM_PROGRAM").unwrap_or_default());
+    let size = measure(libc::STDOUT_FILENO, app.as_deref());
     let keys = crate::settings::is_on(Key::EXTENDED_KEYS);
     POINTER.store(super::graphics::pointer_shapes(&term), Ordering::Relaxed);
     let terminal = Terminal::enter(libc::STDIN_FILENO, libc::STDOUT_FILENO, keys)
@@ -182,15 +188,21 @@ pub fn attach(session: Option<String>) -> Result<ExitCode> {
         term,
         xpixel: size.xpixel,
         ypixel: size.ypixel,
+        scale: size.scale,
         cwd: std::env::current_dir()
             .ok()
             .map(|d| d.to_string_lossy().into_owned()),
         native: None,
         quick_look: false,
     };
-    let end = run(stream, libc::STDIN_FILENO, hello, signal_pipe, size, || {
-        measure(libc::STDOUT_FILENO)
-    });
+    let end = run(
+        stream,
+        libc::STDIN_FILENO,
+        hello,
+        signal_pipe,
+        size,
+        move || measure(libc::STDOUT_FILENO, app.as_deref()),
+    );
     drop(terminal);
     drop(signals);
     match end {
@@ -332,13 +344,28 @@ fn pump_signals<R: Read, W: Write>(
                 rows: now.rows,
                 xpixel: now.xpixel,
                 ypixel: now.ypixel,
+                scale: now.scale,
             };
             if send(sock, &resize).is_err() {
                 return Some(End::ServerGone);
             }
             last = now;
+            look_again();
         }
     }
+}
+
+/// How long after a resize the size is measured once more.
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Measures again a moment after a resize, as another SIGWINCH would: a
+/// window dragged to a screen of another scale resizes its cells while it
+/// may still be, by where it was, on the one it left.
+fn look_again() {
+    std::thread::spawn(|| {
+        std::thread::sleep(SETTLE);
+        on_signal(libc::SIGWINCH);
+    });
 }
 
 /// Whether a server answers on the socket `SWITCHBOARD` names, unless
@@ -418,15 +445,18 @@ pub fn attaching_as(var: impl Fn(&str) -> Option<String>) -> String {
 }
 
 /// The size in cells, as `window_size`, with the window's pixels, 0 when
-/// the terminal doesn't say them.
-fn measure(fd: RawFd) -> Size {
+/// the terminal doesn't say them, and the scale of its screen for a
+/// terminal on this computer, `app` as it names itself.
+fn measure(fd: RawFd, app: Option<&str>) -> Size {
     let (cols, rows) = window_size(fd);
     let (xpixel, ypixel) = winsize(fd).map_or((0, 0), |ws| (ws.ws_xpixel, ws.ws_ypixel));
+    let scale = app.and_then(|app| crate::platform::screen::scale((xpixel, ypixel), app));
     Size {
         cols,
         rows,
         xpixel,
         ypixel,
+        scale,
     }
 }
 
@@ -994,13 +1024,15 @@ mod tests {
                     cols: 100,
                     rows: 30,
                     xpixel: 0,
-                    ypixel: 0
+                    ypixel: 0,
+                    scale: None,
                 },
                 ClientMsg::Resize {
                     cols: 120,
                     rows: 40,
                     xpixel: 0,
-                    ypixel: 0
+                    ypixel: 0,
+                    scale: None,
                 },
             ]
         );
@@ -1163,6 +1195,7 @@ mod tests {
             term: "xterm-256color".into(),
             xpixel: 0,
             ypixel: 0,
+            scale: None,
             cwd: None,
             native: None,
             quick_look: false,
@@ -1206,6 +1239,7 @@ mod tests {
             rows: 50,
             xpixel: 1600,
             ypixel: 1700,
+            scale: Some(200),
         };
         write_fd(signal_write.as_raw_fd(), &[libc::SIGWINCH as u8]).unwrap();
         assert_eq!(
@@ -1214,7 +1248,8 @@ mod tests {
                 cols: 100,
                 rows: 50,
                 xpixel: 1600,
-                ypixel: 1700
+                ypixel: 1700,
+                scale: Some(200),
             })
         );
 

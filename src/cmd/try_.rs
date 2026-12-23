@@ -529,6 +529,7 @@ pub(crate) fn make_session(socket: &Path, cwd: Option<&Path>) -> Result<()> {
         // No terminal: its cell's size in pixels is unknown.
         xpixel: 0,
         ypixel: 0,
+        scale: None,
         cwd: cwd.map(|d| d.to_string_lossy().into_owned()),
         native: None,
         quick_look: false,

@@ -266,11 +266,12 @@ pub struct HandedClient {
     #[serde(default)]
     pub output: Vec<u8>,
     /// The cell its mouse was last reported at, so the pointer's shape is
-    /// set again for what is under it once the new build draws (the shape
-    /// last sent isn't kept, so that one is sent whatever it was); none
-    /// from a build before it was kept.
+    /// sent again for what is under it once the new build draws.
     #[serde(default)]
     pub mouse_at: Option<(u16, u16)>,
+    /// Its window, which it says again only as that changes.
+    #[serde(default)]
+    pub window: super::terminal::Window,
     /// A native client, and the pictures it holds (src/mux/native); none
     /// for a terminal.
     #[serde(default)]
@@ -1081,6 +1082,7 @@ pub(super) async fn hand_over(server: &mut Server, lp: &mut Loop<'_>) {
                     input: [server.held_keys(*id), held.input.clone()].concat(),
                     output: held.output.clone(),
                     mouse_at: c.mouse_at,
+                    window: c.window,
                     native: c.native.as_ref().map(super::native::Native::hand_over),
                 })
             })
@@ -1306,7 +1308,7 @@ pub fn adopt(server: &mut Server, mut handover: Handover) {
         ) {
             lost.push(format!("terminal {} ({e:#})", c.id));
         } else if let Some(client) = server.clients.get_mut(&ClientId(c.id)) {
-            client.mouse_at = c.mouse_at;
+            (client.mouse_at, client.window) = (c.mouse_at, c.window);
         }
     }
     for slot in server.panes.values() {
@@ -1535,6 +1537,10 @@ mod tests {
                 input: vec![1, 0, 0],
                 output: b"\x1b[H".to_vec(),
                 mouse_at: Some((40, 12)),
+                window: crate::mux::terminal::Window {
+                    cell: Some((9, 18)),
+                    scale: Some(200),
+                },
                 native: Some(crate::mux::native::Handed {
                     version: 1,
                     pictures: vec![(u64::MAX, 64)],

@@ -23,6 +23,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::native::wire::{Data, FromNative, ToNative};
+use super::terminal::Window;
 
 /// The longest frame read, so a broken peer can't make the server allocate
 /// without end.
@@ -61,6 +62,11 @@ pub enum ClientMsg {
         xpixel: u16,
         #[serde(default)]
         ypixel: u16,
+        /// The scale of the screen its window is on, in hundredths
+        /// (`platform::screen`); none where the system doesn't say, or
+        /// from a client a version behind.
+        #[serde(default)]
+        scale: Option<u16>,
         #[serde(default)]
         cwd: Option<String>,
         /// A native client's version of its protocol (`native::VERSION`),
@@ -85,6 +91,8 @@ pub enum ClientMsg {
         xpixel: u16,
         #[serde(default)]
         ypixel: u16,
+        #[serde(default)]
+        scale: Option<u16>,
     },
     /// The client is leaving; the server keeps everything running.
     Detach,
@@ -120,11 +128,18 @@ pub enum ClientMsg {
         /// would close the connection at.
         #[serde(default)]
         pauses: bool,
+        /// Whether it takes `ToView::Window` and `ToView::Zoom`, as above.
+        #[serde(default)]
+        windows: bool,
     },
     /// On that connection, between frames and not answered: the page went
     /// here, `moves` being the last of the native clients' moves the view
     /// had taken (`ToView::Go`). One that a later move overtook is dropped.
     Went { address: String, moves: u64 },
+    /// On that connection too, not answered: the view kept another zoom for
+    /// its site, which the other views read again (`ToView::Zoom`). Sent
+    /// only to a server that has said `ToView::Window`.
+    Zoomed,
 }
 
 /// The bytes of one frame on the browser view's channel: the image id its
@@ -187,6 +202,11 @@ pub enum ToView {
     /// made while it wasn't connected never reached it. The moves are
     /// numbered from here.
     At(String),
+    /// The window of the terminal that shows its tab, told as the view
+    /// connects and as it changes.
+    Window(Window),
+    /// Another view changed a site's zoom: read this one's again.
+    Zoom,
 }
 
 /// A frame's bytes for a client message.
@@ -436,6 +456,7 @@ mod tests {
                 term: "xterm-ghostty".into(),
                 xpixel: 3376,
                 ypixel: 2088,
+                scale: Some(200),
                 cwd: Some("/home/jo/code".into()),
                 native: Some(1),
                 quick_look: true,
@@ -454,6 +475,7 @@ mod tests {
                 term: String::new(),
                 xpixel: 0,
                 ypixel: 0,
+                scale: None,
                 cwd: None,
                 native: None,
                 quick_look: false,
@@ -465,12 +487,14 @@ mod tests {
                 rows: 24,
                 xpixel: 640,
                 ypixel: 384,
+                scale: Some(200),
             },
             ClientMsg::Detach,
             ClientMsg::Frames {
                 pane: "%7".into(),
                 resting: Some(true),
                 pauses: true,
+                windows: true,
             },
             ClientMsg::Went {
                 address: "https://example.com/".into(),
@@ -765,7 +789,8 @@ mod tests {
                 cols: 80,
                 rows: 24,
                 xpixel: 0,
-                ypixel: 0
+                ypixel: 0,
+                scale: None,
             })
         );
     }
@@ -866,12 +891,13 @@ mod tests {
     async fn async_reads_tell_a_cut_frame_from_a_clean_end() {
         use tokio::io::AsyncWriteExt;
 
-        let (mut a, mut b) = tokio::io::duplex(64);
+        let (mut a, mut b) = tokio::io::duplex(256);
         let bytes = encode_client(&ClientMsg::Resize {
             cols: 1,
             rows: 2,
             xpixel: 0,
             ypixel: 0,
+            scale: None,
         });
         a.write_all(&bytes[..bytes.len() - 2]).await.unwrap();
         drop(a);

@@ -8,6 +8,7 @@
 use std::io::Write;
 
 use switchboard::mux::proto::{self, ClientMsg, ServerMsg, ToView};
+use switchboard::mux::terminal::Window;
 
 use crate::common::{self, TestServer};
 
@@ -136,6 +137,7 @@ fn a_view_draws_only_while_a_terminal_has_its_tab_in_front() {
         pane: first(0, "pane"),
         resting: Some(false),
         pauses: false,
+        windows: false,
     };
     old.write_all(&proto::encode_client(&hello)).unwrap();
     assert_eq!(told(&mut old), Some(ToView::Wake));
@@ -147,6 +149,67 @@ fn a_view_draws_only_while_a_terminal_has_its_tab_in_front() {
     // With no terminal left, it stops too.
     client.detach();
     assert_eq!(told(&mut view), Some(ToView::Pause));
+}
+
+/// A view is told the window of the terminal showing its tab, its cell and
+/// its screen's scale, though another terminal said its own later, and is
+/// told as it changes; and another view's zoom, but not its own.
+#[test]
+fn a_view_is_told_the_window_that_shows_it_and_another_s_zoom() {
+    let server = TestServer::start();
+    let mut client = server.attach_as("xterm-kitty", 100, 30);
+    client.wait_text("$");
+    let mut elsewhere = common::TestClient::attach_with(
+        &server.socket(),
+        Some("elsewhere"),
+        100,
+        30,
+        None,
+        "xterm-kitty",
+    );
+    elsewhere.wait_text("$");
+    client.resize_on(100, 30, (1100, 720), Some(200));
+    elsewhere.resize_on(100, 30, (800, 480), Some(100));
+    let list = server.list();
+    let open = |session: usize| {
+        let pane = &list["sessions"][session]["tabs"][0]["panes"][0]["id"];
+        let mut view = std::os::unix::net::UnixStream::connect(server.socket()).unwrap();
+        let hello = ClientMsg::Frames {
+            pane: pane.as_str().unwrap().into(),
+            resting: Some(false),
+            pauses: true,
+            windows: true,
+        };
+        view.write_all(&proto::encode_client(&hello)).unwrap();
+        view
+    };
+    // Told whether to have Chrome first, which a starting view waits for.
+    let window = |cell, scale| {
+        Some(ToView::Window(Window {
+            cell: Some(cell),
+            scale: Some(scale),
+        }))
+    };
+    let mut view = open(0);
+    assert_eq!(told(&mut view), Some(ToView::Wake));
+    assert_eq!(told(&mut view), window((11, 24), 200));
+    let mut other = open(1);
+    assert_eq!(told(&mut other), Some(ToView::Wake));
+    assert_eq!(told(&mut other), window((8, 16), 100));
+    // Moved to a screen of another scale.
+    client.resize_on(100, 30, (600, 360), Some(100));
+    assert_eq!(told(&mut view), window((6, 12), 100));
+    other
+        .write_all(&proto::encode_client(&ClientMsg::Zoomed))
+        .unwrap();
+    assert_eq!(told(&mut view), Some(ToView::Zoom));
+    view.write_all(&proto::encode_client(&ClientMsg::Zoomed))
+        .unwrap();
+    assert_eq!(
+        told(&mut other),
+        Some(ToView::Zoom),
+        "the first's, not its own"
+    );
 }
 
 /// What a view is told next.

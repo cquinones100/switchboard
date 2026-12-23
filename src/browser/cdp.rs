@@ -47,6 +47,8 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_tungstenite::tungstenite::Message;
 
+use super::zoom::Size;
+
 /// What Chrome is started with, headless or not: the image views' own
 /// (`views::image::render`), keeping the profile from the keychain.
 const SWITCHES: [&str; 6] = [
@@ -163,15 +165,10 @@ pub fn wait_closed(profile: &Path) {
 }
 
 /// The views' one Chrome, headless on the profile: the one another view
-/// started, or one started here, its window `css` CSS pixels, once its
+/// started, or one started here, its window `size` pixels, once its
 /// DevTools listen. It outlives the view that started it, so it is closed
 /// with the last view's page (`drive`) rather than with this process.
-pub fn launch(
-    chrome: &Path,
-    profile: &Path,
-    css: (u32, u32),
-    scale: f64,
-) -> Result<Launched, String> {
+pub fn launch(chrome: &Path, profile: &Path, size: (u32, u32)) -> Result<Launched, String> {
     use std::os::unix::process::CommandExt;
     make_profile(profile)?;
     let active = profile.join("DevToolsActivePort");
@@ -189,14 +186,14 @@ pub fn launch(
             "--hide-scrollbars",
             "--remote-debugging-port=0",
         ])
-        // The screencast sends frames at Chrome's own scale, whatever the
-        // page is told, so Chrome starts at the one the view draws at.
-        .arg(format!("--force-device-scale-factor={scale}"))
+        // The screencast sends frames at Chrome's own scale, one for every
+        // view, so each sizes its page's picture itself (`sized`).
+        .arg("--force-device-scale-factor=1")
         // Every frame the page holds says it is Chrome, the bot check's own
         // among them, which the page's override alone doesn't reach.
         .args(agent_of(chrome).map(|a| format!("--user-agent={a}")))
         .arg(format!("--user-data-dir={}", profile.display()))
-        .arg(format!("--window-size={},{}", css.0.max(1), css.1.max(1)))
+        .arg(format!("--window-size={},{}", size.0.max(1), size.1.max(1)))
         .arg("about:blank")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -378,15 +375,6 @@ async fn quit(ws: &str) {
         // Its answer, or the connection closing as it quits.
         let _ = tokio::time::timeout(Duration::from_secs(2), stream.next()).await;
     }
-}
-
-/// The page's size: CSS pixels, device pixels to one, and the most device
-/// pixels a frame is sent at.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Size {
-    pub css: (u32, u32),
-    pub scale: f64,
-    pub device: (u32, u32),
 }
 
 /// A key as Chrome's `Input.dispatchKeyEvent` takes it.
@@ -760,6 +748,10 @@ where
     }
 
     /// The page sized, and drawn so; one hidden is once it is drawn again.
+    /// It is laid out in its CSS pixels and drawn `scale` times as large, in
+    /// a window and a visible size of the picture's device pixels, so it is
+    /// sharp at any scale and zoom, whatever another view's is; the mouse is
+    /// in the picture's pixels too (`Size::at`).
     async fn sized(&mut self, size: Size) {
         if !self.painting {
             return;
@@ -771,7 +763,7 @@ where
         if let Some(w) = self.window {
             self.call(
                 "Browser.setContentsSize",
-                json!({ "windowId": w, "width": size.css.0, "height": size.css.1 }),
+                json!({ "windowId": w, "width": size.device.0, "height": size.device.1 }),
                 false,
                 None,
             )
@@ -783,10 +775,14 @@ where
                 "width": size.css.0,
                 "height": size.css.1,
                 "deviceScaleFactor": size.scale,
+                "scale": size.scale,
+                "dontSetVisibleSize": true,
                 "mobile": false,
             }),
         )
         .await;
+        let visible = json!({ "width": size.device.0, "height": size.device.1 });
+        self.page("Emulation.setVisibleSize", visible).await;
         self.screencast(size).await;
     }
 
@@ -1141,7 +1137,8 @@ pub async fn drive(
                                 conn.key(&k).await;
                             } else {
                                 let (x, y) = (f64::from(size.css.0) / 2.0, f64::from(size.css.1) / 2.0);
-                                let wheel = |dy: f64| json!({ "type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": dy });
+                                let (px, py) = size.at(x, y);
+                                let wheel = |dy: f64| json!({ "type": "mouseWheel", "x": px, "y": py, "deltaX": 0, "deltaY": dy });
                                 match vim {
                                     Vim::Nothing => {}
                                     Vim::By(dy) => conn.page("Input.dispatchMouseEvent", wheel(dy)).await,
@@ -1433,6 +1430,7 @@ pub async fn drive(
                         }
                     }
                     Ask::Mouse { kind, x, y, button, modifiers } => {
+                        let (x, y) = size.at(x, y);
                         // The buttons held down as it happens: the one
                         // pressed, or held through a move, none on release.
                         let bit = match button { "left" => 1, "right" => 2, "middle" => 4, _ => 0 };
@@ -1444,6 +1442,7 @@ pub async fn drive(
                         })).await;
                     }
                     Ask::Wheel { x, y, dy } => {
+                        let (x, y) = size.at(x, y);
                         conn.page("Input.dispatchMouseEvent", json!({
                             "type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": dy,
                         })).await;
@@ -1456,6 +1455,7 @@ pub async fn drive(
                         conn.call("Runtime.evaluate", json!({ "expression": TYPING, "returnByValue": true }), true, Some(Waiting::Vim(key, or_key))).await;
                     }
                     Ask::Click { x, y } => {
+                        let (x, y) = size.at(x, y);
                         for (kind, buttons) in [("mouseMoved", 0), ("mousePressed", 1), ("mouseReleased", 0)] {
                             conn.page("Input.dispatchMouseEvent", json!({
                                 "type": kind, "x": x, "y": y,
@@ -1946,7 +1946,7 @@ mod tests {
             scale: 1.0,
             device: (800, 600),
         };
-        let ws = match launch(&chrome, &profile, size.css, size.scale) {
+        let ws = match launch(&chrome, &profile, size.device) {
             Ok(l) => l.ws,
             // A Chrome that ends as it starts can't run here (a Linux CI
             // runner's, refused its sandbox); on macOS, where a window
@@ -1994,6 +1994,128 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         Some(seen.unwrap())
+    }
+
+    /// A page's updates read until `take` gives something of one.
+    async fn until<T>(
+        updates: &mut UnboundedReceiver<Update>,
+        what: &str,
+        mut take: impl FnMut(Update) -> Option<T>,
+    ) -> T {
+        let read = async {
+            loop {
+                let update = updates.recv().await.expect("the view ended");
+                if let Update::Failed(why) = &update {
+                    panic!("{why}");
+                }
+                if let Some(taken) = take(update) {
+                    return taken;
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(60), read)
+            .await
+            .unwrap_or_else(|_| panic!("never {what}"))
+    }
+
+    /// Two views of one Chrome, on screens of two scales: at each zoom each
+    /// has a picture of its cells' size with the button where its scale puts
+    /// it, sharp, its label and a click land on it, it scrolls as far as
+    /// asked, and the page is laid out again without loading again.
+    #[test]
+    fn a_page_is_drawn_and_clicked_in_place_at_every_scale_and_zoom() {
+        const BUTTON: &str = "<!doctype html><body style='margin:0;background:white;height:20000px'>\
+            <button style='position:fixed;left:40px;top:40px;width:20px;height:20px;background:red;border:0'></button>\
+            <script>const born = Math.floor(Math.random() * 1e9);\
+            const say = (what) => history.replaceState(null, '', '#' + [what, innerWidth, devicePixelRatio, born].join('_'));\
+            say('loaded'); addEventListener('mousedown', e => say('down_' + Math.round(e.clientX) + '_' + Math.round(e.clientY)));\
+            addEventListener('scrollend', () => say('at_' + Math.round(scrollY)));\
+            </script>";
+        in_a_chrome("scales", BUTTON, |open| async move {
+            let (first, mut from_first) = open(true);
+            let (second, mut from_second) = open(false);
+            let mut born = [String::new(), String::new()];
+            let last = |a: &str| a.rsplit('_').next().unwrap().to_string();
+            born[0] = last(&until_says(&mut from_first, "loaded").await);
+            born[1] = last(&until_says(&mut from_second, "loaded").await);
+            for zoom in [0.5, 1.0, 2.0, 5.0] {
+                for (view, screen) in [(0, 1.0), (1, 2.0)] {
+                    let (asks, updates) = if view == 0 {
+                        (&first, &mut from_first)
+                    } else {
+                        (&second, &mut from_second)
+                    };
+                    let scale = screen * zoom;
+                    let device = (1200u32, 800u32);
+                    let css = |d: u32| (f64::from(d) / scale) as u32;
+                    let size = Size {
+                        css: (css(device.0), css(device.1)),
+                        scale,
+                        device,
+                    };
+                    asks.send(Ask::Resize(size)).unwrap();
+                    // The button's edges are where they are to be, each a
+                    // pixel either side of it apart in color.
+                    let at = |css: f64, by: f64| (css * scale + by) as u32;
+                    until(updates, &format!("drawn at {scale}"), |u| {
+                        let Update::Frame(jpeg) = u else { return None };
+                        let image = image::load_from_memory(&jpeg).unwrap().to_rgb8();
+                        let red = |x: u32, y: u32| {
+                            let p = image.get_pixel(x, y);
+                            p[0] > 150 && p[1] < 110
+                        };
+                        let middle = at(50.0, 0.0);
+                        (image.dimensions() == device
+                            && red(at(40.0, 2.0), middle)
+                            && !red(at(40.0, -3.0), middle)
+                            && red(middle, at(60.0, -3.0))
+                            && !red(middle, at(60.0, 2.0)))
+                        .then_some(())
+                    })
+                    .await;
+                    asks.send(Ask::Hints { or_key: None }).unwrap();
+                    let hint = until(updates, "labeled", |u| match u {
+                        Update::Hints(at) => at.first().copied(),
+                        _ => None,
+                    })
+                    .await;
+                    assert_eq!(hint, ((50.0, 50.0), (40.0, 40.0)), "at {scale}");
+                    let ((x, y), _) = hint;
+                    asks.send(Ask::Click { x, y }).unwrap();
+                    let said = format!("down_50_50_{}_{scale}_{}", size.css.0, born[view]);
+                    until_says(updates, &said).await;
+                    // Another click elsewhere, so the next says itself anew.
+                    asks.send(Ask::Click { x: 5.0, y: 5.0 }).unwrap();
+                    until_says(updates, "down_5_5").await;
+                    // A turn of the wheel, half the view and the top, each
+                    // in CSS pixels at any scale.
+                    let half = size.css.1 / 2;
+                    let vim = |key| Ask::Vim {
+                        key,
+                        or_key: KeyPress {
+                            key: "j".into(),
+                            code: "KeyJ".into(),
+                            text: Some("j".into()),
+                            vk: 74,
+                            modifiers: 0,
+                        },
+                    };
+                    for (ask, to) in [
+                        (Ask::Wheel { x, y, dy: 60.0 }, 60),
+                        (vim(Vim::HalfPage(true)), 60 + half),
+                        (vim(Vim::By(-60.0)), half),
+                        (vim(Vim::End(false)), 0),
+                    ] {
+                        asks.send(ask).unwrap();
+                        let at = until_says(updates, "at_").await;
+                        assert!(
+                            at.contains(&format!("#at_{to}_")),
+                            "to {to} at {scale}: {at}"
+                        );
+                    }
+                }
+            }
+        });
     }
 
     /// Two views in one real headless Chrome: on macOS the first one's

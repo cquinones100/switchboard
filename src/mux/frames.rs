@@ -300,18 +300,28 @@ pub const UNSAID: i32 = 1;
 /// pictures), and then whether its view's cells switch images (`SWAP`).
 pub type Taken = Option<bool>;
 
+/// What a view's build takes of what the server tells views.
+#[derive(Clone, Copy, Debug)]
+pub struct Takes {
+    /// `ToView::Pause`.
+    pub pauses: bool,
+    /// `ToView::Window` and `ToView::Zoom`.
+    pub windows: bool,
+}
+
 /// A browser view's frames connection, `pane` the one its first message
 /// named: each frame read, compared off the server's task, sent to the
 /// server to send on, and answered once it has (or at once, when it goes
 /// no further). A view that says whether it is `resting` is known to the server by it
 /// (src/mux/native), which tells it here when to close Chrome, when to stop
-/// drawing the page (one that `pauses`) and where a native client took it.
+/// drawing the page, where a native client took it and the window that shows it,
+/// as its build `takes` them.
 pub(super) async fn serve(
     mut r: OwnedReadHalf,
     mut w: OwnedWriteHalf,
     pane: String,
     resting: Option<bool>,
-    pauses: bool,
+    takes: Takes,
     tx: mpsc::UnboundedSender<Event>,
 ) {
     let Ok(pane) = pane.parse::<PaneId>() else {
@@ -322,7 +332,7 @@ pub(super) async fn serve(
         let view = NativeEvent::View {
             pane,
             resting,
-            pauses,
+            takes,
             tx: out.clone(),
         };
         let _ = tx.send(Event::to::<NativeClients>(view));
@@ -358,6 +368,10 @@ async fn answer_frames(
                     moves,
                 };
                 let _ = tx.send(Event::to::<NativeClients>(went));
+                continue;
+            }
+            Ok(Some(ClientMsg::Zoomed)) => {
+                let _ = tx.send(Event::to::<NativeClients>(NativeEvent::Zoomed(pane)));
                 continue;
             }
             _ => break,

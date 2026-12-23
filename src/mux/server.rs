@@ -33,6 +33,7 @@ use super::native::{Handed, Native};
 use super::pane::{Pane, PaneSpawn, PaneView};
 use super::proto::{self, ClientMsg, ServerMsg};
 use super::scroll::leave_wheel_copy_at_bottom;
+use super::terminal::Window;
 use super::trail::{Place, Trail};
 use super::{Direction, PaneEvent, PaneId, TabId, TermNotice, socket};
 use crate::settings;
@@ -136,9 +137,9 @@ pub enum Event {
     /// What a native client did (src/mux/native).
     Native(ClientId, super::native::wire::FromNative),
     Resize(ClientId, u16, u16),
-    /// A cell's width and height in pixels, from a terminal's window size
-    /// when it said its pixels (src/mux/terminal.rs).
-    Cell(u16, u16),
+    /// A terminal's window as it attached or resized: its cell in pixels and
+    /// its screen's scale, each where it said it (src/mux/terminal.rs).
+    Window(ClientId, Window),
     /// A client left or its connection ended.
     Gone(ClientId),
     /// A command from a shell or a hook, answered on `reply`.
@@ -453,6 +454,8 @@ pub struct Client {
     /// Windows Terminal, `client::attaching_as`), by which
     /// src/mux/graphics.rs decides how it is drawn for.
     pub term: String,
+    /// Its terminal's window (src/mux/terminal.rs).
+    pub window: Window,
     parser: Parser,
     pub(crate) prefix: bool,
     /// The digits of a tab's number typed after M-1 to M-9, and when the
@@ -961,6 +964,7 @@ async fn connection(stream: tokio::net::UnixStream, tx: mpsc::UnboundedSender<Ev
             term,
             xpixel,
             ypixel,
+            scale,
             cwd,
             native,
             quick_look,
@@ -986,9 +990,8 @@ async fn connection(stream: tokio::net::UnixStream, tx: mpsc::UnboundedSender<Ev
             {
                 return;
             }
-            if let Some((w, h)) = super::terminal::cell_of(cols, rows, xpixel, ypixel) {
-                let _ = tx.send(Event::Cell(w, h));
-            }
+            let cell = super::terminal::cell_of(cols, rows, xpixel, ypixel);
+            let _ = tx.send(Event::Window(id, Window { cell, scale }));
             drop(busy);
             // The first frame was read whole and nothing past it, so the
             // rest of the stream is the attachment's.
@@ -1043,9 +1046,11 @@ async fn connection(stream: tokio::net::UnixStream, tx: mpsc::UnboundedSender<Ev
             pane,
             resting,
             pauses,
+            windows,
         } => {
             drop(busy);
-            super::frames::serve(r, w, pane, resting, pauses, tx).await;
+            let takes = super::frames::Takes { pauses, windows };
+            super::frames::serve(r, w, pane, resting, takes, tx).await;
         }
         _ => {}
     }
@@ -1134,11 +1139,11 @@ pub(super) async fn serve_client(
                 rows,
                 xpixel,
                 ypixel,
+                scale,
             })) => {
                 let _ = tx.send(Event::Resize(id, cols, rows));
-                if let Some((w, h)) = super::terminal::cell_of(cols, rows, xpixel, ypixel) {
-                    let _ = tx.send(Event::Cell(w, h));
-                }
+                let cell = super::terminal::cell_of(cols, rows, xpixel, ypixel);
+                let _ = tx.send(Event::Window(id, Window { cell, scale }));
             }
             Ok(Some(ClientMsg::Detach)) | Err(_) => {
                 input.clear();
@@ -1350,7 +1355,7 @@ impl Server {
             Event::Input(id, bytes) => self.input(id, &bytes),
             Event::Native(id, sent) => self.native_input(id, sent),
             Event::Resize(id, cols, rows) => self.resize_client(id, cols, rows),
-            Event::Cell(w, h) => self.terminal_cell((w, h)),
+            Event::Window(id, window) => self.client_window(id, window),
             Event::Frame(arrived, sent) => self.frame_arrived(*arrived, sent),
             Event::FramesOwed(id) => self.frames_owed(id),
             Event::Gone(id) => {
@@ -2704,6 +2709,7 @@ impl Server {
             pressed_at: None,
             overlays: Default::default(),
             activity: Instant::now(),
+            window: Window::default(),
             options_taken: 0,
             terminal_colors: false,
             trail_view: None,
@@ -2807,6 +2813,7 @@ impl Server {
             activity: Instant::now()
                 .checked_sub(idle)
                 .unwrap_or_else(Instant::now),
+            window: Window::default(),
             options_taken: 0,
             terminal_colors: false,
             trail_view: None,
