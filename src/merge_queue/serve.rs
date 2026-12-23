@@ -81,7 +81,10 @@ async fn look(at: &train::Repo, forge: &train::GitHub) -> anyhow::Result<Option<
         if !unset {
             return Ok(None);
         }
-        super::change(&at.common, |q| q.full = Default::default())?;
+        super::change(&at.common, |q| {
+            super::full::mended(q);
+            q.full = Default::default();
+        })?;
         return Ok(None);
     };
     let label = at.common.parent().and_then(crate::repos::issue_label_known);

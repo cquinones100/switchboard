@@ -166,6 +166,8 @@ async fn fix_landed(at: &Repo, main: &impl Main) -> Result<()> {
         if let Some(merged) = fixes.merged.filter(|m| *m > broken.at) {
             mended(q);
             q.full.since = merged;
+            // A second try under way tests the branch without the fix.
+            q.full.again = None;
         } else if let Some(b) = q.full.broken.as_mut() {
             b.fixes = fixes.open;
         }

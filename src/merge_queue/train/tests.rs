@@ -410,6 +410,22 @@ fn while_main_is_broken_only_its_fix_lands_once_its_full_tests_pass() {
 }
 
 #[test]
+fn once_nothing_is_held_the_fix_s_train_gives_way_to_an_ordinary_one() {
+    let Some(w) = World::new("goneon") else {
+        return;
+    };
+    w.pr(1, "one.txt", "1\n");
+    w.pr(3, "three.txt", "3\n");
+    break_main(&w, &[3]);
+    w.step();
+    assert_eq!(w.in_train(), [3]);
+    merge_queue::change(&w.repo.common, merge_queue::full::go_on).unwrap();
+    w.step();
+    assert_eq!(w.in_train(), [1, 3]);
+    assert!(w.queue().train.unwrap().full.is_none());
+}
+
+#[test]
 fn a_fix_whose_full_tests_skipped_a_job_holds_the_queue() {
     let Some(w) = World::new("partial") else {
         return;

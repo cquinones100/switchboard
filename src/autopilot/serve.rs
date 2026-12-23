@@ -1503,8 +1503,9 @@ impl Autopilot {
     }
 
     /// `autopilot-board`: autopilot's progress, as JSON, from what the view is built from: whether
-    /// it is on, paused (by you, and since when), away or past its spend
-    /// limit, what it last said, its note's title, the spend and limit,
+    /// it is on, paused (by you, and since when), away, held for the
+    /// default branch's failed full tests (why, null otherwise) or past its
+    /// spend limit, what it last said, its note's title, the spend and limit,
     /// when the ready items should be done, how many items stand in each of
     /// the board's columns, and its tabs in flight (working, waiting on you
     /// or landing), each with its tab and column (never its item, a note's words), and how
@@ -1572,6 +1573,7 @@ impl Autopilot {
             "paused": summary.paused,
             "pausedAt": (summary.paused && mode.paused_at > 0).then_some(mode.paused_at),
             "away": summary.away,
+            "held": summary.held,
             "limited": limited,
             "weekly": weekly,
             "said": mode.said,

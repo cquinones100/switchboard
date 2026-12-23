@@ -272,6 +272,21 @@ fn the_hold_goes_once_the_fix_lands_and_a_run_from_before_it_is_passed_over() {
 }
 
 #[test]
+fn a_second_try_from_before_the_fix_landed_holds_nothing_after_it() {
+    let w = World::new("stale");
+    w.breaks(2);
+    merge_queue::change(&w.repo.common, full::go_on).unwrap();
+    w.fake.failing.borrow_mut().push("notes::saves".into());
+    w.run(3, 1, "failure");
+    w.look();
+    assert!(w.full().again.is_some());
+    w.fake.fixes.borrow_mut().merged = Some(w.now.get());
+    w.run(3, 2, "failure");
+    assert_eq!(w.look(), None);
+    assert!(w.full().broken.is_none() && w.full().again.is_none());
+}
+
+#[test]
 fn an_issue_github_refuses_is_filed_later_and_said_once() {
     let w = World::new("refused");
     w.fake.file_refused.set(true);

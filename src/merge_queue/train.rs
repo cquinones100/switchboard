@@ -371,17 +371,17 @@ pub async fn step(at: &Repo, forge: &impl Forge, now: i64) -> Result<Vec<Told>> 
     Ok(tell)
 }
 
-/// While the default branch's full tests are broken, ends the trains but
-/// one of its fix, their PRs back in line.
+/// Ends the trains of the wrong kind, their PRs back in line: while the
+/// default branch's full tests are broken, all but one of its fix, and once
+/// they aren't, that one, which goes on as any other PR does.
 async fn stand_down(at: &Repo, forge: &impl Forge, tell: &mut Vec<Told>) -> Result<()> {
     let queue = super::read(&at.common);
-    if queue.full.holds().is_none() {
-        return Ok(());
-    }
-    if let Some(ahead) = &queue.ahead {
+    let broken = queue.full.holds().is_some();
+    if let Some(ahead) = queue.ahead.as_ref().filter(|_| broken) {
         end_ahead(at, forge, &queue, ahead, tell).await?;
     }
-    let Some(train) = queue.train.as_ref().filter(|t| t.full.is_none()) else {
+    let of_the_fix = |t: &Train| t.full.is_some();
+    let Some(train) = queue.train.as_ref().filter(|t| of_the_fix(t) != broken) else {
         return Ok(());
     };
     let _ = forge.cancel(&train.commit).await;
@@ -389,10 +389,14 @@ async fn stand_down(at: &Repo, forge: &impl Forge, tell: &mut Vec<Told>) -> Resu
     super::change(&at.common, |q| q.train = None)?;
     for tested in &train.prs {
         if queue.queued(tested.number).is_some() {
-            let words = format!(
-                "back in line: {}'s full tests failed, so only their fix lands",
-                at.branch
-            );
+            let words = if broken {
+                format!(
+                    "back in line: {}'s full tests failed, so only their fix lands",
+                    at.branch
+                )
+            } else {
+                format!("back in line: nothing waits on {}'s full tests", at.branch)
+            };
             tell.push(told(&queue, tested.number, words));
         }
     }
