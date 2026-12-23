@@ -173,6 +173,7 @@ impl Made {
                         messages,
                         from,
                         earlier,
+                        shows_pictures: true,
                     },
                 }
             }

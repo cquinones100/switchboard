@@ -778,7 +778,7 @@ const conversationOf = (pane) => holding.conversations[pane] || null;
 // ── The stream it comes on, and what the app asks on it ──
 
 // The event stream open now and what waits for an answer on it: { stream,
-// name, waiting, retired }. Its name, the first thing it is sent, goes with
+// name, waiting, posting, retired }. Its name, the first thing it is sent, goes with
 // each thing the app says.
 let line = null;
 let asked = 0; // numbers what is asked, each its own
@@ -799,24 +799,51 @@ function follows() {
 }
 
 let followed = ""; // the parts asked for last
+const FOLLOW_AGAIN_MS = 1000; // before one that didn't go is asked for again
 
-// Follows what shows now, and lets go of the conversations it no longer
-// does, whose changes stop coming.
-function followShown() {
+// Follows what shows now, asked for again until it goes. A stream still
+// opening has it asked for once it can be spoken on (`hear`).
+async function followShown() {
   const parts = follows();
   const wanted = JSON.stringify(parts);
-  if (wanted === followed) return;
+  const on = line;
+  if (wanted === followed || !(on && on.name)) return;
   followed = wanted;
-  const kept = parts.map(partKey);
-  for (const pane of Object.keys(holding.conversations)) if (!kept.includes("conversation:" + pane)) delete holding.conversations[pane];
-  if (line && line.name) post(line, { type: "follow", request: ++asked, parts }).catch(() => {});
+  try {
+    await post(on, { type: "follow", request: ++asked, parts });
+    holdOnly(parts);
+  } catch (e) {
+    if (e.status === 410 && line === on) return listen();
+    setTimeout(() => {
+      if (line !== on || followed !== wanted) return;
+      followed = "";
+      followShown();
+    }, FOLLOW_AGAIN_MS);
+  }
 }
 
-// What the app says goes one after another, in the order it was said.
-let posting = Promise.resolve();
+// Lets go of the conversations no longer followed, whose changes stop
+// coming: only once the computer has heard so, since it sends one it still
+// follows no more than what changes in it.
+function holdOnly(parts) {
+  const kept = parts.map(partKey);
+  for (const pane of Object.keys(holding.conversations)) if (!kept.includes("conversation:" + pane)) delete holding.conversations[pane];
+}
+
+// What the app says on a stream goes one after another, in the order it was
+// said, each given up on after a while so a stalled one holds up no other.
+const POST_MS = 10000;
 function post(on, message) {
-  const sent = posting.then(() => request("/api/say", { stream: on.name, message }));
-  posting = sent.catch(() => {});
+  const sent = on.posting.then(async () => {
+    try {
+      return await requestWithin("/api/say", { stream: on.name, message }, POST_MS);
+    } catch (e) {
+      // Refused before the computer had it.
+      if (e.status === 503) e.unsure = false;
+      throw e;
+    }
+  });
+  on.posting = sent.catch(() => {});
   return sent;
 }
 
@@ -840,7 +867,8 @@ async function say(message, again) {
   });
   answered.catch(() => {});
   try {
-    await post(on, { ...message, request: number });
+    // Its answer may come first, or its time run out behind one stalled.
+    await Promise.race([post(on, { ...message, request: number }), answered]);
   } catch (e) {
     forget(on, number);
     // Its stream had ended, so nothing was asked: once more on a new one.
@@ -2430,9 +2458,16 @@ function takeTurns() {
   // the computer sends whole (the phone asleep a while), the channel starts again.
   const reaches = state.messages.some((m) => m.offset !== undefined && m.offset >= read.from);
   const isSame = state.turnsLoaded && read.id === state.conversation;
-  const keeps = isSame && read.from > state.from && reaches;
+  // The pictures Claude shows turned off (or on) on the computer: the turns
+  // loaded by scrolling up hold them too, so none stay.
+  const isTurned = isSame && read.shows_pictures !== state.showsPictures;
+  if (isTurned) {
+    letPicturesGo();
+    betweenTouches(() => wholeShown && wholeShown.remove());
+  }
+  const keeps = isSame && !isTurned && read.from > state.from && reaches;
   // Taken again, a channel scrolled up to read stays where it is.
-  const startsAgain = !isSame || (read.from > state.from && !reaches);
+  const startsAgain = !isSame || (read.from > state.from && !keeps);
   const sent = isSame ? stillSending(messages) : [];
   if (keeps) state.messages = state.messages.filter((m) => m.offset !== undefined && m.offset < read.from).concat(messages, sent);
   else {
@@ -2441,6 +2476,7 @@ function takeTurns() {
     state.from = read.from;
     state.earlier = read.earlier;
     state.conversation = read.id;
+    state.showsPictures = read.shows_pictures;
   }
   const isFirst = !state.turnsLoaded;
   state.turnsLoaded = true;
@@ -4898,6 +4934,7 @@ async function askFirst(key, id, o) {
   if (m.asking) return;
   m.asking = true;
   let outcome;
+  const from = line;
   try {
     outcome = await runIt(key, id, o);
   } catch (e) {
@@ -4913,10 +4950,27 @@ async function askFirst(key, id, o) {
   // Its menu closed meanwhile, which is no yes.
   if (state.menu !== m) return answerQuestion(question, "no").catch(() => {});
   m.question = question;
+  // The computer lets go of a question with the stream it was asked on, so
+  // a phone back on another asks again, and the yes answers the same words.
+  const agreed = async () => {
+    const isGone = () => line !== from;
+    if (!isGone()) {
+      try {
+        return await answerQuestion(question, "yes");
+      } catch (e) {
+        if (!e.refused || !isGone()) throw e;
+      }
+    }
+    const now = await runIt(key, id, o);
+    if (now.type !== "asks") return now;
+    if (now.question.words === words) return answerQuestion(now.question.id, "yes");
+    answerQuestion(now.question.id, "no").catch(() => {});
+    throw new Error("That has changed since it was asked.");
+  };
   const agree = () => {
     m.question = null;
     closeMenu();
-    finish(answerQuestion(question, "yes"));
+    finish(agreed());
   };
   const title = o.shown.replace(/…$/, "");
   const yes = el("button", { class: "option lit", onclick: agree }, "Yes");
@@ -5105,7 +5159,7 @@ function listen() {
   followed = JSON.stringify(parts);
   const last = holding.run ? { run: holding.run, change: holding.change, parts: partsHeld() } : null;
   const stream = new EventSource("/api/connect?hello=" + encoded({ parts, last }));
-  const mine = (line = { stream, name: null, waiting: new Map(), retired: false });
+  const mine = (line = { stream, name: null, waiting: new Map(), posting: Promise.resolve(), retired: false });
   stream.onmessage = (event) => {
     let data = null;
     try {

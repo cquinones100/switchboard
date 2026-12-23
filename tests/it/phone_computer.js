@@ -9,6 +9,8 @@ const computer = {
   follows: [], // the conversations it follows, each time that changes
   // What it is told: an answer to a message, or nothing for none.
   answer: (message) => (message.type === "ask" ? { type: "offers", offers: [] } : done("")),
+  // How the relay takes a message, by its status; a promise for one stalled.
+  takes: () => 200,
   route: () => new Promise(() => {}), // the other routes
 };
 const done = (say, more) => ({ type: "done", say, copy: null, go: null, open: null, ...more });
@@ -29,6 +31,8 @@ ctx.EventSource = class {
 ctx.fetch = (path, opts) => {
   if (path !== "/api/say") return computer.route(path, opts);
   const { message } = JSON.parse(opts.body);
+  const status = computer.takes(message);
+  if (status !== 200) return typeof status === "number" ? answered({ error: "down" }, status) : status;
   if (message.type === "follow") {
     computer.follows.push(message.parts.filter((p) => p.type === "conversation").map((p) => p.pane).join(","));
     return answered({});

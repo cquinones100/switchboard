@@ -275,6 +275,11 @@ fn tab_of(stage: Stage, place: u32, tab: &TabModel, rules: &Rules, beside: Besid
     }
 }
 
+/// Whether the pictures a Claude shows with `look` are for `audience`.
+pub(super) fn shows_looks(audience: Audience) -> bool {
+    audience == Audience::Full || settings::is_on(Key::PHONE_LOOK_PICTURES)
+}
+
 impl Server {
     /// The tabs as the sidebar files them, one on a dialog from before its
     /// session starts waiting on you, as the phone shows it.
@@ -411,8 +416,7 @@ impl Server {
     /// phone while Settings turns them off there.
     pub(super) fn looks_in(&self, audience: Audience, pane: PaneId) -> Vec<Look> {
         let file = self.sidebar_row(pane).and_then(|r| r.transcript.as_ref());
-        let is_shown = audience == Audience::Full || settings::is_on(Key::PHONE_LOOK_PICTURES);
-        let Some(file) = file.filter(|_| is_shown) else {
+        let Some(file) = file.filter(|_| shows_looks(audience)) else {
             return Vec::new();
         };
         let shown = self.part::<crate::remote::shown::Shown>();

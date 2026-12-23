@@ -1416,6 +1416,70 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
     );
 }
 
+/// A conversation the computer couldn't be asked to follow is asked for
+/// again; what one stream's stalled message holds up, the next stream's
+/// doesn't wait for; and the pictures turned off on the computer take the
+/// turns loaded by scrolling up with them; skipped without Node.
+#[test]
+fn a_follow_that_fails_goes_again_and_a_stalled_message_holds_up_no_other_stream() {
+    let script = [
+        CHANNEL_PAGE,
+        COMPUTER,
+        LOADED,
+        r##"
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const tabs = [{ pane: "%5", index: 2, name: "phone", state: "idle" }];
+(async () => {
+  vm.runInContext(`state.me = { paired: true, computer: "mac" }; listen();`, ctx);
+  tell(tabs);
+  computer.takes = (m) => (m.type === "follow" ? 503 : 200);
+  vm.runInContext("openTab('5')", ctx);
+  await wait(20);
+  console.log("down=" + computer.follows.join("|"));
+  computer.takes = () => 200;
+  await wait(1100);
+  console.log("back=" + computer.follows.join("|"));
+
+  computer.takes = () => new Promise(() => {});
+  vm.runInContext(`runAction("flag", onTab("5")).catch(() => {});`, ctx);
+  await wait(5);
+  computer.takes = () => 200;
+  vm.runInContext("listen()", ctx);
+  tell(tabs);
+  vm.runInContext(`runAction("unflag", onTab("5"));`, ctx);
+  await wait(5);
+  console.log("ran=" + computer.ran().join("|"));
+
+  const look = { who: "look", text: "", at: 1, offset: 10 };
+  const word = (offset) => ({ who: "claude", text: "at " + offset, at: 2, offset });
+  talk(5, [look, word(20), word(30)], { from: 10, shows_pictures: true });
+  talk(5, [word(30), word(40)], { from: 30, shows_pictures: true });
+  const held = () => vm.runInContext("state.messages.map((m) => m.who + m.offset).join()", ctx);
+  console.log("kept=" + held());
+  talk(5, [word(30), word(40)], { from: 30, shows_pictures: false });
+  console.log("off=" + held());
+  process.exit(0);
+})();
+"##,
+    ]
+    .concat();
+    let Some(stdout) = run_app_js(&script) else {
+        return;
+    };
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "down=",
+            "back=5",
+            "ran=unflag tab 5 {}",
+            "kept=look10,claude20,claude30,claude40",
+            "off=claude30,claude40",
+        ],
+        "{stdout}"
+    );
+}
+
 /// Pasting into the composer (assets/phone/app.js's `composer`) adds the
 /// clipboard's PNG, JPEG, GIF and WebP images to the ones waiting over it,
 /// as + does, leaving its text to paste as the browser would, and adds none
@@ -3167,6 +3231,8 @@ class Node {
   querySelector() { return null; }
   get classList() { const n = this; return { toggle(c, on) { const s = new Set(n.className.split(" ").filter(Boolean)); on ? s.add(c) : s.delete(c); n.className = [...s].join(" "); } }; }
   get text() { return this.kids.map((k) => (k instanceof Node ? k.text : k.data)).join(""); }
+  get textContent() { return this.said ?? this.text; }
+  set textContent(text) { this.said = text; }
   all(pred) { const out = []; const walk = (n) => { if (!(n instanceof Node)) return; if (pred(n)) out.push(n); n.kids.forEach(walk); }; walk(this); return out; }
 }
 const app = new Node("div"), body = new Node("body");
@@ -5805,6 +5871,17 @@ const out = [];
   button("Yes").fire("click");
   await tick();
   out.push("resumed=" + computer.ran().pop());
+  // The phone put away while it asks: the question goes with its stream.
+  view(run({ paused: true, done_by: null }), RESUME);
+  card().all((x) => x.attrs["data-pilot"] === "resume")[0].fire("click");
+  await tick();
+  vm.runInContext("listen()", ctx);
+  view(run({ paused: true, done_by: null }), RESUME);
+  question.id = 4;
+  button("Yes").fire("click");
+  await tick();
+  await tick();
+  out.push("back=" + computer.ran().slice(-2).join(","));
   view(run({ spent: 20, done_by: null }), PAUSE);
   out.push("limited=" + card().className + " " + card().text + " buttons=" + card().all((x) => x.tag === "button").length);
   view({ type: "autopilot", run: null }, []);
@@ -5824,6 +5901,7 @@ const out = [];
             "paused=pause-autopilot view autopilot {}",
             "asks=true ran=resume-autopilot view autopilot {}",
             "resumed=answer to 3 yes",
+            "back=resume-autopilot view autopilot {},answer to 4 yes",
             "limited=pilot limited limited3 at once$20 of $20At its limit: takes nothing new today buttons=0",
             "off=Autopilot is offStart it from mission control on the computer. buttons=0",
         ],

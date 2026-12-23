@@ -12,7 +12,7 @@ use switchboard_protocol::server::{Change, Reply};
 use switchboard_protocol::state::{Conversation, Part as Followed, Said, Who};
 
 use super::limits::Audience;
-use super::state::{Now, pane_id, pictures, tab_id};
+use super::state::{Now, pane_id, pictures, shows_looks, tab_id};
 use super::{ConnectionId, Frontends, FrontendsEvent};
 use crate::mux::part::Ctx;
 use crate::mux::server::{Event, Server};
@@ -43,6 +43,7 @@ pub(super) struct Stamp {
     size: u64,
     written: Option<SystemTime>,
     looks: Vec<Look>,
+    shows_pictures: bool,
     senders: Senders,
 }
 
@@ -137,6 +138,7 @@ fn read(of: (Audience, PaneId), mut is: Stamp, was: Option<Stamp>) -> Read {
         messages,
         from,
         earlier,
+        shows_pictures: is.shows_pictures,
     };
     Read {
         of,
@@ -155,7 +157,9 @@ pub(super) fn change(was: &Conversation, is: &Conversation) -> Option<Change> {
             },
         })
     };
-    if (&was.id, &was.file) != (&is.id, &is.file) || is.from < was.from {
+    if (&was.id, &was.file, was.shows_pictures) != (&is.id, &is.file, is.shows_pictures)
+        || is.from < was.from
+    {
         return whole();
     }
     let kept: Vec<&Said> = was.messages.iter().filter(|m| m.place >= is.from).collect();
@@ -190,6 +194,7 @@ impl Server {
             size: 0,
             written: None,
             looks: self.looks_in(audience, pane),
+            shows_pictures: shows_looks(audience),
             senders: self.senders(),
         })
     }
@@ -211,6 +216,7 @@ impl Server {
                 messages: Vec::new(),
                 from: 0,
                 earlier: false,
+                shows_pictures: shows_looks(audience),
             });
         };
         let known = self
@@ -310,7 +316,19 @@ mod tests {
             messages,
             from,
             earlier: from > 0,
+            shows_pictures: true,
         }
+    }
+
+    #[test]
+    fn pictures_turned_off_send_it_whole_though_none_is_in_these_turns() {
+        let was = conversation(20, vec![message(20, "hi")]);
+        let is = Conversation {
+            shows_pictures: false,
+            ..was.clone()
+        };
+        assert!(matches!(change(&was, &is), Some(Change::Whole { .. })));
+        assert_eq!(change(&is, &is), None);
     }
 
     #[test]

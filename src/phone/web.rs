@@ -183,6 +183,7 @@ pub async fn serve(status: Status, config: super::config::Config) -> Result<()> 
             None
         }
     };
+    tokio::task::spawn_blocking(|| images::prune(&images::dir(), std::time::SystemTime::now()));
     let standing = Arc::new(Standing::new(socket::socket_path()));
     tokio::spawn({
         let (standing, key) = (standing.clone(), push_key.clone());

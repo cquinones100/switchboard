@@ -8,7 +8,7 @@
 //! reads it; the conversation's reader finds those lines in the transcript again and
 //! gives them as the images. The server keeps them and hands them out by
 //! their names (src/mux/frontends/outside.rs); those older than `KEEP` are
-//! removed as another picture is kept.
+//! removed as another picture is kept, or the phone app starts.
 
 use std::fs;
 use std::io::Write;

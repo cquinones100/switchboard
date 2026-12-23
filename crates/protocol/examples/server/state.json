@@ -420,7 +420,8 @@
             }
           ],
           "from": 410,
-          "earlier": true
+          "earlier": true,
+          "shows_pictures": true
         }
       },
       {

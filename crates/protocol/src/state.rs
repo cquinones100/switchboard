@@ -344,6 +344,11 @@ pub struct Conversation {
     pub from: u64,
     /// Whether there are messages before these.
     pub earlier: bool,
+    /// Whether the pictures the Claude shows are among them
+    /// (`Who::Showed`), which a setting takes away from a phone. As it
+    /// changes, the conversation comes whole, and the messages held from
+    /// before it are asked for again.
+    pub shows_pictures: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
