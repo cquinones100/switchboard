@@ -434,18 +434,24 @@ pub fn binary_named(archive: &[u8], app: &str) -> Result<Vec<u8>> {
 }
 
 /// Puts the `MAC_BUNDLE` in a release's archive in the place of the one at
-/// `target`: unpacked beside it whole, then the two swapped by a rename
-/// each, the old one put back if the second fails, so whatever fails leaves
-/// an app there. One that is open goes on running, its files staying until
-/// it ends.
+/// `target`, as `replace_bundle_with` does.
 pub fn replace_bundle(target: &Path, archive: &[u8]) -> Result<()> {
+    replace_bundle_with(target, |folder| unpack_bundle(archive, folder))
+}
+
+/// Puts the `MAC_BUNDLE` that `put_in` leaves in the folder it is given in
+/// the place of the one at `target`: whole beside it first, then the two
+/// swapped by a rename each, the old one put back if the second fails, so
+/// whatever fails leaves an app there. One that is open goes on running, its
+/// files staying until it ends.
+pub fn replace_bundle_with(target: &Path, put_in: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
     let dir = target
         .parent()
         .ok_or_else(|| anyhow!("{} has no folder", target.display()))?;
     let folder = dir.join(format!(".{MAC_BUNDLE}.new-{}", std::process::id()));
     fs::create_dir(&folder).with_context(|| format!("couldn't write in {}", dir.display()))?;
     let (new, old) = (folder.join(MAC_BUNDLE), folder.join("old.app"));
-    let result = unpack_bundle(archive, &folder).and_then(|()| {
+    let result = put_in(&folder).and_then(|()| {
         let failed = || format!("couldn't put it in place of {}", target.display());
         fs::rename(target, &old).with_context(failed)?;
         fs::rename(&new, target).or_else(|e| {

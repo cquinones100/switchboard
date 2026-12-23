@@ -593,6 +593,149 @@ fn update_takes_an_installed_app_with_the_binary() {
     assert_eq!(app_in(home), Some(plist(current)));
 }
 
+/// An app installed in `home`, of version 0.0.1, and open: a program of its
+/// name that only waits.
+fn open_app(home: &Path) -> std::process::Child {
+    let contents = home.join("Applications/Switchboard.app/Contents");
+    let program = contents.join("MacOS/Switchboard");
+    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    std::fs::write(contents.join("Info.plist"), app_plist("0.0.1", "no")).unwrap();
+    link_app(&program);
+    start_app(&program)
+}
+
+/// Not one of the system's own (`sleep`): macOS kills a copy of those run
+/// from a bundle that changes.
+fn link_app(program: &Path) {
+    if std::fs::hard_link(BIN, program).is_err() {
+        std::fs::copy(BIN, program).unwrap();
+    }
+}
+
+/// Waits on its input, which the `Child` holds open.
+fn start_app(program: &Path) -> std::process::Child {
+    let mut app = Command::new(program);
+    app.args(["leak-check", "--file", "-"]);
+    app.stdin(Stdio::piped()).spawn().unwrap()
+}
+
+/// An Info.plist as macos/build.sh writes it.
+fn app_plist(version: &str, release: &str) -> String {
+    format!(
+        "<key>CFBundleShortVersionString</key>\n<string>{version}</string>\n<key>SwitchboardRelease</key>\n<string>{release}</string>"
+    )
+}
+
+#[test]
+fn a_restart_brings_an_installed_app_to_its_build_and_opens_it_again() {
+    let fake = Fake::start();
+    let current = env!("CARGO_PKG_VERSION");
+    let release = fake.publish(&format!("v{current}"), &stub(current), Wrong::Nothing);
+    let plist = app_plist(current, "yes");
+    fake.publish_app(&release, &plist, Wrong::Nothing);
+    let (server, _bin) = TestServer::start_from_copy_with_env(&[
+        ("SWITCHBOARD_GITHUB_API", &fake.url),
+        ("SWITCHBOARD_RELEASE_KEY", &trusted_key()),
+        ("SWITCHBOARD_UPDATES", "on"),
+        ("GH_TOKEN", ""),
+        ("GITHUB_TOKEN", ""),
+    ]);
+    let opened = server.home.join("opened");
+    for opener in ["open", "gio", "xdg-open"] {
+        stand_in::install(
+            &server.home.join("bin").join(opener),
+            &format!("#!/bin/sh\necho \"$*\" >> '{}'\n", opened.display()),
+        );
+    }
+
+    // With no app installed, none is put there.
+    server.ok(&["upgrade"]);
+    assert!(!server.home.join("Applications").exists());
+
+    let mut app = open_app(&server.home);
+    server.ok(&["upgrade"]);
+    wait_until("the app to open again", Duration::from_secs(20), || {
+        // Reaped here, where launchd would.
+        let _ = app.try_wait();
+        opened.exists()
+    });
+    assert!(app.try_wait().unwrap().is_some(), "the old app goes on");
+    assert_eq!(app_in(&server.home), Some(plist));
+    let said = std::fs::read_to_string(&opened).unwrap();
+    assert!(said.trim_end().ends_with("Applications/Switchboard.app"));
+    assert_eq!(said.lines().count(), 1, "{said}");
+    // Nothing is left beside it.
+    let applications = std::fs::read_dir(server.home.join("Applications")).unwrap();
+    assert_eq!(applications.count(), 1);
+}
+
+#[test]
+fn an_app_already_replaced_is_only_opened_again_and_a_newer_one_is_left() {
+    let fake = Fake::start();
+    let dir = TempDir::new("sbua");
+    let home = dir.path();
+    let copy = own_copy(home);
+    let opened = home.join("opened");
+    for opener in ["open", "gio", "xdg-open"] {
+        stand_in::install(
+            &home.join("openers").join(opener),
+            &format!("#!/bin/sh\necho \"$*\" >> '{}'\n", opened.display()),
+        );
+    }
+    let update = || {
+        let mut cmd = command(&copy, &fake, home);
+        let rest = stand_in::path_with_gh(&home.join("stand-ins"));
+        let mut path = home.join("openers").into_os_string();
+        path.push(":");
+        path.push(rest);
+        cmd.env("PATH", path)
+            .env("SWITCHBOARD_CHECKOUT", "")
+            .env("SWITCHBOARD_MAIN_CLONE", "")
+            .env("SWITCHBOARD_UPDATES", "on")
+            .args(["update", "--app"]);
+        cmd.output().unwrap()
+    };
+    let out = update();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && said.contains("there is no Switchboard.app"),
+        "{said}"
+    );
+
+    let mut app = open_app(home);
+    let installed = home.join("Applications/Switchboard.app/Contents/Info.plist");
+    // Opened since it was put there, and newer than this binary: nothing.
+    // A process's start is known to a hundredth of a second on Linux.
+    std::fs::write(&installed, app_plist("99.0.0", "yes")).unwrap();
+    app.kill().unwrap();
+    app.wait().unwrap();
+    thread::sleep(Duration::from_millis(1100));
+    let program = home.join("Applications/Switchboard.app/Contents/MacOS/Switchboard");
+    let mut app = start_app(&program);
+    let out = update();
+    assert!(out.status.success(), "{out:?}");
+    assert!(app.try_wait().unwrap().is_none() && !opened.exists());
+
+    // Replaced whole under it, as install.sh and `switchboard update` do:
+    // macOS lets nothing change a file of an app that has run.
+    thread::sleep(Duration::from_millis(1100));
+    let bundle = home.join("Applications/Switchboard.app");
+    std::fs::rename(&bundle, home.join("old.app")).unwrap();
+    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    link_app(&program);
+    std::fs::write(&installed, app_plist(env!("CARGO_PKG_VERSION"), "yes")).unwrap();
+    assert!(app.try_wait().unwrap().is_none(), "the app ended by itself");
+    let reaper = thread::spawn(move || {
+        // `wait` would close its input, which ends it.
+        let _input = app.stdin.take();
+        app.wait().unwrap()
+    });
+    let out = update();
+    assert!(out.status.success(), "{out:?}");
+    assert!(!reaper.join().unwrap().success());
+    assert!(opened.exists(), "{out:?}");
+}
+
 #[test]
 fn a_running_workspace_is_told_how_to_restart_on_the_release() {
     let fake = Fake::start();

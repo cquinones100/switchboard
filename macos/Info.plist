@@ -22,6 +22,10 @@
 	<string>@VERSION@</string>
 	<key>CFBundleVersion</key>
 	<string>@VERSION@</string>
+	<key>SwitchboardCommit</key>
+	<string>@COMMIT@</string>
+	<key>SwitchboardRelease</key>
+	<string>@RELEASE@</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.developer-tools</string>
 	<key>LSMinimumSystemVersion</key>

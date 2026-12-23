@@ -1342,6 +1342,7 @@ pub fn adopt(server: &mut Server, mut handover: Handover) {
     server.restarted();
     #[cfg(feature = "phone")]
     crate::phone::serve::Phone::after_upgrade(server);
+    crate::update::serve::bring_app(server);
     let asker = handover.asker.filter(|fd| pty::is_open(*fd)).map(|fd| {
         let _ = pty::set_cloexec(fd, true);
         // SAFETY: handed over open, and owned by nothing else here.

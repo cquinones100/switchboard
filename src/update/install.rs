@@ -30,7 +30,7 @@ use anyhow::{Context, Result};
 
 pub use switchboard_plugin_api::release::{
     MAC_BUNDLE, RELEASE_KEYS, SIGNATURE_NAMESPACE, expected_hash, release_keys, replace_bundle,
-    sha256_hex, verify, verify_signature,
+    replace_bundle_with, sha256_hex, verify, verify_signature,
 };
 use switchboard_plugin_api::release::{
     SWITCHBOARD, Version, binary_named, replace_named, says_version_of,
@@ -72,13 +72,17 @@ pub fn installed_app() -> Option<PathBuf> {
     app.is_dir().then_some(app)
 }
 
-/// The version an app's Info.plist gives it, as macos/build.sh writes it;
-/// `None` when it can't be read.
+/// The version an app's Info.plist gives it; `None` when it can't be read.
 pub fn app_version(app: &Path) -> Option<Version> {
+    Version::parse(&app_says(app, "CFBundleShortVersionString")?)
+}
+
+/// What an app's Info.plist, as macos/build.sh writes it, says for `key`.
+pub fn app_says(app: &Path, key: &str) -> Option<String> {
     let plist = fs::read_to_string(app.join("Contents/Info.plist")).ok()?;
-    let (_, after) = plist.split_once("<key>CFBundleShortVersionString</key>")?;
+    let (_, after) = plist.split_once(&format!("<key>{key}</key>"))?;
     let value = after.trim_start().strip_prefix("<string>")?;
-    Version::parse(value.split_once("</string>")?.0)
+    Some(value.split_once("</string>")?.0.to_string())
 }
 
 #[cfg(test)]

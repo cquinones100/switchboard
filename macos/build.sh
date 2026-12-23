@@ -4,6 +4,11 @@
 # for this Mac alone (ad hoc): the release workflow signs it again with the
 # Developer ID certificate and has Apple notarize it.
 #
+# Its Info.plist names the build, by which the app and the server bring each
+# other to the same one (src/update/app.rs): the commit (SWITCHBOARD_COMMIT's
+# when given, as build.rs takes it, or "unknown" with changes to the app no
+# commit holds), and whether it is a release's (SWITCHBOARD_RELEASE).
+#
 # It needs Xcode, whose build system makes a binary for both.
 
 set -eu
@@ -38,7 +43,14 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns -o "$app/Contents/Resources/AppIcon.icns" "$iconset"
 
-sed "s/@VERSION@/$version/" Info.plist > "$app/Contents/Info.plist"
+commit=${SWITCHBOARD_COMMIT:-}
+if [ -z "$commit" ]; then
+  commit=$(git rev-parse --short=12 HEAD 2> /dev/null) || commit=unknown
+  [ -z "$(git status --porcelain -- . 2> /dev/null)" ] || commit=unknown
+fi
+case ${SWITCHBOARD_RELEASE:-0} in 0) release=no ;; *) release=yes ;; esac
+sed -e "s/@VERSION@/$version/" -e "s/@COMMIT@/$commit/" -e "s/@RELEASE@/$release/" \
+  Info.plist > "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 echo "Built macos/$app, version $version."

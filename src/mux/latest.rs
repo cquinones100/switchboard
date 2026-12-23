@@ -206,7 +206,7 @@ fn cargo() -> PathBuf {
 
 /// Whether `checkout` may be built (or brought up to date, which runs its
 /// git hooks): it is there, and its code is yours.
-fn may_build(checkout: &Path) -> Result<(), String> {
+pub fn may_build(checkout: &Path) -> Result<(), String> {
     if !checkout.join("Cargo.toml").is_file() {
         return Err(format!(
             "{}, the checkout it was built from, isn't there any more",

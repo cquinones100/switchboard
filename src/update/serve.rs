@@ -392,6 +392,36 @@ impl Updates {
     }
 }
 
+/// After a restart on a new build, the installed macOS app brought to it too
+/// (`super::app`), off the server's task and in a process of its own, since
+/// it may build the app for minutes. Only what stops it is said.
+pub fn bring_app(ctx: &mut dyn Ctx) {
+    let is_wanted = super::install::installed_app().is_some() && !crate::demo::running();
+    let Some(binary) = crate::mux::upgrade::binary().filter(|_| is_wanted) else {
+        return;
+    };
+    if tokio::runtime::Handle::try_current().is_err() {
+        return;
+    }
+    let tx = ctx.answers(None);
+    tokio::task::spawn_blocking(move || {
+        let ran = Process::new(binary)
+            .args(["update", "--app"])
+            .stdin(Stdio::null())
+            .output();
+        let why = match ran {
+            Ok(ran) if ran.status.success() => return,
+            Ok(ran) => String::from_utf8_lossy(&ran.stderr).trim().to_string(),
+            Err(e) => e.to_string(),
+        };
+        let why = why.trim_start_matches("switchboard update: ").to_string();
+        tx.send(Event::Run(Box::new(move |ctx: &mut dyn Ctx| {
+            let client = ctx.latest_client();
+            ctx.say(client, &format!("The macOS app wasn't updated: {why}"));
+        })));
+    });
+}
+
 /// A tab in the client's session running this binary with `args`.
 fn tab(ctx: &mut dyn Ctx, client: ClientId, args: &[&str]) {
     let Some(session) = ctx.clients().get(&client).map(|c| c.session.clone()) else {

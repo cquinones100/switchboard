@@ -1465,3 +1465,71 @@ fn restarts_in_place_keep_the_descriptors_flat_and_the_limit_raised() {
         "the soft limit is {limit}"
     );
 }
+
+/// macos/build.sh standing in: a bundle that says its commit.
+const BUILD_APP: &str = r#"#!/bin/sh
+set -e
+cd "$(dirname "$0")"
+[ ! -e broken ] || { echo "main.swift:1:1: error: no such thing"; exit 1; }
+mkdir -p build/Switchboard.app/Contents
+printf '<key>SwitchboardCommit</key>\n<string>%s</string>' "$SWITCHBOARD_COMMIT" \
+  > build/Switchboard.app/Contents/Info.plist
+"#;
+
+// A build from a clone has its app built from the commit it was made from,
+// only when that commit changes the app, and says why when it can't.
+#[test]
+fn a_restart_builds_the_clones_app_when_it_changed() {
+    let dir = common::TempDir::new("sbb");
+    let (main, _) = switchboards_clone(dir.path());
+    let commit = |file: &str, text: &str| {
+        let file = main.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+        git(&main, &["add", "-A"]);
+        git(&main, &["commit", "-q", "-m", "a change"]);
+        git(&main, &["rev-parse", "--short=12", "HEAD"])
+            .trim()
+            .to_string()
+    };
+    let first = commit("macos/build.sh", BUILD_APP);
+    let restart_at = |built: &str| {
+        let (server, _bin) = TestServer::start_from_copy_with_env(&[
+            ("SWITCHBOARD_MAIN_CLONE", main.to_str().unwrap()),
+            ("SWITCHBOARD_BUILT_FROM", built),
+        ]);
+        let trusted = server.home.join(".config/switchboard/trusted-dirs");
+        std::fs::create_dir_all(trusted.parent().unwrap()).unwrap();
+        std::fs::write(&trusted, format!("{}\n", main.display())).unwrap();
+        let app = server.home.join("Applications/Switchboard.app/Contents");
+        std::fs::create_dir_all(&app).unwrap();
+        let app = app.join("Info.plist");
+        std::fs::write(&app, app_of(&first)).unwrap();
+        (server, app)
+    };
+    let app_says = |app: &std::path::Path, commit: &str| {
+        std::fs::read_to_string(app).is_ok_and(|said| said == app_of(commit))
+    };
+
+    // The commit is built, whatever the clone has checked out since.
+    let second = commit("macos/Sources/main.swift", "print(1)");
+    let third = commit("macos/broken", "");
+    let (server, app) = restart_at(&second);
+    server.ok(&["upgrade"]);
+    let deadline = common::deadline(Duration::from_secs(20));
+    while !app_says(&app, &second) {
+        assert!(Instant::now() < deadline, "the app wasn't built");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let (server, app) = restart_at(&third);
+    let mut client = server.attach(120, 30);
+    client.wait_text("$");
+    server.ok(&["upgrade"]);
+    client.wait_text("The macOS app wasn't updated: the app didn't build");
+    assert!(app_says(&app, &first));
+}
+
+fn app_of(commit: &str) -> String {
+    format!("<key>SwitchboardCommit</key>\n<string>{commit}</string>")
+}

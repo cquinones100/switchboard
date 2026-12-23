@@ -38,6 +38,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var chosen: Spotlight.Chosen?
     /// Whether the server was upgraded for the attach under way.
     private var wasUpgraded = false
+    /// Whether the installed app was updated for it.
+    private var wasAppUpdated = false
+    private var ending: DispatchSourceSignal?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // A letter held repeats, as in a terminal, rather than offering its
@@ -61,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         notifications.choose = { [weak self] in self?.choose($1, on: $0) }
         workspace.drop = { [weak self] in self?.type($0, into: $1) }
         watchKeys()
+        watchEnding()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
         notifications.askLeave()
@@ -68,6 +72,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) { notifications.look() }
+
+    /// An update ends the app with a signal, to open the new one
+    /// (src/update/app.rs): it goes at once, whatever sheet is up. Handled
+    /// rather than ignored, which the programs it runs would inherit.
+    private func watchEnding() {
+        signal(SIGTERM) { _ in }
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler { [weak self] in
+            self?.notifications.letGo()
+            exit(0)
+        }
+        source.resume()
+        ending = source
+    }
 
     private func tell(mayNotify may: Bool) {
         if mayNotify != may { connection?.send(.notices(may)) }
@@ -186,9 +204,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func act(_ remedy: Status.Remedy) {
         switch remedy {
         case .tryAgain, .open:
-            wasUpgraded = false
+            (wasUpgraded, wasAppUpdated) = (false, false)
             attach()
         case .upgrade: upgrade()
+        case .updateApp: updateApp()
         }
     }
 
@@ -252,7 +271,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case .screen where window.contentView !== workspace: break
         default: return workspace.take(message)
         }
-        wasUpgraded = false
+        (wasUpgraded, wasAppUpdated) = (false, false)
         // In the window first, whose title and appearance the screen sets.
         window.contentView = workspace
         workspace.take(message)
@@ -275,17 +294,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func end(_ why: Connection.End) {
-        show(.after(why, wasUpgraded: wasUpgraded))
+        show(.after(why, wasUpgraded: wasUpgraded, wasAppUpdated: wasAppUpdated))
     }
 
     private func upgrade() {
         guard let server else { return attach() }
         show(.upgrading)
+        let app = AppBuild(info: Bundle.main.infoDictionary ?? [:])
+        let isStillTooOld = wasUpgraded
         DispatchQueue.global(qos: .userInitiated).async {
-            let failure = server.upgrade()
+            let failure = server.upgrade(to: app, isStillTooOld: isStillTooOld)
             DispatchQueue.main.async {
                 if let failure { return self.show(.notUpgraded(failure)) }
                 self.wasUpgraded = true
+                self.attach()
+            }
+        }
+    }
+
+    /// Ends this app when it goes through.
+    private func updateApp() {
+        guard let server else { return attach() }
+        show(.updatingApp)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let failure = server.updateApp()
+            DispatchQueue.main.async {
+                if let failure { return self.show(.appNotUpdated(failure)) }
+                self.wasAppUpdated = true
                 self.attach()
             }
         }

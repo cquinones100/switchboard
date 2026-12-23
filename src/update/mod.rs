@@ -24,8 +24,10 @@
 //!   computer's.
 //! - `install`: the checksum and signature, the archive unpacked, and the
 //!   swap.
+//! - `app`: the macOS app brought to this binary's build, and opened again.
 //! - `serve`: the server's side: the looks, the box, and M-p's commands.
 
+pub mod app;
 pub mod install;
 pub mod release;
 pub mod serve;
@@ -208,6 +210,7 @@ fn usage() -> ExitCode {
         "Usage: switchboard update            install the newest release, then the guided setup\n\
          \x20      switchboard update --check    say whether there is a newer release, changing nothing\n\
          \x20      switchboard update --force    install it in place of a switchboard built from source\n\
+         \x20      switchboard update --app      bring the installed macOS app to this switchboard's build\n\
          \n\
          Releases come from github.com/{REPO}. A switchboard built from source\n\
          is replaced only with --force."
@@ -218,7 +221,8 @@ fn usage() -> ExitCode {
 /// `switchboard update [--check] [--force]`, and what the server's box runs
 /// in a tab of its own: `--tag <tag>` installs that release (the one the box
 /// offered), `--hold` waits for Enter before the tab closes, and `--setup`
-/// runs the guided setup alone (M-p's "Run Switchboard's setup"). A binary
+/// runs the guided setup alone (M-p's "Run Switchboard's setup"). `--app`
+/// brings the macOS app alone to this binary's build (`app`). A binary
 /// built from source is replaced only with `--force`, `--tag` or not, so
 /// the box never swaps a cargo build for a release unasked.
 pub fn main(args: Vec<String>) -> ExitCode {
@@ -226,6 +230,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
     let mut force = false;
     let mut hold = false;
     let mut setup_only = false;
+    let mut app_only = false;
     let mut tag = None;
     let mut rest = args.into_iter();
     while let Some(arg) = rest.next() {
@@ -234,6 +239,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
             "--force" => force = true,
             "--hold" => hold = true,
             "--setup" => setup_only = true,
+            "--app" => app_only = true,
             "--tag" => match rest.next() {
                 Some(t) => tag = Some(t),
                 None => return usage(),
@@ -244,7 +250,11 @@ pub fn main(args: Vec<String>) -> ExitCode {
     let code = if setup_only {
         run_setup(&exe_or_self(), "Running Switchboard's setup…")
     } else {
-        match update(check, force, tag.as_deref()) {
+        let updated = match app_only {
+            true => app::bring_to_this_build().map(|()| ExitCode::SUCCESS),
+            false => update(check, force, tag.as_deref()),
+        };
+        match updated {
             Ok(code) => code,
             Err(e) => {
                 eprintln!("switchboard update: {e:#}");
@@ -306,6 +316,7 @@ fn update(check: bool, force: bool, tag: Option<&str>) -> Result<ExitCode> {
     // The app's archive is checked before the binary is replaced, so one
     // that doesn't check out changes neither.
     let app = install::installed_app()
+        .filter(|app| !app::is_release_of(app, &chosen.version))
         .map(|app| anyhow::Ok((download_app(chosen)?, app)))
         .transpose()?;
     install_release(chosen, target, &binary)?;

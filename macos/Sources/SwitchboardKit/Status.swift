@@ -6,8 +6,10 @@ public struct Status: Equatable {
     public enum Remedy: String {
         case tryAgain = "Try Again"
         case open = "Open the Workspace"
-        /// `switchboard upgrade`.
+        /// `Server.upgrade`.
         case upgrade = "Upgrade the Server"
+        /// `Server.updateApp`.
+        case updateApp = "Update the App"
     }
 
     public let title: String
@@ -20,7 +22,14 @@ public struct Status: Equatable {
 
     public static let looking = Status(title: "Looking for the server…", detail: "")
     public static let upgrading = Status(
-        title: "Upgrading the server…", detail: "Every tab and what runs in it is kept.")
+        title: "Upgrading the server…",
+        detail: """
+            Every tab and what runs in it is kept. It can take minutes when switchboard is \
+            downloaded or built first.
+            """)
+    public static let updatingApp = Status(
+        title: "Updating the app…",
+        detail: "It opens again once the server's build of it is installed.")
 
     /// Finds the binary and starts its server when none runs. It waits on
     /// your shell and on the server, so it runs off the main thread.
@@ -65,31 +74,44 @@ public struct Status: Equatable {
     }
 
     /// Why the workspace isn't shown any more. A server still too old once
-    /// it was upgraded runs a binary that is itself older than the app.
-    public static func after(_ end: Connection.End, wasUpgraded: Bool) -> Status {
+    /// it was upgraded runs a binary that is itself older than the app, and an
+    /// app still open once it was updated isn't the installed one.
+    public static func after(
+        _ end: Connection.End, wasUpgraded: Bool, wasAppUpdated: Bool
+    ) -> Status {
         switch end {
         case .otherVersion(let version) where version > Wire.version:
+            if wasAppUpdated {
+                return Status(
+                    title: "The app is still too old for the server",
+                    detail: """
+                        The one in ~/Applications is of the installed switchboard's build. If \
+                        this is another copy, quit it and open that one.
+                        """,
+                    remedy: .tryAgain)
+            }
             return Status(
                 title: "The app is too old for the server",
                 detail: """
-                    Run switchboard update in a terminal, which updates the app too, then open it \
-                    again.
-                    """)
+                    Updating installs the app of the server's build and opens it again. Every tab \
+                    and what runs in it is kept.
+                    """,
+                remedy: .updateApp)
         case .serverTooOld, .otherVersion:
             if wasUpgraded {
                 return Status(
                     title: "The switchboard program is too old for the app",
                     detail: """
-                        The server was restarted on it and still can't draw for the app. Run \
-                        switchboard update in a terminal, then upgrade the server.
+                        The server was restarted on it and still can't draw for the app. \
+                        Upgrading again installs the app's own build of it first.
                         """,
                     remedy: .upgrade)
             }
             return Status(
                 title: "The server is too old for the app",
                 detail: """
-                    It was started from an earlier switchboard. Upgrading (switchboard upgrade) \
-                    restarts it on the one installed now, keeping every tab and what runs in it.
+                    Upgrading installs the switchboard of the app's build, when the one installed \
+                    is older, and restarts the server on it, keeping every tab and what runs in it.
                     """,
                 remedy: .upgrade)
         case .ended(let message):
@@ -108,6 +130,12 @@ public struct Status: Equatable {
     public static func notUpgraded(_ why: String) -> Status {
         Status(
             title: "The upgrade didn't go through whole",
+            detail: why.trimmingCharacters(in: .whitespacesAndNewlines), remedy: .tryAgain)
+    }
+
+    public static func appNotUpdated(_ why: String) -> Status {
+        Status(
+            title: "The app wasn't updated",
             detail: why.trimmingCharacters(in: .whitespacesAndNewlines), remedy: .tryAgain)
     }
 }
