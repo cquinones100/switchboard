@@ -203,9 +203,15 @@ impl Server {
     /// Its palette runs something of this command, over either connection:
     /// told just before a `Run`.
     pub(super) fn native_picked(&mut self, id: ClientId, name: &str) {
-        let native = self.clients.get(&id).and_then(|c| c.native.as_ref());
-        let mut entries = native.into_iter().flat_map(|n| &n.menu.entries);
+        let Some(native) = self.clients.get(&id).and_then(|c| c.native.as_ref()) else {
+            return;
+        };
+        let mut entries = native.menu.entries.iter();
         let Some(entry) = entries.find(|e| e.action.name() == name).cloned() else {
+            // One of the app in front's, which has no key and isn't counted.
+            if native.menu.front.iter().any(|f| f.item.value == name) {
+                self.goes_back_to_palette(id);
+            }
             return;
         };
         self.part_mut::<crate::usage::Usage>().count_pick(&entry);

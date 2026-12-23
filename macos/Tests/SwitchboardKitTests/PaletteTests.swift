@@ -34,7 +34,7 @@ final class PaletteTests: XCTestCase {
         Core.Choice(value: value, words: words ?? value, detail: "", group: nil)
     }
 
-    private func palette(_ allowed: [String]? = nil) throws -> Palette {
+    private func palette(_ allowed: [String]? = nil, inFront: [Command] = []) throws -> Palette {
         let tab = try Core.decoder.decode(Core.Tab.self, from: Data(#"""
             {"id":3,"number":1,"name":"a","session":"main","group":"","place":0,"claude":"idle",
              "badge":"idle","says":"","seen":true,"flagged":false,"pr":"o/r#12345","panes":[7]}
@@ -50,7 +50,7 @@ final class PaletteTests: XCTestCase {
             action("set", "Set", on: .setting), action("dismiss", "Dismiss", on: .notification),
         ]
         palette.update(
-            commands: [
+            commands: inFront + [
                 command("new-note", "New note", key: "n", tags: ["notes"], inApp: "New note"),
                 command("work-note", "Work through the note", tags: ["notes"]),
                 command("close-tab", "Close it", key: "⌥B &", tags: ["tabs", "claude"], actions: ["close-tab"]),
@@ -84,6 +84,13 @@ final class PaletteTests: XCTestCase {
         XCTAssertEqual(palette.rows[2].about, "about close-tab")
         XCTAssertEqual(palette.rows.last?.about, "It isn't flagged.")
         XCTAssertTrue(palette.runsInApp(7))
+    }
+
+    func testWhatTheViewInFrontDoesItselfIsListedOnce() throws {
+        let view = [command("pr-view-read-again", "PR: Read it again", tags: ["pr"], inApp: "read-again")]
+        let words = try palette(inFront: view).rows.map(\.words)
+        XCTAssertTrue(words.contains("PR: Read it again"))
+        XCTAssertFalse(words.contains("Read the PR"))
     }
 
     func testWhatTheConnectionMayNotRunIsTheCommandItIs() throws {

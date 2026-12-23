@@ -85,6 +85,10 @@ public struct Palette {
             let offer = offer(action.name, on: on)
             // The server knows of no such thing to do there.
             if offers[on] != nil, offer == nil { return nil }
+            // The view in front of the same thing does it itself, and shows
+            // it done: the PR view's `pr-view-read-again`.
+            let ofTheView = "\(action.on.rawValue)-view-\(action.name)"
+            if commands.contains(where: { $0.name == ofTheView && !$0.hidden }) { return nil }
             let by = commands.first { $0.actions.contains(action.name) && !$0.hidden }
             let isKeys = by?.actions.count == 1 || offer?.allowed == true
             return Row(
