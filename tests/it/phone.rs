@@ -1418,7 +1418,8 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 
 /// A conversation the computer couldn't be asked to follow is asked for
 /// again; what one stream's stalled message holds up, the next stream's
-/// doesn't wait for; and the pictures turned off on the computer take the
+/// doesn't wait for; one refused opens a stream with it, and one left while
+/// the stream was down is had whole again; and the pictures turned off on the computer take the
 /// turns loaded by scrolling up with them; skipped without Node.
 #[test]
 fn a_follow_that_fails_goes_again_and_a_stalled_message_holds_up_no_other_stream() {
@@ -1458,6 +1459,29 @@ const tabs = [{ pane: "%5", index: 2, name: "phone", state: "idle" }];
   console.log("kept=" + held());
   talk(5, [word(30), word(40)], { from: 30, shows_pictures: false });
   console.log("off=" + held());
+
+  // A channel left while the stream is down isn't said to be held later.
+  const conversations = (parts) => parts.filter((p) => p.type === "conversation").map((p) => p.pane).join();
+  const opened = () => {
+    const { parts, last } = computer.opened[computer.opened.length - 1];
+    return conversations(parts) + "/" + conversations(last.parts);
+  };
+  vm.runInContext("line.name = null; toDrawer(); listen()", ctx);
+  tell(tabs);
+  vm.runInContext("line.name = null; openTab('5'); listen()", ctx);
+  console.log("left=" + opened());
+
+  // A follow refused: a stream opened with it instead.
+  vm.runInContext("toDrawer()", ctx);
+  tell(tabs);
+  await wait(5);
+  let number = null;
+  computer.takes = (m) => { if (m.type === "follow") number = m.request; return 200; };
+  vm.runInContext("openTab('5')", ctx);
+  await wait(5);
+  const streams = computer.opened.length;
+  heard({ messages: [{ type: "outcome", request: number, outcome: refuse("not running Claude") }] });
+  console.log("refused=" + (computer.opened.length - streams) + " " + opened());
   process.exit(0);
 })();
 "##,
@@ -1475,6 +1499,8 @@ const tabs = [{ pane: "%5", index: 2, name: "phone", state: "idle" }];
             "ran=unflag tab 5 {}",
             "kept=look10,claude20,claude30,claude40",
             "off=claude30,claude40",
+            "left=5/",
+            "refused=1 5/",
         ],
         "{stdout}"
     );

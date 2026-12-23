@@ -778,7 +778,7 @@ const conversationOf = (pane) => holding.conversations[pane] || null;
 // ── The stream it comes on, and what the app asks on it ──
 
 // The event stream open now and what waits for an answer on it: { stream,
-// name, waiting, posting, retired }. Its name, the first thing it is sent, goes with
+// name, waiting, follows (their numbers), posting, retired }. Its name, the first thing it is sent, goes with
 // each thing the app says.
 let line = null;
 let asked = 0; // numbers what is asked, each its own
@@ -810,8 +810,10 @@ async function followShown() {
   if (wanted === followed || !(on && on.name)) return;
   followed = wanted;
   try {
-    await post(on, { type: "follow", request: ++asked, parts });
-    holdOnly(parts);
+    const number = ++asked;
+    on.follows.add(number);
+    await post(on, { type: "follow", request: number, parts });
+    if (line === on) holdOnly(parts);
   } catch (e) {
     if (e.status === 410 && line === on) return listen();
     setTimeout(() => {
@@ -5159,7 +5161,10 @@ function listen() {
   followed = JSON.stringify(parts);
   const last = holding.run ? { run: holding.run, change: holding.change, parts: partsHeld() } : null;
   const stream = new EventSource("/api/connect?hello=" + encoded({ parts, last }));
-  const mine = (line = { stream, name: null, waiting: new Map(), posting: Promise.resolve(), retired: false });
+  const mine = (line = { stream, name: null, waiting: new Map(), follows: new Set(), posting: Promise.resolve(), retired: false });
+  // Held for this stream alone from here: one it doesn't follow gets no
+  // change, so a later one must have it whole.
+  holdOnly(parts);
   stream.onmessage = (event) => {
     let data = null;
     try {
@@ -5197,6 +5202,9 @@ function hear(on, data) {
   const messages = data.messages || [];
   for (const m of messages) if (m.type === "reply" || m.type === "outcome") answeredOn(on, m);
   if (line !== on) return;
+  // A follow refused whole (a Claude just started, which the computer
+  // hasn't seen run yet): a stream opened with it is sent it once it may be.
+  if (messages.some((m) => m.type === "outcome" && m.outcome.type === "refused" && on.follows.has(m.request))) return listen();
   const news = messages.filter((m) => m.type !== "reply" && m.type !== "outcome");
   if (messages.length && !news.length) return;
   if (data.stream) {

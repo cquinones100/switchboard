@@ -11,6 +11,7 @@ const computer = {
   answer: (message) => (message.type === "ask" ? { type: "offers", offers: [] } : done("")),
   // How the relay takes a message, by its status; a promise for one stalled.
   takes: () => 200,
+  opened: [], // what each stream said it follows and holds, as it opened
   route: () => new Promise(() => {}), // the other routes
 };
 const done = (say, more) => ({ type: "done", say, copy: null, go: null, open: null, ...more });
@@ -25,7 +26,10 @@ const inWords = (m) => {
 const heard = (data) => source.onmessage({ data: JSON.stringify(data) });
 const answered = (body, status = 200) => Promise.resolve({ ok: status === 200, status, json: async () => body });
 ctx.EventSource = class {
-  constructor() { source = this; }
+  constructor(path) {
+    source = this;
+    computer.opened.push(JSON.parse(Buffer.from(path.split("hello=")[1], "base64url").toString()));
+  }
   close() {}
 };
 ctx.fetch = (path, opts) => {
