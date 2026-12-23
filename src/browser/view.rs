@@ -14,21 +14,23 @@
 //! While only native clients show the tab, which draw its page themselves,
 //! the server has the view close Chrome (`ToView::Rest`, src/mux/native),
 //! and start it again on the page the tab has by then once a terminal shows
-//! it; the view, its pane and its address stay. A page one of them goes to
-//! is opened here too (`ToView::Go`), and where Chrome is redirected from it
-//! isn't the tab's page until you use the page here.
+//! it; the view, its pane and its address stay. While nobody has the tab in
+//! front, the page is kept loaded and not drawn (`ToView::Pause`), its last
+//! picture left on the cells. A page a native client goes to is opened here
+//! too (`ToView::Go`), and where Chrome is redirected from it isn't the
+//! tab's page until you use the page here.
 //!
 //! The page has the keys while the view has them, Tab and Esc included,
 //! but for M-Esc, which closes the view, M-[ and M-], which go back and
-//! forward, C-l, which edits the address, C-c and y, which copy what is chosen,
-//! j and k, which scroll, f and M-;,
-//! which label what can be clicked (`super::hints`), j, k, f and y the page's
-//! while a field of it is being typed in, and
-//! F6, which moves the keys to the header's buttons, where Tab and the
-//! arrows step between them, Enter or Space presses one, and Esc or F6 go back to the page; each button
-//! takes a click and lights under the mouse. A click on the page lands in
-//! the middle of its cell (`super::click_point`), the wheel scrolls it, and
-//! the workspace's M-g gives the keys back to the tab's pane.
+//! forward, C-l, which edits the address, C-c and y, which copy what is
+//! chosen, j and k, which scroll, f and M-;, which label what can be clicked
+//! (`super::hints`), j, k, f and y the page's while a field of it is being
+//! typed in, and F6, which moves the keys to the header's buttons, where Tab
+//! and the arrows step between them, Enter or Space presses one, and Esc or
+//! F6 go back to the page; each button takes a click and lights under the
+//! mouse. A click on the page lands in the middle of its cell
+//! (`super::click_point`), the wheel scrolls it, and the workspace's M-g
+//! gives the keys back to the tab's pane.
 //!
 //! The page is sized to the pane's cells in pixels as the terminal reports
 //! them (the PTY's pixel size), two device pixels to a CSS pixel on a
@@ -1002,6 +1004,7 @@ pub fn run() -> ExitCode {
     frames.open();
     let first = rx.recv_timeout(Duration::from_millis(500));
     let mut resting = matches!(first, Ok(In::Frames(Heard::View(ToView::Rest))));
+    frames.paused = matches!(first, Ok(In::Frames(Heard::View(ToView::Pause))));
     // A page a native client draws needs neither a terminal that shows
     // pictures nor Chrome. What else is said while waiting for one is taken
     // once the view is up.
@@ -1011,7 +1014,9 @@ pub fn run() -> ExitCode {
             for said in rx.try_iter() {
                 match said {
                     In::Frames(Heard::View(ToView::Rest)) => resting = true,
-                    In::Frames(Heard::View(ToView::Wake)) => resting = false,
+                    In::Frames(Heard::View(said @ (ToView::Wake | ToView::Pause))) => {
+                        (resting, frames.paused) = (false, said == ToView::Pause);
+                    }
                     other => later.push_back(other),
                 }
             }
@@ -1044,7 +1049,7 @@ pub fn run() -> ExitCode {
     // Whether Chrome is to be open: one that is and didn't start is tried
     // again as the page is next moved or reloaded.
     let mut awake = !resting;
-    let mut page = Chrome::closed(tx.clone());
+    let mut page = Chrome::closed(tx.clone(), !frames.paused);
     if resting {
         frames.rest(true);
         viewer.head.said = None;
@@ -1142,13 +1147,17 @@ pub fn run() -> ExitCode {
                 viewer.head.said = None;
                 Act::Redraw
             }
-            In::Frames(Heard::View(ToView::Wake)) => {
-                awake = true;
-                if !page.open {
+            In::Frames(Heard::View(said @ (ToView::Wake | ToView::Pause))) => {
+                frames.paused = said == ToView::Pause;
+                page.shown = !frames.paused;
+                page.ask(Ask::Shown(page.shown));
+                // One that didn't start, or ended, stays as it says.
+                if !awake && !page.open && !frames.paused {
                     frames.rest(false);
                     led = true;
                     page.start(tabs.clone(), viewer.size());
                 }
+                awake |= !frames.paused;
                 Act::Same
             }
             In::Unstarted(nth, _) if nth != page.nth => Act::Same,
@@ -1172,12 +1181,11 @@ pub fn run() -> ExitCode {
                         (moves, frames.counts) = (0, true);
                         to
                     }
-                    ToView::Rest | ToView::Wake => continue,
+                    ToView::Rest | ToView::Pause | ToView::Wake => continue,
                 };
                 viewer.put_hints_away();
                 viewer.head.address = to.clone();
                 viewer.head.said = None;
-
                 tabs = to.clone();
                 led = true;
                 if awake && !page.open {
@@ -1376,6 +1384,8 @@ struct Chrome {
     /// Counts the times it was started.
     nth: u32,
     open: bool,
+    /// Whether the page is drawn once it has loaded, asked again as it starts.
+    shown: bool,
     asks: UnboundedSender<Ask>,
     /// The last page's thread.
     task: Option<JoinHandle<()>>,
@@ -1384,11 +1394,12 @@ struct Chrome {
 }
 
 impl Chrome {
-    fn closed(tx: Sender<In>) -> Chrome {
+    fn closed(tx: Sender<In>, shown: bool) -> Chrome {
         Chrome {
             tx,
             nth: 0,
             open: false,
+            shown,
             asks: tokio::sync::mpsc::unbounded_channel().0,
             task: None,
             starting: Arc::default(),
@@ -1425,6 +1436,7 @@ impl Chrome {
     ) {
         let (asks, asked) = tokio::sync::mpsc::unbounded_channel::<Ask>();
         self.asks = asks;
+        self.ask(Ask::Shown(self.shown));
         self.nth += 1;
         self.open = true;
         let (nth, tx) = (self.nth, self.tx.clone());
@@ -1503,6 +1515,11 @@ mod tests {
             )
         };
         assert_eq!(made, 0, "openpty");
+        // Not held open by a Chrome another test starts meanwhile.
+        for fd in [main, other] {
+            // SAFETY: a flag set on a descriptor just made.
+            unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+        }
         (other, main)
     }
 

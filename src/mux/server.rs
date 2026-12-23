@@ -1039,9 +1039,13 @@ async fn connection(stream: tokio::net::UnixStream, tx: mpsc::UnboundedSender<Ev
             let _ = w.shutdown().await;
             drop(busy);
         }
-        ClientMsg::Frames { pane, resting } => {
+        ClientMsg::Frames {
+            pane,
+            resting,
+            pauses,
+        } => {
             drop(busy);
-            super::frames::serve(r, w, pane, resting, tx).await;
+            super::frames::serve(r, w, pane, resting, pauses, tx).await;
         }
         _ => {}
     }
@@ -2269,6 +2273,7 @@ impl Server {
         let name = s.name.clone();
         if let Some(tab) = came_to {
             self.tab_focus(tab, true);
+            self.frames_owed_in(&name);
         }
         self.dirty_session(&name);
     }
@@ -2518,6 +2523,7 @@ impl Server {
             self.tab_focus(left, false);
             self.tab_focus(tab, true);
             self.tab_switched(session);
+            self.frames_owed_in(session);
             // A pick that went to another tab has done its work too.
             self.forget_coming_everywhere();
         }

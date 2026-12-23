@@ -45,9 +45,10 @@
 //! frames' connection. While a native client has the tab in front and no
 //! terminal does, nothing shows Chrome's frames, so the browser view is told
 //! to close it, and to start it again once a terminal has the tab in front
-//! (`Server::rest_browser_views`). In between (neither has it in front) it
-//! stays as it is, so moving between tabs doesn't start and stop it, one
-//! only starting closed while native clients alone are attached.
+//! (`Server::rest_browser_views`). In between (neither has it in front) a
+//! closed one stays closed, so moving between tabs doesn't start and stop
+//! Chrome, one starting there closed only while native clients alone are
+//! attached; any other is told to pause, its page kept loaded and not drawn.
 //!
 //! Notifications, their answers and the tabs waiting on you are `notices`'s.
 //!
@@ -461,15 +462,25 @@ pub struct NativeClients {
 
 struct View {
     tx: Tx,
-    /// Whether it has Chrome closed, as it said when it connected or was
-    /// last told.
-    resting: bool,
+    /// How its Chrome is, as it said when it connected or was last told.
+    chrome: ViewChrome,
+    /// Whether it takes `ToView::Pause`.
+    pauses: bool,
     /// Whether it was told anything: a new connection always is, since a
     /// view starting waits to hear whether to start Chrome.
     told: bool,
     /// How many moves of native clients it was told since it connected.
     #[cfg_attr(not(feature = "browser"), allow(dead_code))]
     moves: u64,
+}
+
+/// How a browser view has its Chrome.
+#[derive(Clone, Copy, PartialEq)]
+enum ViewChrome {
+    Drawing,
+    /// Its page loaded and not drawn.
+    Paused,
+    Closed,
 }
 
 pub enum NativeEvent {
@@ -485,6 +496,8 @@ pub enum NativeEvent {
         pane: PaneId,
         /// Whether the view has Chrome closed.
         resting: bool,
+        /// Whether it takes `ToView::Pause`.
+        pauses: bool,
         tx: Tx,
     },
     Pictures(PicturesEvent),
@@ -518,10 +531,20 @@ impl Part for NativeClients {
             return;
         };
         match *event {
-            NativeEvent::View { pane, resting, tx } => {
+            NativeEvent::View {
+                pane,
+                resting,
+                pauses,
+                tx,
+            } => {
                 let view = View {
                     tx,
-                    resting,
+                    chrome: if resting {
+                        ViewChrome::Closed
+                    } else {
+                        ViewChrome::Drawing
+                    },
+                    pauses,
                     told: false,
                     moves: 0,
                 };
@@ -894,7 +917,8 @@ impl Server {
     }
 
     /// Has each browser view close Chrome while a native client has its tab
-    /// in front and no terminal does, and start it again once one does.
+    /// in front and no terminal does, stop drawing its page while nobody has,
+    /// and start again once a terminal does.
     fn rest_browser_views(&mut self) {
         if self.part::<NativeClients>().views.is_empty() {
             return;
@@ -933,14 +957,23 @@ impl Server {
             let Some(tab) = tabs.get(pane) else {
                 return false;
             };
-            // One whose tab nobody has in front stays as it is.
-            let behind = view.resting || starting.contains(pane);
-            let rests = fronts.get(tab).map_or(behind, |terminal| !terminal);
-            if view.told && view.resting == rests {
+            let closed = view.chrome == ViewChrome::Closed || starting.contains(pane);
+            let chrome = match fronts.get(tab) {
+                Some(true) => ViewChrome::Drawing,
+                Some(false) => ViewChrome::Closed,
+                None if closed => ViewChrome::Closed,
+                None if view.pauses => ViewChrome::Paused,
+                None => ViewChrome::Drawing,
+            };
+            if view.told && view.chrome == chrome {
                 return !view.tx.is_closed();
             }
-            (view.told, view.resting) = (true, rests);
-            let say = if rests { ToView::Rest } else { ToView::Wake };
+            (view.told, view.chrome) = (true, chrome);
+            let say = match chrome {
+                ViewChrome::Drawing => ToView::Wake,
+                ViewChrome::Paused => ToView::Pause,
+                ViewChrome::Closed => ToView::Rest,
+            };
             // Whether to have Chrome is said first, as a starting view waits
             // for it.
             let at = at.get(pane).map(|at| ToView::At(at.clone()));

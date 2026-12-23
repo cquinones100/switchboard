@@ -26,7 +26,10 @@
 //! window after the first as covered by it, and a covered page is hidden
 //! and sends no frames, so each page is told it has the focus as the view
 //! attaches to it (`Emulation.setFocusEmulationEnabled`), which keeps it
-//! visible whatever covers it. Nothing is brought forward: activating a page
+//! visible whatever covers it. A page nobody looks at (`Ask::Shown`) is told
+//! it hasn't, its screencast stopped, and its window minimized, since the one
+//! window nothing covers would go on being painted; the page stays loaded, and
+//! its script runs as a hidden tab's does. Nothing is brought forward: activating a page
 //! (`Target.activateTarget` or `Page.bringToFront`) brings Chrome to the
 //! front of the desktop on macOS, taking the keys from the terminal. A
 //! `chrome://` page Chrome opens itself is closed, and the last view to
@@ -455,6 +458,9 @@ pub enum Ask {
     },
     /// Frames at the view's full size, or at half while you scroll.
     Sharp(bool),
+    /// Whether the page is drawn, or kept loaded and hidden, once it has
+    /// loaded.
+    Shown(bool),
     /// A left click, at this point in CSS pixels.
     Click {
         x: f64,
@@ -674,6 +680,8 @@ struct Conn<S> {
     window: Option<i64>,
     /// Whether frames come at the view's full size (`Ask::Sharp`).
     sharp: bool,
+    /// Whether the page is drawn (`paint`).
+    painting: bool,
 }
 
 impl<S> Conn<S>
@@ -728,7 +736,34 @@ where
         .await;
     }
 
+    /// The page drawn at `size`, or hidden: its screencast stopped, and its
+    /// window without the focus and minimized, which stops its animations.
+    async fn paint(&mut self, on: bool, size: Size) {
+        if self.session.is_none() || self.painting == on {
+            return;
+        }
+        self.painting = on;
+        if !on {
+            self.page("Page.stopScreencast", json!({})).await;
+        }
+        let focus = json!({ "enabled": on });
+        self.page("Emulation.setFocusEmulationEnabled", focus).await;
+        if let Some(w) = self.window {
+            let bounds = json!({ "windowState": if on { "normal" } else { "minimized" } });
+            let window = json!({ "windowId": w, "bounds": bounds });
+            self.call("Browser.setWindowBounds", window, false, None)
+                .await;
+        }
+        if on {
+            self.sized(size).await;
+        }
+    }
+
+    /// The page sized, and drawn so; one hidden is once it is drawn again.
     async fn sized(&mut self, size: Size) {
+        if !self.painting {
+            return;
+        }
         // Chrome paints its window, less the frame a window has even
         // headless, not the size the page is given: a window of another
         // size sends frames of that size, which the view would draw
@@ -759,6 +794,9 @@ where
     /// pixels, or half that while you scroll (`Ask::Sharp`): a quarter
     /// of the bytes to encode, send and draw, stretched over the same cells.
     async fn screencast(&mut self, size: Size) {
+        if !self.painting {
+            return;
+        }
         let (w, h) = if self.sharp {
             size.device
         } else {
@@ -842,6 +880,14 @@ pub fn agent_for(version: &str) -> Option<String> {
 /// the view's page getting no frames meanwhile. A second in the tests.
 const BLANK_GRACE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 
+/// How long a page opened with nobody looking has to load before it is
+/// hidden all the same.
+const LOAD_GRACE: Duration = Duration::from_secs(30);
+
+/// How long a page just loaded is drawn on before it is hidden, so its
+/// last picture is of it loaded.
+const LOADED_GRACE: Duration = Duration::from_secs(1);
+
 /// `Target.createTarget`'s options for a view's page: a window of its own,
 /// so no other view's page is in front of it there, opened in the
 /// background, so Chrome isn't brought forward.
@@ -884,7 +930,12 @@ pub async fn drive(
         waiting: Vec::new(),
         window: None,
         sharp: true,
+        painting: true,
     };
+    // Whether the page is looked at (`Ask::Shown`), whether it is still
+    // loading, and when one not looked at is hidden.
+    let (mut shown, mut loading) = (true, true);
+    let mut hide_at: Option<tokio::time::Instant> = None;
     let mut size = size;
     let mut target: Option<String> = None;
     let mut startup: Vec<String> = Vec::new();
@@ -1012,6 +1063,12 @@ pub async fn drive(
                         Waiting::Navigated => {
                             if let Some(e) = result["errorText"].as_str().filter(|e| !e.is_empty()) {
                                 tell(Update::Failed(format!("The page didn't load: {e}")));
+                            }
+                            // One that failed, or went to a place in the
+                            // page already open, says nothing more.
+                            if result["loaderId"].as_str().is_none() || result["errorText"].is_string() {
+                                loading = false;
+                                hide_at = (!shown).then(|| tokio::time::Instant::now() + LOADED_GRACE);
                             }
                         }
                         Waiting::Cursor => {
@@ -1272,6 +1329,15 @@ pub async fn drive(
                             }
                         }
                     }
+                    // The view's own page sent somewhere, however it was (a
+                    // link, back, a reload), and there: hidden only then.
+                    "Page.frameStartedLoading" | "Page.frameStoppedLoading"
+                        if main_frame.is_some() && params["frameId"].as_str() == main_frame.as_deref() =>
+                    {
+                        loading = v["method"] == "Page.frameStartedLoading";
+                        let grace = if loading { LOAD_GRACE } else { LOADED_GRACE };
+                        hide_at = (!shown).then(|| tokio::time::Instant::now() + grace);
+                    }
                     // The view's own page only, not a new tab held.
                     "Page.loadEventFired" if v["sessionId"].as_str() == conn.session.as_deref() => {
                         tell(Update::Loaded);
@@ -1325,13 +1391,31 @@ pub async fn drive(
                 }
             }
             () = tokio::time::sleep_until(give_up.unwrap_or_else(tokio::time::Instant::now)), if give_up.is_some() => return,
+            () = tokio::time::sleep_until(hide_at.unwrap_or_else(tokio::time::Instant::now)), if hide_at.is_some() => {
+                hide_at = None;
+                conn.paint(false, size).await;
+            }
             ask = asks.recv(), if closing.is_none() => {
                 let Some(ask) = ask else { return };
                 match ask {
                     // Only while every address the page goes to is checked.
                     Ask::Navigate(u) if guarded.is_none() => asked = Some(u),
                     Ask::Navigate(_) if guarded == Some(false) => tell(Update::Failed("Chrome wouldn't let the view hold the page to its addresses, so it opens nothing".into())),
-                    Ask::Navigate(u) => conn.call("Page.navigate", json!({ "url": u }), true, Some(Waiting::Navigated)).await,
+                    Ask::Navigate(u) => {
+                        // Drawn as it loads, so its picture is the new page's.
+                        loading = true;
+                        hide_at = (!shown).then(|| tokio::time::Instant::now() + LOAD_GRACE);
+                        conn.paint(true, size).await;
+                        conn.call("Page.navigate", json!({ "url": u }), true, Some(Waiting::Navigated)).await;
+                    }
+                    Ask::Shown(on) => {
+                        shown = on;
+                        let grace = if loading { LOAD_GRACE } else { Duration::ZERO };
+                        hide_at = (!on).then(|| tokio::time::Instant::now() + grace);
+                        if on {
+                            conn.paint(true, size).await;
+                        }
+                    }
                     // One asked at a time, the newest point kept for next.
                     Ask::Hover { x, y } if hovering => hover_next = Some((x, y)),
                     Ask::Hover { x, y } => {
@@ -1767,20 +1851,26 @@ mod tests {
         assert!(methods.contains(&"Browser.close"), "{methods:?}");
     }
 
-    /// Answers every request with a page taller than the view, whose title
-    /// says whether Chrome counts it as visible.
-    async fn serve_a_tall_page(listener: tokio::net::TcpListener) {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        const PAGE: &str = "<!doctype html><title>loading</title>\
+    /// A page taller than the view, whose title says whether Chrome counts it
+    /// as visible.
+    const TALL_PAGE: &str = "<!doctype html><title>loading</title>\
             <body style='margin:0;height:200000px;background:repeating-linear-gradient(red 0 50px,blue 50px 100px)'>\
             <script>const say = () => document.title = document.visibilityState;\
             say(); document.addEventListener('visibilitychange', say)</script>";
+
+    /// Answers every request with `page`, one for `/slow` a second later.
+    async fn serve_page(listener: tokio::net::TcpListener, page: &'static str) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
         while let Ok((mut tcp, _)) = listener.accept().await {
             tokio::spawn(async move {
-                let _ = tcp.read(&mut [0; 4096]).await;
+                let mut asked = [0; 4096];
+                let _ = tcp.read(&mut asked).await;
+                if asked.starts_with(b"GET /slow ") {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
                 let answer = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{PAGE}",
-                    PAGE.len()
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+                    page.len()
                 );
                 let _ = tcp.write_all(answer.as_bytes()).await;
             });
@@ -1828,15 +1918,29 @@ mod tests {
         (frames, title)
     }
 
-    /// Two views in one real headless Chrome, where one is installed: on
-    /// macOS the first one's window covers the second's.
-    #[test]
-    fn a_second_view_s_page_sends_frames_as_it_scrolls() {
+    /// What a view of a test's own is driven by.
+    type Driven = (
+        tokio::sync::mpsc::UnboundedSender<Ask>,
+        UnboundedReceiver<Update>,
+    );
+
+    /// A real headless Chrome of the test's own, in the profile `name`,
+    /// where one is installed, closed whatever comes of `test`: given what
+    /// opens a view on the page `page` serves, the first with `true`.
+    fn in_a_chrome<T, F>(
+        name: &str,
+        page: &'static str,
+        test: impl FnOnce(Box<dyn Fn(bool) -> Driven + Send>) -> F,
+    ) -> Option<T>
+    where
+        T: Send + 'static,
+        F: Future<Output = T> + Send + 'static,
+    {
         let Some(chrome) = crate::views::image::render::any_chrome() else {
             eprintln!("no Chrome installed, so nothing was tested");
-            return;
+            return None;
         };
-        let profile = std::env::temp_dir().join(format!("sb-two-views-{}", std::process::id()));
+        let profile = std::env::temp_dir().join(format!("sb-{name}-{}", std::process::id()));
         let size = Size {
             css: (800, 600),
             scale: 1.0,
@@ -1850,7 +1954,7 @@ mod tests {
             Err(why) if why == PROFILE_BUSY && !cfg!(target_os = "macos") => {
                 eprintln!("Chrome can't run here, so nothing was tested");
                 let _ = std::fs::remove_dir_all(&profile);
-                return;
+                return None;
             }
             Err(why) => panic!("{why}"),
         };
@@ -1861,36 +1965,21 @@ mod tests {
         let seen = rt.block_on(async {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("http://{}/", listener.local_addr().unwrap());
-            tokio::spawn(serve_a_tall_page(listener));
-            let open = |launched| {
+            tokio::spawn(serve_page(listener, page));
+            let to = ws.clone();
+            let open = move |launched| {
                 let (asks, rx) = tokio::sync::mpsc::unbounded_channel();
                 let (tell, updates) = tokio::sync::mpsc::unbounded_channel();
-                tokio::spawn(drive(
-                    ws.clone(),
-                    launched,
-                    url.clone(),
-                    size,
-                    rx,
-                    move |u| {
-                        let _ = tell.send(u);
-                    },
-                ));
+                let tell = move |u| {
+                    let _ = tell.send(u);
+                };
+                tokio::spawn(drive(to.clone(), launched, url.clone(), size, rx, tell));
                 (asks, updates)
             };
-            let views = tokio::spawn({
-                let (first, mut from_first) = open(true);
-                let second = open(false);
-                async move {
-                    let one = frames_as_it_scrolls(&first, &mut from_first).await;
-                    let (second, mut from_second) = second;
-                    let two = frames_as_it_scrolls(&second, &mut from_second).await;
-                    (one, two)
-                }
-            })
-            .await;
+            let seen = tokio::spawn(test(Box::new(open))).await;
             // Closed whatever came of it, so no Chrome is left running.
             quit(&ws).await;
-            views
+            seen
         });
         profile_free(&profile, Duration::from_secs(10));
         // Chrome writes in it for a moment more as it ends, making it again,
@@ -1904,11 +1993,123 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        let (first, second) = seen.unwrap();
+        Some(seen.unwrap())
+    }
+
+    /// Two views in one real headless Chrome: on macOS the first one's
+    /// window covers the second's.
+    #[test]
+    fn a_second_view_s_page_sends_frames_as_it_scrolls() {
+        let seen = in_a_chrome("two-views", TALL_PAGE, |open| async move {
+            let (first, mut from_first) = open(true);
+            let (second, mut from_second) = open(false);
+            let one = frames_as_it_scrolls(&first, &mut from_first).await;
+            let two = frames_as_it_scrolls(&second, &mut from_second).await;
+            (one, two)
+        });
+        let Some((first, second)) = seen else {
+            return;
+        };
         for (which, (frames, title)) in [("first", first), ("second", second)] {
             assert_eq!(title, "visible", "the {which} page");
             assert!(frames >= 5, "the {which} page sent {frames} frames");
         }
+    }
+
+    /// Reads a view's updates until its page says `what` after its address's
+    /// #, where a page may say what it likes as it changes, and gives it.
+    async fn until_says(updates: &mut UnboundedReceiver<Update>, what: &str) -> String {
+        let read = async {
+            loop {
+                match updates.recv().await {
+                    Some(Update::Address(a)) if a.contains(&format!("#{what}")) => return a,
+                    Some(Update::Failed(why)) => panic!("{why}"),
+                    Some(_) => {}
+                    None => panic!("the view ended"),
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(60), read)
+            .await
+            .unwrap_or_else(|_| panic!("never said {what}"))
+    }
+
+    /// Reads a view's updates for `secs` seconds: how many are frames.
+    async fn frames_in(updates: &mut UnboundedReceiver<Update>, secs: u64) -> usize {
+        let until = tokio::time::Instant::now() + Duration::from_secs(secs);
+        let mut frames = 0;
+        while let Ok(update) = tokio::time::timeout_at(until, updates.recv()).await {
+            frames += usize::from(matches!(update, Some(Update::Frame(_))));
+        }
+        frames
+    }
+
+    /// Reads a view's updates until its page says it is hidden: how many
+    /// frames came once it had loaded.
+    async fn frames_once_loaded(updates: &mut UnboundedReceiver<Update>) -> usize {
+        let read = async {
+            let (mut loaded, mut frames) = (false, 0);
+            loop {
+                match updates.recv().await {
+                    Some(Update::Loaded) => loaded = true,
+                    Some(Update::Frame(_)) if loaded => frames += 1,
+                    Some(Update::Address(a)) if a.contains("#hidden") => return frames,
+                    Some(_) => {}
+                    None => panic!("the view ended"),
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(60), read)
+            .await
+            .expect("never hidden")
+    }
+
+    /// Two views on a page that moves without end, the first's window over
+    /// the second's: each stops while hidden, and goes on where it was.
+    #[test]
+    fn a_page_nobody_looks_at_stops_until_it_is_shown_and_keeps_its_place() {
+        const MOVING: &str = "<!doctype html><title>moving</title>\
+            <body style='margin:0;height:9000px'><input id=i><img src=/slow>\
+            <div id=d style='position:fixed;top:0;width:99px;height:99px'></div><script>\
+            let n = 0;\
+            const say = () => history.replaceState(null, '', '#' + [document.visibilityState, scrollY, i.value, n].join('-'));\
+            const step = () => { n++; d.style.background = n % 2 ? 'red' : 'blue'; requestAnimationFrame(step); };\
+            scrollTo(0, 1200); i.value = 'typed'; say(); step();\
+            document.addEventListener('visibilitychange', say);</script>";
+        in_a_chrome("hidden-views", MOVING, |open| async move {
+            // The second opened with nobody looking: drawn, then hidden once
+            // it has loaded.
+            let (first, mut from_first) = open(true);
+            until_says(&mut from_first, "visible-1200-typed").await;
+            let (second, mut from_second) = open(false);
+            second.send(Ask::Shown(false)).unwrap();
+            until_says(&mut from_second, "hidden-1200-typed").await;
+            assert!(frames_in(&mut from_first, 2).await > 5, "the one shown");
+            first.send(Ask::Shown(false)).unwrap();
+            for (asks, updates) in [(&first, &mut from_first), (&second, &mut from_second)] {
+                for _ in 0..2 {
+                    asks.send(Ask::Shown(false)).unwrap();
+                    frames_in(updates, 1).await;
+                    assert_eq!(frames_in(updates, 1).await, 0, "hidden, it still draws");
+                    asks.send(Ask::Shown(true)).unwrap();
+                    until_says(updates, "visible-1200-typed").await;
+                    assert!(frames_in(updates, 2).await > 5, "shown, it stays still");
+                }
+                // Its animation, not only its pictures, stops.
+                asks.send(Ask::Shown(false)).unwrap();
+                let left = until_says(updates, "hidden-1200-typed").await;
+                frames_in(updates, 2).await;
+                asks.send(Ask::Shown(true)).unwrap();
+                let back = until_says(updates, "visible-1200-typed").await;
+                let step = |t: &str| t.rsplit('-').next().unwrap().parse::<u32>().unwrap();
+                assert!(step(&back) - step(&left) < 10, "{left}, then {back}");
+                // Left as it loads again, it is drawn until it has.
+                asks.send(Ask::Reload).unwrap();
+                until_says(updates, "visible-1200-typed-0").await;
+                asks.send(Ask::Shown(false)).unwrap();
+                assert!(frames_once_loaded(updates).await > 0, "hidden as it loaded");
+            }
+        });
     }
 }
 

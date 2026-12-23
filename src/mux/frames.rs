@@ -31,7 +31,7 @@
 //! inline and compressed otherwise; and as Chrome's JPEG whole to
 //! `switchboard headless`. A terminal that gets sixel has each frame kept
 //! for the server to draw as sixel (src/mux/sixel), and one that gets
-//! neither is sent nothing, nor is one showing another session. Each
+//! neither is sent nothing, nor is one with another tab in front. Each
 //! terminal's commands are made off the server's task, on a thread of their
 //! own that takes each frame's in turn, so they reach a terminal in order;
 //! the frame is answered once they are sent on, so the view switches its
@@ -42,7 +42,7 @@
 //! once it has caught up, so frames never pile up for it.
 //!
 //! Each terminal's last frame of each image is kept (`Frames::held`), so a
-//! terminal attaching later, coming to the pane's session, or one that
+//! terminal attaching later, coming to the pane's tab, or one that
 //! missed a frame, gets the frame whole, and the newest frame of each image
 //! is kept to give it (`Frames::latest`). Only a pane allowed to send pictures (the view marks
 //! its own, src/mux/passthrough.rs) has its frames taken. A new build after
@@ -304,13 +304,14 @@ pub type Taken = Option<bool>;
 /// named: each frame read, compared off the server's task, sent to the
 /// server to send on, and answered once it has (or at once, when it goes
 /// no further). A view that says whether it is `resting` is known to the server by it
-/// (src/mux/native), which tells it here when to close Chrome and where a
-/// native client took the page.
+/// (src/mux/native), which tells it here when to close Chrome, when to stop
+/// drawing the page (one that `pauses`) and where a native client took it.
 pub(super) async fn serve(
     mut r: OwnedReadHalf,
     mut w: OwnedWriteHalf,
     pane: String,
     resting: Option<bool>,
+    pauses: bool,
     tx: mpsc::UnboundedSender<Event>,
 ) {
     let Ok(pane) = pane.parse::<PaneId>() else {
@@ -321,6 +322,7 @@ pub(super) async fn serve(
         let view = NativeEvent::View {
             pane,
             resting,
+            pauses,
             tx: out.clone(),
         };
         let _ = tx.send(Event::to::<NativeClients>(view));
@@ -667,9 +669,9 @@ fn deflate(bytes: &[u8]) -> Vec<u8> {
 }
 
 impl Server {
-    /// A browser view's frame, sent on to every terminal showing its
-    /// pane's session that takes it, and kept for one that gets sixel and
-    /// for one coming to the session later; `done` told whether it was
+    /// A browser view's frame, sent on to every terminal with its pane's tab
+    /// in front that takes it, and kept for one that gets sixel and for one
+    /// coming to the tab later; `done` told whether it was
     /// (`Taken`) once it is sent.
     pub(super) fn frame_arrived(&mut self, a: Arrived, done: oneshot::Sender<Taken>) {
         let Some(slot) = self.panes.get(&a.pane) else {
@@ -695,8 +697,8 @@ impl Server {
             }
         }
         let ids: Vec<ClientId> = self.clients.keys().copied().collect();
-        // Said of every terminal showing the pane, sent this frame or
-        // passed over.
+        // Said of every terminal in the pane's session, sent this frame or
+        // passed over, or with another tab in front and coming to this one.
         let session = self.session_of_tab(tab).map(|s| s.name.clone());
         let ways: Vec<FramesWay> = self
             .clients
@@ -714,9 +716,19 @@ impl Server {
         self.frames.encode(jobs, Some((done, swap)));
     }
 
+    /// Whether a client has a pane's tab in front.
+    fn has_in_front(&self, client: ClientId, pane: PaneId) -> bool {
+        let front = self
+            .clients
+            .get(&client)
+            .and_then(|c| self.session(&c.session))
+            .map(|s| s.current);
+        front.is_some() && front == self.panes.get(&pane).map(|slot| slot.tab)
+    }
+
     /// One client's share of a frame, by the way its terminal takes them:
-    /// none where it doesn't show the pane's session, takes no frames, or
-    /// is too far behind (`Backlog`).
+    /// none where another tab is in front, it takes no frames, or it is
+    /// too far behind (`Backlog`).
     fn frame_to(
         &mut self,
         client: ClientId,
@@ -724,14 +736,10 @@ impl Server {
         frame: &Frame,
         patches: Option<&Arc<Patches>>,
     ) -> Option<Job> {
-        let session = self
-            .panes
-            .get(&key.0)
-            .and_then(|slot| self.session_of_tab(slot.tab))?;
-        let c = self.clients.get(&client)?;
-        if c.session != session.name {
+        if !self.has_in_front(client, key.0) {
             return None;
         }
+        let c = self.clients.get(&client)?;
         let way = graphics::frames_way(&c.term)?;
         if !c.backlog.takes_one() {
             return None;
@@ -766,7 +774,7 @@ impl Server {
     }
 
     /// A client that may lack the newest frames (just attached, come to
-    /// another session, or caught up after frames passed it over) sent
+    /// another tab or session, or caught up after frames passed it over) sent
     /// each it doesn't hold whole, so a page that isn't changing shows
     /// there too. A terminal that takes each frame as a new image, caught
     /// up while the page is still changing (its newest frame came within
@@ -791,6 +799,7 @@ impl Server {
             .frames
             .latest
             .iter()
+            .filter(|(k, _)| self.has_in_front(client, k.0))
             .filter(|(k, f)| held.and_then(|h| h.get(k)).is_none_or(|h| h.seq != f.seq))
             .filter(|(k, f)| {
                 let shown_held = held.is_some_and(|h| h.contains_key(k));
