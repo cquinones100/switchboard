@@ -375,6 +375,15 @@ fn a_command_with_a_macs_key_waits_for_the_box_that_is_up() {
     }
     native.type_text("more");
     native.wait_text("typedmore");
+    // Nor from mission control's window, with the search left in the other.
+    native.send(FromNative::Run("mission-control".into()));
+    native.wait("mission control", |c| c.boxes.front == Window::Mission);
+    native.send(FromNative::Run("search-everything".into()));
+    native.settle();
+    assert_eq!(native.boxes.front, Window::Mission);
+    native.send(FromNative::Front(Window::Main));
+    native.wait("the workspace", |c| c.boxes.front == Window::Main);
+    native.wait_text("typedmore");
     native.send(key("Escape"));
     native.wait("the search closed", |c| {
         !c.lines().concat().contains("typed")

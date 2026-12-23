@@ -196,10 +196,11 @@ impl Server {
         }
     }
 
-    /// Whether a box in the window with the keys keeps them until it is
-    /// answered or closed, as a message, a tip or a picture doesn't.
+    /// Whether a box in either window keeps the keys until it is answered or
+    /// closed, as a message, a tip or a picture doesn't. One run from
+    /// mission control may open its box over the workspace's.
     fn box_waits(&self, id: ClientId) -> bool {
-        let layers = self.clients.get(&id).map(|c| &c.overlays.layers);
+        let layers = self.clients.get(&id).map(|c| c.overlays.every());
         layers.into_iter().flatten().any(|l| {
             let stands_aside = ["mission", "message", "picture", "pictures"];
             !stands_aside.contains(&l.overlay.kind()) && !l.overlay.passes_chords_on()
