@@ -166,12 +166,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func focusChanged() {
+        menuBar.isWorkspaceInFront = window.isKeyWindow
         if window.contentView === workspace { workspace.focusChanged() }
     }
 
     private func show(_ said: Status) {
         connection = nil
-        menuBar.show([], meta: .option)
+        menuBar.show([], keys: nil)
         take(.off)
         (boxes, shownMission) = (nil, nil)
         mission.close()
@@ -229,7 +230,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         case .tabsChanged: return spotlight.tabsChanged()
         case .commands(let commands):
-            return menuBar.show(commands, meta: KeyTable.current?.meta ?? .option)
+            return menuBar.show(commands, keys: KeyTable.current)
         case .notice(let notice): return notifications.show(notice)
         case .waiting(let now): return take(now)
         case .mission(let now):

@@ -22,8 +22,9 @@ public enum KeyMap {
     }
 
     /// The Cmd keys the app's own menus take while nothing is bound to them:
-    /// the text's size.
-    static let menus: Set<Unicode.Scalar> = ["+", "-", "0"]
+    /// the text's size, the window's closing, and the commands' that every
+    /// Mac app has (`Command.macs`).
+    static let menus = Set<Unicode.Scalar>(["+", "-", "0", "W"]).union(Command.macs.values)
 
     /// The keys that type nothing, by their key code.
     private static let named: [UInt16: Key.Code] = [
@@ -73,11 +74,8 @@ public enum KeyMap {
         if isEasy, !mods.ctrl, case .char(let typed) = pressed.code, let key = easyMode[typed] {
             return .key(Key(.char(key), Mods(shift: true, alt: true, ctrl: true)))
         }
-        if keys.meta == .option { return .mac }
-        if let bound = keys.bound[pressed] { return .key(bound) }
-        if keys.kept.contains(pressed) { return .mac }
-        if case .char(let scalar) = pressed.code, menus.contains(scalar), !mods.ctrl { return .mac }
-        return .key(pressed)
+        if keys.leavesToMac(pressed) { return .mac }
+        return .key(keys.bound[pressed] ?? pressed)
     }
 
     /// Option with a key that types nothing, as a Mac's terminals send it:

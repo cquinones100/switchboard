@@ -17,6 +17,79 @@ final class MenuBarTests: XCTestCase {
         return try JSONDecoder().decode([Command].self, from: Data(json.utf8))
     }
 
+    /// The server's table, with Cmd a binding on each of `bound`.
+    private func keys(_ meta: String, bound: String = "") throws -> KeyTable {
+        let key = { (c: Character) in
+            #"{"code":{"Char":"\#(c)"},"mods":{"shift":false,"alt":true,"ctrl":false}}"#
+        }
+        let pairs = bound.map { "[\(key($0)),\(key($0))]" }.joined(separator: ",")
+        let json = #"{"meta":"\#(meta)","kept":[\#(key("w"))],"bound":[\#(pairs)]}"#
+        return try JSONDecoder().decode(KeyTable.self, from: Data(json.utf8))
+    }
+
+    /// As the server lists them with Option.
+    private func everyMacs() throws -> [Command] {
+        let one = { (name: String, key: String, written: String) in
+            #"{"name":"\#(name)","words":"\#(name)","menu":"tabs","key":\#(key),"written":"\#(written)","hidden":false}"#
+        }
+        let n = #"{"code":{"Char":"n"},"mods":{"shift":false,"alt":true,"ctrl":false}}"#
+        let f = #"{"code":{"Char":"F"},"mods":{"shift":false,"alt":true,"ctrl":false}}"#
+        let all = [
+            one("close-tab", "null", "⌥B &"), one("new-claude-tab", n, "⌥N"),
+            one("search-everything", f, "⌥⇧F"), one("settings", "null", ""),
+        ]
+        return try JSONDecoder().decode(
+            [Command].self, from: Data("[\(all.joined(separator: ","))]".utf8))
+    }
+
+    /// The items of a menu that show, each with its key.
+    private func shown(_ bar: MenuBar, _ menu: String) throws -> [String] {
+        let items = try XCTUnwrap(bar.menu.item(withTitle: menu)?.submenu).items
+        return items.filter { !$0.isHidden }.map { item in
+            let held = item.keyEquivalentModifierMask
+            let marks = [(NSEvent.ModifierFlags.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
+                .filter { held.contains($0.0) }.map(\.1).joined()
+            return item.keyEquivalent.isEmpty
+                ? item.title : "\(item.title) | \(marks)\(item.keyEquivalent)"
+        }
+    }
+
+    func testTheMacsKeysAreTheCommandsWithTheirOwnWrittenBeside() throws {
+        let bar = MenuBar()
+        bar.isWorkspaceInFront = true
+        XCTAssertEqual(
+            try shown(bar, "Window"), ["Minimize | ⌘m", "Close | ⌘w", "Close Window | ⇧⌘w"],
+            "no server runs")
+        bar.show(try everyMacs(), keys: try keys("option"))
+        let tabs = [
+            "close-tab  ⌥B & | ⌘w", "new-claude-tab  ⌥N | ⌘t", "search-everything  ⌥⇧F | ⌘f",
+            "settings | ⌘,",
+        ]
+        XCTAssertEqual(try shown(bar, "Tabs"), tabs)
+        XCTAssertEqual(try shown(bar, "Window"), ["Minimize | ⌘m", "Close Window | ⇧⌘w"])
+        // Another window has the keys, then the workspace's again.
+        bar.isWorkspaceInFront = false
+        XCTAssertEqual(try shown(bar, "Tabs").first, "close-tab  ⌥B &")
+        XCTAssertEqual(try shown(bar, "Window")[1], "Close | ⌘w")
+        bar.isWorkspaceInFront = true
+        XCTAssertEqual(try shown(bar, "Tabs"), tabs)
+        bar.show([], keys: nil)
+        XCTAssertEqual(try shown(bar, "Window")[1], "Close | ⌘w")
+    }
+
+    func testWithCmdABindingKeepsItsKey() throws {
+        let bar = MenuBar()
+        bar.isWorkspaceInFront = true
+        bar.show(try everyMacs(), keys: try keys("cmd", bound: "tfW"))
+        XCTAssertEqual(
+            try shown(bar, "Tabs"),
+            [
+                "close-tab  ⌥B & | ⌘w", "new-claude-tab | ⌘n", "search-everything | ⇧⌘f",
+                "settings | ⌘,",
+            ])
+        XCTAssertEqual(try shown(bar, "Window"), ["Minimize | ⌘m", "Close Window"])
+    }
+
     private func titles(_ bar: MenuBar) -> [String] { bar.menu.items.map(\.title) }
 
     func testTheFrontAppsMenuComesAndGoesAndTheRestStays() throws {
@@ -26,15 +99,15 @@ final class MenuBarTests: XCTestCase {
         let always =
             try commands("tabs", 5) + commands("theme", 1) + commands("help", 2)
             + commands("switchboard", 2)
-        bar.show(always, meta: .cmd)
+        bar.show(always, keys: try keys("cmd"))
         let usual = ["Switchboard", "Edit", "View", "Tabs", "More", "Window", "Help"]
         XCTAssertEqual(titles(bar), usual)
         let tabs = bar.menu.items[3]
-        bar.show(try commands("diff", 4) + always, meta: .cmd)
+        bar.show(try commands("diff", 4) + always, keys: try keys("cmd"))
         XCTAssertEqual(
             titles(bar), ["Switchboard", "Edit", "View", "Diff", "Tabs", "More", "Window", "Help"])
         XCTAssertTrue(bar.menu.items[4] === tabs, "an open menu isn't replaced")
-        bar.show(always, meta: .cmd)
+        bar.show(always, keys: try keys("cmd"))
         XCTAssertEqual(titles(bar), usual)
         XCTAssertEqual(bar.helpMenu?.items.map(\.title), ["help 0", "help 1"])
         XCTAssertEqual(
@@ -43,7 +116,7 @@ final class MenuBarTests: XCTestCase {
                 "About Switchboard", "", "switchboard 0", "switchboard 1", "", "Hide Switchboard",
                 "Hide Others", "", "Quit Switchboard",
             ])
-        bar.show([], meta: .cmd)
+        bar.show([], keys: try keys("cmd"))
         XCTAssertEqual(titles(bar), own)
     }
 
@@ -52,11 +125,11 @@ final class MenuBarTests: XCTestCase {
         var ran: [String] = []
         bar.run = { ran.append($0) }
         let list = try commands("tabs", 4) + commands("github", 4, hidden: true)
-        bar.show(list, meta: .cmd)
+        bar.show(list, keys: try keys("cmd"))
         let tabs = try XCTUnwrap(bar.menu.item(withTitle: "Tabs")?.submenu)
         XCTAssertEqual(tabs.items[1].keyEquivalent, "d")
         XCTAssertEqual(tabs.items[1].keyEquivalentModifierMask, .command)
-        bar.show(list, meta: .option)
+        bar.show(list, keys: try keys("option"))
         XCTAssertEqual(tabs.items[1].keyEquivalentModifierMask, .option)
         _ = NSApplication.shared.sendAction(
             try XCTUnwrap(tabs.items[1].action), to: tabs.items[1].target, from: tabs.items[1])

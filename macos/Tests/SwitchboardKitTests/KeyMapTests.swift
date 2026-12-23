@@ -66,6 +66,13 @@ final class KeyMapTests: XCTestCase {
         // The text's size, unless a binding has the key.
         XCTAssertEqual(try press(29, "0", .command), .mac)
         XCTAssertEqual(try press(24, "=", .command), .key(Key(.char("="), cmd)))
+        // So the Mac's keys for commands, and the window's closing.
+        XCTAssertEqual(try press(43, ",", .command), .mac)
+        XCTAssertEqual(try press(17, "t", .command), .mac)
+        XCTAssertEqual(try press(13, "w", [.command, .shift]), .mac)
+        XCTAssertEqual(
+            try press(43, ",", [.command, .control]),
+            .key(Key(.char(","), Mods(alt: true, ctrl: true))))
     }
 
     func testOptionIsTheServersAltWhileItIsTheMKey() throws {

@@ -5,6 +5,10 @@ import SwitchboardKit
 /// that the server lists, in the menus `CommandMenus` gives them. It asks
 /// for the list again as the bar opens, and changes only what differs, since
 /// the answer comes while a menu may be open. Help searches it all.
+///
+/// A command every Mac app has a key for (`Command.macs`) has that one, its
+/// own written after its name. ⌘W closes the tab while the workspace has the
+/// keys, and the window in front while another does or no server runs.
 final class MenuBar: NSObject {
     let menu = NSMenu()
     /// Runs a command, by its name.
@@ -23,7 +27,14 @@ final class MenuBar: NSObject {
     /// How many of the app's own items lead the bar: its menu, Edit, View.
     private let leading = 3
     private var shown = CommandMenus([])
-    private var meta = KeyTable.Meta.option
+    private var keys: KeyTable?
+    /// Whether the workspace's window has the keys, so ⌘W is its tab's.
+    var isWorkspaceInFront = false {
+        didSet { if isWorkspaceInFront != oldValue { shareCloseKey() } }
+    }
+    private let close = MenuBar.item("Close", #selector(NSWindow.performClose(_:)), "w")
+    private let closeWindow = MenuBar.item("Close Window", #selector(NSWindow.performClose(_:)), "w")
+    private var closeTab: NSMenuItem?
     private var bar: [NSMenuItem] = []
 
     override init() {
@@ -43,10 +54,11 @@ final class MenuBar: NSObject {
             ]),
             Self.submenu("Window", [
                 Self.item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
-                Self.item("Close", #selector(NSWindow.performClose(_:)), "w"),
+                close, closeWindow,
             ]),
             help,
         ]
+        closeWindow.keyEquivalentModifierMask = [.command, .shift]
         let hideOthers = Self.item(
             "Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h")
         hideOthers.keyEquivalentModifierMask = [.command, .option]
@@ -63,16 +75,26 @@ final class MenuBar: NSObject {
 
     @objc private func barOpened(_ notification: Notification) { opening() }
 
-    /// Shows the commands the server lists, none with no server, their
-    /// `M-` keys as `meta`'s.
-    func show(_ commands: [Command], meta: KeyTable.Meta) {
+    /// Shows the commands the server lists, none with no server, by how its
+    /// table has the keys pressed.
+    func show(_ commands: [Command], keys: KeyTable?) {
         let now = CommandMenus(commands)
-        if now == shown, meta == self.meta { return }
-        (shown, self.meta) = (now, meta)
+        if now == shown, keys == self.keys { return }
+        (shown, self.keys) = (now, keys)
+        closeTab = nil
         if let menu = app.submenu { fill(menu, with: now.app, from: 2) }
         if let menu = help.submenu { fill(menu, with: now.help, from: 0) }
         bar = place(now.bar, in: menu, at: leading, over: bar)
         showMore(now.more)
+        closeWindow.keyEquivalent = keys?.givesMenus("W") == false ? "" : "w"
+        shareCloseKey()
+    }
+
+    /// Gives ⌘W to the tab or to the window in front, never both.
+    private func shareCloseKey() {
+        let isTabs = isWorkspaceInFront && closeTab != nil
+        closeTab?.keyEquivalent = isTabs ? "w" : ""
+        close.isHidden = isTabs
     }
 
     private var moreItems: [NSMenuItem] = []
@@ -112,11 +134,18 @@ final class MenuBar: NSObject {
             item.target = self
             item.action = #selector(choose)
             item.representedObject = command.name
-            item.title = command.title
             item.isEnabled = !command.hidden
-            let (key, modifiers) = command.key?.equivalent(meta) ?? ("", [])
-            item.keyEquivalent = key
-            item.keyEquivalentModifierMask = modifiers
+            if let mac = Command.macs[command.name], keys?.givesMenus(mac) == true {
+                item.title = command.titleWithKey
+                item.keyEquivalent = String(Character(mac))
+                item.keyEquivalentModifierMask = .command
+                if command.name == Command.closeTab { closeTab = item }
+            } else {
+                let (key, modifiers) = command.key?.equivalent(keys?.meta ?? .option) ?? ("", [])
+                item.title = command.title
+                item.keyEquivalent = key
+                item.keyEquivalentModifierMask = modifiers
+            }
             item.allowsAutomaticKeyEquivalentLocalization = false
             if index >= old.count { menu.insertItem(item, at: start + index) }
         }

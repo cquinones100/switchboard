@@ -145,6 +145,9 @@ final class AttachTests: XCTestCase {
             XCTAssertEqual(pressed.normalized, pressed)
             XCTAssertNotNil(pressed.equivalent(keys.meta))
         }
+        for name in Command.macs.keys {
+            XCTAssertTrue(window.commands.contains { $0.name == name && !$0.hidden }, name)
+        }
         let menus = CommandMenus(window.commands)
         XCTAssertTrue(menus.bar.contains { $0.title == "Tabs" })
         for key in KeyMap.keys(typing: "echo 日本é''x") { window.connection?.send(.key(key)) }
