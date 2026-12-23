@@ -1,8 +1,8 @@
 //! Where each of the mode's tabs is (autopilot.js's `placeOf` and
 //! `stateOf`): busy, working in its worktree or still opening; waiting on
 //! you, which frees its slot but still counts toward the cap; landing, out
-//! of its worktree but not back in a main clone, as while queue-and-clean
-//! removes the worktree its pane is still in, which holds its place and its
+//! of its worktree but not back in a main clone, as when the worktree its
+//! pane is in is removed under it, which holds its place and its
 //! item as waiting does; or landed, back in the main clone once
 //! queue-and-clean has landed it, which leaves the mode, and what then
 //! becomes of it (`pilot`'s after landing). A directory that is gone counts
@@ -32,8 +32,8 @@ pub enum Kind {
     /// Waiting on you (a question, a turn ended, or `wt` failed): it frees
     /// its slot but counts toward the cap.
     Waiting,
-    /// Out of its worktree but not back in a main clone, as while
-    /// queue-and-clean removes it: as waiting, its item still held.
+    /// Out of its worktree but not back in a main clone, as when
+    /// it is removed under it: as waiting, its item still held.
     Landing,
     /// Back in the main clone once landed: it leaves the mode.
     Left,

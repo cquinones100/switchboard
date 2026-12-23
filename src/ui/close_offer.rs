@@ -19,7 +19,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::mux::part::{Ctx, CtxExt};
 use crate::mux::server::{ClientId, Event, Server};
@@ -286,7 +286,7 @@ impl Server {
             answers.send(Event::to::<Ui>(UiEvent::Said { client, text }));
         };
         self.in_background(
-            move || ended(&pids, ENDING),
+            move || crate::util::ended(&pids, ENDING),
             move |ctx, ended| {
                 let name = found.name();
                 if !ended {
@@ -319,22 +319,4 @@ fn under_worktrees(dir: &std::path::Path) -> bool {
     parts
         .windows(2)
         .any(|w| w[0] == ".claude" && w[1] == "worktrees")
-}
-
-/// Whether every one of `pids` has ended within `wait`.
-fn ended(pids: &[u32], wait: Duration) -> bool {
-    let deadline = Instant::now() + wait;
-    loop {
-        // Signal 0 only asks whether the process is still there.
-        let alive = pids
-            .iter()
-            .any(|p| unsafe { libc::kill(*p as libc::pid_t, 0) } == 0);
-        if !alive {
-            return true;
-        }
-        if Instant::now() >= deadline {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
 }

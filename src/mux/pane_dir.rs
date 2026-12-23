@@ -109,6 +109,18 @@ impl Server {
         })
     }
 
+    /// Whether the Claude in front in `pane` works in `tree`: where it last
+    /// said it does, or where its process runs.
+    pub(crate) fn claude_works_in(&self, pane: PaneId, tree: &Path) -> bool {
+        self.pane_place(pane).is_some_and(|place| {
+            let Some(said) = place.said else {
+                return false;
+            };
+            let dirs: Vec<PathBuf> = std::iter::once(said).chain(place.program.cwd()).collect();
+            crate::worktree_sweep::is_open(tree, &dirs)
+        })
+    }
+
     /// The directory the view keys read for a tab with `pane` focused, for
     /// `ViewDir::resolve` to find.
     pub fn view_dir(&self, tab: TabId, pane: PaneId) -> ViewDir {

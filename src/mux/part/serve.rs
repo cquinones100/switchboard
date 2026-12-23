@@ -674,6 +674,7 @@ impl Ctx for Server {
         fn type_into_claude(pane: PaneId, presses: Vec<crate::agent::screen::Press>);
         fn sidebar_leave(session: &str);
         fn about_next(client: ClientId, tab: TabId);
+        fn respawn_checked(leaving: crate::mux::respawn::Leaving, found: Result<(), String>) -> Result<(), String>;
         fn replace_program(pane: PaneId, command: Option<Vec<String>>) -> anyhow::Result<()>;
         #[cfg(feature = "phone")]
         fn phone_views_now() -> Option<serde_json::Value>;

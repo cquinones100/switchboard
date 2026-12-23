@@ -113,8 +113,8 @@ pub fn every_turn() -> Vec<String> {
 /// rather than started it, where auto mode's classifier would otherwise
 /// judge a command that pushes and opens a PR (`land-lock open-pr`, which
 /// checks in code that the tab lands without asking and its review came
-/// back clean) or one that comments on an issue and removes a worktree
-/// (`item-done`). The module takes each only with the options
+/// back clean) or one that comments on an issue and clears a worktree
+/// for the restart to remove (`item-done`). The module takes each only with the options
 /// queue-and-clean gives it (`SHAPES` in permissions.js), never
 /// `item-done`'s worktree path or `--checked-in`, whose branch it takes on
 /// trust.

@@ -2,7 +2,8 @@
 //! program replaced by another, in the same place, as the skills used
 //! `tmux respawn-pane -k` to hand a tab over: /wt to the worktree
 //! command that opens the work, and queue-and-clean to `claude --resume` in
-//! the main clone once the worktree it ran in is gone.
+//! the main clone, removing the worktree it ran in on the way when
+//! `item-done` cleared it (src/cmd/leave_worktree.rs).
 //!
 //! `wt`, `wtb` and `wtpr` run as the worktree commands' shell
 //! functions, defined from their `init` in a shell of yours
@@ -49,7 +50,7 @@ const WRITES_FILE: &[&str] = &["--cd-file", "--settings-file"];
 /// Whether a respawn from a pane may start `program` with `args`: the
 /// worktree commands that hand a tab over (/wt, `wtb`), without the
 /// flags that name a file they write, and Claude resuming a session
-/// (queue-and-clean, once the worktree is gone).
+/// (queue-and-clean, once its work has landed).
 pub fn allowed(program: &str, args: &[String]) -> bool {
     match program {
         "wt" | "wtb" => !args.iter().any(|a| WRITES_FILE.contains(&a.as_str())),
