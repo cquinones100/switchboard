@@ -1,15 +1,16 @@
 //! The pictures a tab's Claude showed with `switchboard look`, for its
-//! channel on the phone (issue 287): as `look` runs, off the server's
-//! task, each picture the phone can draw (`images::kind`) is copied into
+//! channel on the phone (issue 287) and in the core protocol's
+//! conversations: as `look` runs, off the server's task, each picture a
+//! frontend can draw (`images::kind`) is copied into
 //! the phone's images folder under a name made from its contents
 //! (`images::keep_copy`), so the phone reaches it by that name through
 //! `/api/images/<name>` as it does the images you send, never by its path,
 //! and the copies go with the folder's 30-day removal. The server keeps
 //! each look on the tab's Claude pane with the transcript it was shown in
-//! (`serve`'s `Phone::looks`), lists the current transcript's in the
+//! (`shown`'s `Shown::looks`), lists the current transcript's in the
 //! stream `watch` sends, and `phone::web` merges them into the channel's
 //! messages by time (`merge`). A video, a PDF or any other file adds
-//! nothing. Settings' `phone_look_pictures` off, nothing is copied.
+//! nothing. Settings' `phone_look_pictures` off, the phone is sent none.
 
 use std::path::{Path, PathBuf};
 

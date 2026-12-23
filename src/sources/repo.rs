@@ -30,13 +30,14 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 
 use crate::integrations::github::{self, Repo};
 use crate::tabs::git;
 
 /// What a tab's PR is asked for by: its number, or, for a worktree that is
 /// gone, its branch.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PrKey {
     Number {
         repo: Repo,

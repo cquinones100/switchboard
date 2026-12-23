@@ -231,6 +231,13 @@ impl Setting {
         }
     }
 
+    /// Whether `value` names a folder that isn't there, which whoever saves
+    /// one refuses.
+    pub fn is_missing_folder(&self, value: &Value) -> bool {
+        let folder = self.typed.as_ref().and_then(|t| t.folder(value));
+        folder.is_some_and(|d| !d.is_dir())
+    }
+
     /// The value after this one: on/off flips, a choice goes to the next.
     pub fn next_value(&self) -> Value {
         match &self.choices {

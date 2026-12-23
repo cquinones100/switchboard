@@ -7,9 +7,9 @@
 //! The Node version ran `ps` every `RESOURCES_MS` while a mission control
 //! client had the view in front, since macOS gives a process's CPU and
 //! memory only through it. Here the kernel is read directly
-//! (`procinfo::all_usage`), off the server's task, still only while the view
-//! is in front. CPU is the time used between two readings over the time
-//! between them, where 100% is one core, as `top` counts it (ps's `%cpu` was
+//! (`procinfo::all_usage`), off the server's task, while the view is in
+//! front, or once a minute for a frontend that follows the views. CPU is the
+//! time used between two readings over the time between them, where 100% is one core, as `top` counts it (ps's `%cpu` was
 //! a decaying average on macOS and a lifetime one on Linux); memory is
 //! resident, so memory two processes share counts in both.
 //!

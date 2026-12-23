@@ -7,7 +7,7 @@
 //! one's full path is typed on a line of its own after the text, so Claude
 //! reads it; the channel finds those lines in the transcript again and
 //! draws them as the images. Images older than `KEEP` are removed as the
-//! phone server starts.
+//! phone server starts and as another picture is kept.
 
 use std::fs;
 use std::io::Write;
@@ -93,23 +93,27 @@ pub fn save(dir: &Path, bytes: &[u8], random: &[u8]) -> Result<String> {
     Ok(name)
 }
 
+/// The name a copy of these bytes is kept under, made from them; `None` for
+/// what isn't a taken image. One sent is named at random, so a file under
+/// this name is one a Claude showed, however long ago.
+pub fn name_of_copy(bytes: &[u8]) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let ext = kind(bytes)?;
+    let digest = Sha256::digest(bytes);
+    let id = digest[..ID_LEN / 2].iter().map(|b| format!("{b:02x}"));
+    Some(format!("{}.{ext}", id.collect::<String>()))
+}
+
 /// Keeps a copy of the picture at `file` in `dir`, named after its
 /// contents (so a picture shown twice is kept once, its time renewed for
 /// `prune`), and gives the name; `None` for what isn't a taken image, is
 /// too large or can't be read.
 pub fn keep_copy(dir: &Path, file: &Path) -> Option<String> {
-    use sha2::{Digest, Sha256};
     if fs::metadata(file).ok()?.len() > MAX_BYTES as u64 {
         return None;
     }
     let bytes = fs::read(file).ok()?;
-    let ext = kind(&bytes)?;
-    let digest = Sha256::digest(&bytes);
-    let id = &digest[..ID_LEN / 2];
-    let name = format!(
-        "{}.{ext}",
-        id.iter().map(|b| format!("{b:02x}")).collect::<String>()
-    );
+    let name = name_of_copy(&bytes)?;
     let kept = dir.join(&name);
     // One of another length is a copy cut short, written again.
     let whole = fs::metadata(&kept).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64);

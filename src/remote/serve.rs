@@ -46,6 +46,9 @@ const SAID_WIDTH: usize = 80;
 /// task.
 #[derive(Debug)]
 pub enum RemoteEvent {
+    /// An option run with no client whose work off the task is done: the
+    /// server finishes it and answers.
+    Finished(super::options::Finished),
     /// Where `claude-tab` opens a tab, or why it can't, worked out: the
     /// tab opened there and the asker answered.
     Placed {
@@ -298,54 +301,11 @@ impl Remote {
             return Err("a step takes no reply or message".into());
         }
         self.claude_pane(ctx, pane)?;
-        let found = self.prompt_of(ctx, pane);
-        // A numbered list in a finished reply reads as options too, so a
-        // message waits on a prompt only while its Claude is waiting, as
-        // the drawer shows one and the relay reads one.
-        let waiting = self.asking(ctx, pane);
-        let said = match (message, found) {
-            // Or, whatever the tab's state, while Claude Code's footer is under
-            // it, since Enter there answers it (an MCP server's input prompt
-            // drawn before its Notification arrives).
-            (true, Some(_)) if waiting || self.unread_prompt(ctx, pane) => {
-                return Err("its Claude is showing a prompt: answer that first".into());
-            }
-            (true, None) if waiting && self.scrolled_back(ctx, pane) => {
-                return Err(
-                    "its Claude's view is scrolled up past what it waits on: scroll it down at the computer".into(),
-                );
-            }
-            // The folder trust dialog before its session starts, which Enter
-            // would confirm unseen, is answered as one, its footer read as an
-            // unread prompt's otherwise.
-            (true, _) if self.opening_dialog(ctx, pane).is_some() => {
-                return Err(
-                    "its Claude is showing a dialog before it starts: answer that first".into(),
-                );
-            }
-            (true, None) if self.unread_prompt(ctx, pane) => {
-                return Err(format!(
-                    "its Claude is showing a prompt the phone can't read: answer it at the computer{}",
-                    on_its_screen(how.from)
-                ));
-            }
+        if message {
+            self.takes_message(ctx, pane, how.after_draft, how.from)?;
+        }
+        let said = match (message, self.prompt_of(ctx, pane)) {
             (true, _) if reply.trim().is_empty() => return Err("nothing to send".into()),
-            // A picker of a dialog's shape in a running session, which Enter
-            // would confirm unseen, and a draft in its prompt box, which
-            // would go with the words, are left for the computer, as mission
-            // control's answer box leaves them.
-            (true, _) if self.dialog(ctx, pane).is_some() => {
-                return Err(format!(
-                    "its Claude is showing a dialog: answer it at the computer{}",
-                    on_its_screen(how.from)
-                ));
-            }
-            (true, _) if !how.after_draft && self.draft(ctx, pane).is_some() => {
-                return Err(format!(
-                    "its Claude has a draft in its prompt box, which would go with this: send it or clear it at the computer{}",
-                    on_its_screen(how.from)
-                ));
-            }
             (true, _) => {
                 ctx.type_into_claude(pane, screen::message_presses(reply));
                 format!("Sent \"{}\"", short(reply))
@@ -388,6 +348,64 @@ impl Remote {
             self.did(ctx, from, tab, &short(&said));
         }
         Ok(Reply::ok(format!("{said}\n")))
+    }
+
+    /// Whether a pane's Claude takes a message now, else why not.
+    pub(crate) fn takes_message(
+        &self,
+        ctx: &dyn Ctx,
+        pane: PaneId,
+        after_draft: bool,
+        from: Option<&str>,
+    ) -> Result<(), String> {
+        let shows_prompt = self.prompt_of(ctx, pane).is_some();
+        let is_unread = self.unread_prompt(ctx, pane);
+        // A numbered list in a finished reply reads as options too, so a
+        // message waits on a prompt only while its Claude is waiting, as
+        // the drawer shows one and the relay reads one. Or, whatever the
+        // tab's state, while Claude Code's footer is under it, since Enter
+        // there answers it (an MCP server's input prompt drawn before its
+        // Notification arrives).
+        let waiting = self.asking(ctx, pane);
+        if shows_prompt && (waiting || is_unread) {
+            return Err("its Claude is showing a prompt: answer that first".into());
+        }
+        if !shows_prompt && waiting && self.scrolled_back(ctx, pane) {
+            return Err(
+                "its Claude's view is scrolled up past what it waits on: scroll it down at the computer".into(),
+            );
+        }
+        // The folder trust dialog before its session starts, which Enter
+        // would confirm unseen, is answered as one, its footer read as an
+        // unread prompt's otherwise.
+        if self.opening_dialog(ctx, pane).is_some() {
+            return Err(
+                "its Claude is showing a dialog before it starts: answer that first".into(),
+            );
+        }
+        if !shows_prompt && is_unread {
+            return Err(format!(
+                "its Claude is showing a prompt the phone can't read: answer it at the computer{}",
+                on_its_screen(from)
+            ));
+        }
+        // A picker of a dialog's shape in a running session, which Enter
+        // would confirm unseen, and a draft in its prompt box, which would
+        // go with the words, are left for the computer, as mission control's
+        // answer box leaves them.
+        if self.dialog(ctx, pane).is_some() {
+            return Err(format!(
+                "its Claude is showing a dialog: answer it at the computer{}",
+                on_its_screen(from)
+            ));
+        }
+        if !after_draft && self.draft(ctx, pane).is_some() {
+            return Err(format!(
+                "its Claude has a draft in its prompt box, which would go with this: send it or clear it at the computer{}",
+                on_its_screen(from)
+            ));
+        }
+        Ok(())
     }
 
     /// A reply typed away from the prompt it was asked for (`expect`, its
@@ -548,6 +566,11 @@ impl Remote {
     ) -> Result<Reply, String> {
         self.claude_pane(ctx, pane)?;
         let tab = ctx.panes()[&pane].tab;
+        Ok(self.close_tab(ctx, tab, from))
+    }
+
+    /// Any tab closed, for `from`.
+    pub(crate) fn close_tab(&mut self, ctx: &mut dyn Ctx, tab: TabId, from: &str) -> Reply {
         let n = ctx.tab_number(tab);
         let name = ctx
             .tab(tab)
@@ -555,7 +578,7 @@ impl Remote {
             .unwrap_or_default();
         self.did(ctx, from, tab, "closed it");
         ctx.kill_tab(tab);
-        Ok(Reply::ok(format!("Closed tab {n} {name}\n")))
+        Reply::ok(format!("Closed tab {n} {name}\n"))
     }
 
     /// Whether Esc in a Claude pane would stop its turn, else why not: the
@@ -652,6 +675,18 @@ impl Remote {
         }
         self.claude_pane(ctx, pane)?;
         let tab = ctx.panes()[&pane].tab;
+        self.remind_tab(ctx, tab, when, note, from)
+    }
+
+    /// Any tab's reminder set, or cleared.
+    pub(crate) fn remind_tab(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        tab: TabId,
+        when: Option<&str>,
+        note: &str,
+        from: Option<&str>,
+    ) -> Result<Reply, String> {
         let name = format!(
             "tab {} {}",
             ctx.tab_number(tab),
@@ -778,6 +813,7 @@ impl Remote {
 
     fn event(&mut self, ctx: &mut dyn Ctx, event: RemoteEvent) {
         match event {
+            RemoteEvent::Finished(done) => ctx.option_finished(done),
             RemoteEvent::Placed {
                 found,
                 prompt,

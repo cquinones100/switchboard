@@ -12,10 +12,17 @@
 use serde_json::{Value, json};
 
 use crate::facts::{Merge, PrFacts, PrState};
+use crate::settings::{self, Key};
 use crate::tickets::{Standing, Ticket};
 use crate::ui::kit::{Mark, Tone};
 
 use super::drawer::tone_name;
+
+/// Whether the phone shows a tab's views: within mission control's on
+/// the phone, while both settings are on.
+pub(crate) fn tab_views_on() -> bool {
+    settings::is_on(Key::PHONE_VIEWS) && settings::is_on(Key::PHONE_TAB_VIEWS)
+}
 
 /// What a tab can show on the phone, in the order its panel opens them,
 /// the order a new tab opens them beside it.
@@ -82,18 +89,18 @@ fn review(decision: Option<&str>) -> Option<(&'static str, Tone)> {
 
 /// The PR's state as the view and the row read it: from the lookups'
 /// facts, else from the copy the PR view last read.
-struct PrRead {
-    title: String,
-    url: String,
-    state: PrState,
-    draft: bool,
-    queued: bool,
-    review: Option<String>,
+pub struct PrRead {
+    pub title: String,
+    pub url: String,
+    pub state: PrState,
+    pub draft: bool,
+    pub queued: bool,
+    pub review: Option<String>,
     /// Passed, failing and running, counted.
-    checks: Option<(u64, u64, u64)>,
+    pub checks: Option<(u64, u64, u64)>,
 }
 
-fn read_pr(facts: Option<&PrFacts>, copy: Option<&Value>) -> PrRead {
+pub fn read_pr(facts: Option<&PrFacts>, copy: Option<&Value>) -> PrRead {
     if let Some(f) = facts {
         return PrRead {
             title: f.title.clone(),
@@ -165,10 +172,9 @@ fn checks_said(checks: Option<(u64, u64, u64)>) -> Option<(String, Tone)> {
     })
 }
 
-/// The tab's PR as a row of the panel's list: `PR #41`, what asks for you
-/// (changes asked, checks failing or running), else its state.
-pub fn pr_row(number: u64, facts: Option<&PrFacts>) -> Value {
-    let pr = read_pr(facts, None);
+/// A PR in a few words: what asks for you (changes asked, checks failing or
+/// running), else its state, once it is `known`.
+pub fn pr_line(pr: &PrRead, known: bool) -> String {
     let mut line = Vec::new();
     if let Some((words, _)) = review(pr.review.as_deref()) {
         line.push(words.to_string());
@@ -182,9 +188,16 @@ pub fn pr_row(number: u64, facts: Option<&PrFacts>) -> Value {
     if pr.queued {
         line.push("in the merge queue".into());
     }
-    if line.is_empty() && facts.is_some() {
+    if line.is_empty() && known {
         line.push(pr_state(pr.state, pr.draft).0.to_string());
     }
+    line.join(" · ")
+}
+
+/// The tab's PR as a row of the panel's list: `PR #41` and its line.
+pub fn pr_row(number: u64, facts: Option<&PrFacts>) -> Value {
+    let pr = read_pr(facts, None);
+    let (_, fail, pending) = pr.checks.unwrap_or_default();
     let changes = pr.review.as_deref() == Some("CHANGES_REQUESTED");
     let mark = match pr.state {
         PrState::Merged => Mark::Passed,
@@ -195,12 +208,31 @@ pub fn pr_row(number: u64, facts: Option<&PrFacts>) -> Value {
         PrState::Open if pr.checks.is_some() => Mark::Passed,
         PrState::Open => Mark::Idle,
     };
-    row(Kind::Pr, format!("PR #{number}"), line.join(" · "), mark)
+    let line = pr_line(&pr, facts.is_some());
+    row(Kind::Pr, format!("PR #{number}"), line, mark)
 }
 
 /// Whether a PR view's copy is of this PR.
 pub fn is_of(copy: &Value, number: u64) -> bool {
     copy.get("number").and_then(Value::as_u64) == Some(number)
+}
+
+/// A PR's checks by name, from the PR view's copy while it counts them as
+/// what was read of it does: an older copy would name none of the ones
+/// failing now.
+pub fn checks_named(pr: &PrRead, copy: Option<&Value>) -> Vec<(Mark, String)> {
+    let listed = copy
+        .map(crate::views::pr::checks_listed)
+        .unwrap_or_default();
+    let count = |m: Mark| listed.iter().filter(|(k, _)| *k == m).count() as u64;
+    let agrees = pr.checks.is_none_or(|checks| {
+        (
+            count(Mark::Passed),
+            count(Mark::Failed),
+            count(Mark::Pending),
+        ) == checks
+    });
+    if agrees { listed } else { Vec::new() }
 }
 
 /// The tab's PR as its view on the phone shows it, board 189's first
@@ -232,21 +264,8 @@ pub fn pr_json(
     if let Some((words, tone)) = review(pr.review.as_deref()) {
         chips.push(chip(words, tone));
     }
-    // By name the failing and running ones, the passed ones on one line,
-    // from the PR view's copy while it counts them as the lookups do: an
-    // older copy would name none of the ones failing now.
-    let listed = copy
-        .map(crate::views::pr::checks_listed)
-        .unwrap_or_default();
-    let count = |m: Mark| listed.iter().filter(|(k, _)| *k == m).count() as u64;
-    let agrees = pr.checks.is_none_or(|(pass, fail, pending)| {
-        (
-            count(Mark::Passed),
-            count(Mark::Failed),
-            count(Mark::Pending),
-        ) == (pass, fail, pending)
-    });
-    let listed = if agrees { listed } else { Vec::new() };
+    // By name the failing and running ones, the passed ones on one line.
+    let listed = checks_named(&pr, copy);
     let mut rows: Vec<Value> = listed
         .iter()
         .filter(|(m, _)| *m != Mark::Passed)

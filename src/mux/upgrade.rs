@@ -208,14 +208,16 @@ pub struct Handover {
     #[serde(default)]
     pub history: Vec<(PaneId, crate::history::Handed)>,
     /// The pictures each Claude pane's Claude showed with `look`, for
-    /// its channel on the phone (src/phone/looks.rs).
-    #[cfg(feature = "phone")]
+    /// its channel on the phone (src/remote/looks.rs).
     #[serde(default)]
-    pub phone_looks: Vec<(PaneId, Vec<crate::phone::looks::Kept>)>,
+    pub phone_looks: Vec<(PaneId, Vec<crate::remote::looks::Kept>)>,
     /// The clients, terminals, whose window is without the keys
     /// (src/mux/native/notices.rs).
     #[serde(default)]
     pub behind: Vec<u32>,
+    /// The frontends that speak the core protocol (src/mux/frontends).
+    #[serde(default)]
+    pub frontends: super::frontends::Handed,
 }
 
 impl Handover {
@@ -226,6 +228,7 @@ impl Handover {
         fds.extend(self.asker);
         fds.extend(self.panes.iter().map(|p| p.fd));
         fds.extend(self.clients.iter().map(|c| c.fd));
+        fds.extend(self.frontends.fds());
         fds
     }
 }
@@ -932,6 +935,7 @@ async fn settle(
                 let _ = c.hold.send(Hold::Pause);
             }
         }
+        server.frontends_pause();
         let parked = server.panes.values().all(|s| s.pane.parked());
         let answered = lp.busy.load(Ordering::SeqCst) == 0;
         if (parked && answered) || Instant::now() >= deadline {
@@ -1016,12 +1020,13 @@ pub(super) async fn hand_over(server: &mut Server, lp: &mut Loop<'_>) {
         None
     };
     if let Some(why) = why_not {
-        resume(server, lp, listener, Vec::new());
+        resume(server, lp, listener, Vec::new(), Vec::new());
         fail(server, asker, asked, say_too, why).await;
         return;
     }
     super::persist::finish_writing(server);
     let held = take_clients(server).await;
+    let frontends = server.frontends_given_back().await;
 
     let file = paths::state_dir().join(FILE);
     let mut panes = Vec::new();
@@ -1063,9 +1068,9 @@ pub(super) async fn hand_over(server: &mut Server, lp: &mut Loop<'_>) {
         coordinator: None,
         #[cfg(feature = "coordinator")]
         coordinator_state: Default::default(),
-        #[cfg(feature = "phone")]
         phone_looks: Vec::new(),
         behind: Vec::new(),
+        frontends: server.frontends_hand_over(&frontends),
         clients: held
             .iter()
             .filter_map(|(id, held)| {
@@ -1118,7 +1123,7 @@ pub(super) async fn hand_over(server: &mut Server, lp: &mut Loop<'_>) {
             format!("{} couldn't be started ({failed})", paths::tilde(&binary))
         }
     };
-    resume(server, lp, listener, held);
+    resume(server, lp, listener, held, frontends);
     fail(server, asker, asked, say_too, why).await;
 }
 
@@ -1153,6 +1158,7 @@ fn resume(
     lp: &mut Loop<'_>,
     listener: std::os::unix::net::UnixListener,
     held: Vec<(ClientId, Held)>,
+    frontends: Vec<(super::frontends::ConnectionId, Held)>,
 ) {
     server.part_mut::<Upgrade>().handing = false;
     for slot in server.panes.values() {
@@ -1166,6 +1172,7 @@ fn resume(
     for (id, held) in held {
         server.resume_client(id, held);
     }
+    server.frontends_resume(frontends);
     lp.acceptor.restart(Some(listener));
 }
 
@@ -1311,25 +1318,19 @@ pub fn adopt(server: &mut Server, mut handover: Handover) {
             (client.mouse_at, client.window) = (c.mouse_at, c.window);
         }
     }
+    server.frontends_take_up(std::mem::take(&mut handover.frontends));
     for slot in server.panes.values() {
         slot.pane.remind_size();
     }
-    let tabs = server.tabs.len();
+    let (panes, tabs) = (server.panes.len(), server.tabs.len());
+    let from = match handover.from.as_str() {
+        "" => "the build before",
+        from => from,
+    };
     let mut text = format!(
-        "Switchboard restarted on {} in place of {}, keeping {} {} in {} {}.",
+        "Switchboard restarted on {} in place of {from}, keeping {panes} {} in {tabs} {}.",
         crate::update::version_line(),
-        if handover.from.is_empty() {
-            "the build before".to_string()
-        } else {
-            handover.from
-        },
-        server.panes.len(),
-        if server.panes.len() == 1 {
-            "pane"
-        } else {
-            "panes"
-        },
-        tabs,
+        if panes == 1 { "pane" } else { "panes" },
         if tabs == 1 { "tab" } else { "tabs" },
     );
     if !lost.is_empty() {
@@ -1605,12 +1606,12 @@ mod tests {
             #[cfg(feature = "coordinator")]
             coordinator_state: Default::default(),
             behind: vec![2],
-            #[cfg(feature = "phone")]
+            frontends: Default::default(),
             phone_looks: vec![(
                 PaneId(4),
-                vec![crate::phone::looks::Kept {
+                vec![crate::remote::looks::Kept {
                     transcript: PathBuf::from("/t/s.jsonl"),
-                    look: crate::phone::looks::Look {
+                    look: crate::remote::looks::Look {
                         at: 5,
                         images: vec!["0123456789abcdef0123456789abcdef.png".into()],
                         titles: vec!["tab-3 shot.png".into()],

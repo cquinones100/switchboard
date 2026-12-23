@@ -1,0 +1,1580 @@
+//! The core protocol on the server's socket (src/mux/frontends), against a
+//! server of the test's own: a frontend that speaks the protocol crate's own
+//! types, a frame a message (`wire.rs`). A shell stands in for Claude, as in
+//! phone.rs.
+
+use crate::common;
+
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
+use std::time::{Duration, Instant};
+
+use common::TestServer;
+use serde_json::json;
+use switchboard_protocol::action::{Answer, Asked, Go, Outcome, Target, names};
+use switchboard_protocol::frontend::{
+    Frontend, FrontendMessage, Hello, Last, Looking, OnScreen, Run, Wanted,
+};
+use switchboard_protocol::input::{Held, Input, KeyCode};
+use switchboard_protocol::server::{Change, Reply, ServerMessage, Welcome};
+use switchboard_protocol::state::{Holds, Part, PartKind};
+use switchboard_protocol::{
+    ItemId, PaneId, PrId, PromptId, RequestId, TAG, TabId, VERSION, ViewId,
+};
+
+/// Waits this long at most for what is read. macOS refuses it once the server
+/// has closed the connection, when nothing waits.
+fn set_timeout(stream: &UnixStream, timeout: Duration) {
+    let _ = stream.set_read_timeout(Some(timeout));
+}
+
+/// A connection to a test's server, with what is read of the next frame.
+struct Wire {
+    stream: UnixStream,
+    read: Vec<u8>,
+}
+
+impl Wire {
+    fn open(server: &TestServer) -> Wire {
+        let stream = UnixStream::connect(server.socket()).unwrap();
+        let read = Vec::new();
+        Wire { stream, read }
+    }
+
+    fn say(&mut self, message: &impl serde::Serialize) {
+        let payload = serde_json::to_vec(message).unwrap();
+        let length = u32::try_from(payload.len()).unwrap().to_be_bytes();
+        let frame = [&[TAG][..], &length, &payload].concat();
+        self.stream.write_all(&frame).unwrap();
+    }
+
+    /// The next message, `None` at the connection's end or `until`.
+    fn next(&mut self, until: Instant) -> Option<ServerMessage> {
+        loop {
+            if let Some(header) = self.read.get(..5) {
+                assert_eq!(header[0], TAG);
+                let length = u32::from_be_bytes(header[1..].try_into().unwrap()) as usize;
+                if self.read.len() >= 5 + length {
+                    let frame: Vec<u8> = self.read.drain(..5 + length).collect();
+                    return Some(serde_json::from_slice(&frame[5..]).unwrap());
+                }
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            let timeout = left.max(Duration::from_millis(1));
+            set_timeout(&self.stream, timeout);
+            let mut buf = [0; 16 * 1024];
+            match self.stream.read(&mut buf) {
+                Ok(0) | Err(_) => return None,
+                Ok(n) => self.read.extend_from_slice(&buf[..n]),
+            }
+        }
+    }
+
+    /// Whether the server ended the connection, everything read.
+    fn has_ended(&mut self) -> bool {
+        let until = common::deadline(Duration::from_secs(10));
+        let left = until.saturating_duration_since(Instant::now());
+        set_timeout(&self.stream, left);
+        self.read.is_empty() && matches!(self.stream.read(&mut [0; 1]), Ok(0))
+    }
+}
+
+/// A frontend connected to a test's server.
+struct TestFrontend {
+    wire: Wire,
+    welcome: Welcome,
+    asked: u64,
+    /// The number of the last change or state sent.
+    change: u64,
+    /// Messages read while waiting for another.
+    read: Vec<ServerMessage>,
+}
+
+impl TestFrontend {
+    fn connect(server: &TestServer, frontend: Frontend, parts: &[Part]) -> TestFrontend {
+        TestFrontend::connect_again(server, frontend, parts, None)
+    }
+
+    fn connect_again(
+        server: &TestServer,
+        frontend: Frontend,
+        parts: &[Part],
+        last: Option<Last>,
+    ) -> TestFrontend {
+        let mut wire = Wire::open(server);
+        let hello = Hello {
+            frontend,
+            version: VERSION,
+            parts: parts.to_vec(),
+            last,
+        };
+        wire.say(&FrontendMessage::Hello(hello));
+        let until = common::deadline(Duration::from_secs(10));
+        let Some(ServerMessage::Welcome(welcome)) = wire.next(until) else {
+            panic!("no welcome: {}", server.log());
+        };
+        TestFrontend {
+            wire,
+            welcome,
+            asked: 0,
+            change: 0,
+            read: Vec::new(),
+        }
+    }
+
+    fn say(&mut self, message: FrontendMessage) {
+        self.wire.say(&message);
+    }
+
+    /// The first message `pick` takes, those before it kept for later.
+    fn wait<T>(&mut self, what: &str, pick: impl Fn(&ServerMessage) -> Option<T>) -> T {
+        if let Some(at) = self.read.iter().position(|m| pick(m).is_some()) {
+            return pick(&self.read.remove(at)).unwrap();
+        }
+        let until = common::deadline(Duration::from_secs(15));
+        while let Some(message) = self.wire.next(until) {
+            if let ServerMessage::Changed { change, .. } = &message {
+                assert!(*change > self.change, "the numbers only go up");
+            }
+            if let ServerMessage::Changed { change, .. } | ServerMessage::State { change, .. } =
+                &message
+            {
+                self.change = *change;
+            }
+            if let Some(found) = pick(&message) {
+                return found;
+            }
+            self.read.push(message);
+        }
+        panic!("timed out waiting for {what}; read {:#?}", self.read);
+    }
+
+    fn state<T>(&mut self, what: &str, pick: impl Fn(&Holds) -> Option<T>) -> T {
+        self.wait(what, |m| match m {
+            ServerMessage::State { parts, .. } => parts.iter().find_map(&pick),
+            _ => None,
+        })
+    }
+
+    fn changed<T>(&mut self, what: &str, pick: impl Fn(&Change) -> Option<T>) -> T {
+        self.wait(what, |m| match m {
+            ServerMessage::Changed { to, .. } => pick(to),
+            _ => None,
+        })
+    }
+
+    fn run(&mut self, action: &str, on: Target, given: &[(&str, &str)]) -> Outcome {
+        self.asked += 1;
+        let given = given
+            .iter()
+            .map(|(k, v)| (k.to_string(), vec![v.to_string()]))
+            .collect();
+        self.say(FrontendMessage::Run(Run {
+            request: RequestId(self.asked),
+            action: action.into(),
+            on,
+            given,
+        }));
+        self.outcome()
+    }
+
+    fn outcome(&mut self) -> Outcome {
+        let asked = RequestId(self.asked);
+        self.wait("an outcome", |m| match m {
+            ServerMessage::Outcome { request, outcome } if *request == asked => {
+                Some(outcome.clone())
+            }
+            _ => None,
+        })
+    }
+
+    fn ask(&mut self, wanted: Wanted) -> Reply {
+        self.asked += 1;
+        let request = RequestId(self.asked);
+        self.say(FrontendMessage::Ask {
+            request: request.clone(),
+            wanted,
+        });
+        self.wait("a reply", |m| match m {
+            ServerMessage::Reply { request: of, reply } if *of == request => Some(reply.clone()),
+            _ => None,
+        })
+    }
+
+    fn looks(&mut self, tab: &TabId, panes: &[(&PaneId, u16, u16)]) {
+        let panes = panes.iter().map(|(pane, cols, rows)| OnScreen {
+            pane: (*pane).clone(),
+            cols: *cols,
+            rows: *rows,
+        });
+        self.say(FrontendMessage::Looking(Looking {
+            tab: Some(tab.clone()),
+            focused: true,
+            panes: panes.collect(),
+        }));
+    }
+}
+
+fn refused(outcome: Outcome) -> String {
+    match outcome {
+        Outcome::Refused { why } => why,
+        other => panic!("not refused: {other:?}"),
+    }
+}
+
+fn wait_until(server: &TestServer, what: &str, done: impl Fn() -> bool) {
+    let deadline = common::deadline(Duration::from_secs(15));
+    while !done() {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for {what}\nserver log: {}",
+            server.log()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The tabs' and their first panes' ids, in order.
+fn tabs_of(server: &TestServer) -> Vec<(TabId, PaneId)> {
+    let number = |id: &serde_json::Value| -> u32 { id.as_str().unwrap()[1..].parse().unwrap() };
+    let list = server.list();
+    let tabs = list["sessions"][0]["tabs"].as_array().unwrap();
+    tabs.iter()
+        .map(|t| {
+            (
+                TabId(number(&t["id"])),
+                PaneId(number(&t["panes"][0]["id"])),
+            )
+        })
+        .collect()
+}
+
+fn new_tab(server: &TestServer, name: &str) -> (TabId, PaneId) {
+    let dir = server.dir.path().to_string_lossy().into_owned();
+    server.ok(&["new-tab", "-d", "-n", name, "-c", &dir]);
+    let tabs = tabs_of(server).into_iter();
+    tabs.max_by_key(|(tab, _)| tab.0).unwrap()
+}
+
+/// Makes a pane's shell stand in for Claude.
+fn stand_in(server: &TestServer, pane: &PaneId) {
+    let id = format!("%{}", pane.0);
+    let pane_in = |list: &serde_json::Value| {
+        let tabs = list["sessions"][0]["tabs"].as_array().unwrap().clone();
+        let mut panes = tabs
+            .into_iter()
+            .flat_map(|t| t["panes"].as_array().unwrap().clone());
+        panes.find(|p| p["id"] == id.as_str()).unwrap()
+    };
+    let pid = pane_in(&server.list())["pid"].as_u64().unwrap();
+    let dir = server.home.join(".claude/sessions");
+    std::fs::create_dir_all(&dir).unwrap();
+    let session = json!({"pid": pid, "entrypoint": "cli", "sessionId": format!("s-{pid}")});
+    std::fs::write(dir.join(format!("{pid}.json")), session.to_string()).unwrap();
+    wait_until(server, "the pane read as Claude's", || {
+        pane_in(&server.list())["runs_claude"] == true
+    });
+}
+
+/// Shows Claude Code's permission prompt in a pane, then echoes what is
+/// pressed (see phone.rs).
+fn show_prompt(server: &TestServer, pane: &PaneId, question: &str) {
+    let pane = format!("%{}", pane.0);
+    let shown = format!(
+        r#"printf '\033[H\033[2J\033[3J'; printf '\342\224\200\342\224\200\342\224\200\n{question}\n\342\235\257 1. Yes\n  2. No\n\nEsc to cancel\n'; while read -r l; do printf "%s\n" "$l"; done"#
+    );
+    server.ok(&["send-keys", "-t", &pane, "-l", &shown]);
+    server.ok(&["send-keys", "-t", &pane, "Enter"]);
+    wait_until(server, "the prompt shown", || {
+        let screen = server.ok(&["capture-pane", "-t", &pane]);
+        screen.lines().any(|l| l.trim() == "Esc to cancel")
+    });
+    server.ok(&["set", "-t", &pane, "@agent_state", "waiting"]);
+}
+
+fn started() -> TestServer {
+    let server = TestServer::start_with_settings(r#"{"phone": true}"#);
+    server.attach(100, 30).wait_text("$");
+    server
+}
+
+/// The prompt a pane shows, as it comes to a frontend following prompts.
+fn prompt_told(frontend: &mut TestFrontend, words: &str) -> PromptId {
+    frontend.changed("the prompt", |c| match c {
+        Change::Prompt { prompt } if prompt.question == words => Some(prompt.id.clone()),
+        _ => None,
+    })
+}
+
+#[test]
+fn another_version_is_told_the_servers_and_disconnected() {
+    let server = started();
+    let mut wire = Wire::open(&server);
+    // Its hello is one this version couldn't read.
+    let hello = json!({"type": "hello", "version": VERSION + 1, "speaks": "otherwise"});
+    wire.say(&hello);
+    let until = common::deadline(Duration::from_secs(10));
+    let told = wire.next(until);
+    assert_eq!(told, Some(ServerMessage::Version { version: VERSION }));
+    assert!(wire.has_ended());
+}
+
+#[test]
+fn tabs_and_prompts_come_whole_then_as_numbered_changes() {
+    let server = started();
+    let parts = [Part::Tabs, Part::Panes, Part::Prompts];
+    let mut frontend = TestFrontend::connect(&server, Frontend::Terminal, &parts);
+    let (tab, pane) = tabs_of(&server).remove(0);
+    let whole = frontend.wait("the state", |m| match m {
+        ServerMessage::State { parts, .. } => Some(parts.clone()),
+        _ => None,
+    });
+    assert_eq!(whole.len(), 3);
+    assert!(matches!(&whole[0], Holds::Tabs { tabs, .. } if tabs[0].id == tab));
+    assert!(matches!(&whole[1], Holds::Panes { panes } if panes[0].id == pane));
+
+    let (opened, _) = new_tab(&server, "plans");
+    frontend.changed("the tab opened", |c| {
+        matches!(c, Change::Tab { tab } if tab.id == opened).then_some(())
+    });
+    let id = format!("@{}", opened.0);
+    server.ok(&["rename-tab", "-t", &id, "drafts"]);
+    frontend.changed("the tab renamed", |c| {
+        matches!(c, Change::Tab { tab } if tab.id == opened && tab.name.contains("drafts"))
+            .then_some(())
+    });
+    server.ok(&["kill-tab", "-t", &id]);
+    frontend.changed("the tab closed", |c| {
+        matches!(c, Change::TabGone { tab } if *tab == opened).then_some(())
+    });
+
+    stand_in(&server, &pane);
+    show_prompt(&server, &pane, "Do you want to proceed?");
+    let prompt = prompt_told(&mut frontend, "Do you want to proceed?");
+    let on = Target::Prompt {
+        prompt: prompt.clone(),
+    };
+    let done = frontend.run(names::ANSWER, on, &[("choice", "2")]);
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    let shown = format!("%{}", pane.0);
+    wait_until(&server, "2 pressed", || {
+        let screen = server.ok(&["capture-pane", "-t", &shown]);
+        screen.lines().any(|l| l.trim() == "2")
+    });
+    // The stand-in clears no prompt: another in its place takes it away.
+    server.ok(&["send-keys", "-t", &shown, "C-c"]);
+    show_prompt(&server, &pane, "And this one?");
+    frontend.changed("the prompt gone", |c| {
+        matches!(c, Change::PromptGone { prompt: gone } if *gone == prompt).then_some(())
+    });
+}
+
+#[test]
+fn an_answer_to_a_prompt_no_longer_showing_is_refused() {
+    let server = started();
+    let (_, pane) = tabs_of(&server).remove(0);
+    stand_in(&server, &pane);
+    let mut frontend = TestFrontend::connect(&server, Frontend::Phone, &[Part::Prompts]);
+    show_prompt(&server, &pane, "Do you want to proceed?");
+    let first = prompt_told(&mut frontend, "Do you want to proceed?");
+    server.ok(&["send-keys", "-t", &format!("%{}", pane.0), "C-c"]);
+    show_prompt(&server, &pane, "And this one?");
+    prompt_told(&mut frontend, "And this one?");
+    let on = Target::Prompt { prompt: first };
+    let why = refused(frontend.run(names::ANSWER, on, &[("choice", "1")]));
+    assert!(why.contains("gone"), "{why}");
+}
+
+#[test]
+fn a_frontend_back_in_a_moment_is_sent_only_what_it_missed() {
+    let server = started();
+    let parts = [Part::Tabs];
+    let mut frontend = TestFrontend::connect(&server, Frontend::Terminal, &parts);
+    frontend.state("the tabs", |p| {
+        matches!(p, Holds::Tabs { .. }).then_some(())
+    });
+    let (seen, _) = new_tab(&server, "seen");
+    let is_named = |c: &Change, id: &TabId, name: &str| matches!(c, Change::Tab { tab } if tab.id == *id && tab.name.contains(name));
+    frontend.changed("the first tab", |c| {
+        is_named(c, &seen, "seen").then_some(())
+    });
+    let last = Last {
+        run: frontend.welcome.run.clone(),
+        change: frontend.change,
+        parts: parts.to_vec(),
+    };
+    drop(frontend);
+
+    let (missed, _) = new_tab(&server, "missed");
+    let again =
+        |last: Last| TestFrontend::connect_again(&server, Frontend::Terminal, &parts, Some(last));
+    let mut back = again(last.clone());
+    assert_eq!(back.welcome.run, last.run);
+    back.changed("the tab missed", |c| {
+        is_named(c, &missed, "missed").then_some(())
+    });
+    let is_whole = |m: &ServerMessage| matches!(m, ServerMessage::State { .. });
+    assert!(!back.read.iter().any(is_whole), "{:#?}", back.read);
+    assert!(back.change > last.change);
+
+    // Another run's numbers say nothing of this one's.
+    let mut other = again(Last {
+        run: "another".into(),
+        ..last
+    });
+    let tabs = other.state("the tabs whole", |p| match p {
+        Holds::Tabs { tabs, .. } => Some(tabs.len()),
+        _ => None,
+    });
+    assert_eq!(tabs, 3);
+}
+
+#[test]
+fn a_phone_has_only_what_its_commands_allow() {
+    let server = started();
+    let (shell_tab, shell) = tabs_of(&server).remove(0);
+    let (tab, claude) = new_tab(&server, "claude");
+    stand_in(&server, &claude);
+    let parts = [Part::Tabs, Part::Panes];
+    let mut phone = TestFrontend::connect(&server, Frontend::Phone, &parts);
+    assert!(phone.welcome.claude_panes_only && phone.welcome.listed_places_only);
+    assert!(!phone.welcome.parts.contains(&PartKind::Settings));
+    let panes = phone.state("the panes", |p| match p {
+        Holds::Panes { panes } => Some(panes.clone()),
+        _ => None,
+    });
+    let seen: Vec<&PaneId> = panes.iter().map(|p| &p.id).collect();
+    assert_eq!(seen, [&claude]);
+
+    let on = |pane: &PaneId| Target::Pane { pane: pane.clone() };
+    let why = refused(phone.run(names::MESSAGE, on(&shell), &[("words", "hello")]));
+    assert!(why.contains("Claude"), "{why}");
+    let closed = Target::Tab { tab: shell_tab };
+    refused(phone.run(names::CLOSE_TAB, closed, &[]));
+    refused(phone.run(names::END_PANE, on(&claude), &[]));
+    let setting = Target::Setting {
+        setting: "phone".into(),
+    };
+    refused(phone.run(names::SET, setting, &[("value", "true")]));
+    refused(phone.run("diff", Target::Tab { tab: tab.clone() }, &[]));
+
+    let elsewhere = server.dir.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let elsewhere = elsewhere.to_string_lossy().into_owned();
+    refused(phone.run(names::NEW_CLAUDE, Target::Nothing, &[("place", &elsewhere)]));
+    assert_eq!(tabs_of(&server).len(), 2);
+
+    // What its settings turn off is offered neither way.
+    let of_settings = [names::PAUSE_AUTOPILOT, names::READ_AGAIN];
+    for on in [true, false] {
+        common::write_settings(&server.home, json!({ "phone": true, "phone_views": on }));
+        let until = common::deadline(Duration::from_secs(10));
+        loop {
+            let mut again = TestFrontend::connect(&server, Frontend::Phone, &[Part::Actions]);
+            let told = again.state("the actions", |p| match p {
+                Holds::Actions { actions } => Some(actions.clone()),
+                _ => None,
+            });
+            let told: Vec<String> = told.into_iter().map(|a| a.name).collect();
+            let has = |all: &[String]| of_settings.map(|n| all.iter().any(|a| a == n)) == [on; 2];
+            if has(&told) && has(&again.welcome.actions) {
+                break;
+            }
+            assert!(Instant::now() < until, "{told:?}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    common::write_settings(&server.home, json!({ "phone": true }));
+
+    // Following one part it isn't sent refuses the lot.
+    let shells = Part::Grid {
+        pane: shell.clone(),
+    };
+    for part in [Part::Settings, shells] {
+        phone.asked += 1;
+        phone.say(FrontendMessage::Follow {
+            request: RequestId(phone.asked),
+            parts: vec![Part::Tabs, part],
+        });
+        refused(phone.outcome());
+    }
+
+    // Nor is one its hello names sent, beside a Claude's, which is.
+    let grids = [&shell, &claude].map(|pane| Part::Grid { pane: pane.clone() });
+    let talk = Part::Conversation {
+        pane: shell.clone(),
+    };
+    let parts = [grids.to_vec(), vec![talk]].concat();
+    let mut hello = TestFrontend::connect(&server, Frontend::Phone, &parts);
+    let screens = hello.wait("the Claude's screen", |m| match m {
+        ServerMessage::State { parts, .. } => Some(parts.clone()),
+        _ => None,
+    });
+    let of = |p: &Holds| match p {
+        Holds::Grid { grid } => Some(grid.pane.clone()),
+        _ => None,
+    };
+    let screens: Vec<Option<PaneId>> = screens.iter().map(of).collect();
+    assert_eq!(screens, [Some(claude.clone())]);
+    server.ok(&["send-keys", "-t", &format!("%{}", shell.0), "secret"]);
+    std::thread::sleep(Duration::from_millis(1500) * common::patience());
+    hello.ask(Wanted::Offers {
+        on: Target::Nothing,
+    });
+    let is_of_the_shell = |m: &ServerMessage| match m {
+        ServerMessage::State { parts, .. } => parts.iter().any(|p| match p {
+            Holds::Grid { grid } => grid.pane == shell,
+            Holds::Conversation { .. } => true,
+            _ => false,
+        }),
+        _ => format!("{m:?}").contains("secret"),
+    };
+    assert!(!hello.read.iter().any(is_of_the_shell), "{:?}", hello.read);
+
+    // Nor what a pane showed before, one running Claude neither.
+    let history = Wanted::History {
+        pane: claude.clone(),
+        first: 0,
+        rows: 10,
+    };
+    let above = phone.ask(history);
+    assert!(matches!(above, Reply::Refused { .. }), "{above:?}");
+
+    // What it types reaches no pane, one running Claude neither.
+    let held = Held::default();
+    for code in [KeyCode::Char('x'), KeyCode::Char('y')] {
+        phone.say(FrontendMessage::Input {
+            pane: claude.clone(),
+            input: Input::Key { code, held },
+        });
+    }
+
+    let done = phone.run(names::FLAG, Target::Tab { tab: tab.clone() }, &[]);
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    phone.changed("the tab flagged", |c| {
+        matches!(c, Change::Tab { tab: t } if t.id == tab && t.flagged).then_some(())
+    });
+    let shown = server.ok(&["capture-pane", "-t", &format!("%{}", claude.0)]);
+    assert!(!shown.contains('x') && !shown.contains('y'), "{shown}");
+}
+
+/// A pane's screen stops with the Claude in it, and with the setting that
+/// lets the phone see it, though it was followed before.
+#[test]
+fn a_phone_is_sent_a_panes_screen_only_while_it_may_see_it() {
+    let server = started();
+    let (_, pane) = new_tab(&server, "claude");
+    stand_in(&server, &pane);
+    let id = format!("%{}", pane.0);
+    let parts = [Part::Grid { pane: pane.clone() }];
+    let draws = |m: &ServerMessage| match m {
+        ServerMessage::State { parts, .. } => parts.iter().any(|p| matches!(p, Holds::Grid { .. })),
+        ServerMessage::Changed { to, .. } => {
+            matches!(**to, Change::Grid { .. } | Change::Whole { .. })
+        }
+        _ => false,
+    };
+    let say = |words: &str| {
+        server.ok(&["send-keys", "-t", &id, "-l", words]);
+        wait_until(&server, words, || {
+            server.ok(&["capture-pane", "-t", &id]).contains(words)
+        });
+    };
+    let mut phone = TestFrontend::connect(&server, Frontend::Phone, &parts);
+    phone.state("the screen", |p| {
+        matches!(p, Holds::Grid { .. }).then_some(())
+    });
+    say("alpha");
+    phone.wait("what is typed", |m| draws(m).then_some(()));
+
+    let screens = |on: bool| {
+        common::write_settings(&server.home, json!({ "phone": true, "phone_screen": on }));
+    };
+    // Whether the server lets it follow the screen, asked in its order.
+    let is_refused = |phone: &mut TestFrontend| {
+        phone.asked += 1;
+        let asked = RequestId(phone.asked);
+        phone.say(FrontendMessage::Follow {
+            request: asked.clone(),
+            parts: parts.to_vec(),
+        });
+        phone.ask(Wanted::Offers {
+            on: Target::Nothing,
+        });
+        let is_it = |m: &ServerMessage| matches!(m, ServerMessage::Outcome { request, .. } if *request == asked);
+        phone.read.iter().any(is_it)
+    };
+    let until = common::deadline(Duration::from_secs(10));
+    screens(false);
+    while !is_refused(&mut phone) {
+        assert!(Instant::now() < until, "the setting was never read");
+    }
+    phone.read.clear();
+    say("bravo");
+    std::thread::sleep(Duration::from_millis(500) * common::patience());
+    is_refused(&mut phone);
+    assert!(!phone.read.iter().any(draws));
+
+    // Back on, the screen comes whole.
+    screens(true);
+    phone.state("the screen again", |p| {
+        matches!(p, Holds::Grid { .. }).then_some(())
+    });
+
+    let sessions = server.home.join(".claude/sessions");
+    std::fs::remove_dir_all(&sessions).unwrap();
+    // At once, whatever the sidebar last read.
+    assert!(is_refused(&mut phone));
+    phone.read.clear();
+    say("delta");
+    std::thread::sleep(Duration::from_millis(500) * common::patience());
+    is_refused(&mut phone);
+    assert!(!phone.read.iter().any(draws));
+}
+
+/// With the phone app off, nothing is there for a phone.
+#[test]
+fn a_phone_is_refused_everything_while_the_phone_app_is_off() {
+    let server = TestServer::start();
+    server.attach(100, 30).wait_text("$");
+    let mut phone = TestFrontend::connect(&server, Frontend::Phone, &[Part::Tabs]);
+    let tab = tabs_of(&server).remove(0).0;
+    let why = refused(phone.run(names::MARK_SEEN, Target::Tab { tab }, &[]));
+    assert!(why.contains("phone app is off"), "{why}");
+    let offers = phone.ask(Wanted::Offers {
+        on: Target::Nothing,
+    });
+    assert!(matches!(offers, Reply::Refused { .. }), "{offers:?}");
+    let is_state = |m: &ServerMessage| matches!(m, ServerMessage::State { .. });
+    assert!(!phone.read.iter().any(is_state), "{:#?}", phone.read);
+}
+
+#[test]
+fn a_frontends_own_action_is_refused_by_name() {
+    let server = started();
+    let mut frontend = TestFrontend::connect(&server, Frontend::Terminal, &[]);
+    let why = refused(frontend.run("next-tab", Target::Nothing, &[]));
+    assert!(why.contains("frontend's own"), "{why}");
+    assert!(!frontend.welcome.actions.iter().any(|a| a == "next-tab"));
+    // Nor is one that acts on what a terminal has in front.
+    refused(frontend.run("toggle-theme", Target::Nothing, &[]));
+    assert!(!frontend.welcome.actions.iter().any(|a| a == "toggle-theme"));
+    refused(frontend.run("no-such-action", Target::Nothing, &[]));
+}
+
+#[test]
+fn closing_a_tab_whose_program_is_on_another_screen_asks_first() {
+    let server = started();
+    let (tab, pane) = new_tab(&server, "build");
+    let shown = format!("%{}", pane.0);
+    server.ok(&["send-keys", "-t", &shown, "-l", "sleep 600"]);
+    server.ok(&["send-keys", "-t", &shown, "Enter"]);
+    let mut asking = TestFrontend::connect(&server, Frontend::Mac, &[]);
+    let on = Target::Tab { tab: tab.clone() };
+    let mut other = TestFrontend::connect(&server, Frontend::Terminal, &[]);
+    other.looks(&tab, &[(&pane, 80, 20)]);
+
+    let offers = |frontend: &mut TestFrontend| match frontend.ask(Wanted::Offers { on: on.clone() })
+    {
+        Reply::Offers { offers } => offers,
+        other => panic!("{other:?}"),
+    };
+    let until = common::deadline(Duration::from_secs(10));
+    loop {
+        let close = offers(&mut asking);
+        let close = close.iter().find(|o| o.action == names::CLOSE_TAB).unwrap();
+        assert!(close.allowed);
+        if close.asks {
+            break;
+        }
+        assert!(Instant::now() < until, "the program never ran");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let ask = |asking: &mut TestFrontend| match asking.run(names::CLOSE_TAB, on.clone(), &[]) {
+        Outcome::Asks { question } => question,
+        other => panic!("{other:?}"),
+    };
+    let question = ask(&mut asking);
+    assert_eq!(question.about, on);
+    assert!(question.list[0].contains("sleep 600"), "{question:?}");
+    assert!(question.list[0].contains("build"), "{question:?}");
+    assert!(matches!(question.takes, Asked::Choices { .. }));
+
+    let mut answers = |question, answer| {
+        asking.asked += 1;
+        asking.say(FrontendMessage::Answer {
+            request: RequestId(asking.asked),
+            question,
+            answer,
+        });
+        asking.outcome()
+    };
+    let is_open = || tabs_of(&server).iter().any(|(t, _)| *t == tab);
+    let left = answers(question.id, Answer::Closed);
+    assert!(matches!(left, Outcome::Done(_)), "{left:?}");
+    assert!(is_open(), "closed with no yes");
+    let question = ask(&mut asking);
+    let yes = Answer::Choice {
+        value: "yes".into(),
+    };
+    asking.asked += 1;
+    asking.say(FrontendMessage::Answer {
+        request: RequestId(asking.asked),
+        question: question.id,
+        answer: yes,
+    });
+    let done = asking.outcome();
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    wait_until(&server, "the tab closed", || !is_open());
+}
+
+#[test]
+fn a_tab_in_front_of_a_focused_frontend_is_seen() {
+    let server = started();
+    let (tab, pane) = new_tab(&server, "claude");
+    stand_in(&server, &pane);
+    let shown = format!("%{}", pane.0);
+    let mut frontend = TestFrontend::connect(&server, Frontend::Terminal, &[Part::Tabs]);
+    server.ok(&["set", "-t", &shown, "@agent_state", "done"]);
+    frontend.changed("the tab unseen", |c| {
+        matches!(c, Change::Tab { tab: t } if t.id == tab && !t.seen).then_some(())
+    });
+    frontend.looks(&tab, &[(&pane, 80, 20)]);
+    frontend.changed("the tab seen", |c| {
+        matches!(c, Change::Tab { tab: t } if t.id == tab && t.seen).then_some(())
+    });
+}
+
+#[test]
+fn a_pane_takes_the_keys_and_the_size_of_the_frontend_used_last() {
+    let server = TestServer::start();
+    let mut terminal = server.attach(100, 30);
+    terminal.wait_text("$");
+    let (tab, pane) = tabs_of(&server).remove(0);
+    let parts = [Part::Grid { pane: pane.clone() }];
+    let mut frontend = TestFrontend::connect(&server, Frontend::Terminal, &parts);
+    let size = |server: &TestServer| {
+        let pane = &server.list()["sessions"][0]["tabs"][0]["panes"][0];
+        (
+            pane["cols"].as_u64().unwrap(),
+            pane["rows"].as_u64().unwrap(),
+        )
+    };
+    let own = size(&server);
+    // Only connected, it takes no size from the terminal in use.
+    frontend.say(FrontendMessage::Looking(Looking {
+        tab: Some(tab.clone()),
+        panes: vec![OnScreen {
+            pane: pane.clone(),
+            cols: 41,
+            rows: 12,
+        }],
+        focused: false,
+    }));
+    frontend.ask(Wanted::Offers {
+        on: Target::Nothing,
+    });
+    assert_eq!(size(&server), own);
+    frontend.looks(&tab, &[(&pane, 41, 12)]);
+    wait_until(&server, "the frontend's size", || size(&server) == (41, 12));
+
+    let held = Held::default();
+    let mut key = |code| {
+        frontend.say(FrontendMessage::Input {
+            pane: pane.clone(),
+            input: Input::Key { code, held },
+        });
+    };
+    "echo from-a-frontend"
+        .chars()
+        .for_each(|c| key(KeyCode::Char(c)));
+    key(KeyCode::Enter);
+    wait_until(&server, "what was typed run", || {
+        let screen = server.ok(&["capture-pane", "-t", &format!("%{}", pane.0)]);
+        screen.lines().any(|l| l.trim() == "from-a-frontend")
+    });
+    frontend.changed("the pane's screen", |c| {
+        matches!(c, Change::Grid { .. } | Change::Whole { .. }).then_some(())
+    });
+
+    terminal.type_text("x");
+    wait_until(&server, "the terminal's size", || size(&server) == own);
+}
+
+#[test]
+fn a_claude_starts_in_any_directory_for_a_frontend_on_the_computer() {
+    let server = started();
+    let place = server.dir.path().join("work");
+    std::fs::create_dir_all(&place).unwrap();
+    let mut frontend = TestFrontend::connect(&server, Frontend::Mac, &[]);
+    let place = place.to_string_lossy().into_owned();
+    let done = frontend.run(names::NEW_CLAUDE, Target::Nothing, &[("place", &place)]);
+    let Outcome::Done(done) = done else {
+        panic!("{done:?}");
+    };
+    let tabs = tabs_of(&server).into_iter();
+    let tab = tabs.map(|(tab, _)| tab).max().unwrap();
+    assert_eq!(done.go, Some(Go::Tab { tab }));
+}
+
+#[cfg(feature = "phone")]
+#[test]
+fn a_phone_is_paired_by_the_frontend_used_last_on_the_computer() {
+    let server = started();
+    let mut mac = TestFrontend::connect(&server, Frontend::Mac, &[Part::Jobs]);
+    let tab = tabs_of(&server).remove(0).0;
+    mac.looks(&tab, &[]);
+    // Answered once the server has taken what was said before it.
+    mac.ask(Wanted::Offers {
+        on: Target::Nothing,
+    });
+    let mut phone = TestFrontend::connect(&server, Frontend::Phone, &[Part::Jobs]);
+    let started = phone.run(names::PAIR_PHONE, Target::Nothing, &[("device", "iPhone")]);
+    let Outcome::Started { job } = started else {
+        panic!("{started:?}");
+    };
+    let question = mac.wait("the question", |m| match m {
+        ServerMessage::Question { question } => Some(question.clone()),
+        _ => None,
+    });
+    assert_eq!(question.takes, Asked::Words);
+    assert!(question.words.contains("iPhone"));
+    mac.asked += 1;
+    mac.say(FrontendMessage::Answer {
+        request: RequestId(mac.asked),
+        question: question.id,
+        answer: Answer::Closed,
+    });
+    mac.outcome();
+    phone.changed("the job's end", |c| {
+        matches!(c, Change::Job { job: j } if j.id == job && j.end.is_some()).then_some(())
+    });
+    let is_asked = |m: &ServerMessage| matches!(m, ServerMessage::Question { .. });
+    assert!(!phone.read.iter().any(is_asked));
+}
+
+/// The numbers go on across an upgrade, as the connections do.
+#[test]
+fn an_upgrade_keeps_the_frontends_connected_and_what_they_missed() {
+    let server = started();
+    let parts = [Part::Tabs];
+    let whole = |p: &Holds| matches!(p, Holds::Tabs { .. }).then_some(());
+    let mut left = TestFrontend::connect(&server, Frontend::Mac, &parts);
+    left.state("the tabs", whole);
+    let mut frontend = TestFrontend::connect(&server, Frontend::Terminal, &parts);
+    frontend.state("the tabs", whole);
+    let (kept, pane) = new_tab(&server, "kept");
+    let is_named = |c: &Change, id: &TabId, name: &str| matches!(c, Change::Tab { tab } if tab.id == *id && tab.name.contains(name));
+    let told = |c: &Change| is_named(c, &kept, "kept").then_some(());
+    left.changed("the tab", told);
+    frontend.changed("the tab", told);
+    // A phone's followed screen, held to its pane's Claude in the new build
+    // too, goes on as it was.
+    let (_, claude) = new_tab(&server, "claude");
+    stand_in(&server, &claude);
+    let screens = [Part::Grid {
+        pane: claude.clone(),
+    }];
+    let mut phone = TestFrontend::connect(&server, Frontend::Phone, &screens);
+    phone.state("the screen", |p| {
+        matches!(p, Holds::Grid { .. }).then_some(())
+    });
+    let last = Last {
+        run: left.welcome.run.clone(),
+        change: left.change,
+        parts: parts.to_vec(),
+    };
+    drop(left);
+
+    // A question open as the server restarts is taken down.
+    let id = format!("%{}", pane.0);
+    server.ok(&["send-keys", "-t", &id, "-l", "sleep 600"]);
+    server.ok(&["send-keys", "-t", &id, "Enter"]);
+    let mut other = TestFrontend::connect(&server, Frontend::Terminal, &[]);
+    other.looks(&kept, &[(&pane, 80, 20)]);
+    let on = Target::Tab { tab: kept.clone() };
+    let until = common::deadline(Duration::from_secs(10));
+    let question = loop {
+        let offers = frontend.ask(Wanted::Offers { on: on.clone() });
+        let Reply::Offers { offers } = offers else {
+            panic!("{offers:?}");
+        };
+        if offers
+            .iter()
+            .any(|o| o.action == names::CLOSE_TAB && o.asks)
+        {
+            break match frontend.run(names::CLOSE_TAB, on, &[]) {
+                Outcome::Asks { question } => question.id,
+                other => panic!("{other:?}"),
+            };
+        }
+        assert!(Instant::now() < until, "the program never ran");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+
+    let (code, out, err) = server.run(&["upgrade"]);
+    assert_eq!(code, 0, "{out}{err}\nserver log: {}", server.log());
+    frontend.wait("the question gone", |m| {
+        matches!(m, ServerMessage::QuestionGone { question: q } if *q == question).then_some(())
+    });
+    let (after, _) = new_tab(&server, "after");
+    let told = |c: &Change| is_named(c, &after, "after").then_some(());
+    frontend.changed("the tab opened in the new build", told);
+    let is_state = |m: &ServerMessage| matches!(m, ServerMessage::State { .. });
+    assert!(!frontend.read.iter().any(is_state), "{:#?}", frontend.read);
+    let flagged = frontend.run(names::FLAG, Target::Tab { tab: after.clone() }, &[]);
+    assert!(matches!(flagged, Outcome::Done(_)), "{flagged:?}");
+
+    let typed = format!("%{}", claude.0);
+    server.ok(&["send-keys", "-t", &typed, "-l", "x"]);
+    phone.changed("its screen", |c| {
+        matches!(c, Change::Grid { .. }).then_some(())
+    });
+    assert!(!phone.read.iter().any(is_state), "{:#?}", phone.read);
+
+    let mut back = TestFrontend::connect_again(&server, Frontend::Mac, &parts, Some(last.clone()));
+    assert_eq!(back.welcome.run, last.run);
+    back.changed("the tab missed", told);
+    assert!(!back.read.iter().any(is_state), "{:#?}", back.read);
+    assert!(back.change > last.change);
+}
+
+/// A build of another version of the protocol, stood in for by one whose
+/// handover says it was written in another.
+#[test]
+fn an_upgrade_to_another_version_of_the_protocol_says_so_and_ends_the_connection() {
+    use std::os::unix::fs::PermissionsExt;
+    let (server, bin) = TestServer::start_from_copy();
+    server.attach(100, 30).wait_text("$");
+    let mut frontend = TestFrontend::connect(&server, Frontend::Terminal, &[Part::Tabs]);
+    frontend.state("the tabs", |p| {
+        matches!(p, Holds::Tabs { .. }).then_some(())
+    });
+    let last = Last {
+        run: frontend.welcome.run.clone(),
+        change: frontend.change,
+        parts: vec![Part::Tabs],
+    };
+    let real = bin.with_file_name("switchboard-real");
+    std::fs::rename(&bin, &real).unwrap();
+    let real = real.to_string_lossy().into_owned();
+    let older = format!(
+        r#"#!/bin/sh
+if [ "$2" = --handover ]; then
+  sed 's/"protocol":{VERSION},/"protocol":999,/g' "$3" > "$3.other" && mv "$3.other" "$3"
+fi
+exec "{real}" "$@"
+"#
+    );
+    std::fs::write(&bin, older).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (code, out, err) = server.run(&["upgrade"]);
+    assert_eq!(code, 0, "{out}{err}\nserver log: {}", server.log());
+    frontend.wait("the version", |m| {
+        matches!(m, ServerMessage::Version { version: VERSION }).then_some(())
+    });
+    assert!(frontend.wire.has_ended());
+    // Nothing of what it was sent is kept for it.
+    let parts = [Part::Tabs];
+    let mut back = TestFrontend::connect_again(&server, Frontend::Terminal, &parts, Some(last));
+    back.state("the tabs whole", |p| {
+        matches!(p, Holds::Tabs { .. }).then_some(())
+    });
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let run = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output();
+    assert!(run.unwrap().status.success(), "git {args:?}");
+}
+
+#[test]
+fn taking_a_pr_out_of_the_merge_queue_asks_first() {
+    let server = started();
+    let repo = server.dir.path().join("widgets");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    let queue = repo.join(".git/pr.queue");
+    let prs = json!([{ "number": 41, "path": repo }, { "number": 42, "path": repo }]);
+    std::fs::write(&queue, json!({ "prs": prs }).to_string()).unwrap();
+    server.ok(&["new-tab", "-d", "-c", &repo.to_string_lossy()]);
+
+    let mut frontend = TestFrontend::connect(&server, Frontend::Terminal, &[Part::Views]);
+    let leaves = "leave-merge-queue";
+    assert!(frontend.welcome.options.iter().any(|o| o == leaves));
+    let landing = |views: &[switchboard_protocol::state::View]| {
+        let view = views.iter().find(|v| v.id.0 == "landing")?;
+        let mut items = view.groups.iter().flat_map(|g| &g.items);
+        let item = items.find(|i| i.id.0.contains("41"))?;
+        let offer = item.offers.iter().find(|o| o.action == leaves)?;
+        assert!(offer.asks && offer.allowed, "{offer:?}");
+        Some((view.id.clone(), item.id.clone()))
+    };
+    let (view, item): (ViewId, ItemId) = frontend.wait("the PR landing", |m| match m {
+        ServerMessage::State { parts, .. } => parts.iter().find_map(|p| match p {
+            Holds::Views { views } => landing(views),
+            _ => None,
+        }),
+        ServerMessage::Changed { to, .. } => match &**to {
+            Change::View { view } => landing(std::slice::from_ref(view)),
+            _ => None,
+        },
+        _ => None,
+    });
+    let queued = || {
+        let read = std::fs::read_to_string(&queue).unwrap();
+        let read: serde_json::Value = serde_json::from_str(&read).unwrap();
+        let prs = read["prs"].as_array().unwrap().iter();
+        prs.map(|p| p["number"].as_u64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let on = Target::Item { view, item };
+    let asked = frontend.run(leaves, on, &[]);
+    let Outcome::Asks { question } = asked else {
+        panic!("{asked:?}");
+    };
+    assert!(question.words.contains("#41"), "{question:?}");
+    assert_eq!(queued(), [41, 42]);
+    frontend.asked += 1;
+    frontend.say(FrontendMessage::Answer {
+        request: RequestId(frontend.asked),
+        question: question.id,
+        answer: Answer::Choice {
+            value: "yes".into(),
+        },
+    });
+    let done = frontend.outcome();
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    assert_eq!(queued(), [42]);
+}
+
+#[test]
+fn a_setting_takes_no_folder_that_isnt_there() {
+    let server = started();
+    let mut frontend = TestFrontend::connect(&server, Frontend::Mac, &[]);
+    let mut set = |value: &str| {
+        let on = Target::Setting {
+            setting: "new_tab_home".into(),
+        };
+        frontend.run(names::SET, on, &[("value", value)])
+    };
+    let here = server.dir.path().to_string_lossy().into_owned();
+    assert!(matches!(set(&here), Outcome::Done(_)));
+    let why = refused(set(&format!("{here}/nowhere")));
+    assert!(why.contains("isn't a folder"), "{why}");
+    assert!(matches!(set(""), Outcome::Done(_)));
+}
+
+#[test]
+fn a_picture_sent_reaches_a_claude_with_the_message_that_names_it() {
+    let server = started();
+    let (_, pane) = tabs_of(&server).remove(0);
+    stand_in(&server, &pane);
+    let mut frontend = TestFrontend::connect(&server, Frontend::Terminal, &[]);
+    let png = [&b"\x89PNG\r\n\x1a\n"[..], &[0; 32]].concat();
+    frontend.asked += 1;
+    let request = RequestId(frontend.asked);
+    frontend.say(FrontendMessage::Picture {
+        request: request.clone(),
+        name: "shot.png".into(),
+        data: switchboard::util::base64(&png),
+    });
+    let picture = frontend.wait("the picture kept", |m| match m {
+        ServerMessage::Reply { request: of, reply } if *of == request => match reply {
+            Reply::Kept { picture } => Some(picture.clone()),
+            other => panic!("{other:?}"),
+        },
+        _ => None,
+    });
+    let file = server.state.join("phone/images").join(&picture.0);
+    assert_eq!(std::fs::read(&file).unwrap(), png);
+    let on = Target::Pane { pane: pane.clone() };
+    let given = [("words", "look at this"), ("pictures", picture.0.as_str())];
+    let sent = frontend.run(names::MESSAGE, on, &given);
+    assert!(matches!(sent, Outcome::Done(_)), "{sent:?}");
+    let shown = format!("%{}", pane.0);
+    wait_until(&server, "the message with the picture's path", || {
+        let screen = server.ok(&["capture-pane", "-t", &shown]);
+        let screen: String = screen.split_whitespace().collect();
+        screen.contains("lookatthis") && screen.contains(&picture.0)
+    });
+}
+
+#[test]
+fn a_pr_read_whole_is_the_one_the_pr_view_shows() {
+    let server = started();
+    let (_, pane) = tabs_of(&server).remove(0);
+    let cache = server.home.join(".cache/switchboard/pr-view");
+    std::fs::create_dir_all(&cache).unwrap();
+    let check = |name: &str, conclusion: &str| json!({ "__typename": "CheckRun", "name": name, "status": "COMPLETED", "conclusion": conclusion });
+    // The copy M-v last read, which it opens on.
+    let read = json!({
+        "number": 41, "title": "Time the redraw", "url": "https://github.com/acme/notes/pull/41",
+        "state": "OPEN", "body": "Both fixture sets.",
+        "last": { "nodes": [{ "commit": { "statusCheckRollup": { "contexts": { "nodes": [
+            check("Clippy", "FAILURE"), check("Formatting", "SUCCESS"),
+        ] } } } }] },
+    });
+    std::fs::write(cache.join("acme%notes#41.json"), read.to_string()).unwrap();
+    let shown = format!("%{}", pane.0);
+    server.ok(&["set", "-t", &shown, "@tab_prs", "acme/notes#41"]);
+    server.ok(&["set", "-t", &shown, "@tab_prs_made", "acme/notes#41"]);
+
+    let mut frontend = TestFrontend::connect(&server, Frontend::Terminal, &[]);
+    let id = PrId("acme/notes#41".into());
+    let until = common::deadline(Duration::from_secs(10));
+    let pr = loop {
+        match frontend.ask(Wanted::Pr { pr: id.clone() }) {
+            Reply::Pr { pr } => break pr,
+            other => assert!(Instant::now() < until, "{other:?}"),
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(pr.pr.title, "Time the redraw");
+    assert_eq!(pr.text.as_deref(), Some("Both fixture sets."));
+    let mut checks: Vec<_> = pr
+        .checks
+        .iter()
+        .map(|c| (c.name.as_str(), c.state))
+        .collect();
+    checks.sort_by_key(|(name, _)| *name);
+    use switchboard_protocol::state::CheckState;
+    assert_eq!(
+        checks,
+        [
+            ("Clippy", CheckState::Failed),
+            ("Formatting", CheckState::Passed)
+        ]
+    );
+    assert_eq!((pr.pr.checks.failed, pr.pr.checks.passed), (1, 1));
+
+    // Read again only while its service is on, as the offer says.
+    let on = Target::Pr { pr: id };
+    common::write_settings(&server.home, json!({ "phone": true, "github": false }));
+    let until = common::deadline(Duration::from_secs(10));
+    loop {
+        let ran = frontend.run(names::READ_AGAIN, on.clone(), &[]);
+        if matches!(ran, Outcome::Refused { .. }) {
+            break;
+        }
+        assert!(Instant::now() < until, "{ran:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Claude Code's hook for `pane`'s Claude, as `switchboard hook` sends it.
+fn hook(server: &TestServer, pane: &str, input: &serde_json::Value) {
+    let event = input["hook_event_name"].as_str().unwrap().to_string();
+    let msg = switchboard::mux::proto::ClientMsg::Command {
+        args: vec!["hook".into(), event],
+        cwd: server.dir.path().to_path_buf(),
+        pane: Some(pane.to_string()),
+        stdin: Some(input.to_string().into_bytes()),
+        by_hand: false,
+    };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = switchboard::mux::socket::run_command_at(&server.socket(), &msg, &mut out, &mut err);
+    assert_eq!(code, 0, "{}", String::from_utf8_lossy(&err));
+}
+
+/// A ticket's line in the list follows the copy it was read from, each time
+/// that is read again.
+#[test]
+fn a_tickets_line_follows_what_is_read_of_it() {
+    use switchboard_protocol::state::TicketState;
+    let server = started();
+    let (_, pane) = tabs_of(&server).remove(0);
+    let issues = server
+        .home
+        .join(".cache/switchboard/ticket-view/issues/acme/notes");
+    std::fs::create_dir_all(&issues).unwrap();
+    let write = |state: &str| {
+        let issue = json!({ "number": 163, "title": "Time it", "body": "Today.", "state": state });
+        std::fs::write(issues.join("163.json"), issue.to_string()).unwrap();
+    };
+    write("open");
+    let shown = format!("%{}", pane.0);
+    server.ok(&["set", "-t", &shown, "@tab_ticket", "acme/notes#163"]);
+    let mut frontend = TestFrontend::connect(&server, Frontend::Mac, &[Part::Tickets]);
+    let until = common::deadline(Duration::from_secs(10));
+    let ticket = switchboard_protocol::TicketId("acme/notes#163".into());
+    loop {
+        match frontend.ask(Wanted::Ticket {
+            ticket: ticket.clone(),
+        }) {
+            Reply::Ticket { ticket } => {
+                assert_eq!(ticket.ticket.state, Some(TicketState::Open));
+                break;
+            }
+            other => assert!(Instant::now() < until, "{other:?}"),
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(20));
+    write("closed");
+    server.ok(&["set", "-t", &shown, "@mine", "again"]);
+    frontend.changed("the ticket done", |c| {
+        matches!(c, Change::Ticket { ticket: t } if t.id == ticket && t.state == Some(TicketState::Done))
+            .then_some(())
+    });
+
+    // Its line goes on in a new build, where nothing has read it.
+    frontend.read.clear();
+    let (code, out, err) = server.run(&["upgrade"]);
+    assert_eq!(code, 0, "{out}{err}\nserver log: {}", server.log());
+    std::thread::sleep(Duration::from_secs(12) * common::patience());
+    frontend.ask(Wanted::Offers {
+        on: Target::Nothing,
+    });
+    let is_blank = |m: &ServerMessage| match m {
+        ServerMessage::Changed { to, .. } => {
+            matches!(&**to, Change::Ticket { ticket: t } if t.title.is_empty() || t.state.is_none())
+        }
+        _ => false,
+    };
+    assert!(!frontend.read.iter().any(is_blank), "{:#?}", frontend.read);
+}
+
+/// A reminder come due in the tab in front is done with once the frontend is
+/// used there.
+#[test]
+fn a_reminder_due_in_front_is_done_with_by_typing_there() {
+    let server = started();
+    let (tab, pane) = tabs_of(&server).remove(0);
+    let mut frontend = TestFrontend::connect(&server, Frontend::Mac, &[Part::Notifications]);
+    frontend.looks(&tab, &[(&pane, 80, 24)]);
+    let shown = format!("@{}", tab.0);
+    let reminder = || server.ok(&["show", "-t", &shown, "@remind_at"]);
+    // Past what seeing the tab as it came in front clears.
+    std::thread::sleep(Duration::from_secs(2) * common::patience());
+    let due = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    server.ok(&["set", "-t", &shown, "@remind_at", &due.to_string()]);
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(reminder().trim(), due.to_string());
+    let is_read = frontend.changed("the reminder told", |c| match c {
+        Change::Notification { notification: n } if n.text.contains("Reminder") => Some(n.read),
+        _ => None,
+    });
+    assert!(is_read, "in front already, it raises no banner");
+    frontend.say(FrontendMessage::Input {
+        pane: pane.clone(),
+        input: Input::Paste { text: "x".into() },
+    });
+    wait_until(&server, "the reminder done with", || {
+        reminder().trim().is_empty()
+    });
+}
+
+/// A notice about the tab in front of a focused frontend is told, read
+/// already, so nobody shows a banner for it.
+#[test]
+fn a_notice_of_the_tab_in_front_comes_read() {
+    let server = started();
+    let (tab, pane) = new_tab(&server, "claude");
+    let (behind, other) = new_tab(&server, "behind");
+    stand_in(&server, &pane);
+    stand_in(&server, &other);
+    let parts = [Part::Notifications];
+    let mut frontend = TestFrontend::connect(&server, Frontend::Mac, &parts);
+    frontend.state("the notifications", |p| {
+        matches!(p, Holds::Notifications { .. }).then_some(())
+    });
+    frontend.say(FrontendMessage::Notifications { shows: true });
+    frontend.looks(&tab, &[(&pane, 80, 20)]);
+    let mut read_of = |tab: &TabId, pane: &PaneId| {
+        let asks = json!({
+            "hook_event_name": "Notification",
+            "message": "Claude needs your permission",
+            "notification_type": "permission_prompt",
+        });
+        let id = format!("%{}", pane.0);
+        hook(&server, &id, &asks);
+        frontend.changed("the notice", |c| match c {
+            Change::Notification { notification: n } if n.tab.as_ref() == Some(tab) => Some(n.read),
+            _ => None,
+        })
+    };
+    assert!(read_of(&tab, &pane));
+    assert!(!read_of(&behind, &other));
+}
+
+/// An option chosen on a notification brings the next question's, which no
+/// hook tells of.
+#[test]
+fn an_answer_from_a_notification_brings_the_next_question() {
+    let server = started();
+    let (_, pane) = new_tab(&server, "claude");
+    stand_in(&server, &pane);
+    let shown = format!("%{}", pane.0);
+    let question = |name: &str, words: &str| {
+        let text = format!(
+            "───\n{words}\n❯ 1. Yes\n  2. No\n  3. Type something.\n\nEnter to select · Esc to cancel\n"
+        );
+        let file = server.home.join(name);
+        std::fs::write(&file, text).unwrap();
+        let print =
+            r#"printf '\033[H\033[2J\033[3J'; while IFS= read -r l; do printf '%s\n' "$l"; done"#;
+        format!("{print} < '{}'", file.display())
+    };
+    let (first, then) = (
+        question("first", "Which one?"),
+        question("then", "And where?"),
+    );
+    let line = format!("{first}; read -r l; {then}; while read -r l; do :; done");
+    server.ok(&["send-keys", "-t", &shown, "-l", &line]);
+    server.ok(&["send-keys", "-t", &shown, "Enter"]);
+    wait_until(&server, "the question", || {
+        let screen = server.ok(&["capture-pane", "-t", &shown]);
+        screen.lines().any(|l| l.trim() == "Which one?") && screen.contains("Esc to cancel")
+    });
+    let mut frontend = TestFrontend::connect(&server, Frontend::Mac, &[Part::Notifications]);
+    frontend.state("the notifications", |p| {
+        matches!(p, Holds::Notifications { .. }).then_some(())
+    });
+    frontend.say(FrontendMessage::Notifications { shows: true });
+    let call = json!({
+        "hook_event_name": "PreToolUse",
+        "tool_name": "AskUserQuestion",
+        "tool_input": { "questions": [{ "question": "Which one?", "options": [] }] },
+    });
+    hook(&server, &shown, &call);
+    let mut asked = call.clone();
+    asked["hook_event_name"] = "PermissionRequest".into();
+    hook(&server, &shown, &asked);
+    let told = json!({
+        "hook_event_name": "Notification",
+        "message": "Claude has a question",
+        "notification_type": "permission_prompt",
+    });
+    hook(&server, &shown, &told);
+    let mut asks = |words: &str| {
+        frontend.changed(words, |c| match c {
+            Change::Notification { notification: n } if n.text.contains(words) => n.asks.clone(),
+            _ => None,
+        })
+    };
+    let ask = asks("Which one?");
+    let on = Target::Prompt {
+        prompt: ask.prompt.unwrap(),
+    };
+    let mut other = TestFrontend::connect(&server, Frontend::Mac, &[]);
+    let done = other.run(names::ANSWER, on, &[("choice", &ask.answers[0].value)]);
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    // The stand-in reads a line, the answer a key.
+    server.ok(&["send-keys", "-t", &shown, "Enter"]);
+    asks("And where?");
+}
+
+/// The views nobody has open in mission control are read for a frontend, and
+/// stay as they were across an upgrade until the new build has read them.
+#[test]
+fn the_views_are_read_and_stay_across_an_upgrade() {
+    use switchboard_protocol::state::{Standing, View};
+    let server = started();
+    // A Claude session no tab runs, its project's folder named for where it ran.
+    let ran = server.home.canonicalize().unwrap().join("work");
+    std::fs::create_dir_all(&ran).unwrap();
+    let ran = ran.to_string_lossy().into_owned();
+    let project: String = ran
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let project = server.home.join(".claude/projects").join(project);
+    std::fs::create_dir_all(&project).unwrap();
+    let now = jiff::Timestamp::now().to_string();
+    let line = json!({
+        "type": "user", "cwd": ran, "timestamp": now,
+        "message": { "role": "user", "content": "Time the redraw" },
+    });
+    std::fs::write(project.join("s-past.jsonl"), format!("{line}\n")).unwrap();
+    let mut frontend = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
+    let is_read = |v: &View| {
+        let is_one = ["Usage", "Resources", "Reopen"].contains(&v.title.as_str());
+        is_one && v.standing != Standing::Loading
+    };
+    let mut read = frontend.state("the views", |p| match p {
+        Holds::Views { views } => Some(views.clone()),
+        _ => None,
+    });
+    read.retain(is_read);
+    while read.len() < 3 {
+        let view = frontend.changed("a view read", |c| match c {
+            Change::View { view } if is_read(view) => Some(view.clone()),
+            _ => None,
+        });
+        read.retain(|v| v.id != view.id);
+        read.push(view);
+    }
+    let lists_it = |v: &View| format!("{:?}", v.groups).contains("s-past");
+    if !read.iter().any(lists_it) {
+        frontend.changed("the past session", |c| {
+            matches!(c, Change::View { view } if lists_it(view)).then_some(())
+        });
+    }
+    frontend.read.clear();
+    let (code, out, err) = server.run(&["upgrade"]);
+    assert_eq!(code, 0, "{out}{err}\nserver log: {}", server.log());
+    std::thread::sleep(Duration::from_secs(12) * common::patience());
+    frontend.ask(Wanted::Offers {
+        on: Target::Nothing,
+    });
+    let goes_blank = |m: &ServerMessage| match m {
+        ServerMessage::Changed { to, .. } => {
+            matches!(&**to, Change::View { view } if view.standing == Standing::Loading
+                && read.iter().any(|r| r.id == view.id))
+        }
+        _ => false,
+    };
+    assert!(
+        !frontend.read.iter().any(goes_blank),
+        "{:#?}",
+        frontend.read
+    );
+}
+
+/// A picture a Claude showed is a phone's to read only while it is sent
+/// that Claude's pictures.
+#[test]
+fn a_phone_reads_a_shown_picture_only_while_it_is_sent_it() {
+    let server = started();
+    let (_, pane) = tabs_of(&server).remove(0);
+    stand_in(&server, &pane);
+    let id = format!("%{}", pane.0);
+    let dir = server.home.join(".claude/projects/shown");
+    std::fs::create_dir_all(&dir).unwrap();
+    let sessions = std::fs::read_dir(server.home.join(".claude/sessions")).unwrap();
+    for session in sessions {
+        let read = std::fs::read_to_string(session.unwrap().path()).unwrap();
+        let read: serde_json::Value = serde_json::from_str(&read).unwrap();
+        let line = json!({ "type": "user", "message": { "content": "show me" } });
+        let name = format!("{}.jsonl", read["sessionId"].as_str().unwrap());
+        std::fs::write(dir.join(name), format!("{line}\n")).unwrap();
+    }
+    let file = server.dir.path().join("a.png");
+    common::four_colours(&file, 16);
+    let images = server.state.join("phone/images");
+    let shown = || std::fs::read_dir(&images).ok()?.next()?.ok();
+    wait_until(&server, "the picture kept", || {
+        server.ok(&["look", "-t", &id, file.to_str().unwrap()]);
+        std::thread::sleep(Duration::from_millis(200));
+        shown().is_some()
+    });
+    let name = shown().unwrap().file_name().into_string().unwrap();
+    let picture = switchboard_protocol::PictureId(name);
+    let mut phone = TestFrontend::connect(&server, Frontend::Phone, &[]);
+    let mut comes = |on: bool| {
+        common::write_settings(
+            &server.home,
+            json!({ "phone": true, "phone_look_pictures": on }),
+        );
+        let until = common::deadline(Duration::from_secs(10));
+        loop {
+            let reply = phone.ask(Wanted::Picture {
+                picture: picture.clone(),
+            });
+            if matches!(reply, Reply::Picture { .. }) == on {
+                break;
+            }
+            assert!(Instant::now() < until, "{reply:?}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    comes(true);
+    comes(false);
+    // Nor once nothing says any more which Claude showed it.
+    new_tab(&server, "another");
+    server.ok(&["kill-pane", "-t", &id]);
+    wait_until(&server, "its tab closed", || tabs_of(&server).len() == 1);
+    comes(false);
+}
+
+/// A phone saying it has a tab in front counts only for one it may see, and
+/// only while the phone app is on.
+#[test]
+fn a_phone_looks_only_at_the_tabs_it_may_see() {
+    let server = started();
+    let shell_tab = tabs_of(&server).remove(0).0;
+    let (tab, pane) = new_tab(&server, "claude");
+    stand_in(&server, &pane);
+    new_tab(&server, "in front");
+    let mut phone = TestFrontend::connect(&server, Frontend::Phone, &[]);
+    let id = |tab: &TabId| format!("@{}", tab.0);
+    // A finished tab's mark, which seeing the tab takes away.
+    let is_ready =
+        |tab: &TabId| server.run(&["show", "-t", &id(tab), "@tab_ready"]).1.trim() == "1";
+    for tab in [&shell_tab, &tab] {
+        server.ok(&["set", "-t", &id(tab), "@tab_ready", "1"]);
+        assert!(is_ready(tab));
+    }
+    phone.looks(&shell_tab, &[]);
+    phone.ask(Wanted::Offers {
+        on: Target::Nothing,
+    });
+    std::thread::sleep(Duration::from_millis(1500) * common::patience());
+    assert!(is_ready(&shell_tab));
+    phone.looks(&tab, &[]);
+    wait_until(&server, "the Claude tab seen", || !is_ready(&tab));
+}
+
+/// A page a frontend opens in a web view of its own is counted once in the
+/// request audit, one it was told to go to as one it went to by itself.
+#[cfg(feature = "browser")]
+#[test]
+fn a_page_a_frontend_opens_is_counted_once() {
+    let server = started();
+    let (tab, pane) = new_tab(&server, "page");
+    // As the browser view marks its own pane.
+    server.ok(&[
+        "set",
+        "-p",
+        "-t",
+        &format!("%{}", pane.0),
+        "@browse_view",
+        "1",
+    ]);
+    server.ok(&[
+        "set",
+        "-t",
+        &format!("@{}", tab.0),
+        "@tab_browse",
+        "https://start.example.com/",
+    ]);
+    let mut frontend = TestFrontend::connect(&server, Frontend::Terminal, &[Part::Tabs]);
+    let counted = |host: &str| {
+        let days = std::fs::read_dir(server.state.join("requests"));
+        let lines: String = days
+            .into_iter()
+            .flatten()
+            .map(|day| std::fs::read_to_string(day.unwrap().path()).unwrap())
+            .collect();
+        lines.lines().filter(|l| l.contains(host)).count()
+    };
+    let at = |address: &str| FrontendMessage::Page {
+        pane: pane.clone(),
+        address: address.into(),
+    };
+    let on = Target::Pane { pane: pane.clone() };
+    let went = frontend.run(
+        "go-to-page",
+        on,
+        &[("address", "https://told.example.com/")],
+    );
+    assert!(matches!(went, Outcome::Done(_)), "{went:?}");
+    // Said twice, as a page that loads again at its address does.
+    frontend.say(at("https://told.example.com/"));
+    frontend.say(at("https://told.example.com/"));
+    frontend.say(at("https://itself.example.com/"));
+    wait_until(&server, "the pages counted", || {
+        counted("itself.example.com") > 0 && counted("told.example.com") > 0
+    });
+    std::thread::sleep(Duration::from_millis(500) * common::patience());
+    assert_eq!(counted("told.example.com"), 1);
+    assert_eq!(counted("itself.example.com"), 1);
+}

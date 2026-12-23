@@ -62,12 +62,17 @@ pub enum Later {
     /// A prompt answered, by its id: the one it brought, if any, told.
     Next { pane: PaneId, answered: String },
     /// Your own answer ticked in a question of several: submitted.
-    Submit { pane: PaneId, answered: String },
+    Submit {
+        pane: PaneId,
+        answered: String,
+        from: String,
+    },
     /// A prompt declined: `text` sent once it is gone.
     Message {
         pane: PaneId,
         text: String,
         looks: u32,
+        from: String,
     },
 }
 
@@ -85,11 +90,13 @@ impl Server {
     /// Sends a notice to the attached app: whether one that can show it is
     /// attached.
     pub(crate) fn tell_app(&self, notice: Notice) -> bool {
-        self.clients
+        let app = self
+            .clients
             .values()
             .filter(|c| c.native.as_ref().is_some_and(|n| n.notices))
-            .max_by_key(|c| c.activity)
-            .is_some_and(|c| {
+            .max_by_key(|c| c.activity);
+        self.frontend_told(&notice, app.map(|c| c.activity), false)
+            || app.is_some_and(|c| {
                 let said = ToNative::Notice(notice);
                 c.tx.send(ServerMsg::Native(said)).is_ok()
             })
@@ -205,6 +212,9 @@ impl Server {
     /// Whether a tab is in front, with mission control closed over it, in a
     /// window that has the keys, as far as its terminal says.
     fn looked_at(&self, tab: TabId) -> bool {
+        if self.frontend_looks_at(tab) {
+            return true;
+        }
         let terminals = &self.part::<NativeClients>().behind;
         let is_behind = |c: &Client| match &c.native {
             Some(n) => n.behind,
@@ -316,38 +326,62 @@ impl Server {
             ..How::default()
         };
         match self.with(|r: &mut Remote, ctx| r.answer(ctx, pane, reply, false, how)) {
-            Ok(_) => {
-                self.agents.wait_answered(pane, true);
-                self.next_later(pane, prompt);
-            }
+            Ok(_) => self.answered(pane, prompt),
             Err(why) => self.not_given(pane, "Your answer wasn't given", &why, None),
         }
     }
 
+    /// A prompt's answer was given: its wait is over, and the next of several
+    /// questions, which no hook tells of, is looked for.
+    pub(in crate::mux) fn answered(&mut self, pane: PaneId, prompt: String) {
+        self.agents.wait_answered(pane, true);
+        self.next_later(pane, prompt);
+    }
+
     /// A reply typed on a notification.
     pub(super) fn native_reply(&mut self, pane: PaneId, prompt: Option<String>, text: String) {
-        let expect = prompt.as_deref();
-        let done = self.with(|r: &mut Remote, ctx| r.reply(ctx, pane, &text, expect, APP));
-        let answered = prompt.unwrap_or_default();
-        if done.is_ok() {
-            self.agents.wait_answered(pane, true);
+        if let Err(why) = self.reply_to(pane, prompt, &text, APP) {
+            self.not_given(pane, "Your reply wasn't sent", &why, Some(&text));
         }
+    }
+
+    /// Words given for the prompt they were typed at, whichever way it takes
+    /// them, with what follows once the pane has taken them.
+    pub(in crate::mux) fn reply_to(
+        &mut self,
+        pane: PaneId,
+        prompt: Option<String>,
+        text: &str,
+        from: &str,
+    ) -> Result<(), String> {
+        let expect = prompt.as_deref();
+        let done = self.with(|r: &mut Remote, ctx| r.reply(ctx, pane, text, expect, from))?;
+        let answered = prompt.unwrap_or_default();
+        self.agents.wait_answered(pane, true);
         match done {
-            Ok(Replied::Sent) => {}
-            Ok(Replied::Answered) => self.next_later(pane, answered),
-            Ok(Replied::Ticked) => {
-                self.send_later(NEXT_QUESTION, later(Later::Submit { pane, answered }));
+            Replied::Sent => {}
+            Replied::Answered => self.next_later(pane, answered),
+            Replied::Ticked => {
+                self.send_later(
+                    NEXT_QUESTION,
+                    later(Later::Submit {
+                        pane,
+                        answered,
+                        from: from.into(),
+                    }),
+                );
             }
-            Ok(Replied::Declined) => {
+            Replied::Declined => {
                 let message = Later::Message {
                     pane,
-                    text,
+                    text: text.to_string(),
                     looks: DECLINED_LOOKS,
+                    from: from.into(),
                 };
                 self.send_later(DECLINED_EVERY, later(message));
             }
-            Err(why) => self.not_given(pane, "Your reply wasn't sent", &why, Some(&text)),
         }
+        Ok(())
     }
 
     fn next_later(&self, pane: PaneId, answered: String) {
@@ -361,9 +395,13 @@ impl Server {
                 self.see_waits(tab);
             }
             Later::Next { pane, answered } => self.tell_next(pane, &answered),
-            Later::Submit { pane, answered } => {
+            Later::Submit {
+                pane,
+                answered,
+                from,
+            } => {
                 let how = How {
-                    from: Some(APP),
+                    from: Some(&from),
                     ..How::default()
                 };
                 let ticking = self
@@ -381,18 +419,24 @@ impl Server {
                     }
                 }
             }
-            Later::Message { pane, text, looks } => {
+            Later::Message {
+                pane,
+                text,
+                looks,
+                from,
+            } => {
                 let is_at_its_box = self.part::<Remote>().at_its_box(self, pane);
                 if !is_at_its_box && looks > 0 {
                     let again = Later::Message {
                         pane,
                         text,
                         looks: looks - 1,
+                        from,
                     };
                     return self.send_later(DECLINED_EVERY, later(again));
                 }
                 let how = How {
-                    from: Some(APP),
+                    from: Some(&from),
                     ..How::default()
                 };
                 let sent = self.with(|r: &mut Remote, ctx| {
@@ -437,12 +481,17 @@ impl Server {
         if !notifications_on() {
             return;
         }
-        self.tell_app(Notice {
+        let notice = Notice {
             title: self.notice_title(tab),
             text: about.unwrap_or_default(),
             tab: Some(tab),
             ask: Some(ask),
-        });
+        };
+        if self.frontend_looks_at(tab) {
+            self.frontend_told(&notice, None, true);
+        } else {
+            self.tell_app(notice);
+        }
     }
 
     /// Says that what was chosen or typed on a notification went nowhere,

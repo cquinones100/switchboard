@@ -27,7 +27,7 @@ use super::terminal::Window;
 
 /// The longest frame read, so a broken peer can't make the server allocate
 /// without end.
-pub const MAX_FRAME: usize = 64 * 1024 * 1024;
+pub const MAX_FRAME: usize = switchboard_protocol::MAX_FRAME;
 
 /// The tag of a frame holding raw bytes: `Input` from a client, `Output` from
 /// the server.
@@ -38,6 +38,9 @@ const TAG_JSON: u8 = 2;
 /// length, that many bytes of JSON saying what the data is, then the data.
 /// Only a native client is sent one.
 const TAG_DATA: u8 = 3;
+/// The tag of a frame holding a message of the core protocol as JSON, on a
+/// connection that speaks nothing else (src/mux/frontends).
+const TAG_CORE: u8 = switchboard_protocol::TAG;
 /// The tag byte and the length before every payload.
 const HEADER: usize = 5;
 
@@ -286,6 +289,31 @@ pub fn take_client(buf: &mut Vec<u8>) -> io::Result<Option<ClientMsg>> {
     decode(tag, payload, ClientMsg::Input).map(Some)
 }
 
+/// The next whole message of the core protocol's off the front of what was
+/// read, as its JSON; `None` until it is all there.
+pub fn take_core(buf: &mut Vec<u8>) -> io::Result<Option<Vec<u8>>> {
+    let Some(header) = buf.get(..HEADER) else {
+        return Ok(None);
+    };
+    let (tag, len) = parse_header(header.try_into().expect("a header's length"))?;
+    if tag != TAG_CORE {
+        return Err(invalid(format!(
+            "a frame with another protocol's tag {tag}"
+        )));
+    }
+    if buf.len() < HEADER + len {
+        return Ok(None);
+    }
+    let payload = buf[HEADER..HEADER + len].to_vec();
+    buf.drain(..HEADER + len);
+    Ok(Some(payload))
+}
+
+/// A message of the core protocol's as its frame.
+pub fn encode_core(message: &impl Serialize) -> Vec<u8> {
+    frame(TAG_CORE, &json(message))
+}
+
 /// As `read_client`, on the server's runtime.
 pub async fn read_client_async(
     r: &mut (impl tokio::io::AsyncRead + Unpin),
@@ -345,6 +373,7 @@ fn decode<T: DeserializeOwned>(tag: u8, payload: Vec<u8>, raw: fn(Vec<u8>) -> T)
     match tag {
         TAG_RAW => Ok(raw(payload)),
         TAG_DATA => Err(invalid("data only the server sends")),
+        TAG_CORE => Err(invalid("the core protocol's, on another's connection")),
         _ => serde_json::from_slice(&payload).map_err(|e| invalid(format!("a bad message: {e}"))),
     }
 }
@@ -358,7 +387,7 @@ fn invalid(what: impl Into<String>) -> io::Error {
 /// protocol fails at its first five bytes.
 fn parse_header(header: [u8; HEADER]) -> io::Result<(u8, usize)> {
     let tag = header[0];
-    if ![TAG_RAW, TAG_JSON, TAG_DATA].contains(&tag) {
+    if ![TAG_RAW, TAG_JSON, TAG_DATA, TAG_CORE].contains(&tag) {
         return Err(invalid(format!("a frame with an unknown tag {tag}")));
     }
     let len = u32::from_be_bytes([header[1], header[2], header[3], header[4]]) as usize;

@@ -101,6 +101,8 @@ pub(super) struct Kept {
     ticket_issues: Option<Vec<Value>>,
     tabs_seen: TabsSeen,
     landing_busy: bool,
+    /// Whether what lands was read since the server started.
+    landing_read: bool,
     /// The Inbox's commits, the tickets they were looked for, when, and
     /// whether a look is under way.
     pub(super) inbox_links: HashMap<String, inbox::Commit>,
@@ -113,6 +115,18 @@ pub(super) struct Kept {
 }
 
 impl Kept {
+    pub(super) fn issues(&self) -> Option<&Vec<Value>> {
+        self.ticket_issues.as_ref()
+    }
+
+    pub(super) fn take_issues(&mut self, issues: Option<Vec<Value>>) {
+        self.ticket_issues = issues;
+    }
+
+    pub(super) fn has_read_all(&self) -> bool {
+        !self.tabs_seen.is_empty() && self.landing_read
+    }
+
     /// A directory's origin as last read, with no read of its own.
     pub(super) fn origin_kept(&self, dir: &Path) -> Option<&super::Repo> {
         self.repos.get(dir)?.0.origin.as_ref()
@@ -298,8 +312,9 @@ impl Server {
                 self.mission_changed();
             }
             Answer::Landing(read) => {
-                self.part_mut::<Sources>().kept.landing_busy = false;
-                self.part_mut::<Sources>().landing = read;
+                let sources = self.part_mut::<Sources>();
+                (sources.kept.landing_busy, sources.kept.landing_read) = (false, true);
+                sources.landing = read;
             }
         }
         self.update_facts(&tabs);
@@ -865,6 +880,7 @@ impl Server {
             });
         if !settings::is_on(Key::LANDING_QUEUE) && !enabled(LANDING) && !merge_queue {
             self.part_mut::<Sources>().landing = Read::default();
+            self.part_mut::<Sources>().kept.landing_read = true;
             return;
         }
         if self.part::<Sources>().kept.landing_busy
@@ -976,6 +992,12 @@ impl Server {
             .iter()
             .flatten()
             .find(|i| i.get("identifier").and_then(Value::as_str) == Some(id))
+    }
+
+    /// Every Linear ticket the Tickets view's lookup last read.
+    pub(crate) fn tickets_held(&self) -> &[Value] {
+        let read = self.part::<Sources>().kept.ticket_issues.as_deref();
+        read.unwrap_or_default()
     }
 
     /// Where a PR stands in Switchboard's merge queue, as its card on the

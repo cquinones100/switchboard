@@ -683,8 +683,9 @@ impl Ctx for Server {
         fn replace_program(pane: PaneId, command: Option<Vec<String>>) -> anyhow::Result<()>;
         #[cfg(feature = "phone")]
         fn phone_views_now() -> Option<serde_json::Value>;
-        #[cfg(feature = "phone")]
-        fn phone_finished(done: crate::phone::mission::Finished);
+        fn frontends_event(event: crate::mux::frontends::FrontendsEvent);
+        fn frontend_job_over(job: switchboard_protocol::JobId, came: Result<String, String>);
+        fn option_finished(done: crate::remote::options::Finished);
         fn tip(name: &str, client: Option<ClientId>) -> bool;
         fn mission_changed();
         fn close_overlays(client: ClientId, kind: &str);

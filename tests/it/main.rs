@@ -27,6 +27,7 @@ mod demo;
 mod design_docs;
 mod diff;
 mod files;
+mod frontends;
 mod graphics;
 mod guard_hooks;
 mod header;

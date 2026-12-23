@@ -106,12 +106,7 @@ fn value_of(option: &settings::Setting, given: &str) -> Option<Value> {
             .map(|c| c.value.clone())
             .or_else(|| {
                 let value = Value::from(given);
-                let a_missing_folder = option
-                    .typed
-                    .as_ref()
-                    .and_then(|t| t.folder(&value))
-                    .is_some_and(|d| !d.is_dir());
-                (option.valid(&value) && !a_missing_folder).then_some(value)
+                (option.valid(&value) && !option.is_missing_folder(&value)).then_some(value)
             }),
     }
 }

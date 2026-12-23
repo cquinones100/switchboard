@@ -141,17 +141,21 @@ fn starts(label: &str) -> String {
     format!("{}?", label.trim_end_matches('…'))
 }
 
+/// The label an option shows: … after one asked first.
+pub fn shown(label: &str, kind: &Kind) -> String {
+    let asked = matches!(kind, Kind::Run(Some(_)));
+    if asked && !label.ends_with('…') {
+        format!("{label}…")
+    } else {
+        label.to_string()
+    }
+}
+
 /// An option as the phone gets it: its label (what the server finds it
 /// by), the label it shows (… after one asked first, as board 185 draws
 /// it), and what a tap does.
 pub fn option_json(label: &str, kind: &Kind) -> Value {
-    let asked = matches!(kind, Kind::Run(Some(_)));
-    let shown = if asked && !label.ends_with('…') {
-        format!("{label}…")
-    } else {
-        label.to_string()
-    };
-    let mut v = json!({ "label": label, "shown": shown });
+    let mut v = json!({ "label": label, "shown": shown(label, kind) });
     // The Autopilot card's button finds its option by this.
     if label == PAUSE || label == RESUME {
         v["pilot"] = json!(if label == PAUSE { "pause" } else { "resume" });
@@ -351,7 +355,7 @@ pub fn view_json(
 
 /// Whether a limit needs you: as full as mission control marks it
 /// (`LIMIT_FULL`), or filling at a pace that runs past it before it resets.
-fn limit_needs(limit: &Limit) -> bool {
+pub fn limit_needs(limit: &Limit) -> bool {
     limit.used >= LIMIT_FULL || limit.pace.is_some_and(|p| p > 100.0)
 }
 

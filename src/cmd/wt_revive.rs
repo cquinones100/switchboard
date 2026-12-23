@@ -370,7 +370,7 @@ fn typed_command(line: &str) -> bool {
 /// Each conversation of the last two weeks, newest first: a transcript
 /// directly in a project's folder (a subagent's is a folder down), never
 /// one that ended in someone else's PR's worktree.
-fn session_rows() -> Vec<SessionRow> {
+fn session_rows(is_untrusted: fn(&Path) -> bool) -> Vec<SessionRow> {
     let (transcripts, repos) = read_cache();
     let mut sessions = recent_sessions(&transcripts);
     let projects = paths::claude_dir().join("projects");
@@ -388,7 +388,7 @@ fn session_rows() -> Vec<SessionRow> {
         // Used within two weeks by its own last timestamp, not only by
         // the file's modified time, which an entry with none moves.
         let recent = s.active_ms() > (util::now_ms() - RECENT_MS) as f64;
-        if !top || !recent || crate::trust::is_untrusted(Path::new(s.cwd())) {
+        if !top || !recent || is_untrusted(Path::new(s.cwd())) {
             continue;
         }
         let Some(id) = path.file_stem().map(|n| n.to_string_lossy().into_owned()) else {
@@ -424,7 +424,7 @@ fn session_rows() -> Vec<SessionRow> {
         // Nor one `claude --resume` can't find, no folder its project is
         // named from being there any more, as claude-here leaves it out,
         // nor one whose resuming would start Claude in an untrusted folder.
-        if resume.is_empty() || crate::trust::is_untrusted(Path::new(&resume)) {
+        if resume.is_empty() || is_untrusted(Path::new(&resume)) {
             continue;
         }
         // Its newest copy Claude can resume it from, an older one in a
@@ -450,6 +450,11 @@ fn session_rows() -> Vec<SessionRow> {
         .collect();
     write_cache(kept, repos);
     rows
+}
+
+/// Those rows for the server itself, read with no process started.
+pub fn sessions_read_here() -> Vec<SessionRow> {
+    session_rows(crate::trust::is_untrusted_without_git)
 }
 
 fn inside(dir: &str, tree: &str) -> bool {
@@ -591,7 +596,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
     }
     let json = args.iter().any(|a| a == "--json");
     if args.iter().any(|a| a == "--sessions") {
-        for row in session_rows() {
+        for row in session_rows(crate::trust::is_untrusted) {
             if json {
                 println!("{}", util::json_compact(&row));
             } else {

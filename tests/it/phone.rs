@@ -1187,7 +1187,7 @@ vm.runInContext(`state.me = { paired: true, computer: "mac" }; listen(); state.o
 const line = () => app.querySelector(".doing").textContent;
 update(tab({ doing: { tool: "Bash", arg: "cargo test phone", since: 1 } }));
 console.log("step=" + line());
-update(tab({ doing: { tool: "Read", arg: "src/phone/turns.rs", since: 1 }, turn: { prompt, at: Date.now() - 75 * 60000 } }));
+update(tab({ doing: { tool: "Read", arg: "src/remote/turns.rs", since: 1 }, turn: { prompt, at: Date.now() - 75 * 60000 } }));
 console.log("later=" + line());
 update(tab({ doing: null }));
 console.log("between=" + line());
@@ -1205,7 +1205,7 @@ console.log("prompt shown=" + app.textContent.includes(prompt));
         lines,
         [
             "step=⠹ Bash: cargo test phone · 12m",
-            "later=⠹ Read: src/phone/turns.rs · 1h15m",
+            "later=⠹ Read: src/remote/turns.rs · 1h15m",
             "between=⠹ working · 12m",
             "waits=⠹ Waiting for a build slot",
             "drawer=Grep: doing · 12m",
@@ -4619,7 +4619,7 @@ fn grace() {
     std::thread::sleep(Duration::from_millis(1500) * common::patience());
 }
 
-/// `look` in a Claude tab (src/phone/looks.rs): its pictures copied into
+/// `look` in a Claude tab (src/remote/looks.rs): its pictures copied into
 /// the phone's images folder and listed on the tab's Claude pane in what
 /// `watch` sends, a before and after marked so, and a video adding none.
 #[test]
@@ -4677,8 +4677,9 @@ fn a_look_in_a_claude_tab_reaches_its_channel_on_the_phone() {
     assert_eq!(after["tabs"][0]["looks"].as_array().unwrap().len(), 2);
 }
 
-/// With Settings' `phone_look_pictures` off, `look` copies nothing for the
-/// phone and its tab lists no look.
+/// With Settings' `phone_look_pictures` off, a `look`'s
+/// pictures are kept, for the frontends on the computer, and the phone is
+/// sent none.
 #[test]
 fn a_look_with_the_setting_off_reaches_nothing_on_the_phone() {
     let server =
@@ -4694,7 +4695,7 @@ fn a_look_with_the_setting_off_reaches_nothing_on_the_phone() {
     server.ok(&["set", "-t", &pane, "@agent_state", "waiting"]);
     let after = next_line(&mut stream, |v| v["tabs"][0]["state"] == "waiting");
     assert_eq!(after["tabs"][0]["looks"], json!([]));
-    assert!(!server.state.join("phone/images").exists());
+    assert!(server.state.join("phone/images").exists());
 }
 
 /// A look's message in the channel (assets/phone/app.js's `message`): its
@@ -5299,7 +5300,7 @@ fn the_phone_reads_a_tabs_pr_ticket_and_note() {
     assert!(err.contains("views on the phone are off"), "{err}");
 }
 
-/// A tab's ticket read again for the phone (src/phone/tab_reads.rs): a
+/// A tab's ticket read again for the phone (src/remote/tab_reads.rs): a
 /// Linear project edited since M-i last read it shows the edit once the
 /// read as the view opens answers, which the stream counts, and M-i's
 /// cache file holds it; opening it again within the minute reads nothing,

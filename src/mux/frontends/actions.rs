@@ -1,0 +1,837 @@
+//! What a frontend can do, and doing it: the actions the protocol names
+//! (`names`), each through the code the phone's commands and the
+//! workspace's own keys run, and mission control's menu options
+//! (`options`). The keys' actions and the palette's commands
+//! (src/mux/sides.rs) act on what a terminal has in front, not on a thing by
+//! its id, so none is listed and each is refused by its name.
+//!
+//! Whether an action is allowed is asked in one place (`may_run`), for the
+//! offers and before running it, so what is offered is what is done.
+
+use std::collections::BTreeMap;
+
+use switchboard_protocol::RequestId;
+use switchboard_protocol::action::{
+    Action, Choice, Done, Go, Kind, Need, Offer, Outcome, Takes, Target, names,
+};
+use switchboard_protocol::frontend::Run;
+use switchboard_protocol::server::Reply;
+
+use super::limits::{Audience, PHONES_ACTIONS};
+use super::state::{prompt_named, tab_id};
+use super::views::{choices_of, value_given, value_text};
+use super::{ConnectionId, Frontends, options};
+use crate::mux::server::Server;
+use crate::mux::sides::{Side, side};
+use crate::mux::{PaneId, TabId, keys};
+use crate::remote::places::{self, Known};
+use crate::remote::protocol::{How, opened_of};
+use crate::remote::serve::Remote;
+use crate::remote::tab_views::tab_views_on;
+use crate::settings::{self, Key};
+
+/// Whether the phone may run an action, options aside, with its settings as
+/// they are.
+pub(super) fn is_the_phones(name: &str) -> bool {
+    let is_on = match name {
+        names::PAUSE_AUTOPILOT | names::RESUME_AUTOPILOT => settings::is_on(Key::PHONE_VIEWS),
+        names::READ_AGAIN => tab_views_on(),
+        _ => true,
+    };
+    is_on && PHONES_ACTIONS.contains(&name) || name == names::PAIR_PHONE
+}
+
+fn need(name: &str, words: &str, takes: Takes, optional: bool) -> Need {
+    Need {
+        name: name.into(),
+        words: words.into(),
+        takes,
+        optional,
+    }
+}
+
+/// The actions the protocol names.
+fn own_actions() -> Vec<Action> {
+    use Takes::{Choice, ChoiceOrWords, Choices, Pictures, Words};
+    let action = |name: &str, words: &str, detail: &str, on: Kind, needs: Vec<Need>| Action {
+        name: name.into(),
+        words: words.into(),
+        detail: detail.into(),
+        tags: Vec::new(),
+        on,
+        needs,
+    };
+    vec![
+        action(
+            names::ANSWER,
+            "Answer",
+            "Words for a prompt that takes none decline it, then go to its Claude as a message.",
+            Kind::Prompt,
+            vec![
+                need("choice", "The answer", Choices, true),
+                need("words", "Your own answer", Words, true),
+            ],
+        ),
+        action(
+            names::STEP,
+            "Go to another step",
+            "",
+            Kind::Prompt,
+            vec![need("step", "The step", Choice, false)],
+        ),
+        action(
+            names::MESSAGE,
+            "Send its Claude a message",
+            "",
+            Kind::Pane,
+            vec![
+                need("words", "The message", Words, true),
+                need("pictures", "Pictures", Pictures, true),
+            ],
+        ),
+        action(
+            names::DECLINE_AND_SAY,
+            "Decline what its Claude asks, and say why",
+            "For a prompt that couldn't be read.",
+            Kind::Pane,
+            vec![need("words", "What to do instead", Words, false)],
+        ),
+        action(
+            names::STOP,
+            "Stop its Claude's turn",
+            "",
+            Kind::Pane,
+            vec![],
+        ),
+        action(names::MARK_SEEN, "Mark it seen", "", Kind::Tab, vec![]),
+        action(
+            names::REMIND,
+            "Remind me of it",
+            "",
+            Kind::Tab,
+            vec![
+                need("when", "When", ChoiceOrWords, false),
+                need("words", "What for", Words, true),
+            ],
+        ),
+        action(
+            names::CLEAR_REMINDER,
+            "Clear its reminder",
+            "",
+            Kind::Tab,
+            vec![],
+        ),
+        action(names::FLAG, "Flag it", "", Kind::Tab, vec![]),
+        action(names::UNFLAG, "Unflag it", "", Kind::Tab, vec![]),
+        action(
+            names::CLOSE_TAB,
+            "Close the tab",
+            "Asks first when a program runs in a pane another frontend shows.",
+            Kind::Tab,
+            vec![],
+        ),
+        action(
+            names::END_PANE,
+            "End the pane",
+            "Asks first when a program runs in it and another frontend shows it.",
+            Kind::Pane,
+            vec![],
+        ),
+        action(
+            names::NEW_CLAUDE,
+            "Open a tab running Claude",
+            "",
+            Kind::Nothing,
+            vec![
+                need("place", "Where", ChoiceOrWords, false),
+                need("words", "What to start it with", Words, true),
+            ],
+        ),
+        action(names::READ_AGAIN, "Read it again", "", Kind::Pr, vec![]),
+        action(names::READ_AGAIN, "Read it again", "", Kind::Ticket, vec![]),
+        action(
+            names::PAUSE_AUTOPILOT,
+            crate::remote::views::PAUSE,
+            "",
+            Kind::View,
+            vec![],
+        ),
+        action(
+            names::RESUME_AUTOPILOT,
+            crate::remote::views::RESUME,
+            "",
+            Kind::View,
+            vec![],
+        ),
+        action(
+            names::SET,
+            "Change the setting",
+            "",
+            Kind::Setting,
+            vec![need("value", "Its value", ChoiceOrWords, false)],
+        ),
+        action(
+            names::RUN_IN_APP,
+            "Run a command of the app in the pane",
+            "",
+            Kind::Pane,
+            vec![need("command", "The command", Choice, false)],
+        ),
+        action(
+            names::GO_TO_PAGE,
+            "Go to an address",
+            "Or to a search for the words typed.",
+            Kind::Pane,
+            vec![need("address", "The address", Words, false)],
+        ),
+        action(
+            names::PAIR_PHONE,
+            "Pair a phone",
+            "The code it shows is asked for on the computer.",
+            Kind::Nothing,
+            vec![need("device", "Its name", Words, false)],
+        ),
+    ]
+}
+
+fn kind_of(on: &Target) -> Kind {
+    match on {
+        Target::Nothing => Kind::Nothing,
+        Target::Tab { .. } => Kind::Tab,
+        Target::Pane { .. } => Kind::Pane,
+        Target::Prompt { .. } => Kind::Prompt,
+        Target::Pr { .. } => Kind::Pr,
+        Target::Ticket { .. } => Kind::Ticket,
+        Target::Note { .. } => Kind::Note,
+        Target::View { .. } => Kind::View,
+        Target::Item { .. } => Kind::Item,
+        Target::Notification { .. } => Kind::Notification,
+        Target::Setting { .. } => Kind::Setting,
+        Target::Job { .. } => Kind::Job,
+    }
+}
+
+fn choice(value: impl Into<String>, words: impl Into<String>) -> Choice {
+    Choice {
+        value: value.into(),
+        words: words.into(),
+        detail: String::new(),
+        group: None,
+    }
+}
+
+/// The places a Claude can be started in, as M-t lists them.
+fn place_choices(known: &Known) -> Vec<Choice> {
+    let places = places::place_choices(known).into_iter();
+    places.map(|place| choice(place.clone(), place)).collect()
+}
+
+/// What was given for a need, by its name.
+struct Given<'a>(&'a BTreeMap<String, Vec<String>>);
+
+impl Given<'_> {
+    fn all(&self, name: &str) -> &[String] {
+        self.0.get(name).map_or(&[], Vec::as_slice)
+    }
+
+    fn one(&self, name: &str) -> &str {
+        self.all(name).first().map_or("", |s| s.trim())
+    }
+
+    fn needed(&self, name: &str) -> Result<&str, String> {
+        match self.one(name) {
+            "" => Err(format!("It needs {name}.")),
+            given => Ok(given),
+        }
+    }
+}
+
+fn said(text: &str) -> Option<Outcome> {
+    Some(Outcome::Done(Done {
+        say: Some(text.trim().to_string()).filter(|t| !t.is_empty()),
+        ..Done::default()
+    }))
+}
+
+impl Server {
+    /// The actions an audience may run, the options of menus aside, which
+    /// are given with what they are on.
+    pub(super) fn actions_part(&self, audience: Audience) -> Vec<Action> {
+        let all = own_actions().into_iter();
+        all.filter(|a| cfg!(feature = "phone") || a.name != names::PAIR_PHONE)
+            .filter(|a| audience == Audience::Full || is_the_phones(&a.name))
+            .collect()
+    }
+
+    /// The tab a tab or a pane named is, once an audience sees it.
+    fn tab_named(&self, audience: Audience, on: &Target) -> Result<TabId, String> {
+        let tab = match on {
+            Target::Tab { tab } => TabId(tab.0),
+            Target::Pane { pane } => {
+                let pane = PaneId(pane.0);
+                self.seen_pane(audience, pane)?;
+                return Ok(self.panes[&pane].tab);
+            }
+            _ => return Err("That isn't a tab.".into()),
+        };
+        if self.session_of_tab(tab).is_none() {
+            return Err("That tab has closed.".into());
+        }
+        if audience == Audience::Phone {
+            self.claude_of(tab)?;
+        }
+        Ok(tab)
+    }
+
+    pub(super) fn claude_of(&self, tab: TabId) -> Result<PaneId, String> {
+        self.tab_claude_pane(tab)
+            .filter(|pane| self.remote_runs_claude(*pane).is_ok())
+            .ok_or_else(|| "That tab isn't running Claude.".into())
+    }
+
+    /// Whether an action may be run on a thing now, or why not.
+    fn may_run(&mut self, audience: Audience, name: &str, on: &Target) -> Result<(), String> {
+        match on {
+            Target::Tab { .. } => {
+                let tab = self.tab_named(audience, on)?;
+                self.may_run_on_tab(name, tab)
+            }
+            Target::Pane { pane } => {
+                let pane = PaneId(pane.0);
+                self.seen_pane(audience, pane)?;
+                self.may_run_on_pane(name, pane)
+            }
+            Target::Prompt { prompt } => {
+                let gone = "That prompt is gone: look at it again.";
+                let (pane, _) = prompt_named(prompt).ok_or(gone)?;
+                self.seen_pane(audience, pane)?;
+                let showing = self.prompt_showing(prompt).ok_or(gone)?;
+                if name == names::STEP && showing.steps.is_empty() {
+                    return Err("It is a single question.".into());
+                }
+                Ok(())
+            }
+            Target::Pr { .. } | Target::Ticket { .. } | Target::Note { .. } => {
+                self.outside_seen(audience, on)?;
+                if name == names::READ_AGAIN {
+                    self.read_again_by(audience, on)?;
+                }
+                Ok(())
+            }
+            Target::Setting { setting } => settings::shown_settings()
+                .iter()
+                .find(|s| s.key == *setting)
+                .map(|_| ())
+                .ok_or_else(|| format!("There is no setting named {setting}.")),
+            _ => Ok(()),
+        }
+    }
+
+    fn may_run_on_tab(&self, name: &str, tab: TabId) -> Result<(), String> {
+        let opts = self.tabs.get(&tab).map(|t| &t.opts);
+        let has_reminder = opts.is_some_and(|o| o.contains_key("@remind_at"));
+        let is_flagged = opts.is_some_and(crate::tabs::pins::is_pinned);
+        match name {
+            names::REMIND | names::CLEAR_REMINDER if !settings::is_on(Key::REMINDERS) => {
+                Err("Reminders are off in Settings.".into())
+            }
+            names::CLEAR_REMINDER if !has_reminder => Err("It has no reminder.".into()),
+            names::FLAG if is_flagged => Err("It is flagged already.".into()),
+            names::UNFLAG if !is_flagged => Err("It isn't flagged.".into()),
+            _ => Ok(()),
+        }
+    }
+
+    fn may_run_on_pane(&self, name: &str, pane: PaneId) -> Result<(), String> {
+        let remote = self.part::<Remote>();
+        match name {
+            names::MESSAGE => {
+                remote.claude_pane(self, pane)?;
+                remote.takes_message(self, pane, false, None)
+            }
+            names::STOP => {
+                remote.claude_pane(self, pane)?;
+                remote.stoppable(self, pane)
+            }
+            names::DECLINE_AND_SAY => {
+                remote.claude_pane(self, pane)?;
+                if remote.prompt_of(self, pane).is_some() {
+                    return Err("Its prompt can be read: answer that.".into());
+                }
+                if !remote.asking(self, pane) || remote.at_its_box(self, pane) {
+                    return Err("Its Claude isn't asking anything.".into());
+                }
+                Ok(())
+            }
+            names::RUN_IN_APP => {
+                self.app_in(pane).ok_or("It has no app with commands.")?;
+                Ok(())
+            }
+            names::GO_TO_PAGE => {
+                self.page_in(pane).ok_or("It shows no page.")?;
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    // ── Offers ──────────────────────────────────────────────────────────────
+
+    pub(super) fn offers_asked(
+        &mut self,
+        to: ConnectionId,
+        audience: Audience,
+        request: RequestId,
+        on: &Target,
+    ) -> Result<Option<Reply>, String> {
+        if matches!(on, Target::View { .. } | Target::Item { .. }) {
+            let offers = self.menu_offers(audience, on)?;
+            return Ok(Some(Reply::Offers { offers }));
+        }
+        // One that has gone is refused rather than given refusals alone.
+        match on {
+            Target::Tab { .. } => drop(self.tab_named(audience, on)?),
+            Target::Pane { pane } => self.seen_pane(audience, PaneId(pane.0))?,
+            _ => {}
+        }
+        let kind = kind_of(on);
+        let actions = self.actions_part(audience).into_iter();
+        let actions: Vec<Action> = actions.filter(|a| a.on == kind).collect();
+        let mut offers: Vec<Offer> = Vec::new();
+        for action in actions {
+            let why_not = self.may_run(audience, &action.name, on).err();
+            let asks = why_not.is_none() && self.would_end(to, &action.name, on).is_some();
+            offers.push(Offer {
+                choices: self.choices_for(&action.name, on),
+                words: action.words,
+                action: action.name,
+                allowed: why_not.is_none(),
+                why_not,
+                asks,
+            });
+        }
+        if *on != Target::Nothing {
+            return Ok(Some(Reply::Offers { offers }));
+        }
+        // The places are read from Claude Code's sessions.
+        let known = self.places_known();
+        self.frontend_reads(to, request, move || {
+            let places = place_choices(&known);
+            for offer in &mut offers {
+                if offer.action == names::NEW_CLAUDE {
+                    offer.choices.insert("place".into(), places.clone());
+                }
+            }
+            Ok(Reply::Offers { offers })
+        });
+        Ok(None)
+    }
+
+    fn places_known(&self) -> Known {
+        Known {
+            home: crate::paths::home(),
+            here: crate::paths::home(),
+            pane_dirs: crate::work::serve::pane_dirs(self),
+        }
+    }
+
+    /// The choices for what an action needs of a thing.
+    fn choices_for(&mut self, name: &str, on: &Target) -> BTreeMap<String, Vec<Choice>> {
+        let (need, choices): (&str, Vec<Choice>) = match (name, on) {
+            (names::ANSWER, Target::Prompt { prompt }) => {
+                let showing = self.prompt_showing(prompt);
+                let submits = showing.as_ref().is_some_and(|p| p.several);
+                let own_words = showing.as_ref().and_then(|p| p.words);
+                let options = showing.into_iter().flat_map(|p| p.options);
+                let options = options.filter(|o| Some(o.number) != own_words);
+                let mut choices: Vec<Choice> = options
+                    .map(|o| Choice {
+                        detail: o.detail.clone(),
+                        ..choice(o.number.to_string(), o.words)
+                    })
+                    .collect();
+                choices.extend(submits.then(|| choice("submit", "Submit")));
+                ("choice", choices)
+            }
+            (names::STEP, Target::Prompt { prompt }) => {
+                let steps = self.prompt_showing(prompt).map(|p| p.steps);
+                let steps = steps.unwrap_or_default().into_iter();
+                let around = [choice("back", "Back"), choice("forward", "Forward")];
+                let named = steps.map(|s| choice(s.name.clone(), s.name));
+                ("step", around.into_iter().chain(named).collect())
+            }
+            (names::REMIND, _) => {
+                let times = crate::mission::remind::choices_at(&crate::util::local_now());
+                let times = times.into_iter().map(|(label, clock)| Choice {
+                    detail: clock,
+                    ..choice(label, label)
+                });
+                ("when", times.collect())
+            }
+            (names::RUN_IN_APP, Target::Pane { pane }) => {
+                let apps = &self.part::<Frontends>().apps;
+                ("command", apps.of(PaneId(pane.0)).to_vec())
+            }
+            (names::SET, Target::Setting { setting }) => {
+                let mut all = settings::shown_settings().into_iter();
+                let one = all.find(|s| s.key == *setting);
+                ("value", one.as_ref().map(choices_of).unwrap_or_default())
+            }
+            _ => return BTreeMap::new(),
+        };
+        if choices.is_empty() {
+            return BTreeMap::new();
+        }
+        BTreeMap::from([(need.to_string(), choices)])
+    }
+
+    // ── Running one ─────────────────────────────────────────────────────────
+
+    /// Runs an action, `answered` once the question it asks has had a yes.
+    /// `None` when it is answered once its work is done.
+    pub(super) fn frontend_run(
+        &mut self,
+        to: ConnectionId,
+        audience: Audience,
+        run: &Run,
+        answered: bool,
+    ) -> Option<Outcome> {
+        self.run_asked(to, audience, run, answered)
+            .unwrap_or_else(|why| Some(Outcome::Refused { why }))
+    }
+
+    fn run_asked(
+        &mut self,
+        to: ConnectionId,
+        audience: Audience,
+        run: &Run,
+        answered: bool,
+    ) -> Result<Option<Outcome>, String> {
+        let name = run.action.as_str();
+        let is_pilots = matches!(name, names::PAUSE_AUTOPILOT | names::RESUME_AUTOPILOT);
+        if is_pilots || options::is_an_option(name) {
+            return self.option_run(to, audience, run, answered);
+        }
+        let mut actions = self.actions_part(audience).into_iter();
+        if !actions.any(|a| a.name == name && a.on == kind_of(&run.on)) {
+            let palettes = keys::Action::parse(name).and_then(|a| side(&a));
+            return Err(match palettes {
+                Some(Side::Frontend) => {
+                    format!("{name} is the frontend's own: it does that itself.")
+                }
+                _ => format!("This frontend can't run {name} on that."),
+            });
+        }
+        self.may_run(audience, name, &run.on)?;
+        if !answered && let Some((words, list)) = self.would_end(to, name, &run.on) {
+            return Ok(Some(self.frontend_asks(to, run, words, list)));
+        }
+        let given = Given(&run.given);
+        match &run.on {
+            Target::Prompt { prompt } => self.run_on_prompt(audience, name, prompt, &given),
+            Target::Tab { .. } => {
+                let tab = self.tab_named(audience, &run.on)?;
+                self.run_on_tab(audience, name, tab, &given)
+            }
+            Target::Pane { pane } => self.run_on_pane(audience, name, PaneId(pane.0), &given),
+            Target::Pr { .. } | Target::Ticket { .. } => {
+                self.read_again(audience, &run.on)?;
+                Ok(said(""))
+            }
+            Target::Setting { setting } => self.run_set(setting, &given),
+            _ => match name {
+                names::NEW_CLAUDE => self.run_new_claude(to, audience, run, &given),
+                names::PAIR_PHONE => self
+                    .frontend_pairs(given.needed("device")?)
+                    .map(|job| Some(Outcome::Started { job })),
+                _ => Err(format!("There is no action named {name}.")),
+            },
+        }
+    }
+
+    fn run_on_prompt(
+        &mut self,
+        audience: Audience,
+        name: &str,
+        id: &switchboard_protocol::PromptId,
+        given: &Given,
+    ) -> Result<Option<Outcome>, String> {
+        let gone = "That prompt is gone: look at it again.";
+        let (pane, hash) = prompt_named(id).ok_or(gone)?;
+        let showing = self.prompt_showing(id).ok_or(gone)?;
+        let words = given.one("words");
+        if name == names::ANSWER && !words.is_empty() && !showing.before_session {
+            // The phone's own commands decline nothing.
+            if audience == Audience::Phone && showing.words.is_none() {
+                return Err("That prompt takes no words of your own.".into());
+            }
+            if !given.all("choice").is_empty() {
+                return Err("Choose its options and answer in words one after the other.".into());
+            }
+            // Ticked beside the options, for `submit` to send.
+            if showing.several && showing.words.is_some() {
+                let from = audience.name();
+                self.with(|r: &mut Remote, ctx| r.reply(ctx, pane, words, Some(&hash), from))?;
+                return Ok(said(""));
+            }
+            self.reply_to(pane, Some(hash), words, audience.name())?;
+            return Ok(said(""));
+        }
+        let step = (name == names::STEP)
+            .then(|| given.needed("step"))
+            .transpose()?;
+        let reply = match step {
+            Some(_) => String::new(),
+            None => given.all("choice").join(" "),
+        };
+        if step.is_none() && reply.trim().is_empty() {
+            return Err("It needs an answer.".into());
+        }
+        if step.is_none() {
+            let options = showing.options.iter().map(|o| o.number);
+            let options: Vec<_> = options.filter(|n| Some(*n) != showing.words).collect();
+            is_an_answer(&reply, &options, showing.several)?;
+        }
+        let how = How {
+            from: Some(audience.name()),
+            expect: Some(&hash),
+            step,
+            dialog: showing.before_session,
+            after_draft: false,
+        };
+        let is_stepped = how.step.is_some();
+        let done = self.with(|r: &mut Remote, ctx| r.answer(ctx, pane, &reply, false, how))?;
+        let is_ticked = showing.several && !reply.trim().eq_ignore_ascii_case("submit");
+        if !is_stepped && !is_ticked && !showing.before_session {
+            self.answered(pane, hash);
+        }
+        Ok(said(&done.stdout))
+    }
+
+    fn run_on_tab(
+        &mut self,
+        audience: Audience,
+        name: &str,
+        tab: TabId,
+        given: &Given,
+    ) -> Result<Option<Outcome>, String> {
+        let from = audience.name();
+        let reply = match name {
+            names::MARK_SEEN => {
+                self.mark_seen(tab);
+                self.waits_seen(tab);
+                self.part::<Remote>().did(self, from, tab, "Marked seen");
+                return Ok(said(""));
+            }
+            names::REMIND => {
+                let (when, note) = (given.needed("when")?, given.one("words"));
+                self.with(|r: &mut Remote, ctx| {
+                    r.remind_tab(ctx, tab, Some(when), note, Some(from))
+                })?
+            }
+            names::CLEAR_REMINDER => {
+                self.with(|r: &mut Remote, ctx| r.remind_tab(ctx, tab, None, "", Some(from)))?
+            }
+            names::FLAG | names::UNFLAG => {
+                let flag = name == names::FLAG;
+                self.set_pin(tab, flag);
+                let what = if flag { "Pinned it" } else { "Unpinned it" };
+                self.part::<Remote>().did(self, from, tab, what);
+                return Ok(said(""));
+            }
+            names::CLOSE_TAB => self.with(|r: &mut Remote, ctx| r.close_tab(ctx, tab, from)),
+            _ => return Err(format!("There is no action named {name} on a tab.")),
+        };
+        Ok(said(&reply.stdout))
+    }
+
+    fn run_on_pane(
+        &mut self,
+        audience: Audience,
+        name: &str,
+        pane: PaneId,
+        given: &Given,
+    ) -> Result<Option<Outcome>, String> {
+        use crate::remote::images;
+        let from = audience.name();
+        let how = How {
+            from: Some(from),
+            ..How::default()
+        };
+        let reply = match name {
+            names::MESSAGE => {
+                let dir = images::dir();
+                let paths: Option<Vec<_>> = given
+                    .all("pictures")
+                    .iter()
+                    .map(|name| images::path_of(&dir, name))
+                    .collect();
+                let paths = paths.ok_or("One of its pictures is gone.")?;
+                let text = images::typed(given.one("words"), &paths);
+                self.with(|r: &mut Remote, ctx| r.answer(ctx, pane, &text, true, how))?
+            }
+            names::DECLINE_AND_SAY => {
+                self.reply_to(pane, None, given.needed("words")?, from)?;
+                return Ok(said(""));
+            }
+            names::STOP => self.with(|r: &mut Remote, ctx| r.stop(ctx, pane, Some(from), false))?,
+            names::END_PANE => {
+                self.kill_pane(pane);
+                return Ok(said(""));
+            }
+            names::RUN_IN_APP => {
+                let command = given.needed("command")?;
+                let is_offered = |c: &Choice| c.value == command;
+                let apps = &self.part::<Frontends>().apps;
+                if !apps.of(pane).iter().any(is_offered) {
+                    return Err(format!("The app there doesn't offer {command} now."));
+                }
+                let (_, socket) = self.app_in(pane).ok_or("It has no app with commands.")?;
+                crate::notes::serve::tell_at(socket, format!("run {command}"));
+                return Ok(said(""));
+            }
+            names::GO_TO_PAGE => {
+                self.frontend_goes(pane, given.needed("address")?)?;
+                return Ok(said(""));
+            }
+            _ => return Err(format!("There is no action named {name} on a pane.")),
+        };
+        Ok(said(&reply.stdout))
+    }
+
+    fn run_set(&mut self, name: &str, given: &Given) -> Result<Option<Outcome>, String> {
+        // An empty one is a choice of some settings.
+        let value = given.all("value").first().ok_or("It needs value.")?;
+        let setting = settings::shown_settings()
+            .into_iter()
+            .find(|s| s.key == name)
+            .ok_or_else(|| format!("There is no setting named {name}."))?;
+        let value = value_given(&setting, value)
+            .ok_or_else(|| format!("{} doesn't take \"{value}\".", setting.label))?;
+        if setting.is_missing_folder(&value) {
+            return Err(format!("{} isn't a folder.", value_text(&value)));
+        }
+        match self.set_setting(name, value) {
+            Some(why) => Err(why),
+            None => Ok(said("")),
+        }
+    }
+
+    /// A Claude started, in one of the places listed for the phone and in
+    /// any directory for the rest.
+    fn run_new_claude(
+        &mut self,
+        to: ConnectionId,
+        audience: Audience,
+        run: &Run,
+        given: &Given,
+    ) -> Result<Option<Outcome>, String> {
+        let place = given.needed("place")?;
+        let mut args: Vec<&str> = vec!["-s", audience.name(), "-c", place];
+        args.extend((audience == Audience::Full).then_some("-a"));
+        args.extend(["--", given.one("words")]);
+        let args: Vec<String> = args.into_iter().map(str::to_string).collect();
+        let reply = self.frontend_finishes(to, run.request.clone(), |out| {
+            let opened = opened_of(&out);
+            let tab = opened.as_ref().and_then(|o| o.tab.parse::<TabId>().ok());
+            Done {
+                say: opened.map(|o| format!("Opened it in {}.", o.said)),
+                go: tab.map(|tab| Go::Tab { tab: tab_id(tab) }),
+                ..Done::default()
+            }
+        });
+        self.with(|r: &mut Remote, ctx| r.claude_tab_asked(ctx, &args, reply));
+        Ok(None)
+    }
+
+    // ── Asking first ────────────────────────────────────────────────────────
+
+    /// What closing a tab or ending a pane would end that someone else is
+    /// looking at: the question, and a line for each program. `None` when it
+    /// ends nothing another frontend shows and this one doesn't.
+    fn would_end(
+        &self,
+        asking: ConnectionId,
+        name: &str,
+        on: &Target,
+    ) -> Option<(String, Vec<String>)> {
+        let (panes, words) = match (name, on) {
+            (names::CLOSE_TAB, Target::Tab { tab }) => {
+                (self.tab_panes(TabId(tab.0)), "Close the tab?")
+            }
+            (names::END_PANE, Target::Pane { pane }) => (vec![PaneId(pane.0)], "End the pane?"),
+            _ => return None,
+        };
+        let list: Vec<String> = panes
+            .into_iter()
+            .filter(|pane| self.shown_elsewhere(asking, *pane))
+            .filter_map(|pane| {
+                let program = self.running(pane)?;
+                let tab = self.panes.get(&pane)?.tab;
+                let name = self.tabs.get(&tab)?.display_name().to_string();
+                Some(format!("{program} in tab {} {name}", self.tab_number(tab)))
+            })
+            .collect();
+        (!list.is_empty()).then(|| {
+            let words = format!("{words} It ends what runs on another screen.");
+            (words, list)
+        })
+    }
+}
+
+/// Whether the choices sent answer a prompt with these options, or why not:
+/// Claude's own reading of a reply takes any other for words to type in.
+fn is_an_answer(reply: &str, options: &[u32], takes_several: bool) -> Result<(), String> {
+    let chosen: Vec<&str> = reply.split_whitespace().collect();
+    if takes_several && chosen == ["submit"] {
+        return Ok(());
+    }
+    if takes_several && chosen.contains(&"submit") {
+        return Err("Choose its options first, then submit by itself.".into());
+    }
+    if chosen.len() > 1 && !takes_several {
+        return Err("That prompt takes one answer.".into());
+    }
+    let is_offered = |n: &&str| options.iter().any(|o| o.to_string() == **n);
+    if !chosen.iter().all(is_offered) {
+        return Err(format!("\"{reply}\" isn't one of its options."));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_a_prompt_offers_is_an_answer() {
+        let several = |reply| is_an_answer(reply, &[1, 2, 3], true).is_ok();
+        assert!(several("1") && several("1 3") && several("submit"));
+        assert!(!several("1 3 submit") && !several("4") && !several("hello"));
+        let one = |reply| is_an_answer(reply, &[1, 2, 3], false).is_ok();
+        assert!(one("2"));
+        assert!(!one("1 2") && !one("submit"));
+    }
+
+    #[test]
+    fn every_action_named_on_a_thing_is_told_apart() {
+        let mut seen = std::collections::HashSet::new();
+        for action in own_actions() {
+            assert!(
+                seen.insert((action.name.clone(), format!("{:?}", action.on))),
+                "{} is listed twice",
+                action.name
+            );
+        }
+    }
+
+    #[test]
+    fn the_phones_actions_are_all_there() {
+        let all = own_actions();
+        for name in PHONES_ACTIONS {
+            assert!(all.iter().any(|a| a.name == name), "{name}");
+        }
+        assert!(!is_the_phones(names::END_PANE));
+        assert!(!is_the_phones(names::SET));
+    }
+}

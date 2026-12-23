@@ -6,14 +6,11 @@
 pub mod build;
 pub mod cli;
 pub mod config;
-pub mod drawer;
 pub mod guard;
 pub mod identity;
-pub mod images;
 #[cfg(test)]
 mod in_protocol;
 pub mod log;
-pub mod looks;
 pub mod mission;
 pub mod pairing;
 #[cfg(feature = "net")]
@@ -21,12 +18,8 @@ pub mod preview;
 #[cfg(feature = "net")]
 pub mod push;
 pub mod serve;
-pub mod tab_reads;
-pub mod tab_views;
 pub mod tailnet;
 pub mod tap;
-pub mod turns;
-pub mod views;
 #[cfg(feature = "net")]
 pub mod web;
 

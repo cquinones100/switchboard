@@ -21,10 +21,10 @@ fn keys_of(files: &[&str]) -> BTreeSet<String> {
 fn every_field_watch_sends_has_a_place() {
     let mut today = keys_of(&[
         "src/phone/serve.rs",
-        "src/phone/drawer.rs",
-        "src/phone/views.rs",
-        "src/phone/tab_views.rs",
-        "src/phone/tab_reads.rs",
+        "src/remote/drawer.rs",
+        "src/remote/views.rs",
+        "src/remote/tab_views.rs",
+        "src/remote/tab_reads.rs",
         "src/phone/mission.rs",
         // What is put in each message of the stream, and what is pushed.
         "src/phone/build.rs",
@@ -32,7 +32,7 @@ fn every_field_watch_sends_has_a_place() {
         "src/remote/serve.rs",
         "src/autopilot/serve.rs",
     ]);
-    today.extend(members("src/phone/looks.rs", "Look"));
+    today.extend(members("src/remote/looks.rs", "Look"));
     check(&today, WATCHED);
 }
 
@@ -55,7 +55,7 @@ fn every_request_of_the_phones_and_its_answers_fields_have_a_place() {
         today.extend(members("src/remote/protocol.rs", answer));
     }
     for turns in ["Message", "Window"] {
-        let fields = members("src/phone/turns.rs", turns);
+        let fields = members("src/remote/turns.rs", turns);
         today.extend(fields.iter().map(|f| format!("turns::{f}")));
     }
     check(&today, ASKED);

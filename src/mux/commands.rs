@@ -283,7 +283,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "app-notice",
-        "app-notice [-s source] text...: a notification shown by the attached macOS app, titled source (switchboard notify's way after Slack); refused with none attached that can show one, with Settings' notifications off and while you're away from the computer",
+        "app-notice [-s source] text...: a notification shown by the attached macOS app, or an app on the core protocol that shows notifications, titled source (switchboard notify's way after Slack); refused with none attached that can show one, with Settings' notifications off and while you're away from the computer",
     ),
     (
         "picture",
@@ -820,7 +820,7 @@ impl Server {
             | "notes-index" => Err(format!("{name} is answered as it runs")),
             #[cfg(feature = "phone")]
             "phone-pair" => match rest.first() {
-                Some(device) => crate::phone::serve::pair_ask(self, device),
+                Some(device) => crate::phone::serve::pair_ask(self, device, |_, _| {}),
                 None => Err("phone-pair takes the device asking".into()),
             },
             "ready" => Args::parse(rest, "t").and_then(|a| {

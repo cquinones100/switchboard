@@ -281,6 +281,16 @@ pub fn said_long(at: i64, now: &Zoned) -> String {
     format!("{day}, {month} {}{year} at {}", z.day(), twelve(&z))
 }
 
+/// Each time offered with the clock time it means at `now`, as a frontend
+/// away from the box lists them.
+pub fn choices_at(now: &Zoned) -> Vec<(&'static str, String)> {
+    let clock = |label| when(label, now).map(|at| clock_of(at, now));
+    CHOICES
+        .iter()
+        .map(|label| (*label, clock(label).unwrap_or_default()))
+        .collect()
+}
+
 /// The clock time a time offered in the reminder's box means, at its
 /// right: `2:35` today, `Sat 9:00` on another day.
 pub fn clock_of(at: i64, now: &Zoned) -> String {

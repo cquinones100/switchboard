@@ -77,7 +77,9 @@
 //!   closing your Claude tabs.
 //! - `remote`: the phone's way to the tabs: one protocol of the server's
 //!   commands for a remote front-end, one reading of a Claude tab's
-//!   screen, and the policy for what the phone pushes.
+//!   screen, and the policy for what the phone pushes, with what the phone and the
+//!   core protocol's frontends share (menus' options, a tab's views and
+//!   turns, the pictures its Claude showed).
 //! - `update`: keeping Switchboard current: `switchboard update`, and the
 //!   hourly look for a new release, offered in a box.
 //! - `notes`: the server's side of Notes, whose app is a crate of its own
@@ -109,6 +111,9 @@
 //! - `demo`: `switchboard demo`, a workspace of made-up data reaching no
 //!   service, with the strict stand-in services the tests share
 //!   (`demo::services`).
+//!
+//! The server answers the core protocol (crates/protocol) in
+//! `mux::frontends`, for the frontends to come.
 //!
 //! And for the unit tests alone, the integration tests' strict stand-ins
 //! for the programs Switchboard runs (tests/common), so each kind is
