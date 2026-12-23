@@ -116,6 +116,10 @@ pub enum ClientMsg {
         /// still running after an upgrade, which is never sent one.
         #[serde(default)]
         resting: Option<bool>,
+        /// Whether it takes `ToView::Pause`, which one a version behind
+        /// would close the connection at.
+        #[serde(default)]
+        pauses: bool,
     },
     /// On that connection, between frames and not answered: the page went
     /// here, `moves` being the last of the native clients' moves the view
@@ -170,8 +174,11 @@ pub enum ServerMsg {
 pub enum ToView {
     /// Only native clients show its tab: close Chrome.
     Rest,
-    /// A terminal shows its tab: start Chrome again on the tab's page, when
-    /// it was closed.
+    /// Nobody has its tab in front: stop drawing the page, which stays
+    /// loaded.
+    Pause,
+    /// A terminal shows its tab: draw the page again, Chrome started again
+    /// on the tab's page when it was closed.
     Wake,
     /// A native client moved the tab's page here, its moves numbered since
     /// the view connected.
@@ -463,6 +470,7 @@ mod tests {
             ClientMsg::Frames {
                 pane: "%7".into(),
                 resting: Some(true),
+                pauses: true,
             },
             ClientMsg::Went {
                 address: "https://example.com/".into(),
@@ -499,6 +507,7 @@ mod tests {
                 bytes: vec![0, 255, 1, 2, 3, 4, 5, 6],
             },
             ServerMsg::View(ToView::Go("https://example.com/".into(), 1)),
+            ServerMsg::View(ToView::Pause),
             ServerMsg::Exit { message: None },
             ServerMsg::Exit {
                 message: Some("[detached (from session main)]".into()),

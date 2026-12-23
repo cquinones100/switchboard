@@ -884,6 +884,7 @@ pub fn open_frames_saying(server: &TestServer, pane: &str, resting: Option<bool>
         .write_all(&proto::encode_client(&ClientMsg::Frames {
             pane: pane.into(),
             resting,
+            pauses: true,
         }))
         .unwrap();
     stream

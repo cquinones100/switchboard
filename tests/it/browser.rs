@@ -2,7 +2,12 @@
 //! address but https:// and this computer's http://, and Settings'
 //! `browser_view` off making every way in say so and start nothing, M-k
 //! in a tab with no Claude saying so, and the view's frames on their own
-//! channel reaching a terminal as only what changed.
+//! channel reaching a terminal as only what changed, and only while it has
+//! the view's tab in front, the view told to stop drawing while none does.
+
+use std::io::Write;
+
+use switchboard::mux::proto::{self, ClientMsg, ServerMsg, ToView};
 
 use crate::common::{self, TestServer};
 
@@ -78,6 +83,80 @@ fn a_view_s_frames_reach_a_kitty_terminal_as_only_what_changed() {
         !common::sent(&after.raw, b"i=7,"),
         "a replaced view's frame"
     );
+}
+
+#[test]
+fn a_view_draws_only_while_a_terminal_has_its_tab_in_front() {
+    let server = TestServer::start();
+    let mut client = server.attach_as("xterm-kitty", 100, 30);
+    client.wait_text("$");
+    let mut elsewhere = common::TestClient::attach_with(
+        &server.socket(),
+        Some("elsewhere"),
+        100,
+        30,
+        None,
+        "xterm-kitty",
+    );
+    elsewhere.wait_text("$");
+    let list = server.list();
+    let first = |session: usize, what: &str| {
+        let tab = &list["sessions"][session]["tabs"][0];
+        let id = if what == "tab" {
+            &tab["id"]
+        } else {
+            &tab["panes"][0]["id"]
+        };
+        id.as_str().map_or_else(|| id.to_string(), String::from)
+    };
+    let mut view = common::open_frames_saying(&server, &first(0, "pane"), Some(false));
+    let mut other = common::open_frames_saying(&server, &first(1, "pane"), Some(false));
+    // Each in front of its own terminal, both draw.
+    assert_eq!(told(&mut view), Some(ToView::Wake));
+    assert_eq!(told(&mut other), Some(ToView::Wake));
+    server.ok(&["set", "-t", &first(0, "pane"), "@allow_passthrough", "1"]);
+    let white = common::jpeg_of(64, |_, _| [255, 255, 255]);
+    common::send_frame(&mut view, 7, 8, 4, &white);
+    client.wait_sent("the frame", b"a=T,U=1,f=24,s=64,v=64,q=2,i=7");
+    // Another tab over it: told to stop, and a frame still on its way is
+    // kept for when the terminal comes back.
+    let session = list["sessions"][0]["name"].as_str().unwrap();
+    server.ok(&["new-tab", "-s", session]);
+    assert_eq!(told(&mut view), Some(ToView::Pause));
+    let black = common::jpeg_of(64, |_, _| [0, 0, 0]);
+    common::send_frame(&mut view, 7, 8, 4, &black);
+    client.screen();
+    assert!(!common::sent(&client.raw, b"a=f,"), "sent to a tab behind");
+    // A view opening behind is told so at once, but not one from before it
+    // could be, which the server leaves drawing.
+    let mut behind = common::open_frames_saying(&server, &first(0, "pane"), Some(false));
+    assert_eq!(told(&mut behind), Some(ToView::Pause));
+    let mut old = std::os::unix::net::UnixStream::connect(server.socket()).unwrap();
+    let hello = ClientMsg::Frames {
+        pane: first(0, "pane"),
+        resting: Some(false),
+        pauses: false,
+    };
+    old.write_all(&proto::encode_client(&hello)).unwrap();
+    assert_eq!(told(&mut old), Some(ToView::Wake));
+    let mut view = common::open_frames_saying(&server, &first(0, "pane"), Some(false));
+    assert_eq!(told(&mut view), Some(ToView::Pause));
+    server.ok(&["select-tab", "-t", &first(0, "tab")]);
+    assert_eq!(told(&mut view), Some(ToView::Wake));
+    client.wait_sent("the frame it missed", b"a=f,");
+    // With no terminal left, it stops too.
+    client.detach();
+    assert_eq!(told(&mut view), Some(ToView::Pause));
+}
+
+/// What a view is told next.
+fn told(view: &mut std::os::unix::net::UnixStream) -> Option<ToView> {
+    let long = common::patience() * std::time::Duration::from_secs(10);
+    view.set_read_timeout(Some(long)).unwrap();
+    match proto::read_server(view) {
+        Ok(Some(ServerMsg::View(said))) => Some(said),
+        _ => None,
+    }
 }
 
 #[test]

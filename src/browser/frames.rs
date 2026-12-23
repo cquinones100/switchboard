@@ -25,10 +25,11 @@
 //! show the tab, so that the view closes Chrome and starts it again after,
 //! and where one took the page (src/mux/native), so the connection is
 //! opened before any frame and kept, and tried again, while Chrome is
-//! closed (`rest`). Meanwhile each frame goes through the pane as before, as a PNG kitty
-//! picture (`graphics::png_placed`), always to the image the cells don't
-//! show and at most one a `FALLBACK_GAP`, so the workspace has drawn the
-//! cells' switch before the next replaces the image they left.
+//! closed (`rest`) or the page isn't drawn (`paused`). Meanwhile each frame
+//! goes through the pane as before, as a PNG kitty picture
+//! (`graphics::png_placed`), always to the image the cells don't show and
+//! at most one a `FALLBACK_GAP`, so the workspace has drawn the cells'
+//! switch before the next replaces the image they left.
 
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -105,6 +106,9 @@ pub struct Frames {
     swap: bool,
     /// Whether Chrome is closed (`rest`).
     resting: bool,
+    /// Whether the page isn't drawn, nobody having the tab in front: the
+    /// server's word to draw it again is waited for.
+    pub paused: bool,
     /// Whether this connection's server has said where the tab's page is,
     /// so it takes where the page went on it; one from before it did would
     /// close the connection at it.
@@ -136,6 +140,7 @@ impl Frames {
             refused: false,
             swap: false,
             resting: false,
+            paused: false,
             counts: false,
             heard,
         }
@@ -175,7 +180,7 @@ impl Frames {
             Some((sent, _)) => Some(sent + LOST_AFTER),
             None => {
                 let next = self.waiting.as_ref().map(|_| self.written + self.gap());
-                let listens = self.resting && self.conn.is_none();
+                let listens = (self.resting || self.paused) && self.conn.is_none();
                 let retry = (listens || self.owed.is_some()).then_some(self.retry_at);
                 next.into_iter().chain(retry).min()
             }
@@ -203,7 +208,7 @@ impl Frames {
         }
         // A server that refused the channel is tried again only for a new
         // frame, never for one already drawn through the pane.
-        let worth = !self.refused || self.waiting.is_some() || self.resting;
+        let worth = !self.refused || self.waiting.is_some() || self.resting || self.paused;
         if self.in_flight.is_none() && self.conn.is_none() && now >= self.retry_at && worth {
             self.open();
             // The frame owed the channel goes first, unless a newer waits.
@@ -319,6 +324,7 @@ impl Frames {
         let first = ClientMsg::Frames {
             pane: self.pane.clone(),
             resting: Some(self.resting),
+            pauses: true,
         };
         let Ok(reader) = stream.try_clone() else {
             self.retry_at = Instant::now() + RETRY;
