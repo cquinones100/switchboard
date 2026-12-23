@@ -4788,6 +4788,7 @@ impl Server {
                         &PaneView {
                             focused,
                             dim: false,
+                            live: false,
                         },
                     );
                     slot.pane.put_links(rect, frame.area(), &mut frame.links);

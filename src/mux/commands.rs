@@ -96,6 +96,10 @@
 //!                                        it) or cleared (src/remote)
 //! pin [-t pane] [-s from] [-u]           a Claude pane's tab pinned as M-f
 //!                                        pins it, or unpinned (src/remote)
+//! claude-screen [-t pane]                a Claude pane's screen as JSON, as
+//!                                        it is drawn (src/remote/screen.rs)
+//! claude-keys [-t pane] [-s from] [-u until] [-l] key  one key pressed in a Claude
+//!                                        pane, or -l text typed (src/remote)
 //! watch                                  every Claude tab's state and last
 //!                                        turn, a JSON line each time they
 //!                                        change, until it hangs up
@@ -174,6 +178,8 @@ pub const NAMES: &[&str] = &[
     "remind",
     "pin",
     "stop",
+    "claude-screen",
+    "claude-keys",
     "watch",
     "phone-pair",
     "phone-item",
@@ -343,6 +349,14 @@ pub const USAGE: &[(&str, &str)] = &[
     (
         "stop",
         "stop [-t pane] [-s from] [-f]: Esc pressed in a pane's Claude, stopping its turn as Esc at the computer does; refused for a pane not running Claude, for one whose Claude isn't working and for one showing a permission prompt or dialog; with -f taken for one working or waiting whatever it shows, where Esc answers no to a prompt, and refused only for one neither working nor waiting; -s names who asked (phone), written in the server's log",
+    ),
+    (
+        "claude-screen",
+        "claude-screen [-t pane]: the screen of a pane running Claude as it is drawn, as JSON (its size, the cursor, and each row's runs of text with their colors and look), at the pane's own size; refused for a pane not running Claude and while phone_screen is off",
+    ),
+    (
+        "claude-keys",
+        "claude-keys [-t pane] [-s from] [-u until] [-l] key: a key pressed in a pane running Claude by its name (Escape, BTab, Up, C-c), one an ask, refusing a word that names none, or with -l the words typed as they are, with no Enter and no control character; refused for a pane not running Claude, while phone_screen is off, typed in a pane and past -u (milliseconds since the epoch, when the asker gave up); -s names who asked (phone), written in the server's log without what was typed",
     ),
     (
         "watch",
@@ -780,6 +794,22 @@ impl Server {
                 let pane = self.pane_from(&a, caller)?;
                 self.with(|this: &mut crate::remote::serve::Remote, ctx| {
                     this.stop(ctx, pane, a.value('s'), a.has('f'))
+                })
+            }),
+            "claude-screen" => Args::parse(rest, "t")
+                .and_then(|a| self.pane_from(&a, caller))
+                .and_then(|pane| {
+                    self.part::<crate::remote::serve::Remote>()
+                        .screen(self, pane)
+                }),
+            "claude-keys" => Args::parse(rest, "tsu").and_then(|a| {
+                let pane = self.pane_from(&a, caller)?;
+                let until = match a.value('u') {
+                    Some(ms) => Some(ms.parse::<i64>().map_err(|_| "-u takes milliseconds")?),
+                    None => None,
+                };
+                self.with(|this: &mut crate::remote::serve::Remote, ctx| {
+                    this.keys(ctx, pane, &a.rest, a.has('l'), a.value('s'), until)
                 })
             }),
             // Asked alone, it is answered by `Server::handle` keeping its
@@ -1343,8 +1373,10 @@ impl Server {
             // `answer` presses a prompt's option for whoever asks, so it
             // isn't one more way for a Claude to approve what it asked
             // permission for; send-keys typed in a pane still reaches any
-            // pane. The other two change marks a pane may not.
-            "answer" | "move-in-place" | "clear-worktree" => Err(format!(
+            // pane. `claude-keys` presses any key in a Claude pane, a prompt's
+            // answer among them, so it is refused the same way. `move-in-place`
+            // and `clear-worktree` change marks a pane may not.
+            "answer" | "claude-keys" | "move-in-place" | "clear-worktree" => Err(format!(
                 "switchboard {name} is asked by Switchboard's own programs, not typed in a pane"
             )),
             "set" => {

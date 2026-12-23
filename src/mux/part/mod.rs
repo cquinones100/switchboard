@@ -455,6 +455,8 @@ pub trait Ctx {
     /// session is known for it.
     fn remote_dialog(&self, pane: PaneId) -> Option<crate::agent::screen::Dialog>;
     fn remote_stoppable(&self, pane: PaneId) -> Result<(), String>;
+    /// Whether a Claude pane shows something asked the phone can't read.
+    fn remote_unread(&self, pane: PaneId) -> bool;
 
     /// Mission control's views as the phone shows them (src/phone/mission.rs).
     #[cfg(feature = "phone")]

@@ -146,10 +146,10 @@ body { position: fixed; inset: 0; height: auto; }
 
 /* Pressed: a button, an icon button or an option shrinks and darkens at
    once, and springs back as it is let go. */
-.icon, .option, .big, .menu-option, .shot, .more {
+.icon, .option, .big, .menu-option, .shot, .more, .key {
   transition: transform var(--quick) var(--ease), opacity var(--quick) var(--ease);
 }
-.icon:active:not(:disabled), .option:active:not(:disabled), .big:active, .menu-option:active, .shot:active, .more:active {
+.icon:active:not(:disabled), .option:active:not(:disabled), .big:active, .menu-option:active, .shot:active, .more:active, .key:active {
   transform: scale(var(--pressed));
   filter: brightness(.85);
   transition-duration: var(--press);
@@ -570,7 +570,7 @@ body { position: fixed; inset: 0; height: auto; }
   place-items: center;
   padding: env(safe-area-inset-top) 0 var(--inset-bottom);
   overflow: hidden;
-  /* Its pinch and drag are app.js's own, the one zoom in the app. */
+  /* Its pinch and drag are app.js's own, as the screen view's are. */
   touch-action: none;
 }
 .full img {
@@ -879,3 +879,66 @@ body.refused p { color: var(--dim); }
 .tab-sheet .sheet-options { flex: none; border-top: 1px solid var(--line); padding: var(--s1) 0 calc(var(--s1) + var(--inset-bottom)); }
 .tab-sheet .md .link { color: var(--accent); }
 .tab-sheet .sheet-info { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s2); }
+
+/* ── A tab's screen (Settings' phone_screen) ── */
+/* Over the channel, in body, which follows the keyboard (`followKeyboard`),
+   so the keys stay over it. */
+.screen.term-screen { position: absolute; inset: 0; z-index: 9; padding-bottom: 0; }
+.term-screen > .error { color: var(--red); padding: 6px var(--edge); font-size: var(--fact); }
+.term-pan {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--term-bg);
+  -webkit-overflow-scrolling: touch;
+}
+:root { --term-bg: #0b0c12; --term-fg: #c9cdd9; }
+.term {
+  display: inline-block;
+  min-width: 100%;
+  color: var(--term-fg);
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  line-height: 1.2;
+  white-space: pre;
+  font-variant-ligatures: none;
+  /* A touch lands on the box that pans, which stays as the rows are drawn
+     again, so a pinch goes on through a redraw. */
+  pointer-events: none;
+}
+.term .term-row { height: 1.2em; }
+.term .t-b { font-weight: 700; }
+.term .t-i { font-style: italic; }
+.term .t-u { text-decoration: underline; }
+.term .t-d { opacity: 0.6; }
+.term .probe { position: absolute; visibility: hidden; }
+.term-keys { border-top: 1px solid var(--line); background: var(--bg); }
+.term-keys .composer { border-top: 0; }
+.term-keys input {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--tap);
+  color: var(--text);
+  background: var(--raised);
+  border: 0;
+  border-radius: var(--pill);
+  padding: 10px var(--s4);
+}
+.term-keys input::placeholder { color: var(--faint); }
+.keys { display: flex; gap: var(--s1); padding: var(--s2) var(--s2) 0; }
+.keys .kept, .keys .scrolling { display: flex; gap: var(--s1); }
+.keys .kept { flex: none; }
+.keys .scrolling { flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.keys .scrolling::-webkit-scrollbar { display: none; }
+.key {
+  flex: none;
+  min-width: var(--tap);
+  min-height: var(--tap);
+  padding: 0 var(--s3);
+  border-radius: var(--round);
+  background: var(--raised);
+  font-size: var(--read);
+}
+.key.lit { background: var(--accent); color: var(--ink); font-weight: 700; }
+.error .screen-open { margin-top: var(--s2); color: var(--text); font-size: var(--read); }
+.card .screen-open { margin-top: var(--s2); }

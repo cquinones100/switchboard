@@ -3,7 +3,9 @@
 //! both ask over its socket. List the tabs (`list`), read a tab's screen
 //! (`capture-pane`), answer its prompt or a dialog before its session
 //! starts (`answer`), send its Claude a message (`answer -m`), clear a
-//! draft left in its prompt box (`clear-draft`), stop a turn (`stop`),
+//! draft left in its prompt box (`clear-draft`), read a Claude pane's
+//! screen and press keys in it (`claude-screen`, `claude-keys`), stop a
+//! turn (`stop`),
 //! mark it seen (`seen`), set its reminder (`remind`), pin it (`pin`),
 //! close it (`kill-tab`), read its PR, ticket or note (`phone-tab`), run a
 //! mission control view's menu option (`phone-item`, `phone-view`), open
@@ -210,6 +212,20 @@ pub trait Remote {
     fn close(&self, pane: &str, from: &str) -> Result<String>;
     /// The pane's tab's PR, ticket or note (`kind`) as JSON, read only.
     fn tab_view(&self, pane: &str, kind: &str) -> Result<String>;
+    /// The pane's screen as it is drawn, as JSON (`remote::screen`).
+    fn screen(&self, pane: &str) -> Result<String>;
+    /// Keys pressed in the pane by name, or with `text` the words typed as
+    /// they are, for `from` (the server's log, which leaves out what).
+    /// `until`, a time in milliseconds since the epoch, past which the
+    /// server presses nothing, the asker having given up by then.
+    fn keys(
+        &self,
+        pane: &str,
+        words: &[String],
+        text: bool,
+        from: Option<&str>,
+        until: Option<i64>,
+    ) -> Result<()>;
     /// `tab_view`, its PR or ticket read again at once ("Read it again").
     fn tab_view_again(&self, pane: &str, kind: &str) -> Result<String>;
     /// The option labeled `label` of mission control's menu for the item
@@ -521,6 +537,32 @@ impl Remote for Server {
 
     fn tab_view(&self, pane: &str, kind: &str) -> Result<String> {
         self.said_once_done(&["phone-tab", "-t", pane, kind])
+    }
+
+    fn screen(&self, pane: &str) -> Result<String> {
+        self.said(&["claude-screen", "-t", pane])
+    }
+
+    fn keys(
+        &self,
+        pane: &str,
+        words: &[String],
+        text: bool,
+        from: Option<&str>,
+        until: Option<i64>,
+    ) -> Result<()> {
+        let until = until.map(|ms| ms.to_string());
+        let mut args = vec!["claude-keys", "-t", pane];
+        args.extend(from_args(from));
+        if let Some(ms) = &until {
+            args.extend(["-u", ms.as_str()]);
+        }
+        if text {
+            args.push("-l");
+        }
+        args.push("--");
+        args.extend(words.iter().map(String::as_str));
+        self.said(&args).map(|_| ())
     }
 
     fn tab_view_again(&self, pane: &str, kind: &str) -> Result<String> {

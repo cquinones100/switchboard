@@ -1272,7 +1272,7 @@
     "key": "phone",
     "category": "Phone app",
     "label": "Phone app",
-    "description": "switchboard phone (M-p's \"Open the phone app in its own tab\") serves a web app on your tailnet alone, for answering, messaging, reminding you of, pinning, stopping, closing and opening your Claude tabs (stopping, closing and opening asked first), with mission control's views and a tab's PR and ticket (and its note, with \"A tab's note on the phone\" on) read there, from the phones phone.json lists: their prompts, their recent turns, the notices you or a skill send yourself with neither a Slack app nor the macOS app to take them, and a Web Push naming the tab when one starts waiting on you or its reminder comes due, each passing through your phone's push service. Needs Tailscale. Off, it refuses to start, and one running stops answering",
+    "description": "switchboard phone (M-p's \"Open the phone app in its own tab\") serves a web app on your tailnet alone, for answering, messaging, reminding you of, pinning, stopping, closing and opening your Claude tabs, and pressing keys in a tab's screen (with \"A tab's screen on the phone\" on) (stopping, closing and opening asked first), with mission control's views and a tab's PR and ticket (and its note, with \"A tab's note on the phone\" on) read there, from the phones phone.json lists: their prompts, their recent turns, the notices you or a skill send yourself with neither a Slack app nor the macOS app to take them, and a Web Push naming the tab when one starts waiting on you or its reminder comes due, each passing through your phone's push service. Needs Tailscale. Off, it refuses to start, and one running stops answering",
     "default": false,
     "scope": "computer"
   },
@@ -1296,6 +1296,13 @@
     "label": "A tab's note on the phone",
     "description": "The tab's views on the phone include its note as M-e finds it (its plan first), its Markdown rendered as the channel renders Claude's replies, so its words reach your phone over your tailnet. Off, the phone shows no tab's note and the server refuses one",
     "default": false
+  },
+  {
+    "key": "phone_screen",
+    "category": "Phone app",
+    "label": "A tab's screen on the phone",
+    "description": "A channel's ⋯ menu offers \"Show the screen\": the tab's Claude pane as it is drawn at the computer, in its colors, followed while it is open, with Esc, Ctrl, Tab, Shift-Tab, the arrows and Enter over the keyboard and a field that types into it, for a prompt or dialog the phone can't read; the channel offers it as a button too when the tab waits on a prompt or dialog the computer sees on its screen but can't read, and beside an answer or message refused. The pane keeps its size at the computer, and the server refuses both once Claude has left the pane. Off, neither the option nor the buttons show and the server refuses the screen and its keys",
+    "default": true
   },
   {
     "key": "coordinator",

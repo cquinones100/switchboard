@@ -484,7 +484,35 @@ const TABS: &[Tab] = &[
             ),
         ],
     },
+    Tab {
+        pane: FORM,
+        name: "Deploy the preview build",
+        repo: "web",
+        branch: "abc-201-preview-deploy",
+        state: "waiting",
+        wait: Some("deploy-tools: a form"),
+        minutes_ago: 1,
+        // A form of an MCP server's the app can't read, which only its
+        // screen shows (`form_screen`).
+        prompt: None,
+        shape: plain,
+        turns: &[
+            ("you", "Deploy this branch's preview build.", &[], 5),
+            (
+                "claude",
+                "The build is ready. deploy-tools asks where it should go.",
+                &[],
+                1,
+            ),
+        ],
+    },
 ];
+
+/// The pane of the tab showing a form the app can't read, whose screen the
+/// preview draws (`form_screen`).
+pub const FORM: u32 = 33;
+
+pub use super::phone_screens::{FORM_PLACES, box_screen, form_screen};
 
 /// The pane of the tab asking two questions at once, which the preview
 /// steps over (`theme_prompt`).
@@ -688,6 +716,8 @@ pub fn tabs(now_ms: i64) -> Vec<Value> {
                 })),
                 "doing": doing_of(t.pane, now_ms),
                 "prompt": t.prompt.map(|p| p()),
+                // The form only its screen shows (`form_screen`).
+                "unread": t.pane == FORM,
                 "tab_views": tab_rows(t.pane),
             })
         })
@@ -1432,6 +1462,11 @@ mod tests {
         assert!(tabs.iter().any(|t| t["words"] == "in merge queue at 2"));
         assert!(tabs.iter().any(|t| t["prompt"]["multi"] == false));
         assert!(tabs.iter().any(|t| t["prompt"]["multi"] == true));
+        assert!(
+            tabs.iter()
+                .any(|t| t["state"] == "waiting" && t["prompt"].is_null() && t["unread"] == true),
+            "one waits on what the app can't read"
+        );
         assert!(
             turns(1_000_000_000).iter().flat_map(|(_, m)| m).any(
                 |m| m["who"] == "look" && m["titles"] == json!(["tab-5 Before", "tab-5 After"])

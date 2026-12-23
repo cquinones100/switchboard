@@ -680,7 +680,8 @@ const fs = require("fs");
 class Node {
   constructor(tag) {
     this.tagName = tag; this.children = []; this.parentNode = null; this.className = "";
-    this.listeners = {}; this.options = {}; this.style = {}; this.value = ""; this.text = "";
+    this.listeners = {}; this.options = {}; this.value = ""; this.text = "";
+    this.style = Object.create({ setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; } });
     this.scrollTop = 0; this.scrollHeight = 1000; this.clientHeight = 100;
     const node = this;
     this.classList = {
@@ -4283,7 +4284,7 @@ mod preview_server {
         assert_eq!(json_of(at, "/api/me")["paired"], true);
         let tabs = json_of(at, "/api/tabs");
         assert_eq!(tabs["live"], true);
-        assert_eq!(tabs["tabs"].as_array().unwrap().len(), 22);
+        assert_eq!(tabs["tabs"].as_array().unwrap().len(), 23);
         let turns = json_of(at, "/api/tabs/13/turns");
         assert!(!turns["messages"].as_array().unwrap().is_empty());
     }
@@ -4878,7 +4879,7 @@ const out = [];
     assert_eq!(
         lines,
         [
-            "menu=Mission control›,Pin it,Remind me,New tab,Close tab",
+            "menu=Mission control›,Pin it,Remind me,New tab,Show the screen,Close tab",
             "views=landing:○Landing1 in the queue|ci:✕CI11 failing",
             "items=▲#93 stable note IDstab 2 · next train",
             "options=Go to tab 2,Take it out of the merge queue…",
@@ -5860,16 +5861,16 @@ console.log(out.join("\n"));
         [
             "chip=All repos",
             // Most tabs first, each with its count, and every tab last.
-            "sheet=api:9,web:9,docs:4,Every repository:22",
+            "sheet=web:10,api:9,docs:4,Every repository:23",
             "chip=api kept=api",
-            "heads=▾ Needs you2,▾ Working1,▾ Monitoring1,▾ CI loop1,▾ In merge queue1,▾ Landing1,▾ Idle1,▾ Reminders1,Elsewhere3,▸ Other repos10*",
+            "heads=▾ Needs you2,▾ Working1,▾ Monitoring1,▾ CI loop1,▾ In merge queue1,▾ Landing1,▾ Idle1,▾ Reminders1,Elsewhere4,▸ Other repos10*",
             // The waiting web tabs above the fold; a finished one folds away.
-            "rows=api,api,api,api,api,api,api,api,api,web,web,web",
-            "named=repository web,repository web,repository web",
-            "opened=api,api,api,api,api,api,api,api,api,web,web,web,web,docs,web,web,docs,web,docs,web,web,docs",
-            "reloaded=api ▾ Needs you2,▾ Working1,▾ Monitoring1,▾ CI loop1,▾ In merge queue1,▾ Landing1,▾ Idle1,▾ Reminders1,Elsewhere3,▸ Other repos10*",
+            "rows=api,api,api,api,api,api,api,api,api,web,web,web,web",
+            "named=repository web,repository web,repository web,repository web",
+            "opened=api,api,api,api,api,api,api,api,api,web,web,web,web,web,docs,web,web,docs,web,docs,web,web,docs",
+            "reloaded=api ▾ Needs you2,▾ Working1,▾ Monitoring1,▾ CI loop1,▾ In merge queue1,▾ Landing1,▾ Idle1,▾ Reminders1,Elsewhere4,▸ Other repos10*",
             // A search past the filter: every web tab, and an api one naming it.
-            "search=web,web,web,web,web,web,web,api,web,web",
+            "search=web,web,web,web,web,web,web,web,api,web,web",
             "cleared=All repos same=true kept=undefined",
         ],
         "{stdout}"
@@ -6046,5 +6047,200 @@ const out = [];
             "reopened=This phone was unpairedIt is no longer paired with work. Pair it again to carry on.Pair again sent=1",
         ],
         "{out}"
+    );
+}
+
+/// `claude-screen` and `claude-keys`, which the phone's screen view asks:
+/// the screen is the Claude pane as drawn, in its colors with the cursor,
+/// at its own size, which reading it leaves alone; keys go by name, a word
+/// naming none refused, and `-l` types text as it is, logged without what
+/// was typed; both refused for a pane not running Claude and with
+/// Settings' `phone_screen` off.
+#[test]
+fn the_phone_reads_a_claude_panes_screen_and_presses_keys_in_it() {
+    let server = TestServer::start();
+    let mut client = server.attach(100, 30);
+    client.wait_text("$");
+    let pane = claude_pane(&server);
+    let size = |server: &TestServer| {
+        let p = server.list()["sessions"][0]["tabs"][0]["panes"][0].clone();
+        (p["cols"].clone(), p["rows"].clone())
+    };
+    let before = size(&server);
+    server.ok(&[
+        "send-keys",
+        "-t",
+        &pane,
+        "-l",
+        &format!(r"{CLEAR}; printf '\033[31mred words\033[0m\n'; {LISTEN}"),
+    ]);
+    server.ok(&["send-keys", "-t", &pane, "Enter"]);
+    // Printed on a line of their own, not only in the command typed.
+    wait_until(&server, "the red words shown", || {
+        screen(&server, &pane)
+            .lines()
+            .any(|l| l.trim() == "red words")
+    });
+    let read: Value = serde_json::from_str(&server.ok(&["claude-screen", "-t", &pane])).unwrap();
+    assert_eq!((read["cols"].clone(), read["rows"].clone()), before);
+    let red = read["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|l| l.as_array().unwrap())
+        .find(|r| r[0] == "red words")
+        .unwrap_or_else(|| panic!("{read}"))
+        .clone();
+    assert!(red[1].is_string(), "in its color: {red}");
+    assert!(read["cursor"].is_array(), "{read}");
+    assert_eq!(size(&server), before, "the pane's size left alone");
+
+    server.ok(&[
+        "claude-keys",
+        "-t",
+        &pane,
+        "-s",
+        "phone",
+        "-l",
+        "--",
+        "secret words",
+    ]);
+    server.ok(&["claude-keys", "-t", &pane, "-s", "phone", "--", "Enter"]);
+    wait_until(&server, "the words typed", || {
+        screen(&server, &pane).contains("secret words")
+    });
+    let (code, _, err) = server.run(&["claude-keys", "-t", &pane, "--", "Upp"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("isn't a key's name"), "{err}");
+    // A press handed over after its asker gave up is refused.
+    let (code, _, err) = server.run(&["claude-keys", "-t", &pane, "-u", "1", "--", "Up"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("too late to press"), "{err}");
+    let log = server.log();
+    assert!(log.contains("): Pressed keys on its screen"), "{log}");
+    assert!(
+        !log.contains("secret words"),
+        "what was typed stays out: {log}"
+    );
+
+    server.ok(&["new-tab", "-d", "-n", "plain"]);
+    let plain = server.list()["sessions"][0]["tabs"][1]["panes"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for args in [
+        vec!["claude-screen", "-t", &plain],
+        vec!["claude-keys", "-t", &plain, "Escape"],
+    ] {
+        let (code, _, err) = server.run(&args);
+        assert_eq!(code, 1, "{args:?}");
+        assert!(err.contains("isn't running in the pane"), "{args:?}: {err}");
+    }
+
+    common::write_settings(&server.home, json!({"phone_screen": false}));
+    wait_until(&server, "the screen refused with the setting off", || {
+        let (code, _, err) = server.run(&["claude-screen", "-t", &pane]);
+        code == 1 && err.contains("off in Settings")
+    });
+    let (code, _, err) = server.run(&["claude-keys", "-t", &pane, "Escape"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("off in Settings"), "{err}");
+}
+
+/// The screen view (assets/phone/app.js's `openScreen`), run in Node over a
+/// page of its own: a tab waiting with no prompt the app can read offers
+/// "Show the screen" in its channel and its ⋯ menu; the view draws the
+/// screen in its colors with the cursor, its arrows press ↑, Ctrl lit then
+/// `c` typed presses Ctrl-C and puts Ctrl out, the field types its words
+/// without Enter, and ‹ closes it and stops reading; with Settings'
+/// `phone_screen` off neither the button nor the option shows; skipped
+/// without Node.
+#[test]
+fn a_tab_waiting_on_what_the_app_cant_read_offers_its_screen_and_its_keys() {
+    let script = [CHANNEL_PAGE, r##"
+Node.prototype.getBoundingClientRect = () => ({ top: 0, bottom: 0, left: 0, width: 0, height: 0 });
+document.body = new Node("body");
+document.removeEventListener = () => {};
+const posted = [];
+let reads = 0;
+ctx.fetch = (path, opts) => {
+  // Each press says when the phone gives it up, left out of what is shown.
+  if (opts && opts.method === "POST") {
+    const { until, ...rest } = JSON.parse(opts.body);
+    if (typeof until !== "number") throw new Error("a press without its deadline");
+    posted.push(path + " " + JSON.stringify(rest));
+  }
+  else if (path.endsWith("/screen")) reads++;
+  const screen = { cols: 10, rows: 2, cursor: [2, 1], lines: [[["hi", "#ff0000", null, 1]], [["ab", null, null, 0]]] };
+  return Promise.resolve({ ok: true, status: 200, json: async () => (path.endsWith("/screen") ? screen : {}) });
+};
+const tab = { pane: "%5", index: 2, name: "phone", state: "waiting", wait: "a form", prompt: null, unread: true, turn: { prompt: "go" } };
+vm.runInContext(`state.me = { paired: true, computer: "mac" }; listen(); state.open = "5";`, ctx);
+const update = (screen) => source.onmessage({ data: JSON.stringify({ live: true, tabs: [tab], screen }) });
+const button = (label) => document.body.all().concat(app.all()).find((x) => x.tagName === "button" && x.textContent === label);
+const tick = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+const out = [];
+(async () => {
+  // Waiting with nothing unread on its screen (a permission approved, its
+  // command running): no card.
+  source.onmessage({ data: JSON.stringify({ live: true, tabs: [{ ...tab, unread: false }], screen: true }) });
+  out.push("read card=" + !!app.querySelector(".card"));
+  update(true);
+  out.push("card=" + app.querySelector(".card").textContent);
+  app.querySelector(".head button.tab-menu").click();
+  out.push("menu=" + !!button("Show the screen"));
+  button("Show the screen").click();
+  await tick();
+  const view = document.body.querySelector(".term-screen");
+  out.push("open=" + !!view + " reads=" + reads);
+  const rows = view.querySelectorAll(".term .term-row");
+  out.push("rows=" + rows.length + " first=" + rows[0].textContent + " " + JSON.stringify(rows[0].children[0].style) + " " + rows[0].children[0].className);
+  out.push("cursor=" + rows[1].children.map((c) => c.textContent + ":" + JSON.stringify(c.style)).join("|"));
+  button("↑").click();
+  await tick();
+  const ctrl = button("Ctrl");
+  ctrl.click();
+  out.push("lit=" + ctrl.classList.has("lit"));
+  const field = view.querySelector("input");
+  field.value = "c";
+  field.dispatchEvent(new Event("input", { data: "c" }));
+  await tick();
+  out.push("after=" + ctrl.classList.has("lit") + " field=" + JSON.stringify(field.value));
+  field.value = "2";
+  view.querySelector("button.send").click();
+  await tick();
+  out.push("posted=" + posted.join(" | "));
+  button("‹").click();
+  out.push("closed=" + !document.body.querySelector(".term-screen"));
+  update(false);
+  out.push("off card=" + !button("Show the screen"));
+  app.querySelector(".head button.tab-menu").click();
+  out.push("off menu=" + !button("Show the screen"));
+  console.log(out.join("\n"));
+  process.exit(0);
+})();
+"##]
+    .concat();
+    let Some(stdout) = run_app_js(&script) else {
+        return;
+    };
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "read card=false",
+            "card=● Waiting on youClaude shows something the phone can't read hereShow the screen",
+            "menu=true",
+            "open=true reads=1",
+            r##"rows=2 first=hi {"color":"#ff0000"} t-b"##,
+            r##"cursor=ab:{}| :{"color":"var(--term-bg)","background":"var(--term-fg)"}"##,
+            "lit=true",
+            "after=false field=\"\"",
+            r#"posted=/api/tabs/5/keys {"keys":["Up"]} | /api/tabs/5/keys {"keys":["C-c"]} | /api/tabs/5/keys {"text":"2"}"#,
+            "closed=true",
+            "off card=true",
+            "off menu=true",
+        ],
+        "{stdout}"
     );
 }

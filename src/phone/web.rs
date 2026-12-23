@@ -13,15 +13,16 @@
 //! a little of it when refused. No response allows another origin (no CORS
 //! headers), and each carries a strict Content-Security-Policy.
 //!
-//! Ten things change anything. Nine are asked of the server over its socket,
+//! Eleven things change anything. Ten are asked of the server over its socket,
 //! which refuses a pane not running Claude: answering a tab's prompt,
+//! pressing keys in its Claude pane from the screen view,
 //! sending its Claude a message, marking it seen, setting or clearing its
 //! reminder, pinning or unpinning it, stopping its working Claude's turn and
 //! closing it (the last two asked about first in the app); running an option of one of mission control's menus
 //! the phone shows (`phone::mission`), which the server refuses for one
 //! the phone leaves out; and opening a tab running Claude in one of the
 //! places `remote::places` lists (asked about first in the app), which
-//! the server refuses for a place not listed. The tenth is the phone
+//! the server refuses for a place not listed. The eleventh is the phone
 //! disconnecting itself (asked about first in the app): its own pairing and
 //! push subscriptions taken away here, as `switchboard phone revoke` does,
 //! and never another device's. A pane is
@@ -277,6 +278,8 @@ fn routes(app: Arc<App>) -> Router {
         .route("/api/tabs/{pane}/remind", post(remind))
         .route("/api/tabs/{pane}/pin", post(pin))
         .route("/api/tabs/{pane}/stop", post(stop))
+        .route("/api/tabs/{pane}/screen", get(screen))
+        .route("/api/tabs/{pane}/keys", post(keys))
         .route("/api/tabs/{pane}/pr", get(|s, p| tab_view(s, p, "pr")))
         .route(
             "/api/tabs/{pane}/ticket",
@@ -1099,6 +1102,76 @@ async fn stop(State(app): State<Arc<App>>, Path(pane): Path<String>) -> Response
     };
     let pane = pane_of(&tab);
     ask(move |s| s.stop(&pane, Some(FROM), false)).await
+}
+
+/// Why the screen view can't go on: the tab is gone from the stream, its
+/// Claude having left the pane, or the tab closed.
+fn no_claude() -> Response {
+    (
+        StatusCode::CONFLICT,
+        axum::Json(json!({"error": "its Claude isn't running in the tab any more"})),
+    )
+        .into_response()
+}
+
+/// A tab's Claude pane as it is drawn at the computer, for the screen view,
+/// through `claude-screen`, which refuses a pane not running Claude and
+/// Settings' `phone_screen` off.
+async fn screen(State(app): State<Arc<App>>, Path(pane): Path<String>) -> Response {
+    let Some(tab) = claude_tab(&app, &pane) else {
+        return no_claude();
+    };
+    let pane = pane_of(&tab);
+    match asked(move |s| s.screen(&pane)).await {
+        Ok(out) => match serde_json::from_str::<Value>(out.trim()) {
+            Ok(v) => axum::Json(v).into_response(),
+            Err(_) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "the screen couldn't be read",
+            )
+                .into_response(),
+        },
+        Err(refused) => *refused,
+    }
+}
+
+/// Keys pressed in a tab's Claude pane from the screen view (`keys`, by
+/// name), or `text` typed as it is, without Enter, through `claude-keys`,
+/// refused as `screen` is.
+async fn keys(
+    State(app): State<Arc<App>>,
+    Path(pane): Path<String>,
+    axum::Json(body): axum::Json<Value>,
+) -> Response {
+    let Some(tab) = claude_tab(&app, &pane) else {
+        return no_claude();
+    };
+    let pane = pane_of(&tab);
+    let text = text_of(&body, "text");
+    let (words, typed) = if text.is_empty() {
+        let names = body["keys"].as_array().into_iter().flatten();
+        (
+            names
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect(),
+            false,
+        )
+    } else {
+        (vec![text], true)
+    };
+    // When the app gives the press up (its SCREEN_WAIT_MS after sending
+    // it, by the computer's clock as the screen's reads give it), so the
+    // server presses nothing handed over later, delayed on the network or
+    // by the server, which would land on whatever the pane shows by then
+    // once tapped again; never later than five seconds from now.
+    let latest = crate::util::now_ms() + 5_000;
+    let until = body["until"].as_i64().map_or(latest, |at| at.min(latest));
+    ask(move |s| {
+        s.keys(&pane, &words, typed, Some(FROM), Some(until))
+            .map(|()| String::new())
+    })
+    .await
 }
 
 /// A tab's PR, ticket or note as its view on the phone shows it (boards

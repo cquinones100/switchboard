@@ -41,6 +41,7 @@ const state = {
   opening: null, // { pane, until }: a tab opened from the phone, its channel opened once the stream lists it, given up at `until`
   menu: null, // { pane, asking, sheet, remind }: the tab whose menu or sheet shows, whether Close tab's question or the reminder's sheet does, and the sheet's { messages } (null until read)
   reminders: true, // whether Remind me is offered (Settings' reminders), from the stream
+  screen: true, // whether Show the screen is offered (Settings' phone_screen), from the stream
   remindTimes: [], // { label, clock }: the reminder box's times, with the clock time each means now, from the stream
   views: null, // mission control's views for the panel, from the stream; null while Settings' phone_views is off
   panel: null, // { view, shown }: the panel showing, on a view's items (its key, `tab:<kind>` for the tab's own) or the list (null), and the tab's view shown last
@@ -229,13 +230,25 @@ async function whileSending(work) {
   }
 }
 
+// One line of presses a tab, for every view of it opened, so a view closed
+// and opened again goes on after the presses still being sent; text that
+// didn't land waits there, in the order typed, for the tab's field, and
+// what was left in its field as the view closed (`draft`) after it.
+const pressesOf = new Map();
+
 function busy() {
   const field = app.querySelector(".composer textarea");
   const drafting = (!!field && field.value.trim() !== "") || state.chosen.length > 0;
   const tab = current();
   const prompt = tab && tab.prompt;
   const partlyAnswered = !!prompt && !!prompt.multi && prompt.options.some((o) => o.checked);
-  return drafting || partlyAnswered || !!state.menu || sending > 0 || toasts > 0 || !!unwinding || isTouched();
+  // The screen view open, its keys and what is typed there going with a reload.
+  // Text a tab's screen didn't take, waiting for its field: only while the
+  // tab is listed and its screen can be opened, so a tab gone holds nothing.
+  const textLost =
+    state.screen !== false &&
+    [...pressesOf].some(([n, p]) => (p.lost.length > 0 || p.draft) && state.tabs.some((t) => number(t) === n));
+  return drafting || partlyAnswered || !!state.menu || !!screenShown || textLost || sending > 0 || toasts > 0 || !!unwinding || isTouched();
 }
 
 function reloadWhenFree() {
@@ -296,8 +309,33 @@ function api(path, body) {
   return body === undefined ? request(path) : whileSending(() => request(path, body));
 }
 
-async function request(path, body) {
+// A request given up after `ms`, so one stalled on a network gone quiet
+// fails rather than waiting for good. Given up, it may still have been done
+// (its answer lost), which the error says (`unsure`).
+async function requestWithin(path, body, ms) {
+  const stop = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = setTimeout(() => stop && stop.abort(), ms);
+  const givenUp = () => Object.assign(new Error("the computer didn't answer"), { unsure: true });
+  try {
+    const data = await request(path, body, stop && stop.signal);
+    // Given up partway through its answer, which then reads as none.
+    if (stop && stop.signal.aborted) throw givenUp();
+    return data;
+  } catch (e) {
+    if (stop && stop.signal.aborted) throw givenUp();
+    // No answer at all (the connection dropped: fetch's TypeError), or the
+    // phone app's process losing the server once it had the ask (503): it
+    // may have been done all the same.
+    if (e instanceof TypeError || e.status === 503) e.unsure = true;
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function request(path, body, signal) {
   const res = await fetch(path, {
+    signal,
     method: body === undefined ? "GET" : "POST",
     headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...buildHeader() },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -313,7 +351,7 @@ async function request(path, body) {
     await start();
     throw new Error("refused");
   }
-  if (!res.ok) throw new Error((data && data.error) || res.statusText);
+  if (!res.ok) throw Object.assign(new Error((data && data.error) || res.statusText), { status: res.status });
   return data;
 }
 
@@ -443,12 +481,14 @@ if (typeof setInterval === "function") {
 // ── Pairing (board 168) and refusals (board 169) ──
 
 function refused(title, words) {
+  closeScreen();
   app.replaceChildren(
     el("div", { class: "screen" }, el("div", { class: "center" }, el("h1", {}, title), el("p", {}, words))),
   );
 }
 
 async function pair() {
+  closeScreen();
   let code;
   try {
     code = await api("/api/pair", {});
@@ -1060,6 +1100,7 @@ function menuChoices(tab) {
   if (state.reminders && tab.remind) choices.push(["Clear the reminder", "", () => clearReminder(n)]);
   if (state.reminders) choices.push(["Remind me", "", () => remindSheet(n)]);
   if (state.open) choices.push(["New tab", "", () => newTabSheet(n)]);
+  if (state.open && state.screen) choices.push(["Show the screen", "", () => (closeMenu(), openScreen(n))]);
   choices.push(["Close tab", " r", () => ask(n)]);
   return choices;
 }
@@ -1371,6 +1412,7 @@ async function disconnect() {
 // pairing starts only from its Pair again, so nothing opens a box on the
 // computer by itself.
 function unpaired(title) {
+  closeScreen();
   app.replaceChildren(
     el(
       "div",
@@ -1588,7 +1630,7 @@ function openOpened() {
   }
   const field = app.querySelector(".composer textarea");
   const drafting = (!!field && field.value.trim() !== "") || state.chosen.length > 0;
-  if (drafting || state.menu || !state.tabs.some((t) => number(t) === o.pane)) return false;
+  if (drafting || state.menu || screenShown || !state.tabs.some((t) => number(t) === o.pane)) return false;
   openTab(o.pane);
   return true;
 }
@@ -1768,8 +1810,9 @@ async function openTab(n) {
   // Gone to a tab, by the user or as one opened from the phone is listed:
   // nothing to go to after.
   state.opening = null;
-  // A diagram shown whole was the tab's before.
+  // A diagram shown whole, and the screen, were the tab's before.
   if (wholeShown) wholeShown.remove();
+  closeScreen();
   state.tabsOpened++;
   if (state.menu) closeMenu();
   // A view open over it (a push tapped meanwhile) closes first, its step in
@@ -2354,7 +2397,7 @@ function message(m, i, all) {
 const imageUrl = (name) => "/api/images/" + encodeURIComponent(name);
 
 // An image shown whole, over the channel, until its × or a tap while it is
-// at its fitted size. It zooms and pans, the one thing in the app that does:
+// at its fitted size. It zooms and pans, as a tab's screen does (`pinchable`):
 // two fingers pinch it about the point between them (a trackpad's pinch in
 // Chrome, a wheel with Ctrl, in the preview), one finger (or the mouse) drags it while
 // zoomed, and a double tap zooms to 2.5× there or back to fitted. The zoom is
@@ -2539,6 +2582,15 @@ async function upload(n, file) {
 function card(tab) {
   const p = tab.prompt;
   if (!p) {
+    if (tab.unread && state.screen) {
+      return el(
+        "div",
+        { class: "card" },
+        el("div", { class: "top" }, el("span", {}, "● Waiting on you")),
+        el("div", { class: "question" }, "Claude shows something the phone can't read here"),
+        screenButton(tab),
+      );
+    }
     if (state.answered) return el("div", { class: "card" }, el("div", { class: "answered" }, state.answered));
     return null;
   }
@@ -2565,7 +2617,7 @@ function card(tab) {
       ...options.map((o, i) => choice(p, o, i, waiting)),
       p.multi ? el("button", { class: "option lit", onclick: () => answer("submit", p), disabled: waiting }, "Submit") : null,
     ],
-    state.error ? el("div", { class: "error" }, state.error) : null,
+    state.error ? el("div", { class: "error" }, state.error, screenButton(tab)) : null,
   );
   return c;
 }
@@ -2907,7 +2959,7 @@ function composer() {
     trayShown = new Set(state.chosen.map((c) => c.url));
     tray.replaceWith(newTray);
     tray = newTray;
-    const newError = state.error && !p ? el("div", { class: "error" }, state.error) : el("div");
+    const newError = state.error && !p ? el("div", { class: "error" }, state.error, screenButton(tab)) : el("div");
     error.replaceWith(newError);
     error = newError;
     light();
@@ -2915,7 +2967,370 @@ function composer() {
   return box;
 }
 
+// ── A tab's screen (Settings' phone_screen) ──
+// The tab's Claude pane as it is drawn at the computer, full screen over the
+// channel with ‹ back to it, for what the channel can't show (a new kind of
+// prompt, a dialog, an MCP server's form): read from `claude-screen` every
+// half second while it is open and never while it is closed, its width fitted
+// to the phone in a monospaced font, a pinch zooming it and a drag panning it,
+// the pane itself never resized. Over the keyboard, the keys a phone's lacks:
+// Esc, Ctrl, ↑ and ↓ always in sight, then Tab, Shift-Tab, ← , → and Enter,
+// which scroll sideways. Ctrl lights on a tap and goes with the next key
+// alone, a button or a letter typed, and a second tap puts it out. The field
+// types what is given into the pane as it is, without Enter. The server
+// refuses both once Claude has left the pane, and the view says why.
+
+// How long a read or a press of the screen may take before it is given up,
+// a press given up dropping the ones after it.
+const SCREEN_WAIT_MS = 5000;
+// How far the computer's clock is ahead of the phone's, from the last read.
+let screenClock = 0;
+const SCREEN_MS = 500; // how often the open screen is read again
+const SCREEN_ZOOM_MOST = 4;
+let screenShown = null; // { n, index, box, pan, term, error, ctrl, ctrlLit, field, timer, reading, again, said, zoom, data, pinch }
+
+// "Show the screen", a button of the channel's, while Settings offers it.
+function screenButton(tab) {
+  if (!state.screen || !tab) return null;
+  return el("button", { class: "option screen-open", onclick: () => openScreen(number(tab)) }, "Show the screen");
+}
+
+// What a character takes on a terminal's screen: two columns for the wide
+// ones (East Asian, emoji), one for the rest.
+function columns(text) {
+  let n = 0;
+  for (const ch of text) {
+    const c = ch.codePointAt(0);
+    const wide =
+      (c >= 0x1100 && c <= 0x115f) ||
+      (c >= 0x2e80 && c <= 0xa4cf) ||
+      (c >= 0xac00 && c <= 0xd7a3) ||
+      (c >= 0xf900 && c <= 0xfaff) ||
+      (c >= 0xfe30 && c <= 0xfe4f) ||
+      (c >= 0xff00 && c <= 0xff60) ||
+      (c >= 0xffe0 && c <= 0xffe6) ||
+      (c >= 0x1f300 && c <= 0x1faff) ||
+      (c >= 0x20000 && c <= 0x3fffd);
+    n += wide ? 2 : 1;
+  }
+  return n;
+}
+
+function openScreen(n) {
+  closeScreen();
+  const tab = state.tabs.find((t) => number(t) === n);
+  if (!tab) return;
+  const term = el("div", { class: "term", role: "img", "aria-label": "Tab " + tab.index + "'s screen" });
+  const pan = el("div", { class: "term-pan" }, term);
+  const error = el("div", { class: "error", hidden: true });
+  const key = (label, name, words) => el("button", { class: "key", "aria-label": words || label, onclick: () => pressKey(name) }, label);
+  const ctrl = el("button", { class: "key ctrl", "aria-pressed": "false", onclick: () => lightCtrl(!screenShown.ctrlLit) }, "Ctrl");
+  const keys = el(
+    "div",
+    { class: "keys" },
+    el("div", { class: "kept" }, key("Esc", "Escape", "Escape"), ctrl, key("↑", "Up", "Up"), key("↓", "Down", "Down")),
+    el("div", { class: "scrolling" }, key("Tab", "Tab"), key("⇧Tab", "BTab", "Shift-Tab"), key("←", "Left", "Left"), key("→", "Right", "Right"), key("Enter", "Enter")),
+  );
+  const field = el("input", {
+    type: "text",
+    name: "typed",
+    autocomplete: "off",
+    autocorrect: "off",
+    autocapitalize: "off",
+    spellcheck: "false",
+    enterkeyhint: "send",
+    placeholder: "Type into the screen",
+  });
+  const typeIt = el("button", { class: "icon send", "aria-label": "Type it" }, "➤");
+  const typeNow = () => {
+    const text = field.value;
+    if (!text) return;
+    field.value = "";
+    lightCtrl(false);
+    // Given back to the tab's field when it doesn't land (`givenBack`).
+    sendKeys({ text }, (p) => p.lost.push(text));
+  };
+  typeIt.addEventListener("click", typeNow);
+  field.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      typeNow();
+    }
+  });
+  // With Ctrl lit, the next letter typed goes as Ctrl and that letter, alone.
+  field.addEventListener("input", (e) => {
+    if (!screenShown || !screenShown.ctrlLit || !e.data) return;
+    // The letter just typed, before the caret, taken back out.
+    const ch = [...e.data].pop();
+    const at = field.selectionStart == null ? field.value.length : field.selectionStart;
+    field.value = field.value.slice(0, at - ch.length) + field.value.slice(at);
+    if (field.setSelectionRange) field.setSelectionRange(at - ch.length, at - ch.length);
+    pressKey(ch.toLowerCase());
+  });
+  const head = el(
+    "div",
+    { class: "head" },
+    el("button", { class: "icon", "aria-label": "Back to the channel", onclick: () => closeScreen() }, "‹"),
+    el("span", { class: "title" }, "Tab " + tab.index + " · " + (tab.name || "")),
+    el("span", { class: "chip" }, "screen"),
+  );
+  const box = el("div", { class: "screen term-screen" }, head, pan, error, el("div", { class: "term-keys" }, keys, el("div", { class: "composer" }, field, typeIt)));
+  screenShown = { n, index: tab.index, box, pan, term, error, ctrl, ctrlLit: false, field, timer: null, reading: false, again: false, said: "", zoom: 1, data: null, pinch: null };
+  givenBack(n);
+  pinchable(pan);
+  document.body.append(box);
+  readScreen();
+}
+
+function closeScreen() {
+  if (!screenShown) return;
+  // What is in its field stays the tab's, for the next opening.
+  const left = screenShown.field.value;
+  if (left) tabPresses(screenShown.n).draft += left;
+  clearTimeout(screenShown.timer);
+  screenShown.box.remove();
+  screenShown = null;
+  // A reload held while it was open comes now.
+  setTimeout(reloadIfFree, 0);
+}
+
+function lightCtrl(on) {
+  if (!screenShown) return;
+  screenShown.ctrlLit = on;
+  screenShown.ctrl.classList.toggle("lit", on);
+  screenShown.ctrl.setAttribute("aria-pressed", on ? "true" : "false");
+}
+
+// A key by its name as the computer names it, Ctrl going with it if lit.
+function pressKey(name) {
+  if (!screenShown) return;
+  const lit = screenShown.ctrlLit;
+  lightCtrl(false);
+  sendKeys({ keys: [lit ? "C-" + name : name] });
+}
+
+// Keys and text go in the order they were pressed, one request at a time: a
+// press waits for the one before, and once one fails the ones still waiting
+// are dropped, so Enter never lands without the ↓ before it. What failed is
+// said until the next press.
+
+function tabPresses(n) {
+  if (!pressesOf.has(n)) pressesOf.set(n, { chain: Promise.resolve(), dropped: 0, waiting: 0, lost: [], draft: "" });
+  return pressesOf.get(n);
+}
+
+// Text that didn't land, then the draft, put back at the front of the tab's field,
+// before anything typed since, all at once when the presses dropped with
+// it have all been given up, so it keeps the order typed.
+function givenBack(n) {
+  const p = tabPresses(n);
+  if ((!p.lost.length && !p.draft) || p.waiting > 0 || !screenShown || screenShown.n !== n) return;
+  screenShown.field.value = p.lost.join("") + p.draft + screenShown.field.value;
+  p.lost = [];
+  p.draft = "";
+}
+
+function sendKeys(body, failed) {
+  const shownNow = screenShown;
+  if (!shownNow) return;
+  const presses = tabPresses(shownNow.n);
+  shownNow.said = "";
+  // Presses already made still go once the view closes; a failure then is
+  // said in a toast, the view's line gone with it.
+  const send = async () => {
+    presses.waiting--;
+    if (presses.dropped !== dropped) {
+      if (failed) failed(presses);
+      return givenBack(shownNow.n);
+    }
+    try {
+      // When it is given up, by the computer's clock, so the computer
+      // presses nothing that reaches it later.
+      const until = Date.now() + screenClock + SCREEN_WAIT_MS;
+      await whileSending(() => requestWithin("/api/tabs/" + shownNow.n + "/keys", { ...body, until }, SCREEN_WAIT_MS));
+      // A view opened again while this was waiting gets its kept text now.
+      givenBack(shownNow.n);
+      if (screenShown === shownNow) readScreen();
+    } catch (e) {
+      presses.dropped++;
+      if (failed) failed(presses);
+      givenBack(shownNow.n);
+      // A press whose answer never came may have landed all the same.
+      const words = e.unsure
+        ? "the computer didn't answer, so it may have taken the key: check the screen before pressing it again"
+        : String(e.message || e);
+      if (screenShown !== shownNow) return toast("Tab " + shownNow.index + ": " + words, true);
+      shownNow.said = words;
+      screenSays("");
+    }
+  };
+  const dropped = presses.dropped;
+  presses.waiting++;
+  presses.chain = presses.chain.then(send);
+}
+
+// What the view says: a press's failure, kept until the next press, else
+// why the screen can't be read.
+function screenRead() {
+  screenSays("");
+}
+
+function screenSays(words) {
+  if (!screenShown) return;
+  const said = screenShown.said || words;
+  screenShown.error.textContent = said;
+  screenShown.error.hidden = !said;
+}
+
+// The screen read now, and again in a moment while the view is open: one
+// read at a time, a read asked for while one is under way (after a key)
+// following it at once, so the view keeps one loop and draws in order.
+async function readScreen() {
+  const shownNow = screenShown;
+  if (!shownNow) return;
+  if (shownNow.reading) {
+    shownNow.again = true;
+    return;
+  }
+  clearTimeout(shownNow.timer);
+  shownNow.reading = true;
+  try {
+    const data = await requestWithin("/api/tabs/" + shownNow.n + "/screen", undefined, SCREEN_WAIT_MS);
+    // An answer cut off is a read that failed, the last good screen kept.
+    if (!data || !Array.isArray(data.lines)) throw new Error("the screen couldn't be read");
+    if (typeof data.now === "number") screenClock = data.now - Date.now();
+    if (screenShown !== shownNow) return;
+    shownNow.data = data;
+    // Drawn between touches, so a pinch or a tap on the screen isn't cut
+    // short, the newest screen read drawn once the finger lifts, its line
+    // of why it can't be read with it.
+    betweenTouches(screenRead);
+    betweenTouches(drawScreen);
+  } catch (e) {
+    if (screenShown !== shownNow) return;
+    const words = String(e.message || e);
+    betweenTouches(() => screenShown === shownNow && screenSays(words));
+  } finally {
+    shownNow.reading = false;
+  }
+  if (screenShown !== shownNow) return;
+  if (shownNow.again) {
+    shownNow.again = false;
+    return readScreen();
+  }
+  shownNow.timer = setTimeout(readScreen, SCREEN_MS);
+}
+
+// The width of a character of the screen's font at 1px, measured once.
+let cellRatio = 0;
+function ratio(term) {
+  if (cellRatio) return cellRatio;
+  const probe = el("span", { class: "probe" }, "M".repeat(100));
+  term.append(probe);
+  const wide = probe.getBoundingClientRect ? probe.getBoundingClientRect().width : 0;
+  probe.remove();
+  const size = (typeof getComputedStyle === "function" && parseFloat(getComputedStyle(term).fontSize)) || 10;
+  if (wide) cellRatio = wide / 100 / size;
+  return cellRatio || 0.6;
+}
+
+// The screen's size fitted to the phone's width, times the zoom.
+function fitScreen() {
+  const s = screenShown;
+  if (!s || !s.data) return;
+  const width = s.pan.clientWidth || 360;
+  const fitted = width / ((s.data.cols || 80) * ratio(s.term));
+  s.term.style.fontSize = fitted * s.zoom + "px";
+}
+
+function drawScreen() {
+  const s = screenShown;
+  const d = s && s.data;
+  if (!d) return;
+  // The terminal's own text and background, else the app's dark ones.
+  for (const [name, color] of [["--term-fg", d.fg], ["--term-bg", d.bg]]) {
+    if (color) s.box.style.setProperty(name, color);
+    else s.box.style.removeProperty(name);
+  }
+  fitScreen();
+  const [cx, cy] = d.cursor || [-1, -1];
+  const rows = [];
+  for (let y = 0; y < (d.rows || d.lines.length); y++) {
+    const runs = d.lines[y] || [];
+    const row = el("div", { class: "term-row" });
+    let col = 0;
+    for (const [text, fg, bg, look] of runs) {
+      const wide = columns(text);
+      if (y === cy && cx >= col && cx < col + wide) {
+        // The cursor's cell drawn apart, reversed.
+        const chars = [...text];
+        let at = col;
+        let i = 0;
+        while (i < chars.length && at + columns(chars[i]) <= cx) at += columns(chars[i++]);
+        row.append(...[run(chars.slice(0, i).join(""), fg, bg, look), run(chars[i] || " ", fg, bg, look, true), run(chars.slice(i + 1).join(""), fg, bg, look)].filter(Boolean));
+      } else if (text) row.append(run(text, fg, bg, look));
+      col += wide;
+    }
+    if (y === cy && cx >= col) row.append(...[run(" ".repeat(cx - col), null, null, 0), run(" ", null, null, 0, true)].filter(Boolean));
+    rows.push(row);
+  }
+  s.term.replaceChildren(...rows);
+}
+
+// A run of the screen's text in its colors and look (bold 1, italic 2,
+// underlined 4, reversed 8, dim 16).
+function run(text, fg, bg, look, cursor) {
+  if (!text) return null;
+  const reversed = !!(look & 8) !== !!cursor;
+  const ink = reversed ? bg || "var(--term-bg)" : fg;
+  const paper = reversed ? fg || "var(--term-fg)" : bg;
+  const cls = [look & 1 ? "t-b" : "", look & 2 ? "t-i" : "", look & 4 ? "t-u" : "", look & 16 ? "t-d" : ""].filter(Boolean).join(" ");
+  const node = el("span", { class: cls || null }, text);
+  // Through the style's properties, which the page's CSP allows, never a
+  // style attribute, which it doesn't.
+  if (ink) node.style.color = ink;
+  if (paper) node.style.background = paper;
+  return node;
+}
+
+// Two fingers zoom the screen, from its fitted width up to four times it,
+// about where they are; one drags it, as the box scrolls.
+function pinchable(pan) {
+  const apart = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  pan.addEventListener(
+    "touchstart",
+    (e) => {
+      if (e.touches.length === 2 && screenShown) screenShown.pinch = { from: apart(e.touches), zoom: screenShown.zoom };
+    },
+    { passive: true },
+  );
+  pan.addEventListener(
+    "touchmove",
+    (e) => {
+      const s = screenShown;
+      if (!s || !s.pinch || e.touches.length !== 2) return;
+      e.preventDefault();
+      const r = pan.getBoundingClientRect();
+      const mx = (e.touches[0].clientX + e.touches[1].clientX) / 2 - r.left;
+      const my = (e.touches[0].clientY + e.touches[1].clientY) / 2 - r.top;
+      const was = s.zoom;
+      s.zoom = Math.min(SCREEN_ZOOM_MOST, Math.max(1, (s.pinch.zoom * apart(e.touches)) / s.pinch.from));
+      const k = s.zoom / was;
+      fitScreen();
+      pan.scrollLeft = (pan.scrollLeft + mx) * k - mx;
+      pan.scrollTop = (pan.scrollTop + my) * k - my;
+    },
+    { passive: false },
+  );
+  const end = (e) => {
+    if (screenShown && e.touches.length < 2) screenShown.pinch = null;
+  };
+  pan.addEventListener("touchend", end, { passive: true });
+  pan.addEventListener("touchcancel", end, { passive: true });
+}
+
 function toDrawer() {
+  closeScreen();
   // As openTab does, a view open over it closes first.
   const overAView = history.state && history.state.view;
   if (overAView) return closePanel(() => toDrawer());
@@ -3016,7 +3431,7 @@ function channel(stick) {
     for (const when of shown.messages.querySelectorAll(".when")) when.textContent = ago(when.at);
   }
   const newCard = card(tab);
-  const cardKey = tab.prompt ? "prompt:" + tab.prompt.id : newCard ? "answered" : "";
+  const cardKey = tab.prompt ? "prompt:" + tab.prompt.id : newCard && tab.unread ? "unread" : newCard ? "answered" : "";
   const oldCard = shown.now.querySelector(".card");
   const wasTall = oldCard ? oldCard.getBoundingClientRect().height : 0;
   shown.now.replaceChildren(...[newCard, working ? workingLine(tab) : null].filter(Boolean));
@@ -3943,7 +4358,7 @@ function edgeSwipe() {
   edgeFollowed = true;
   document.addEventListener("touchstart", (e) => {
     edge = null;
-    if (!state.views || panelLayer || state.menu || state.full || e.touches.length !== 1) return;
+    if (!state.views || panelLayer || state.menu || state.full || screenShown || e.touches.length !== 1) return;
     if (e.target && e.target.closest && e.target.closest("textarea, .tray, .full")) return;
     const t = e.touches[0];
     if (t.clientX < window.innerWidth - EDGE) return;
@@ -4090,6 +4505,8 @@ function takeStreamed() {
   const turned = before && after && said(before) !== said(after);
   if (after && after.prompt) state.answered = null;
   state.reminders = data.reminders !== false;
+  state.screen = data.screen !== false;
+  if (!state.screen) closeScreen();
   state.remindTimes = data.remind_times || state.remindTimes;
   state.views = data.views || null;
   const readAgain = (data.tab_view_reads || 0) !== state.tabViewReads;

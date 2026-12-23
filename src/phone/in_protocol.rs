@@ -64,6 +64,19 @@ fn every_request_of_the_phones_and_its_answers_fields_have_a_place() {
 /// A mark or a tone is covered by the state it stands for, from which each
 /// frontend picks its own.
 const WATCHED: &[(&str, Covered)] = &[
+    // A Claude pane's screen, as `claude-screen` reads it.
+    (
+        "screen.bg",
+        Instead("the frontend's own background, which `Color::Default` names"),
+    ),
+    (
+        "screen.fg",
+        Instead("the frontend's own text, which `Color::Default` names"),
+    ),
+    (
+        "screen.now",
+        Instead("nothing yet: `Input` carries no time it is given up by"),
+    ),
     ("with_build.build", Instead(PAGE)),
     ("send.payload.title", At("Notification.title")),
     ("send.payload.body", At("Notification.text")),
@@ -229,6 +242,10 @@ const WATCHED: &[(&str, Covered)] = &[
         "snapshot.reminders",
         Instead("whether the `remind` action is offered"),
     ),
+    (
+        "snapshot.screen",
+        Instead("whether a Claude pane's `Grid` and `Input` for it are offered"),
+    ),
     ("snapshot.tab_view_reads", At("Read.at")),
     ("snapshot.tabs", At("Holds.Tabs.tabs")),
     ("snapshot.tabs.tab.address", At("Pane.address")),
@@ -251,6 +268,10 @@ const WATCHED: &[(&str, Covered)] = &[
     ),
     ("snapshot.tabs.tab.transcript", At("Conversation.file")),
     ("snapshot.tabs.tab.turn", At("Tab.last_turn")),
+    (
+        "snapshot.tabs.tab.unread",
+        Instead("the pane's `Grid`, which shows what no `Pane.prompt` reads"),
+    ),
     ("snapshot.tabs.tab.turn.at", At("Turn.at")),
     ("snapshot.tabs.tab.turn.prompt", At("Turn.prompt")),
     ("snapshot.tabs.tab.turn.reply", At("Turn.reply")),
@@ -323,6 +344,7 @@ const ASKED: &[(&str, Covered)] = &[
     ("answer.error", At("Outcome.Refused.why")),
     ("ask.said", At("Done.say")),
     ("asked.error", At("Outcome.Refused.why")),
+    ("no_claude.error", At("Outcome.Refused.why")),
     ("message.error", At("Outcome.Refused.why")),
     ("pair_look.state", At("Job.end")),
     ("follow.live", Instead(CONNECTED)),
@@ -377,8 +399,10 @@ const ASKED: &[(&str, Covered)] = &[
     ("Remote.message", Action("message")),
     ("Remote.open_claude", Action("new-claude")),
     ("Remote.pin", Action("flag")),
+    ("Remote.keys", At("FrontendMessage.Input")),
     ("Remote.places", At("Wanted.Offers")),
     ("Remote.remind", Action("remind")),
+    ("Remote.screen", At("Change.Grid")),
     ("Remote.stop", Action("stop")),
     ("Remote.tab_view", At("Wanted.Pr")),
     ("Remote.tab_view_again", Action("read-again")),
