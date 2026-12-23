@@ -222,7 +222,8 @@ fn usage() -> ExitCode {
 /// in a tab of its own: `--tag <tag>` installs that release (the one the box
 /// offered), `--hold` waits for Enter before the tab closes, and `--setup`
 /// runs the guided setup alone (M-p's "Run Switchboard's setup"). `--app`
-/// brings the macOS app alone to this binary's build (`app`). A binary
+/// brings the macOS app alone to this binary's build (`app`), as
+/// `--app-after-restart` does for a server that restarted. A binary
 /// built from source is replaced only with `--force`, `--tag` or not, so
 /// the box never swaps a cargo build for a release unasked.
 pub fn main(args: Vec<String>) -> ExitCode {
@@ -230,7 +231,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
     let mut force = false;
     let mut hold = false;
     let mut setup_only = false;
-    let mut app_only = false;
+    let mut app_only = None;
     let mut tag = None;
     let mut rest = args.into_iter();
     while let Some(arg) = rest.next() {
@@ -239,7 +240,8 @@ pub fn main(args: Vec<String>) -> ExitCode {
             "--force" => force = true,
             "--hold" => hold = true,
             "--setup" => setup_only = true,
-            "--app" => app_only = true,
+            "--app" => app_only = Some(true),
+            "--app-after-restart" => app_only = Some(false),
             "--tag" => match rest.next() {
                 Some(t) => tag = Some(t),
                 None => return usage(),
@@ -251,8 +253,8 @@ pub fn main(args: Vec<String>) -> ExitCode {
         run_setup(&exe_or_self(), "Running Switchboard's setup…")
     } else {
         let updated = match app_only {
-            true => app::bring_to_this_build().map(|()| ExitCode::SUCCESS),
-            false => update(check, force, tag.as_deref()),
+            Some(is_asked) => app::bring_to_this_build(is_asked).map(|()| ExitCode::SUCCESS),
+            None => update(check, force, tag.as_deref()),
         };
         match updated {
             Ok(code) => code,

@@ -406,7 +406,7 @@ pub fn bring_app(ctx: &mut dyn Ctx) {
     let tx = ctx.answers(None);
     tokio::task::spawn_blocking(move || {
         let ran = Process::new(binary)
-            .args(["update", "--app"])
+            .args(["update", "--app-after-restart"])
             .stdin(Stdio::null())
             .output();
         let why = match ran {

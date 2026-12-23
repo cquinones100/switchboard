@@ -1522,6 +1522,24 @@ fn a_restart_builds_the_clones_app_when_it_changed() {
         std::thread::sleep(Duration::from_millis(50));
     }
 
+    // One whose commit the clone lacks may be newer: only asking for the app
+    // replaces it.
+    let (server, app) = restart_at(&second);
+    std::fs::write(&app, app_of("unknown")).unwrap();
+    let update = |flag: &str| {
+        let ran = server
+            .binary(&["update", flag])
+            .env("SWITCHBOARD_MAIN_CLONE", &main)
+            .env("SWITCHBOARD_BUILT_FROM", &second)
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+    };
+    update("--app-after-restart");
+    assert!(app_says(&app, "unknown"));
+    update("--app");
+    assert!(app_says(&app, &second));
+
     let (server, app) = restart_at(&third);
     let mut client = server.attach(120, 30);
     client.wait_text("$");

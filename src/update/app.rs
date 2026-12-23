@@ -12,7 +12,9 @@
 //! clone's checkout nor what is uncommitted there matters; and only when that
 //! commit changes macos/ from the app's own, since nothing else reaches the
 //! app. An app of a newer build is left as it is: it offers to bring the
-//! server to its build itself.
+//! server to its build itself. So is one built from a commit the binary's
+//! lacks, or from changes no commit held, which may be newer, unless the
+//! update of the app itself was asked for.
 //!
 //! An app that is open goes on running the code it started with, whoever
 //! replaced its files (install.sh and `switchboard update` do as well), so
@@ -40,15 +42,16 @@ pub fn is_release_of(app: &Path, version: &Version) -> bool {
 }
 
 /// Brings the installed app to this binary's build, and opens it again when
-/// it was open on another, as the module's comment says.
-pub fn bring_to_this_build() -> Result<()> {
+/// it was open on another, as the module's comment says; `is_asked` when a
+/// person asked for the app rather than for a restart.
+pub fn bring_to_this_build(is_asked: bool) -> Result<()> {
     // The server's restart and the app may ask at once: the second waits,
     // then finds it done.
     let _alone = lock()?;
     let app = install::installed_app()
         .ok_or_else(|| anyhow!("there is no {} in ~/Applications", install::MAC_BUNDLE))?;
     let is_replaced = match latest::checkout() {
-        Some(checkout) => from_clone(&app, &checkout.dir)?,
+        Some(checkout) => from_clone(&app, &checkout.dir, is_asked)?,
         None if super::looks_by_itself() => from_release(&app)?,
         None => bail!("this switchboard was built from source, and its clone isn't known"),
     };
@@ -105,18 +108,20 @@ fn from_release(app: &Path) -> Result<bool> {
 
 /// Builds the app of the commit this binary was made from, and puts it in
 /// place of one that lacks a change to macos/; gives whether it did.
-fn from_clone(app: &Path, clone: &Path) -> Result<bool> {
+fn from_clone(app: &Path, clone: &Path, is_asked: bool) -> Result<bool> {
     let commit = behind::built_from()
         .ok_or_else(|| anyhow!("this switchboard doesn't say which commit it was built from"))?;
-    let has_this_app = install::app_says(app, "SwitchboardCommit").is_some_and(|its| {
+    // An app from before the commit was written there is older.
+    if let Some(its) = install::app_says(app, "SwitchboardCommit") {
         let says_yes = |args: &[&str]| worktree::git(clone, args).is_ok();
-        says_yes(&["merge-base", "--is-ancestor", &commit, &its])
-            || says_yes(&["diff", "--quiet", &its, &commit, "--", "macos"])
-    });
-    // A release's commit may be one the clone hasn't fetched.
-    let is_newer = install::app_version(app).is_some_and(|v| v > Version::current());
-    if has_this_app || is_newer {
-        return Ok(false);
+        let has = |a: &str, b: &str| says_yes(&["merge-base", "--is-ancestor", b, a]);
+        let is_newer =
+            install::app_version(app).is_some_and(|v| v > Version::current()) || has(&its, &commit);
+        let is_same = says_yes(&["diff", "--quiet", &its, &commit, "--", "macos"]);
+        let is_older = has(&commit, &its);
+        if is_newer || is_same || !(is_older || is_asked) {
+            return Ok(false);
+        }
     }
     // It runs the clone's build.sh and Package.swift.
     latest::may_build(clone).map_err(|why| anyhow!(why))?;
