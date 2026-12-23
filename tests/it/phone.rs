@@ -4328,7 +4328,7 @@ mod relayed {
             follows.follow(changed).await;
         });
         let until = common::deadline(Duration::from_secs(15));
-        while !standing.lists(number(&pane)) {
+        while standing.lists(number(&pane)) != Some(true) {
             assert!(Instant::now() < until, "the tab listed");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }

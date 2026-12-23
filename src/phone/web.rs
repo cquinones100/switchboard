@@ -844,9 +844,17 @@ pub(super) fn refused(status: StatusCode, why: &str) -> Response {
 
 /// A Claude tab's pane as the server lists it, from its number in a path:
 /// no other is ever reached.
-fn claude_pane(app: &App, number: &str) -> Option<String> {
-    let pane = number.parse().ok()?;
-    app.standing.lists(pane).then(|| format!("%{pane}"))
+fn claude_pane(app: &App, number: &str) -> Result<String, Box<Response>> {
+    let gone = "its Claude isn't running in the tab any more";
+    let pane = number.parse().ok();
+    match pane.map(|pane| (pane, app.standing.lists(pane))) {
+        Some((pane, Some(true))) => Ok(format!("%{pane}")),
+        Some((_, None)) => Err(Box::new(refused(
+            StatusCode::SERVICE_UNAVAILABLE,
+            relay::DOWN,
+        ))),
+        _ => Err(Box::new(refused(StatusCode::CONFLICT, gone))),
+    }
 }
 
 /// Asks the server a command, off the async threads: what it printed, or
@@ -872,8 +880,8 @@ async fn image(
     Path(pane): Path<String>,
     body: axum::body::Bytes,
 ) -> Response {
-    if claude_pane(&app, &pane).is_none() {
-        return (StatusCode::NOT_FOUND, "no such Claude tab").into_response();
+    if let Err(refused) = claude_pane(&app, &pane) {
+        return *refused;
     }
     let picture = |request| FrontendMessage::Picture {
         request,
@@ -920,22 +928,13 @@ pub(super) fn picture_file(reply: Reply) -> Response {
     (headers, bytes).into_response()
 }
 
-/// Why the screen view can't go on: the tab is gone from the stream, its
-/// Claude having left the pane, or the tab closed.
-fn no_claude() -> Response {
-    (
-        StatusCode::CONFLICT,
-        axum::Json(json!({"error": "its Claude isn't running in the tab any more"})),
-    )
-        .into_response()
-}
-
 /// A tab's Claude pane as it is drawn at the computer, for the screen view,
 /// through `claude-screen`, which refuses a pane not running Claude and
 /// Settings' `phone_screen` off.
 async fn screen(State(app): State<Arc<App>>, Path(pane): Path<String>) -> Response {
-    let Some(pane) = claude_pane(&app, &pane) else {
-        return no_claude();
+    let pane = match claude_pane(&app, &pane) {
+        Ok(pane) => pane,
+        Err(refused) => return *refused,
     };
     match asked(vec!["claude-screen".into(), "-t".into(), pane]).await {
         Ok(out) => match serde_json::from_str::<Value>(out.trim()) {
@@ -958,8 +957,9 @@ async fn keys(
     Path(pane): Path<String>,
     axum::Json(body): axum::Json<Value>,
 ) -> Response {
-    let Some(pane) = claude_pane(&app, &pane) else {
-        return no_claude();
+    let pane = match claude_pane(&app, &pane) {
+        Ok(pane) => pane,
+        Err(refused) => return *refused,
     };
     let text = text_of(&body, "text");
     let (words, typed) = if text.is_empty() {

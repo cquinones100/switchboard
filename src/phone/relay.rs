@@ -1,7 +1,8 @@
 //! The phone app's connections to the server, in the core protocol
 //! (`switchboard_protocol`), as a `phone` frontend: the server alone says what
-//! a phone may see and do (src/mux/frontends/limits.rs), and nothing here
-//! keeps a rule of its own or reads what goes past.
+//! a phone may see and do (src/mux/frontends/limits.rs). What an app says is
+//! sent on when it is a thing an app says at all (`Streams::say`), and what
+//! the server says is passed on unread.
 //!
 //! Each app open on a phone has a connection of its own (`Streams`), made
 //! as it opens its event stream with the `Hello` the app gives, so one back
@@ -359,7 +360,8 @@ pub enum Answered {
 /// The connection that stays, and what it follows.
 pub struct Standing {
     server: PathBuf,
-    tabs: watch::Sender<Vec<Tab>>,
+    /// None until the server is first heard from.
+    tabs: watch::Sender<Option<Vec<Tab>>>,
     to: Mutex<Option<mpsc::UnboundedSender<FrontendMessage>>>,
     waiting: Mutex<HashMap<RequestId, oneshot::Sender<Answered>>>,
     asked: AtomicU64,
@@ -370,18 +372,20 @@ impl Standing {
     pub fn new(server: PathBuf) -> Standing {
         Standing {
             server,
-            tabs: watch::Sender::new(Vec::new()),
+            tabs: watch::Sender::new(None),
             to: Mutex::new(None),
             waiting: Mutex::default(),
             asked: AtomicU64::new(1),
         }
     }
 
-    /// Whether `pane` is one the server lists as a Claude tab's: no other is
-    /// reached by its number alone.
-    pub fn lists(&self, pane: u32) -> bool {
+    /// Whether `pane` is one the server lists as a Claude tab's, no other
+    /// being reached by its number alone: None while it hasn't been heard
+    /// from.
+    pub fn lists(&self, pane: u32) -> Option<bool> {
         let tabs = self.tabs.borrow();
-        tabs.iter().any(|t| t.panes.iter().any(|p| p.0 == pane))
+        let mut panes = tabs.as_ref()?.iter().flat_map(|t| &t.panes);
+        Some(panes.any(|p| p.0 == pane))
     }
 
     /// Asks the server something and waits for its answer, `None` when it
@@ -454,13 +458,13 @@ impl Standing {
             }
             let Some(now) = &tabs else { continue };
             if before.as_ref() == Some(now) {
-                self.tabs.send_replace(now.clone());
+                self.tabs.send_replace(Some(now.clone()));
                 continue;
             }
             if let Some(before) = before.as_ref() {
                 changed(before, now);
             }
-            self.tabs.send_replace(now.clone());
+            self.tabs.send_replace(Some(now.clone()));
             *before = Some(now.clone());
         }
         Err(anyhow!("it hung up"))
