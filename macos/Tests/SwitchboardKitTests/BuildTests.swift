@@ -52,6 +52,12 @@ final class BuildTests: XCTestCase {
         XCTAssertEqual(asked, ["upgrade", "update --tag v0.10.0 --force", "upgrade"])
     }
 
+    func testANewerBinaryIsNeverReplaced() throws {
+        let server = try server(at: "0.11.0 (ccccccc)")
+        XCTAssertNil(server.upgrade(to: release, isStillTooOld: true))
+        XCTAssertEqual(asked, ["upgrade"])
+    }
+
     func testAReleaseThatIsntInstalledRestartsNothing() throws {
         let server = try server(at: "0.9.0 (ccccccc)", installs: false)
         XCTAssertEqual(server.upgrade(to: release, isStillTooOld: false), "it failed\n")

@@ -37,7 +37,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Chosen in Spotlight before the workspace showed.
     private var chosen: Spotlight.Chosen?
     /// How often the server was upgraded for the attach under way: once on
-    /// the installed binary, and again, by itself, when that wasn't enough.
+    /// the installed binary, and again when that wasn't enough: by itself for
+    /// an app built from a clone, and at the button for a release's, which
+    /// then replaces a binary of its own version.
     private var upgrades = 0
     private let build = AppBuild(info: Bundle.main.infoDictionary ?? [:])
     /// Whether the installed app was updated for it.
@@ -209,7 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             (upgrades, wasAppUpdated) = (0, false)
             attach()
         case .upgrade:
-            upgrades = 0
+            if upgrades > 1 { upgrades = 0 }
             upgrade()
         case .updateApp: updateApp()
         }
@@ -298,11 +300,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func end(_ why: Connection.End) {
-        if why.isServerTooOld, upgrades == 1 { return upgrade() }
+        let isRelease = build?.isRelease ?? true
+        if why.isServerTooOld, upgrades == 1, !isRelease { return upgrade() }
         show(
             .after(
                 why, wasUpgraded: upgrades > 0, wasAppUpdated: wasAppUpdated,
-                isRelease: build?.isRelease ?? false))
+                isRelease: isRelease))
     }
 
     private func upgrade() {
