@@ -898,10 +898,6 @@
       "page": "design"
     },
     "SlackReplyMention.dc.html": {
-      "title": "224. The reply box with @ typed after a space: the workspace's people listed under the cursor, filtered by display name, real name and handle, best match first, the chosen row lit; an earlier pick, @Ben, kept as one piece in the accent and sent as his member ID",
-      "page": "design"
-    },
-    "SlackReplyMention.dc.html": {
       "title": "225. The reply box with @ typed after a space: the workspace's people listed under the cursor, filtered by display name, real name and handle, best match first, the chosen row lit; an earlier pick, @Ben, kept as one piece in the accent and sent as his member ID",
       "page": "design"
     },
@@ -963,6 +959,42 @@
     },
     "NativeIcon.dc.html": {
       "title": "241. The native macOS app's icon: a window with the sidebar's tabs, a pane and a prompt, in the phone app's colors",
+      "page": "design"
+    },
+    "MacWindow.dc.html": {
+      "title": "242. The Mac app's main window in a look of its own: the system's font, colors and materials, only what is inside a pane a terminal's; the pane with the keys ringed in the accent and the tab in front grey meanwhile; what Claude asks a card over its pane, answered with 1 to 3, Return or Esc",
+      "page": "design"
+    },
+    "MacWindowLight.dc.html": {
+      "title": "243. The same window in light mode, as macOS switches it",
+      "page": "design"
+    },
+    "MacSidebar.dc.html": {
+      "title": "244. A tab's menu from the Mac app's sidebar: what Claude asks first, then the tab's own actions, each with its key where it has one; the menu has the keys, so its chosen option is filled with the accent and the tab's row, in the accent until it opened, is grey",
+      "page": "design"
+    },
+    "MacKeys.dc.html": {
+      "title": "245. Option held in the Mac app: every button that has one wears the key that presses it, until Option is let go",
+      "page": "design"
+    },
+    "MacPalette.dc.html": {
+      "title": "246. The Mac app's palette: every action by what it does, its group, and its key where it has one, the Mac's own on Cmd (⌘T, ⌘W, ⌘F) and the terminal's on Option",
+      "page": "design"
+    },
+    "MacForm.dc.html": {
+      "title": "247. An action that needs more, in the Mac app: one form drawn from what the server says it needs, the choices for the field with the keys under it; ⌘Return starts it, Esc cancels",
+      "page": "design"
+    },
+    "MacQuestion.dc.html": {
+      "title": "248. A question before something risky, in the Mac app: a sheet naming what would end, one on screen in another frontend included; Return is yes, at the right, red for what it ends and ringed in the accent since it has the keys, and Esc is no",
+      "page": "design"
+    },
+    "MacMission.dc.html": {
+      "title": "249. Mission control in the Mac app: its views in a source list, the tabs as cards in columns by what they are doing, the chosen one ringed; Return opens its actions, as in every view, and M the view's menu",
+      "page": "design"
+    },
+    "MacMissionPrs.dc.html": {
+      "title": "250. Mission control's PRs in the Mac app: the list grouped by what each waits on, the chosen PR read beside it; Return opens what can be done to it",
       "page": "design"
     }
   }

@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mission control: PRs, the chosen one read beside them</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.desk{--pop:rgba(50,50,56,.94);--sel:rgba(255,255,255,.13);--win:#1e1e21;--side:rgba(44,44,50,.86);--pane:#16161a;--line:rgba(255,255,255,.09);--t:rgba(255,255,255,.88);--d:rgba(255,255,255,.55);--f:rgba(255,255,255,.32);--fill:rgba(255,255,255,.08);--card:#2a2a2e;--seg:#5b5b61;--blue:#0a84ff;--orange:#ff9f0a;--green:#30d158;--purple:#bf5af2;--red:#ff453a;--code:#dcdce0;
+width:1280px;height:868px;position:relative;overflow:hidden;background:radial-gradient(120% 90% at 20% 0%,#45507a 0%,#2b2f4b 45%,#17182a 100%);font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',Inter,system-ui,sans-serif;font-size:13px;line-height:18px;color:var(--t);-webkit-font-smoothing:antialiased}
+.desk.light{--pop:rgba(250,250,252,.95);--sel:rgba(0,0,0,.1);--win:#fff;--side:rgba(238,238,243,.9);--pane:#fbfbfc;--line:rgba(0,0,0,.1);--t:rgba(0,0,0,.86);--d:rgba(0,0,0,.54);--f:rgba(0,0,0,.34);--fill:rgba(0,0,0,.055);--card:#fff;--seg:#fff;--blue:#007aff;--orange:#c86a00;--green:#1f9d42;--purple:#8e3fc7;--red:#d70015;--code:#2b2b30;background:radial-gradient(120% 90% at 20% 0%,#cfdcf5 0%,#b8c3e4 45%,#98a3c8 100%)}
+.desk *{box-sizing:border-box}
+.index{position:absolute;top:2px;right:24px;font-size:11px;line-height:16px;color:var(--d);text-decoration:none}
+.window{position:absolute;left:24px;top:24px;width:1232px;height:820px;border-radius:12px;background:var(--win);box-shadow:0 0 0 .5px rgba(0,0,0,.5),inset 0 0 0 .5px var(--line),0 24px 60px rgba(0,0,0,.42);display:flex;overflow:hidden}
+.side{width:268px;flex:none;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column}
+.lights{height:52px;flex:none;display:flex;align-items:center;gap:8px;padding:0 14px 0 20px}
+.lights i{width:12px;height:12px;border-radius:50%}
+.lights .new{margin-left:auto}
+.icon{width:28px;height:28px;border-radius:7px;display:flex;align-items:center;justify-content:center;color:var(--d)}
+.icon svg,.st svg{display:block;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.find{margin:0 12px 6px;height:28px;border-radius:7px;background:var(--fill);display:flex;align-items:center;gap:7px;padding:0 9px;color:var(--d)}
+.find kbd{margin-left:auto}
+kbd{font:500 11px/16px -apple-system,BlinkMacSystemFont,'SF Pro Text',Inter,sans-serif;color:var(--f);white-space:nowrap}
+.list{padding:0 10px;flex:1;overflow:hidden}
+.group{display:flex;align-items:center;height:26px;margin-top:8px;padding:0 10px;font-size:11px;font-weight:600;color:var(--d)}
+.group span{margin-left:auto;font-weight:500}
+.row{display:flex;gap:9px;height:44px;align-items:center;padding:0 10px;border-radius:8px}
+.row .st{width:16px;flex:none;display:flex;justify-content:center}
+.row .w{min-width:0;flex:1}
+.row b{display:block;font-weight:500;line-height:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row small{display:block;font-size:11px;line-height:15px;color:var(--d);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row.on{background:var(--sel)}
+.foot{height:40px;flex:none;border-top:1px solid var(--line);display:flex;align-items:center;gap:8px;padding:0 20px;font-size:11px;color:var(--d)}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.bar{height:52px;flex:none;display:flex;align-items:center;padding:0 12px 0 18px;border-bottom:1px solid var(--line);gap:12px}
+.title{width:252px;flex:none}
+.title b{display:block;font-size:14px;font-weight:600;line-height:18px}
+.title small{display:block;font-size:11px;line-height:14px;color:var(--d);white-space:nowrap}
+.segs{display:flex;padding:2px;border-radius:8px;background:var(--fill);margin:0 auto}
+.segs span{height:24px;padding:0 13px;border-radius:6px;display:flex;align-items:center;font-size:12px;font-weight:500;color:var(--d)}
+.segs .on{background:var(--seg);color:var(--t);box-shadow:0 1px 2px rgba(0,0,0,.22)}
+.tools{display:flex;gap:2px}
+.panes{flex:1;display:flex;gap:10px;padding:10px;min-height:0}
+.pane{border-radius:10px;background:var(--pane);box-shadow:0 0 0 1px var(--line);display:flex;flex-direction:column;overflow:hidden;min-width:0}
+.pane.keys{box-shadow:0 0 0 2.5px var(--blue)}
+.cap{height:30px;flex:none;display:flex;align-items:center;gap:7px;padding:0 12px;font-size:11px;font-weight:500;color:var(--d);border-bottom:1px solid var(--line)}
+.cap kbd{margin-left:auto}
+.grid{flex:1;min-height:0;overflow:hidden;padding:12px 14px;font:12.5px/18px 'SF Mono','JetBrains Mono',ui-monospace,monospace;white-space:pre;color:var(--code)}
+.grid s{text-decoration:none;color:var(--d)}.grid .g{color:var(--green)}.grid .r{color:var(--red)}.grid .o{color:var(--orange)}.grid b{font-weight:700}
+.ask{margin:0 12px 12px;flex:none;border-radius:12px;background:var(--card);box-shadow:0 0 0 .5px var(--line),0 8px 26px rgba(0,0,0,.24);padding:14px}
+.ask h3{margin:0 0 2px;font-size:13px;line-height:18px;font-weight:600;display:flex;gap:8px;align-items:center}
+.ask h3 i{width:8px;height:8px;border-radius:50%;background:var(--orange)}
+.ask p{margin:0 0 10px 16px;font:12px/18px 'SF Mono','JetBrains Mono',ui-monospace,monospace;color:var(--d)}
+.opt{height:32px;border-radius:7px;display:flex;align-items:center;gap:10px;padding:0 10px}
+.opt .n{width:18px;height:18px;border-radius:5px;background:var(--fill);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:var(--d)}
+.opt kbd{margin-left:auto}
+.opt.on{background:var(--blue);color:#fff;font-weight:500}
+.opt.on .n{background:rgba(255,255,255,.24);color:#fff}.opt.on kbd{color:rgba(255,255,255,.85)}
+.over{position:absolute;inset:0;border-radius:12px}
+.pop{position:absolute;border-radius:14px;background:var(--pop);backdrop-filter:blur(40px) saturate(1.6);box-shadow:0 0 0 .5px rgba(0,0,0,.5),inset 0 0 0 .5px var(--line),0 24px 60px rgba(0,0,0,.45);overflow:hidden}
+.item{display:flex;align-items:center;gap:10px;height:32px;margin:0 8px;padding:0 10px;border-radius:7px;white-space:nowrap}
+.item kbd{margin-left:auto}.item em{font-style:normal;color:var(--d);font-size:12px}
+.item.on{background:var(--blue);color:#fff}.item.on kbd,.item.on em{color:rgba(255,255,255,.85)}
+.item.off{color:var(--f)}
+.sep{height:1px;background:var(--line);margin:6px 18px}
+.btn{height:28px;padding:0 16px;border-radius:7px;background:var(--fill);display:flex;align-items:center;gap:8px;font-weight:500}
+.btn.go{background:var(--blue);color:#fff}.btn.go kbd{color:rgba(255,255,255,.85)}
+.caret{display:inline-block;width:2px;height:18px;background:var(--blue);vertical-align:-3px}
+.badge{position:absolute;padding:0 6px;height:18px;border-radius:5px;background:var(--t);color:var(--win);font-size:11px;font-weight:600;line-height:18px;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+</style>
+</helmet>
+<div class="desk {{mode}}">
+<a class="index" href="Index.dc.html">index</a>
+<div class="window">
+<div class="side" style="width:212px"><div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div><div class="list"><div class="group">Work</div><div class="row" style="height:30px"><b style="flex:1">Tabs</b><span style="font-size:12px;color:var(--orange)">3</span></div><div class="row" style="height:30px"><b style="flex:1">Landing</b><span style="font-size:12px;color:var(--d)">1</span></div><div class="row" style="height:30px"><b style="flex:1">Autopilot</b><span style="font-size:12px;color:var(--d)"></span></div><div class="row" style="height:30px"><b style="flex:1">Reopen</b><span style="font-size:12px;color:var(--d)"></span></div><div class="group">Code</div><div class="row on" style="height:30px"><b style="flex:1">PRs</b><span style="font-size:12px;color:var(--orange)">2</span></div><div class="row" style="height:30px"><b style="flex:1">Tickets</b><span style="font-size:12px;color:var(--d)">3</span></div><div class="row" style="height:30px"><b style="flex:1">CI</b><span style="font-size:12px;color:var(--red)">1</span></div><div class="group">Day</div><div class="row" style="height:30px"><b style="flex:1">Calendar</b><span style="font-size:12px;color:var(--d)">3:00</span></div><div class="row" style="height:30px"><b style="flex:1">Slack</b><span style="font-size:12px;color:var(--d)">2</span></div><div class="row" style="height:30px"><b style="flex:1">Inbox</b><span style="font-size:12px;color:var(--d)">4</span></div><div class="row" style="height:30px"><b style="flex:1">Notifications</b><span style="font-size:12px;color:var(--d)">5</span></div><div class="group">System</div><div class="row" style="height:30px"><b style="flex:1">Usage</b><span style="font-size:12px;color:var(--d)"></span></div><div class="row" style="height:30px"><b style="flex:1">Settings</b><span style="font-size:12px;color:var(--d)"></span></div></div></div>
+<div class="main"><div class="bar"><div class="title" style="flex:1"><b>PRs</b><small>5 open · 2 need you</small></div><div class="find" style="margin:0;width:220px">Filter<kbd>/</kbd></div><div class="icon" style="width:auto;padding:0 8px;gap:7px">•••<kbd>M</kbd></div></div>
+<div style="flex:1;display:flex;min-height:0"><div style="width:372px;flex:none;border-right:1px solid var(--line);padding:4px 10px">
+<div class="group" style="color:var(--orange)">Needs You<span>2</span></div><div class="row on" style="height:52px;background:var(--blue);color:#fff"><div class="w"><b>Keep a note's ID when it is renamed</b><small style="color:rgba(255,255,255,.85)">PR 212 · notes</small></div><span style="font-size:11px">Changes asked</span></div><div class="row" style="height:52px;"><div class="w"><b>Time every redraw</b><small>PR 219 · switchboard</small></div><span style="font-size:11px;font-weight:500;color:var(--red)">Failing</span></div>
+<div class="group">Waiting for Review<span>2</span></div><div class="row" style="height:52px;"><div class="w"><b>Cut a long title with an ellipsis</b><small>PR 208 · switchboard</small></div><span style="font-size:11px;font-weight:500;color:var(--green)">Checks passed</span></div><div class="row" style="height:52px;"><div class="w"><b>Show an empty diff as one line</b><small>PR 318 · notes</small></div><span style="font-size:11px;font-weight:500;color:var(--green)">Checks passed</span></div>
+<div class="group">Landing<span>1</span></div><div class="row" style="height:52px;"><div class="w"><b>Write down what an upgrade keeps</b><small>PR 41 · switchboard</small></div><span style="font-size:11px;font-weight:500;color:var(--purple)">2nd</span></div></div>
+<div style="flex:1;padding:22px 28px;min-width:0"><div style="font-size:20px;line-height:26px;font-weight:700">Keep a note's ID when it is renamed</div>
+<div style="color:var(--d);margin:4px 0 18px">PR 212 · Ana asked for changes · 3 checks passed</div>
+<div style="font-size:14px;line-height:22px">Before this PR, a note's links broke when its title changed, since its ID came from the title.<br><br>Give each note an ID as it is first saved, and keep it for good.</div>
+<div style="margin-top:22px;border-radius:11px;background:var(--card);box-shadow:0 0 0 .5px var(--line);padding:14px 16px"><b style="font-weight:600">Ana</b><span style="margin-left:5px;color:var(--d)">on src/notes/id.rs</span><div style="margin-top:4px;line-height:20px">What happens to a note saved before this, with no ID?</div></div>
+<div style="display:flex;gap:10px;margin-top:18px"><div class="btn">Actions…<kbd>↩</kbd></div></div></div></div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":868}}'>
+class Component extends DCLogic {
+renderVals() {
+// A LOOK OF THE MAC'S OWN: the system's font, materials, accent and shapes; only a pane's grid is a terminal's.
+const mode = 'dark';
+return { mode };
+}
+}
+</script>
+</body>
+</html>
