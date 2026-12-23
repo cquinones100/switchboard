@@ -286,8 +286,10 @@ impl Viewer {
     }
 
     pub fn key(&mut self, key: KeyEvent) -> Act {
-        // What was said of a copy goes with the next key.
-        let said = self.hints.is_none() && self.head.note.take().is_some();
+        // What was said of a copy goes with the next key; the find field,
+        // drawn as a note too, stays until it closes.
+        let kept = self.hints.is_some() || self.find.is_some();
+        let said = !kept && self.head.note.take().is_some();
         let act = self.key_on(key);
         if !said {
             return act;

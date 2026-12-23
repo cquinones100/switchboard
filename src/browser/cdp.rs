@@ -2020,15 +2020,16 @@ mod tests {
 
     /// Two views of one Chrome, on screens of two scales: at each zoom each
     /// has a picture of its cells' size with the button where its scale puts
-    /// it, sharp, its label and a click land on it, and the page is laid out
-    /// again without loading again.
+    /// it, sharp, its label and a click land on it, it scrolls as far as
+    /// asked, and the page is laid out again without loading again.
     #[test]
     fn a_page_is_drawn_and_clicked_in_place_at_every_scale_and_zoom() {
-        const BUTTON: &str = "<!doctype html><body style='margin:0;background:white'>\
+        const BUTTON: &str = "<!doctype html><body style='margin:0;background:white;height:20000px'>\
             <button style='position:fixed;left:40px;top:40px;width:20px;height:20px;background:red;border:0'></button>\
             <script>const born = Math.floor(Math.random() * 1e9);\
             const say = (what) => history.replaceState(null, '', '#' + [what, innerWidth, devicePixelRatio, born].join('_'));\
             say('loaded'); addEventListener('mousedown', e => say('down_' + Math.round(e.clientX) + '_' + Math.round(e.clientY)));\
+            addEventListener('scrollend', () => say('at_' + Math.round(scrollY)));\
             </script>";
         in_a_chrome("scales", BUTTON, |open| async move {
             let (first, mut from_first) = open(true);
@@ -2086,6 +2087,32 @@ mod tests {
                     // Another click elsewhere, so the next says itself anew.
                     asks.send(Ask::Click { x: 5.0, y: 5.0 }).unwrap();
                     until_says(updates, "down_5_5").await;
+                    // A turn of the wheel, half the view and the top, each
+                    // in CSS pixels at any scale.
+                    let half = size.css.1 / 2;
+                    let vim = |key| Ask::Vim {
+                        key,
+                        or_key: KeyPress {
+                            key: "j".into(),
+                            code: "KeyJ".into(),
+                            text: Some("j".into()),
+                            vk: 74,
+                            modifiers: 0,
+                        },
+                    };
+                    for (ask, to) in [
+                        (Ask::Wheel { x, y, dy: 60.0 }, 60),
+                        (vim(Vim::HalfPage(true)), 60 + half),
+                        (vim(Vim::By(-60.0)), half),
+                        (vim(Vim::End(false)), 0),
+                    ] {
+                        asks.send(ask).unwrap();
+                        let at = until_says(updates, "at_").await;
+                        assert!(
+                            at.contains(&format!("#at_{to}_")),
+                            "to {to} at {scale}: {at}"
+                        );
+                    }
                 }
             }
         });

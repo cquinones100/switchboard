@@ -306,6 +306,17 @@ mod tests {
         v.key(KeyEvent::new(KeyCode::Char('+'), shifted));
         assert_eq!(v.head.zoom, 100);
         assert_eq!(v.key(ctrl('0')), Act::Same, "100% already");
+        // The find field stays, drawn as it was, with the keys.
+        v.open_find();
+        v.key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE));
+        let field = v.head.note.clone();
+        assert!(field.is_some());
+        v.key(ctrl('='));
+        v.key(ctrl('0'));
+        v.key(ctrl('0'));
+        assert_eq!(v.head.note, field);
+        v.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(v.head.note, None);
         // The labels are where things were, so they go.
         v.hints = Hints::new(&[((9.0, 9.0), (9.0, 9.0))], (16, 32), 2.0, 80, 40);
         assert_eq!(v.key(ctrl('=')), Act::Repaint);
