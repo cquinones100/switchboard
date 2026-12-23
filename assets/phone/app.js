@@ -242,8 +242,11 @@ function busy() {
   const prompt = tab && tab.prompt;
   const partlyAnswered = !!prompt && !!prompt.multi && prompt.options.some((o) => o.checked);
   // The screen view open, its keys and what is typed there going with a reload.
-  // Text a tab's screen didn't take, waiting for its field.
-  const textLost = [...pressesOf.values()].some((p) => p.lost.length > 0);
+  // Text a tab's screen didn't take, waiting for its field: only while the
+  // tab is listed and its screen can be opened, so a tab gone holds nothing.
+  const textLost =
+    state.screen !== false &&
+    [...pressesOf].some(([n, p]) => p.lost.length > 0 && state.tabs.some((t) => number(t) === n));
   return drafting || partlyAnswered || !!state.menu || !!screenShown || textLost || sending > 0 || toasts > 0 || !!unwinding || isTouched();
 }
 
