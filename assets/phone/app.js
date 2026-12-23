@@ -209,7 +209,7 @@ function workerTookOver() {
 
 // What a reload would lose: words or photos in the composer, a prompt with
 // options ticked, a menu or question open, a request under way or just
-// ended, a toast showing, or a step back in the page's history under way
+// ended, a toast showing, a finger on the page, or a step back in the page's history under way
 // (the panel's Go to tab, which opens the tab once it lands).
 // Sends, answers and other requests that change something, under way: a
 // reload would cut them off, so it waits for them, and for a moment after,
@@ -235,7 +235,7 @@ function busy() {
   const tab = current();
   const prompt = tab && tab.prompt;
   const partlyAnswered = !!prompt && !!prompt.multi && prompt.options.some((o) => o.checked);
-  return drafting || partlyAnswered || !!state.menu || sending > 0 || toasts > 0 || !!unwinding;
+  return drafting || partlyAnswered || !!state.menu || sending > 0 || toasts > 0 || !!unwinding || isTouched();
 }
 
 function reloadWhenFree() {
@@ -606,6 +606,56 @@ function slide(back, swap) {
   now.animate([from, { transform: "none", opacity: 1 }], timing);
 }
 
+// ── A finger on the page ──
+
+// What the computer sends is drawn only between touches: a redraw takes the
+// row or button under the finger out of the page, and with it the scroll it
+// started or the tap it was about to make. So from a finger going down until
+// it has lifted, its tap has landed and the list it flicked has stopped, the
+// draws wait, each kept once and run in the order first asked. What the
+// person does draws at once.
+const TOUCH_SETTLES_MS = 150; // after the finger lifts or the list last moved
+const touch = { down: false, timer: null, waiting: new Set() };
+const isTouched = () => touch.down || touch.timer !== null;
+
+function betweenTouches(draw) {
+  if (isTouched()) touch.waiting.add(draw);
+  else draw();
+}
+
+function touchSettled() {
+  clearTimeout(touch.timer);
+  touch.down = false;
+  touch.timer = null;
+  const waiting = [...touch.waiting];
+  touch.waiting.clear();
+  for (const draw of waiting) draw();
+  reloadIfFree();
+}
+
+function settleTouch() {
+  clearTimeout(touch.timer);
+  touch.timer = setTimeout(touchSettled, TOUCH_SETTLES_MS);
+}
+
+function touchLifted(e) {
+  if (e.touches.length) return;
+  touch.down = false;
+  settleTouch();
+}
+
+document.addEventListener("touchstart", (e) => {
+  clearTimeout(touch.timer);
+  touch.timer = null;
+  touch.down = true;
+  // Heard on what was touched, since a node taken out of the page meanwhile
+  // (a long press opening its sheet) still gets the touch's end, and the
+  // document no longer does.
+  for (const name of ["touchend", "touchcancel"]) e.target.addEventListener(name, touchLifted);
+}, { capture: true, passive: true });
+// A flicked list coasts on after the finger lifts.
+document.addEventListener("scroll", () => { if (!touch.down && touch.timer !== null) settleTouch(); }, { capture: true, passive: true });
+
 // ── The drawer (board 164) and its search (board 173) ──
 
 // The words typed in the search, case aside.
@@ -732,6 +782,9 @@ function clearSearch() {
   search().focusField();
 }
 
+// The button asking to notify you, while the phone hasn't been asked.
+let askToNotify = null;
+
 function drawerList() {
   const words = wordsOf(state.search);
   const list = el("div", { class: "drawer" + (state.live ? "" : " off") });
@@ -766,6 +819,7 @@ function drawerList() {
     list.append(g);
   }
   if (filtered) list.append(...elsewhere());
+  if (askToNotify) list.append(askToNotify);
   list.append(buildLine());
   return list;
 }
@@ -964,7 +1018,8 @@ function closeMenu() {
   if (menuLayer) leave(menuLayer);
   menuLayer = null;
   document.removeEventListener("keydown", menuKeys);
-  if (!state.open) drawer();
+  // Never over the page an unpaired phone shows.
+  if (!state.open && state.me && state.me.paired) drawer();
   // After what closed it has started its request, which then holds it.
   setTimeout(reloadIfFree, 0);
 }
@@ -1135,7 +1190,7 @@ async function loadSheet() {
     // Said under what it shows, and read again with the stream's next message.
     m.sheet.failed = true;
   }
-  drawSheet();
+  betweenTouches(drawSheet);
 }
 
 function drawSheet() {
@@ -1306,7 +1361,8 @@ async function disconnect() {
   // computer nobody asked for.
   state.me.paired = false;
   state.open = null;
-  if (source) source.close();
+  stopListening();
+  putAway();
   unpaired("This phone was disconnected");
 }
 
@@ -1450,9 +1506,10 @@ async function newTabSheet(lead) {
   try {
     groups = (await api("/api/places")).groups || [];
   } catch (e) {
-    list.replaceChildren();
-    refused.replaceChildren(el("span", {}, String(e.message || e)));
-    return;
+    return betweenTouches(() => {
+      list.replaceChildren();
+      refused.replaceChildren(el("span", {}, String(e.message || e)));
+    });
   }
   if (lead) groups = [...groups.filter((g) => g.name === lead), ...groups.filter((g) => g.name !== lead)];
   const options = [];
@@ -1477,8 +1534,10 @@ async function newTabSheet(lead) {
       }),
     ),
   );
-  list.replaceChildren(...(sections.length ? sections : [el("div", { class: "dim" }, "No places yet: run Claude in a repository on the computer first.")]));
-  if (options.length) light(options[0][1]);
+  betweenTouches(() => {
+    list.replaceChildren(...(sections.length ? sections : [el("div", { class: "dim" }, "No places yet: run Claude in a repository on the computer first.")]));
+    if (options.length) light(options[0][1]);
+  });
 }
 
 // Left-to-right marks around a path drawn right to left, so its `~/` or `/`
@@ -1512,7 +1571,7 @@ async function openPlace(place, prompt) {
     // you went to another tab while it was started.
     if (state.tabsOpened !== opened) return;
     state.opening = { pane: String(r.pane || ""), until: Date.now() + OPENING_MS };
-    openOpened();
+    betweenTouches(openOpened);
   } catch (e) {
     toast(String(e.message || e), true);
   }
@@ -1546,10 +1605,10 @@ async function setReminder(n, when, note, refused) {
   }
   try {
     const r = await api("/api/tabs/" + n + "/remind", { when, note });
-    closeMenu();
+    betweenTouches(closeMenu);
     toast(r.said);
   } catch (e) {
-    refused.replaceChildren(el("span", {}, String(e.message || e)));
+    betweenTouches(() => refused.replaceChildren(el("span", {}, String(e.message || e))));
   }
 }
 
@@ -1585,23 +1644,31 @@ async function closeTab(n) {
   closeMenu();
   try {
     const r = await api("/api/tabs/" + n + "/close", {});
-    state.tabs = state.tabs.filter((t) => number(t) !== n);
-    render();
+    betweenTouches(() => {
+      state.tabs = state.tabs.filter((t) => number(t) !== n);
+      render();
+    });
     toast(r.said);
   } catch (e) {
     toast(String(e.message || e), true);
   }
 }
 
-function drawer() {
+// `followsRows` for what the computer sent, which leaves the rows on screen
+// where they were; what the person did (a group folded, a word typed) leaves
+// the scroll, so the heading tapped stays under the finger.
+function drawer(followsRows) {
   state.whole = false;
-  const { box, head, offline, list } = drawerParts();
   const screen = app.querySelector(".screen.drawer-screen:not(.going)");
+  // Measured before the parts are made, which takes the button asking to
+  // notify you out of the list on screen and would cut its scroll short.
+  const shownList = screen && screen.querySelector(".drawer");
+  const before = shownList ? rowPlaces(shownList) : null;
+  const { box, head, offline, list } = drawerParts();
   // The drawer already showing: everything but the search box drawn again,
   // since taking a focused field out of the page closes the keyboard.
   if (screen && screen.contains(box)) {
-    const old = screen.querySelector(".drawer");
-    const kept = old ? old.scrollTop : 0;
+    const old = shownList;
     // The heading or row with the keyboard's focus keeps it in the list drawn
     // again, so Enter on a heading can fold and unfold it in turn.
     const had = document.activeElement;
@@ -1609,14 +1676,51 @@ function drawer() {
     const key = focused ? "[" + focused + "=\"" + had.getAttribute(focused) + "\"]" : null;
     screen.querySelector(".head").replaceWith(head);
     screen.querySelector(".offline-slot").replaceWith(offline);
-    if (old) old.replaceWith(list);
-    else screen.append(list);
-    list.scrollTop = kept;
-    const again = key && list.querySelector(key);
+    // The list itself stays, with new rows in it, so it keeps its scroll.
+    if (old) {
+      old.className = list.className;
+      old.replaceChildren(...list.children);
+      if (followsRows) keepPlace(old, before);
+      else scrollListTo(old, before.top);
+    } else screen.append(list);
+    const again = key && (old || list).querySelector(key);
     if (again) again.focus({ preventScroll: true });
     return;
   }
   app.replaceChildren(drawerScreen({ box, head, offline, list }));
+}
+
+// Where a list is scrolled to and where each row on screen sits in it.
+function rowPlaces(list) {
+  const top = list.scrollTop;
+  const places = new Map();
+  for (const row of list.querySelectorAll(".row")) {
+    const at = row.offsetTop - list.offsetTop;
+    if (at + row.offsetHeight > top && at < top + list.clientHeight) places.set(row.getAttribute("data-pane"), at);
+  }
+  return { top, places };
+}
+
+// A list drawn again shows the rows it showed: scrolled by how far most of
+// them moved, so a tab changing groups above moves nothing on screen and one
+// that left the screen isn't followed. At its top it stays there.
+function keepPlace(list, { top, places }) {
+  const moved = new Map();
+  if (top > 0) {
+    for (const row of list.querySelectorAll(".row")) {
+      const was = places.get(row.getAttribute("data-pane"));
+      if (was === undefined) continue;
+      const by = row.offsetTop - list.offsetTop - was;
+      moved.set(by, (moved.get(by) || 0) + 1);
+    }
+  }
+  const [by] = [...moved].sort((a, b) => b[1] - a[1] || Math.abs(a[0]) - Math.abs(b[0]))[0] || [0];
+  scrollListTo(list, top + by);
+}
+
+// Set only when it differs, since setting it stops a list that is moving.
+function scrollListTo(list, top) {
+  if (list.scrollTop !== top) list.scrollTop = top;
 }
 
 function drawerScreen({ box, head, offline, list } = drawerParts()) {
@@ -1698,9 +1802,12 @@ async function openTab(n) {
   if (tab && tab.state === "done") api("/api/tabs/" + n + "/seen", {}).catch(() => {});
 }
 
+const renderAtEnd = () => render(true);
+
 async function loadTurns() {
   const n = state.open;
   if (!n) return;
+  let startsAgain = false;
   try {
     const r = await api("/api/tabs/" + n + "/turns");
     if (state.open !== n) return;
@@ -1712,6 +1819,8 @@ async function loadTurns() {
     // turns than a read holds (the phone asleep a while), the channel starts again.
     const reaches = state.messages.some((m) => m.offset !== undefined && m.offset >= r.from);
     const keeps = state.turnsLoaded && r.conversation === state.conversation && r.from > state.from && reaches;
+    // Read again, a channel scrolled up to read stays where it is.
+    startsAgain = !state.turnsLoaded || r.conversation !== state.conversation || (r.from > state.from && !reaches);
     if (keeps) state.messages = state.messages.filter((m) => m.offset !== undefined && m.offset < r.from).concat(messages);
     else {
       state.messages = messages;
@@ -1723,8 +1832,8 @@ async function loadTurns() {
   } catch (_) {
     return;
   }
-  render(true);
-  wantEarlier();
+  betweenTouches(startsAgain ? renderAtEnd : render);
+  betweenTouches(wantEarlier);
 }
 
 // The turns before the earliest shown (issue 356), asked for as the channel
@@ -1737,7 +1846,8 @@ async function loadEarlier() {
   // The looks shown from the earliest time shown on are already shown.
   const shownAt = state.messages.find((m) => m.at && m.offset !== undefined);
   state.loadingEarlier = true;
-  render();
+  // The line alone, since the finger may still be on the turns.
+  drawAbove();
   // Taken only while the channel still starts where it was asked from, in
   // the same conversation; a failure is asked again on the next scroll,
   // never at once, so a computer out of reach isn't asked over and over.
@@ -1753,12 +1863,14 @@ async function loadEarlier() {
     }
   } catch (_) {
     // Left for the next scroll.
-  } finally {
-    if (state.open === n) state.loadingEarlier = false;
   }
-  if (state.open !== n) return;
-  render();
-  if (took) wantEarlier();
+  // Still loading until they are drawn, so a scroll meanwhile asks for no more.
+  betweenTouches(() => {
+    if (state.open !== n) return;
+    state.loadingEarlier = false;
+    render();
+    if (took) wantEarlier();
+  });
 }
 
 // How near the channel's top a scroll asks for the turns before.
@@ -1873,7 +1985,7 @@ function drawInto(box, source) {
   if (done) return showDiagram(box, done);
   if (!pending.has(source)) pending.set(source, drawMermaid(source).finally(() => pending.delete(source)));
   pending.get(source).then((d) => {
-    if (!d.unloaded) return showDiagram(box, d);
+    if (!d.unloaded) return betweenTouches(() => showDiagram(box, d));
     if (mermaidMissed.count < MERMAID_TRIES) setTimeout(() => { if (box.isConnected) drawInto(box, source); }, MERMAID_RETRY_MS);
   });
 }
@@ -1902,14 +2014,18 @@ function showDiagram(box, d) {
     return;
   }
   let shownHeight = 0;
+  let shownTop = 0;
   const img = el("img", {
     src: d.url,
     alt: "A diagram",
     onload: () => {
       if (!list) return;
-      const above = box.getBoundingClientRect().top < list.getBoundingClientRect().top;
-      if (atEnd) list.scrollTop = list.scrollHeight;
-      else if (above) list.scrollTop += box.offsetHeight - shownHeight;
+      betweenTouches(() => {
+        const above = box.getBoundingClientRect().top < list.getBoundingClientRect().top;
+        const scrolledUp = list.scrollTop < shownTop;
+        if (atEnd && !scrolledUp) list.scrollTop = list.scrollHeight;
+        else if (above) list.scrollTop += box.offsetHeight - shownHeight;
+      });
     },
   });
   keep(() => box.replaceChildren(
@@ -1929,6 +2045,7 @@ function showDiagram(box, d) {
     ),
   ));
   shownHeight = box.offsetHeight;
+  if (list) shownTop = list.scrollTop;
 }
 
 // The app's colors, as a dark theme of Mermaid's.
@@ -2451,7 +2568,7 @@ function card(tab) {
     review || [
       el("div", { class: "question" }, p.question || "Claude asks"),
       ...options.map((o, i) => choice(p, o, i, waiting)),
-      p.multi ? el("button", { class: "option lit", onclick: () => answer("submit"), disabled: waiting }, "Submit") : null,
+      p.multi ? el("button", { class: "option lit", onclick: () => answer("submit", p), disabled: waiting }, "Submit") : null,
     ],
     state.error ? el("div", { class: "error" }, state.error) : null,
   );
@@ -2469,7 +2586,7 @@ function stepsLine(p, waiting) {
   return el(
     "div",
     { class: "steps" },
-    el("button", { class: "icon", "aria-label": "The question before", disabled: waiting || at === 0, onclick: () => step("back") }, "‹"),
+    el("button", { class: "icon", "aria-label": "The question before", disabled: waiting || at === 0, onclick: () => step("back", p) }, "‹"),
     el(
       "div",
       { class: "names" },
@@ -2481,14 +2598,14 @@ function stepsLine(p, waiting) {
             "aria-current": i === at ? "step" : null,
             disabled: waiting,
             onclick: () => {
-              if (i !== at) step(s.name);
+              if (i !== at) step(s.name, p);
             },
           },
           (s.answered ? "✓ " : "") + s.name,
         ),
       ),
     ),
-    el("button", { class: "icon", "aria-label": "The question after", disabled: waiting || at === last, onclick: () => step("forward") }, "›"),
+    el("button", { class: "icon", "aria-label": "The question after", disabled: waiting || at === last, onclick: () => step("forward", p) }, "›"),
   );
 }
 
@@ -2506,7 +2623,7 @@ function reviewed(p, waiting) {
       const s = r.step === null || r.step === undefined ? null : p.steps[r.step];
       return el(
         "button",
-        { class: "reviewed", disabled: waiting || !s, onclick: () => s && step(s.name) },
+        { class: "reviewed", disabled: waiting || !s, onclick: () => s && step(s.name, p) },
         el("span", { class: "q" }, s ? s.name : r.question),
         el("span", { class: "a" + (r.answer == null ? " none" : "") }, r.answer == null ? "Not answered" : "→ " + r.answer),
         s ? el("span", { class: "go" }, "›") : null,
@@ -2515,8 +2632,8 @@ function reviewed(p, waiting) {
     el(
       "div",
       { class: "pair" },
-      el("button", { class: "option", onclick: () => answer(String(cancel.n)), disabled: waiting }, "Cancel"),
-      el("button", { class: "option lit", onclick: () => answer(String(submit.n)), disabled: waiting }, "Submit answers"),
+      el("button", { class: "option", onclick: () => answer(String(cancel.n), p), disabled: waiting }, "Cancel"),
+      el("button", { class: "option lit", onclick: () => answer(String(submit.n), p), disabled: waiting }, "Submit answers"),
     ),
   ];
 }
@@ -2537,7 +2654,7 @@ function choice(p, o, i, waiting) {
     "button",
     {
       class: "option" + (lit ? " lit" : "") + (o.checked ? " ticked" : ""),
-      onclick: () => answer(String(o.n)),
+      onclick: () => answer(String(o.n), p),
       disabled: waiting,
     },
     el("span", { class: "n" }, o.n + "."),
@@ -2572,18 +2689,33 @@ function choice(p, o, i, waiting) {
 // that changes nothing else still lets the next tap through.
 const promptKey = (p) => p.id + ":" + p.options.map((o) => (o.checked ? 1 : 0)).join("");
 
-const answer = (reply) => whileSending(() => answerNow(reply));
+// The prompt's buttons wait once tapped for the prompt to change; one still
+// showing after a while (the same question asked again, or a press Claude
+// didn't take) takes a tap again.
+const SENT_MS = 8000;
+function waitOn(pane, p) {
+  const sent = (state.sent = { pane, key: promptKey(p) });
+  setTimeout(() => {
+    if (state.sent !== sent) return;
+    state.sent = null;
+    betweenTouches(render);
+  }, SENT_MS);
+}
+
+// Each button answers the prompt it was drawn for (`p`), whichever has taken
+// its place since, so the computer refuses a tap on one no longer showing;
+// the composer's words answer the one showing.
+const answer = (reply, p) => whileSending(() => answerNow(reply, p));
 
 // A step over a prompt's questions: `back`, `forward` or a step's name,
 // pressed as ← or → at the computer. Its buttons wait for the step to change.
-const step = (to) => whileSending(() => stepNow(to));
+const step = (to, p) => whileSending(() => stepNow(to, p));
 
-async function stepNow(to) {
+async function stepNow(to, p) {
   state.error = "";
   const tab = current();
-  const p = tab && tab.prompt;
-  if (!p) return;
-  state.sent = { pane: tab.pane, key: promptKey(p) };
+  if (!tab || !tab.prompt) return;
+  waitOn(tab.pane, p);
   render();
   try {
     await api("/api/tabs/" + state.open + "/answer", { step: to, prompt: p.id });
@@ -2591,19 +2723,19 @@ async function stepNow(to) {
     state.error = String(e.message || e);
     state.sent = null;
   }
-  render();
+  betweenTouches(render);
 }
 
-async function answerNow(reply) {
+async function answerNow(reply, drawn) {
   state.error = "";
   const tab = current();
-  const p = tab && tab.prompt;
-  if (!p) return;
+  if (!tab || !tab.prompt) return;
+  const p = drawn || tab.prompt;
   // Ticking an option of a question that takes several answers buzzes nothing; its Submit does.
   const isTick = p.multi && p.options.some((o) => String(o.n) === reply);
   if (!isTick) buzz();
   // One answer for the prompt shown: its buttons wait for the next one.
-  state.sent = { pane: tab.pane, key: promptKey(p) };
+  waitOn(tab.pane, p);
   render();
   try {
     const r = await api("/api/tabs/" + state.open + "/answer", { reply, prompt: p.id });
@@ -2612,7 +2744,7 @@ async function answerNow(reply) {
     state.error = String(e.message || e);
     state.sent = null;
   }
-  render();
+  betweenTouches(render);
 }
 
 // The composer, made as a tab opens and kept until another does, so its
@@ -2723,14 +2855,14 @@ function composer() {
         await api("/api/tabs/" + n + "/message", { text, images });
         for (const c of chosen) URL.revokeObjectURL(c.url);
         state.messages.push({ who: "you", text, images, at: Date.now(), sent: true });
-        render(true);
+        betweenTouches(renderAtEnd);
       }
     } catch (e) {
       state.error = String(e.message || e);
       field.value = text;
       resize();
       if (state.open === n) state.chosen = chosen.concat(state.chosen);
-      render();
+      betweenTouches(render);
     } finally {
       send.disabled = false;
     }
@@ -2817,7 +2949,18 @@ function channelHead(tab) {
 // shown (so one zoomed stays zoomed), the messages only when
 // the turns changed, and leaves the composer where it is, since taking a
 // focused field out of the page closes the keyboard.
-let shown = null; // { open, screen, head, list, above, grew, messages, drawn, count, working, arrived, now, cardKey, composer, full, fullName }
+let shown = null; // { clientHeight (the list's as last scrolled or drawn), open, screen, head, list, above, grew, messages, drawn, count, working, arrived, now, cardKey, composer, full, fullName }
+
+// Whether a list was at its end while it was `clientHeight` tall: the
+// keyboard opening or the composer growing shortens it with no scroll, which
+// leaves it at its end, where a message opened with Show all doesn't.
+const isAtEnd = (list, clientHeight) => list.scrollTop + Math.max(list.clientHeight, clientHeight) >= list.scrollHeight - 40;
+
+// Over the turns, while the ones before are read, or at the conversation's start, saying so.
+function drawAbove() {
+  const words = state.loadingEarlier ? "Loading earlier…" : state.turnsLoaded && !state.earlier && state.messages.length ? "Start of the conversation" : "";
+  if (shown && shown.above.textContent !== words) shown.above.textContent = words;
+}
 
 function channel(stick) {
   const tab = current();
@@ -2826,7 +2969,7 @@ function channel(stick) {
     return drawer();
   }
   const kept = shown && shown.open === state.open && shown.screen.parentNode === app && !shown.screen.classList.contains("going") ? shown : null;
-  const atEnd = !kept || kept.list.scrollTop + kept.list.clientHeight >= kept.list.scrollHeight - 40;
+  const atEnd = !kept || isAtEnd(kept.list, kept.clientHeight);
   const top = kept ? kept.list.scrollTop : 0;
   const tall = kept ? kept.list.scrollHeight : 0;
   if (!kept) {
@@ -2835,10 +2978,11 @@ function channel(stick) {
     const above = el("div", { class: "above" });
     const list = el("div", { class: "channel" }, above, messages, now);
     list.addEventListener("scroll", wantEarlier, { passive: true });
+    list.addEventListener("scroll", () => { if (shown && shown.list === list) shown.clientHeight = list.clientHeight; }, { passive: true });
     const head = el("div", { class: "head" });
     const box = composer();
     const whole = el("div");
-    shown = { open: state.open, screen: el("div", { class: "screen channel-screen" }, head, list, box, whole), head, list, above, grew: false, messages, drawn: null, count: 0, arrived: null, now, cardKey: "", composer: box, full: whole, fullName: null };
+    shown = { clientHeight: 0, open: state.open, screen: el("div", { class: "screen channel-screen" }, head, list, box, whole), head, list, above, grew: false, messages, drawn: null, count: 0, arrived: null, now, cardKey: "", composer: box, full: whole, fullName: null };
     swipeable(shown.screen);
     app.replaceChildren(shown.screen);
   }
@@ -2848,9 +2992,7 @@ function channel(stick) {
   const working = tab.state === "working" || tab.state === "background";
   // A tab in the background (a Monitor, a /loop between runs) has ended its turn.
   const answering = tab.state === "working";
-  // Over the turns, while the ones before are read, or at the conversation's start, saying so.
-  const aboveWords = state.loadingEarlier ? "Loading earlier…" : state.turnsLoaded && !state.earlier && state.messages.length ? "Start of the conversation" : "";
-  if (shown.above.textContent !== aboveWords) shown.above.textContent = aboveWords;
+  drawAbove();
   if (shown.drawn !== state.messages || shown.count !== state.messages.length || shown.working !== answering) {
     // A message or row not drawn before arrived while the channel was open,
     // and rises in; the first load, a redraw of the same turns and steps
@@ -2904,7 +3046,9 @@ function channel(stick) {
   // Turns inserted above keep what was on screen where it was.
   const grew = kept && shown.grew;
   shown.grew = false;
-  shown.list.scrollTop = grew ? top + shown.list.scrollHeight - tall : stick || atEnd ? shown.list.scrollHeight : top;
+  if (stick || (atEnd && !grew)) shown.list.scrollTop = shown.list.scrollHeight;
+  else scrollListTo(shown.list, grew ? top + shown.list.scrollHeight - tall : top);
+  shown.clientHeight = shown.list.clientHeight;
 }
 
 // What tells a message from the others for its arrival: who sent it and its
@@ -3022,7 +3166,7 @@ function render(stick) {
     return;
   }
   if (state.open) channel(stick);
-  else drawer();
+  else drawer(true);
   reloadIfFree();
 }
 
@@ -3354,7 +3498,7 @@ async function loadTabView(key) {
   } catch (e) {
     if (state.tabView && state.tabView.key === at) state.tabView.error = String(e.message || e);
   }
-  if (state.panel && state.panel.view === key) drawPanel();
+  if (state.panel && state.panel.view === key) betweenTouches(drawPanel);
 }
 
 // A tab's view's head: ‹ to the list, its name, and its tab as a chip.
@@ -3399,7 +3543,7 @@ async function readTabViewAgain(key) {
   } catch (e) {
     toast(String(e.message || e), true);
   }
-  if (state.panel && state.panel.view === key) drawPanel();
+  if (state.panel && state.panel.view === key) betweenTouches(drawPanel);
 }
 
 // The open PR or ticket view asked for again, once the computer has read it
@@ -3870,60 +4014,109 @@ function hintPanel() {
 // ── The stream and Web Push ──
 
 let source = null;
+let streamed = null; // the stream's newest message, until it is taken
+let heard = 0; // how many messages the streams have brought
+let dropped = 0; // how many times they failed
+const LISTEN_AGAIN_MS = 3000; // doubled with each try that fails
+const LISTEN_AGAIN_MOST_MS = 60000;
+let listenAgainIn = LISTEN_AGAIN_MS;
+
+function stopListening() {
+  if (source) source.close();
+  source = null;
+  streamed = null;
+}
 
 function listen() {
-  if (source) source.close();
-  source = new EventSource("/api/events");
-  source.onmessage = (event) => {
-    let data;
+  stopListening();
+  const stream = (source = new EventSource("/api/events"));
+  stream.onmessage = (event) => {
     try {
-      data = JSON.parse(event.data);
+      streamed = JSON.parse(event.data);
     } catch (_) {
       return;
     }
-    const before = current();
-    const sheetBefore = sheetTab();
-    state.tabs = data.tabs || [];
-    state.live = !!data.live;
-    if (state.live) state.lastHeard = Date.now();
-    const after = current();
-    // The prompt answered gone, or another in its place: its buttons are live again.
-    if (state.sent) {
-      const answered = state.tabs.find((t) => t.pane === state.sent.pane);
-      if (!answered || !answered.prompt || promptKey(answered.prompt) !== state.sent.key) state.sent = null;
+    heard++;
+    listenAgainIn = LISTEN_AGAIN_MS;
+    betweenTouches(takeStreamed);
+  };
+  stream.onerror = () => {
+    // A stream that dropped is opened again by the browser, said as
+    // reconnecting before offline; one it gave up on is opened again here.
+    if (state.live) {
+      state.reconnectingUntil = Date.now() + RECONNECTING_MS;
+      setTimeout(() => betweenTouches(render), RECONNECTING_MS + 100);
     }
-    // A new turn, or pictures Claude showed with `look`, which come apart from its words.
-    const said = (t) => JSON.stringify([t.turn, t.looks || []]);
-    const turned = before && after && said(before) !== said(after);
-    if (after && after.prompt) state.answered = null;
-    state.reminders = data.reminders !== false;
-    state.remindTimes = data.remind_times || state.remindTimes;
-    state.views = data.views || null;
-    const readAgain = (data.tab_view_reads || 0) !== state.tabViewReads;
-    state.tabViewReads = data.tab_view_reads || 0;
-    if (data.build && state.me && data.build !== state.me.build) serverBuildIs(data.build);
-    if (state.menu && state.menu.panel) staleMenu();
-    else if (state.menu && state.menu.pane !== null && !state.tabs.some((t) => number(t) === state.menu.pane)) closeMenu();
-    if (!state.views) closePanel();
-    if (openOpened()) return tabsRead();
-    render();
-    drawPanel();
-    if (readAgain) reloadTabView();
-    if (turned) loadTurns();
-    // The sheet follows its tab: its head, card and options drawn again, its
-    // turn read again as the channel's is.
-    const sheetAfter = sheetTab();
-    drawSheet();
-    // Its step too, which changes with each tool call while the turn's own words stay.
-    const stepped = (t) => said(t) + JSON.stringify(t.doing || null);
-    const sheetFailed = state.menu && state.menu.sheet && state.menu.sheet.failed;
-    if (sheetAfter && (sheetFailed || (sheetBefore && stepped(sheetBefore) !== stepped(sheetAfter)))) loadSheet();
-    tabsRead();
-  };
-  source.onerror = () => {
     state.live = false;
-    render();
+    dropped++;
+    // What it brought before is still the newest, but no longer live.
+    if (streamed) streamed.live = false;
+    betweenTouches(render);
+    const isGivenUp = stream.readyState === 2;
+    if (isGivenUp) listenAgain(stream);
   };
+}
+
+// A stream the browser gave up on, which it does when the computer refuses
+// it: opened again once the computer answers this phone, and the page
+// started over, which says why, when it no longer does (unpaired, or taken
+// off its list).
+function listenAgain(stream) {
+  setTimeout(async () => {
+    if (source !== stream) return;
+    const res = await fetch("/api/me", { credentials: "same-origin", headers: buildHeader() }).catch(() => null);
+    const me = res && res.ok ? await res.json().catch(() => null) : null;
+    if (source !== stream) return;
+    const isTurnedAway = (res && res.status === 403) || (me && !me.paired);
+    if (isTurnedAway) start();
+    else if (me) listen();
+    else listenAgain(stream);
+  }, listenAgainIn);
+  listenAgainIn = Math.min(listenAgainIn * 2, LISTEN_AGAIN_MOST_MS);
+}
+
+function takeStreamed() {
+  const data = streamed;
+  streamed = null;
+  if (!data) return;
+  const before = current();
+  const sheetBefore = sheetTab();
+  state.tabs = data.tabs || [];
+  state.live = !!data.live;
+  if (state.live) state.lastHeard = Date.now();
+  const after = current();
+  // The prompt answered gone, or another in its place: its buttons are live again.
+  if (state.sent) {
+    const answered = state.tabs.find((t) => t.pane === state.sent.pane);
+    if (!answered || !answered.prompt || promptKey(answered.prompt) !== state.sent.key) state.sent = null;
+  }
+  // A new turn, or pictures Claude showed with `look`, which come apart from its words.
+  const said = (t) => JSON.stringify([t.turn, t.looks || []]);
+  const turned = before && after && said(before) !== said(after);
+  if (after && after.prompt) state.answered = null;
+  state.reminders = data.reminders !== false;
+  state.remindTimes = data.remind_times || state.remindTimes;
+  state.views = data.views || null;
+  const readAgain = (data.tab_view_reads || 0) !== state.tabViewReads;
+  state.tabViewReads = data.tab_view_reads || 0;
+  if (data.build && state.me && data.build !== state.me.build) serverBuildIs(data.build);
+  if (state.menu && state.menu.panel) staleMenu();
+  else if (state.menu && state.menu.pane !== null && !state.tabs.some((t) => number(t) === state.menu.pane)) closeMenu();
+  if (!state.views) closePanel();
+  if (openOpened()) return tabsRead();
+  render();
+  drawPanel();
+  if (readAgain) reloadTabView();
+  if (turned) loadTurns();
+  // The sheet follows its tab: its head, card and options drawn again, its
+  // turn read again as the channel's is.
+  const sheetAfter = sheetTab();
+  drawSheet();
+  // Its step too, which changes with each tool call while the turn's own words stay.
+  const stepped = (t) => said(t) + JSON.stringify(t.doing || null);
+  const sheetFailed = state.menu && state.menu.sheet && state.menu.sheet.failed;
+  if (sheetAfter && (sheetFailed || (sheetBefore && stepped(sheetBefore) !== stepped(sheetAfter)))) loadSheet();
+  tabsRead();
 }
 
 // iOS doesn't reopen the stream of a page that slept, so coming back to the
@@ -3938,20 +4131,28 @@ async function reconnect(posted) {
   wantTapped(posted);
   state.reconnectingUntil = Date.now() + RECONNECTING_MS;
   render();
-  setTimeout(render, RECONNECTING_MS + 100);
+  setTimeout(() => betweenTouches(render), RECONNECTING_MS + 100);
   listen();
   askWorkerBuild().catch(() => {});
   readServerBuild();
+  const heardBefore = heard;
   try {
     const r = await api("/api/tabs");
-    state.tabs = r.tabs || [];
-    state.views = r.views || null;
-    state.live = !!r.live;
-    if (state.live) state.lastHeard = Date.now();
-    render();
-    if (state.open) loadTurns();
-    if (sheetTab()) loadSheet();
-    tabsRead();
+    const droppedBefore = dropped;
+    // Taken as it is drawn, so what is tapped meanwhile is what is held; the
+    // stream's tabs, once it has sent any, are as new or newer.
+    betweenTouches(() => {
+      if (heard === heardBefore) {
+        state.tabs = r.tabs || [];
+        state.views = r.views || null;
+        state.live = !!r.live && dropped === droppedBefore;
+        if (state.live) state.lastHeard = Date.now();
+      }
+      render();
+      if (state.open) loadTurns();
+      if (sheetTab()) loadSheet();
+      tabsRead();
+    });
   } catch (_) {
     // The stream says when the computer is back, and brings the tabs.
   }
@@ -4113,6 +4314,8 @@ function reportTap(tab, kept, did) {
 // couldn't reach the computer as it opened.
 function cameBack() {
   if (document.visibilityState === "hidden") return;
+  // A touch under way as the app was left may never have ended.
+  touchSettled();
   // An update that failed (the computer out of reach as it was asked) is
   // tried again as the app comes back, but for a reload that brought the
   // old page back, which would only loop.
@@ -4161,19 +4364,12 @@ async function offerPush() {
   };
   if (Notification.permission === "granted") return subscribe().catch(() => {});
   // Asked only on a tap, as iOS requires for an installed app.
-  const ask = el("button", { class: "big", onclick: async () => {
-    ask.remove();
+  askToNotify = el("button", { class: "big", onclick: async () => {
+    askToNotify.remove();
+    askToNotify = null;
     if ((await Notification.requestPermission()) === "granted") subscribe().catch(() => {});
   } }, "Notify me when a tab waits on me");
-  const drawerEnd = () => {
-    const d = app.querySelector(".drawer");
-    if (!d || d.contains(ask)) return;
-    const line = d.querySelector(".build-line");
-    if (line) d.insertBefore(ask, line);
-    else d.append(ask);
-  };
-  drawerEnd();
-  new MutationObserver(drawerEnd).observe(app, { childList: true, subtree: true });
+  if (!state.open) betweenTouches(render);
 }
 
 // While the computer is out of reach, one try at a time and one retry
@@ -4192,11 +4388,34 @@ async function reach() {
   }
 }
 
+// The computer no longer answers this phone: nothing draws over the page that
+// says so, and the app coming back asks again.
+function turnedAway() {
+  state.me = null;
+  state.unreached = true;
+  stopListening();
+  putAway();
+}
+
+// What shows over the app (a menu or sheet, the panel, a diagram whole),
+// closed as the phone stops being answered, and what the computer sent
+// forgotten, so no swipe brings it back.
+function putAway() {
+  state.tabs = [];
+  state.views = null;
+  if (state.menu) closeMenu();
+  if (state.panel) closePanel();
+  if (wholeShown) wholeShown.remove();
+}
+
 async function start() {
   if (workerBuild === null) askWorkerBuild().catch(() => {});
   try {
     const res = await fetch("/api/me", { credentials: "same-origin", headers: buildHeader() });
-    if (!res.ok) return refused("Not for this device", "This page answers one person's devices alone.");
+    if (!res.ok) {
+      turnedAway();
+      return refused("Not for this device", "This page answers one person's devices alone.");
+    }
     state.me = await res.json();
   } catch (_) {
     // Opened from the service worker's copy with the computer out of reach:
@@ -4211,6 +4430,8 @@ async function start() {
   if (state.me.color) document.documentElement.style.setProperty("--computer", state.me.color);
   startedOn(state.me.build);
   if (!state.me.paired) {
+    stopListening();
+    putAway();
     if (state.me.revoked) return unpaired("This phone was unpaired");
     return pair();
   }

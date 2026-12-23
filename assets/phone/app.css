@@ -287,6 +287,9 @@ body { position: fixed; inset: 0; height: auto; }
 .n9 { color: #e8d5a4; } .n10 { color: #a5adcb; } .n11 { color: #eed49f; }
 
 /* ── The drawer ── */
+/* A drag past either end stays the list's: handed on to the page, which
+   can't move, iOS gives the next drag to the page too. */
+.drawer, .channel { overscroll-behavior-y: contain; }
 .drawer { flex: 1; overflow-y: auto; padding: 0 0 var(--s5); }
 .drawer.off { opacity: 0.55; }
 .group { margin: var(--s5) 0 0; }

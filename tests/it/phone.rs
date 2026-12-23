@@ -809,6 +809,368 @@ console.log("chip=" + app.querySelector(".head .chip").textContent);
     );
 }
 
+/// The channel's page with a finger: `finger.down(node)`, `finger.up(node)`
+/// and `finger.scrolled()`, each heard by the document as a phone's are,
+/// `update(...tabs)` the stream's message and `settled()` the wait after
+/// a touch.
+fn page_with_a_finger() -> String {
+    let page = CHANNEL_PAGE.replacen(
+        "addEventListener: () => {},",
+        "heard: {}, addEventListener: (k, f) => (document.heard[k] = document.heard[k] || []).push(f),",
+        1,
+    );
+    assert_ne!(page, CHANNEL_PAGE);
+    [&page, r##"
+Node.prototype.getAttribute = function (k) { return this[k] === undefined ? null : this[k]; };
+Node.prototype.getBoundingClientRect = () => ({ height: 0 });
+const querySelector = Node.prototype.querySelector;
+Node.prototype.querySelector = function (sel) { return querySelector.call(this, sel.replace(":not(.going)", "")); };
+const tell = (type, e) => (document.heard[type] || []).forEach((f) => f(e));
+const finger = {
+  down: (target) => tell("touchstart", { target, touches: [{ clientX: 100, clientY: 100 }] }),
+  // Sent to the node touched alone, as for one no longer in the page.
+  up: (node) => { for (const f of [...(node.listeners.touchend || [])]) f({ type: "touchend", target: node, touches: [] }); },
+  scrolled: () => tell("scroll", {}),
+};
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const settled = () => wait(400);
+vm.runInContext(`state.me = { paired: true, computer: "mac" }; listen();`, ctx);
+const update = (...tabs) => source.onmessage({ data: JSON.stringify({ live: true, tabs }) });
+const tab = (n, more) => ({ pane: "%" + n, index: n, name: "tab" + n, state: "working", stage: "working", group: "Working", mark: "●", tone: "working", words: "working", ...more });
+const names = () => [...app.querySelectorAll(".row")].map((r) => r.getAttribute("data-pane")).join(",");
+"##].concat()
+}
+
+/// The stream's updates wait while a finger is on the drawer and while the
+/// list it flicked coasts, then the newest is drawn, in the list that was
+/// there; and the end of a touch is heard from a row no longer in the page.
+#[test]
+fn an_update_waits_for_a_finger_on_the_drawer_and_keeps_its_list() {
+    let script = [
+        &page_with_a_finger(),
+        r##"
+(async () => {
+  update(tab(1), tab(2));
+  const list = app.querySelector(".drawer");
+  const row = app.querySelector(".row");
+  finger.down(row);
+  update(tab(2), tab(1));
+  update(tab(3), tab(2), tab(1));
+  console.log("touched=" + names() + " " + app.contains(row));
+  await settled();
+  console.log("held=" + names());
+  finger.up(row);
+  console.log("lifted=" + names());
+  for (let i = 0; i < 6; i++) { await wait(50); finger.scrolled(); }
+  console.log("coasting=" + names());
+  await settled();
+  console.log("settled=" + names() + " " + (app.querySelector(".drawer") === list));
+  const gone = app.querySelector(".row");
+  finger.down(gone);
+  vm.runInContext("drawer()", ctx);
+  finger.up(gone);
+  await settled();
+  update(tab(4));
+  console.log("after=" + names());
+  process.exit(0);
+})();
+"##,
+    ]
+    .concat();
+    let Some(stdout) = run_app_js(&script) else {
+        return;
+    };
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        [
+            "touched=1,2 true",
+            "held=1,2",
+            "lifted=1,2",
+            "coasting=1,2",
+            "settled=3,2,1 true",
+            "after=4",
+        ],
+        "{stdout}"
+    );
+}
+
+/// A tab added above what the drawer is scrolled to moves nothing on
+/// screen, and one row leaving for the top isn't followed.
+#[test]
+fn the_drawer_keeps_its_rows_in_place_as_tabs_change_above_them() {
+    let script = [&page_with_a_finger(), r##"
+// Rows 50 tall, one under the other.
+Object.defineProperty(Node.prototype, "offsetHeight", { get() { return 50; } });
+Object.defineProperty(Node.prototype, "offsetTop", { get() { return Math.max(0, app.querySelectorAll(".row").indexOf(this)) * 50; } });
+const tabs = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => tab(n));
+update(...tabs);
+const list = app.querySelector(".drawer");
+list.scrollTop = 120;
+update(tab(9), ...tabs);
+console.log("added above=" + list.scrollTop);
+update(tabs[4], tab(9), ...tabs.filter((t) => t.index !== 5));
+console.log("one moved to the top=" + list.scrollTop);
+list.scrollTop = 0;
+update(tab(10), tab(9), ...tabs);
+console.log("at the top=" + list.scrollTop);
+// A group folded by hand keeps the scroll, its heading staying where it was tapped.
+const first = tab(1, { stage: "needs", group: "Needs you" });
+update(first, ...tabs.slice(1));
+list.scrollTop = 20;
+app.querySelector("button.label.fold").click();
+console.log("folded=" + list.scrollTop + " " + app.querySelectorAll(".row").length);
+process.exit(0);
+"##]
+    .concat();
+    let Some(stdout) = run_app_js(&script) else {
+        return;
+    };
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        [
+            "added above=170",
+            "one moved to the top=220",
+            "at the top=0",
+            "folded=20 7",
+        ],
+        "{stdout}"
+    );
+}
+
+/// New turns leave a channel scrolled up to read where it is, and follow
+/// one at its end.
+#[test]
+fn new_turns_leave_a_channel_scrolled_up_where_it_is() {
+    let script = [&page_with_a_finger(), r##"
+(async () => {
+  let messages = [{ who: "you", text: "go", at: 1, offset: 0 }];
+  ctx.fetch = async () => ({ ok: true, status: 200, json: async () => ({ messages, from: 0, earlier: false, conversation: "a" }) });
+  update(tab(5, { turn: { reply: "one" } }));
+  vm.runInContext("openTab('5')", ctx);
+  await wait(20);
+  const list = app.querySelector(".channel");
+  console.log("opened=" + list.scrollTop);
+  const scrollTo = (top) => { list.scrollTop = top; list.dispatchEvent(new Event("scroll")); };
+  scrollTo(300);
+  messages = [...messages, { who: "claude", text: "two", at: 2, offset: 9 }];
+  update(tab(5, { turn: { reply: "two" } }));
+  await wait(20);
+  console.log("reading=" + list.scrollTop + " " + app.querySelectorAll(".msg").length);
+  scrollTo(900);
+  // The keyboard opens, which shortens the list with no scroll of its own.
+  list.clientHeight = 40;
+  list.scrollHeight = 1030;
+  messages = [...messages, { who: "claude", text: "three", at: 3, offset: 19 }];
+  update(tab(5, { turn: { reply: "three" } }));
+  await wait(20);
+  console.log("at its end=" + list.scrollTop);
+  // Show all on the last message grows it in place, with no scroll.
+  list.scrollHeight = 1500;
+  update(tab(5, { turn: { reply: "three" } }));
+  console.log("opened whole=" + list.scrollTop);
+  process.exit(0);
+})();
+"##]
+    .concat();
+    let Some(stdout) = run_app_js(&script) else {
+        return;
+    };
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        [
+            "opened=1000",
+            "reading=300 2",
+            "at its end=1030",
+            "opened whole=1030"
+        ],
+        "{stdout}"
+    );
+}
+
+/// A tab's first turns, read while a finger is on its prompt, wait for it;
+/// and tabs a reconnect read before the stream's newest never replace them.
+#[test]
+fn a_read_that_answers_under_a_finger_waits_and_never_replaces_the_newest() {
+    let script = [&page_with_a_finger(), r##"
+(async () => {
+  const reads = {};
+  ctx.fetch = (path) => new Promise((r) => { reads[path] = (body) => r({ ok: true, status: 200, json: async () => body }); });
+  ctx.EventSource = class { constructor() { source = this; } close() {} };
+  document.removeEventListener = () => {};
+  document.body = new Node("body");
+  source.close = () => {};
+  update(tab(5, { state: "waiting", prompt: { id: "p", question: "Run it?", options: [{ n: 1, label: "Yes" }] } }));
+  vm.runInContext("openTab('5')", ctx);
+  const button = app.querySelector(".option");
+  finger.down(button);
+  reads["/api/tabs/5/turns"]({ messages: [{ who: "you", text: "go", at: 1, offset: 0 }], from: 0, conversation: "a" });
+  await wait(20);
+  console.log("pressed=" + app.contains(button) + " " + app.querySelectorAll(".msg").length);
+  finger.up(button);
+  await settled();
+  console.log("lifted=" + app.querySelectorAll(".msg").length);
+  vm.runInContext("toDrawer(); reconnect()", ctx);
+  const row = app.querySelector(".row");
+  finger.down(row);
+  update(tab(1));
+  reads["/api/tabs"]({ tabs: [tab(2)], live: true });
+  await wait(20);
+  update(tab(3));
+  finger.up(row);
+  await settled();
+  console.log("newest=" + names());
+  // A stream that drops with an update held: its tabs, not live.
+  const held = app.querySelector(".row");
+  finger.down(held);
+  update(tab(4));
+  source.readyState = 0;
+  source.onerror();
+  finger.up(held);
+  await settled();
+  console.log("dropped=" + names() + " " + vm.runInContext("state.live", ctx));
+  // A tab closed leaves the list once the finger has.
+  const row4 = app.querySelector(".row");
+  finger.down(row4);
+  vm.runInContext("closeTab('4')", ctx);
+  finger.down(row4);
+  reads["/api/tabs/4/close"]({ said: "Closed" });
+  await wait(20);
+  console.log("closing=" + names());
+  finger.up(row4);
+  await settled();
+  console.log("closed=" + names());
+  // A new build's reload waits too.
+  let reloads = 0;
+  ctx.location.reload = () => reloads++;
+  vm.runInContext("toasts = 0; sending = 0", ctx);
+  finger.down(app);
+  vm.runInContext("reloadWhenFree()", ctx);
+  console.log("reloads=" + reloads);
+  finger.up(app);
+  await settled();
+  console.log("then=" + reloads);
+  process.exit(0);
+})();
+"##]
+    .concat();
+    let Some(stdout) = run_app_js(&script) else {
+        return;
+    };
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        [
+            "pressed=true 0",
+            "lifted=1",
+            "newest=3",
+            "dropped=4 false",
+            "closing=4",
+            "closed=",
+            "reloads=0",
+            "then=1"
+        ],
+        "{stdout}"
+    );
+}
+
+/// A prompt's button answers the prompt it was drawn for, so a tap on one
+/// another prompt has replaced since is the computer's to refuse, never an
+/// answer to the new one.
+#[test]
+fn a_prompts_button_answers_the_prompt_it_was_drawn_for() {
+    let script = [&page_with_a_finger(), r##"
+const asks = (id) => tab(5, { state: "waiting", prompt: { id, question: id + "?", options: [{ n: 1, label: "Yes" }] } });
+const sent = [];
+ctx.fetch = (path, init) => { if (path.endsWith("/answer")) sent.push(init.body); return new Promise(() => {}); };
+vm.runInContext("state.open = '5'", ctx);
+update(asks("old"));
+const button = app.querySelector(".option");
+vm.runInContext("state.tabs = " + JSON.stringify([asks("new")]), ctx);
+button.click();
+console.log(sent.join(" "));
+process.exit(0);
+"##]
+    .concat();
+    let Some(stdout) = run_app_js(&script) else {
+        return;
+    };
+    assert_eq!(stdout.trim(), r#"{"reply":"1","prompt":"old"}"#, "{stdout}");
+}
+
+/// A prompt answered but still showing takes a tap again after a while,
+/// and a stream the browser gave up on is opened again.
+#[test]
+fn a_prompt_still_showing_and_a_stream_given_up_on_come_back() {
+    let script = [&page_with_a_finger(), r##"
+(async () => {
+  const timers = [];
+  ctx.setTimeout = (f, ms) => timers.push([f, ms]);
+  const run = (ms) => timers.filter((t) => t[1] === ms).forEach((t) => t[0]());
+  const prompt = { id: "p", question: "Run it?", options: [{ n: 1, label: "Yes" }, { n: 2, label: "No" }] };
+  vm.runInContext("state.open = '5'", ctx);
+  update(tab(5, { state: "waiting", prompt }));
+  const waits = () => app.querySelector(".option").disabled === "";
+  app.querySelector(".option").click();
+  update(tab(5, { state: "waiting", prompt }));
+  console.log("tapped=" + waits());
+  run(8000);
+  console.log("later=" + waits());
+  const first = source;
+  first.readyState = 0;
+  first.close = () => {};
+  first.onerror();
+  run(3000);
+  console.log("dropped=" + (source === first));
+  first.readyState = 2;
+  const answers = (status, me) => { ctx.fetch = async () => ({ ok: status === 200, status, json: async () => me }); };
+  const giveUp = async (ms) => { timers.length = 0; source.onerror(); run(ms); await wait(20); };
+  answers(503, null);
+  await giveUp(3000);
+  console.log("off=" + (source === first) + " again in " + timers.map((t) => t[1]).filter((ms) => ms === 6000));
+  answers(200, { paired: true });
+  run(6000);
+  await wait(20);
+  console.log("given up=" + (source === first));
+  update(tab(5));
+  const second = source;
+  second.readyState = 2;
+  second.close = () => {};
+  answers(200, { paired: false, revoked: true });
+  await giveUp(3000);
+  console.log("unpaired=" + (source === second) + " " + app.querySelector("h1").textContent);
+  // Taken off the list: the page saying so stays, whatever was still to draw.
+  vm.runInContext("state.me = { paired: true, computer: 'mac' }; listen();", ctx);
+  update(tab(5));
+  source.readyState = 2;
+  source.close = () => {};
+  answers(403, null);
+  document.removeEventListener = () => {};
+  document.body = new Node("body");
+  vm.runInContext("state.open = null; render(); repoSheet()", ctx);
+  await giveUp(3000);
+  run(5100);
+  console.log("refused=" + app.querySelector("h1").textContent + " " + vm.runInContext("state.menu", ctx));
+  process.exit(0);
+})();
+"##]
+    .concat();
+    let Some(stdout) = run_app_js(&script) else {
+        return;
+    };
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        [
+            "tapped=true",
+            "later=false",
+            "dropped=true",
+            "off=true again in 6000",
+            "given up=false",
+            "unpaired=true This phone was unpaired",
+            "refused=Not for this device null",
+        ],
+        "{stdout}"
+    );
+}
+
 /// A working tab's channel ends on its step and how long it has worked this
 /// turn (assets/phone/app.js's `workingLine`), "working" between steps,
 /// what it waits on while it waits, and never the prompt that started the
@@ -4350,6 +4712,7 @@ const ctx = vm.createContext({
     createElement: (tag) => new Element(tag),
     createTextNode: (t) => Object.assign(new Node(), { text: t }),
   },
+  setTimeout: () => {},
   window: { addEventListener: () => {} },
   history: { replaceState: () => {} },
   location: { hash: "" },
