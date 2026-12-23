@@ -16,11 +16,64 @@ public struct Server {
     let environment: [String: String]
     let directory: URL
 
-    /// Restarts the server on the binary now at the path it started from,
-    /// keeping every pane (`switchboard upgrade`); gives why it didn't.
-    public func upgrade() -> String? {
-        let ran = run(binary, ["upgrade"], environment: environment, seconds: 60)
-        guard let ran else { return "switchboard upgrade didn't finish." }
+    /// How long a release may take to download, and a build to be made.
+    private static let patience = 1800.0
+
+    /// Brings the server to the app's build, keeping every pane; gives why it
+    /// didn't. The installed binary is first replaced by the app's release
+    /// when it is older, or, unless it is newer, when a restart on it was tried
+    /// and wasn't enough (`isStillTooOld`). No release has the commit of an app
+    /// built from a clone, so then the clone's latest main is built and
+    /// restarted on (`switchboard upgrade --latest`), which puts it in place
+    /// of the binary: never while the binary itself will do.
+    public func upgrade(to app: AppBuild?, isStillTooOld: Bool) -> String? {
+        guard let app else { return said(by: ["upgrade"], seconds: 60) }
+        // git, and what the setup looks for, are on your shell's PATH.
+        let environment = ShellEnvironment.read(from: environment) ?? environment
+        guard app.isRelease else {
+            return isStillTooOld
+                ? said(by: ["upgrade", "--latest"], in: environment, seconds: Self.patience)
+                : said(by: ["upgrade"], seconds: 60)
+        }
+        // One that doesn't say its version may be newer: it is left.
+        if let installed = installedBuild,
+            installed.isOlder(than: app.build)
+                || (isStillTooOld && !app.build.isOlder(than: installed))
+        {
+            let failure = said(
+                by: ["update", "--tag", "v\(app.build.version)", "--force"], in: environment,
+                seconds: Self.patience)
+            // The setup it ends with may fail with the binary in place.
+            let now = installedBuild
+            let isInstalled = failure == nil || now != installed || now == app.build
+            guard isInstalled, now?.version == app.build.version else {
+                return failure ?? "switchboard \(app.build.version) wasn't installed."
+            }
+        }
+        return said(by: ["upgrade"], seconds: 60)
+    }
+
+    /// Brings the installed app to the binary's build, which ends this one and
+    /// opens it again (src/update/app.rs); gives why it didn't.
+    public func updateApp() -> String? {
+        let environment = ShellEnvironment.read(from: environment) ?? environment
+        return said(by: ["update", "--app"], in: environment, seconds: Self.patience)
+    }
+
+    private var installedBuild: Build? {
+        output(of: binary, ["--version"], environment: environment, seconds: 10)
+            .flatMap { Build(said: String(decoding: $0, as: UTF8.self)) }
+    }
+
+    /// Why `switchboard` with these arguments failed; `nil` when it didn't.
+    private func said(
+        by arguments: [String], in environment: [String: String]? = nil, seconds: Double
+    ) -> String? {
+        let ran = run(
+            binary, arguments, environment: environment ?? self.environment, seconds: seconds)
+        guard let ran else {
+            return "switchboard \(arguments.joined(separator: " ")) didn't finish."
+        }
         return ran.status == 0 ? nil : String(decoding: ran.errors, as: UTF8.self)
     }
 

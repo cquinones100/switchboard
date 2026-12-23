@@ -293,6 +293,8 @@ jobs:
         with:
           ref: ${{ needs.version.outputs.commit }}
       - name: Build
+        env:
+          SWITCHBOARD_RELEASE: 1
         run: macos/build.sh
       - name: Sign with the Developer ID certificate
         env:

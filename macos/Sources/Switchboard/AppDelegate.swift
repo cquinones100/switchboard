@@ -36,8 +36,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let spotlight = Spotlight()
     /// Chosen in Spotlight before the workspace showed.
     private var chosen: Spotlight.Chosen?
-    /// Whether the server was upgraded for the attach under way.
-    private var wasUpgraded = false
+    /// How often the server was upgraded for the attach under way: once on
+    /// the installed binary, and again when that wasn't enough: by itself for
+    /// an app built from a clone, and at the button for a release's, which
+    /// then replaces a binary of its own version.
+    private var upgrades = 0
+    private let build = AppBuild(info: Bundle.main.infoDictionary ?? [:])
+    /// Whether the installed app was updated for it.
+    private var wasAppUpdated = false
+    private var ending: DispatchSourceSignal?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // A letter held repeats, as in a terminal, rather than offering its
@@ -61,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         notifications.choose = { [weak self] in self?.choose($1, on: $0) }
         workspace.drop = { [weak self] in self?.type($0, into: $1) }
         watchKeys()
+        watchEnding()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
         notifications.askLeave()
@@ -68,6 +76,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) { notifications.look() }
+
+    /// An update ends the app with a signal, to open the new one
+    /// (src/update/app.rs): it goes at once, whatever sheet is up. Handled
+    /// rather than ignored, which the programs it runs would inherit.
+    private func watchEnding() {
+        signal(SIGTERM) { _ in }
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler { [weak self] in
+            self?.notifications.letGo()
+            exit(0)
+        }
+        source.resume()
+        ending = source
+    }
 
     private func tell(mayNotify may: Bool) {
         if mayNotify != may { connection?.send(.notices(may)) }
@@ -186,9 +208,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func act(_ remedy: Status.Remedy) {
         switch remedy {
         case .tryAgain, .open:
-            wasUpgraded = false
+            (upgrades, wasAppUpdated) = (0, false)
             attach()
-        case .upgrade: upgrade()
+        case .upgrade:
+            // By then you may have installed the app's own commit by hand.
+            if upgrades > 1, build?.isRelease == false { upgrades = 0 }
+            upgrade()
+        case .updateApp: updateApp()
         }
     }
 
@@ -252,7 +278,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case .screen where window.contentView !== workspace: break
         default: return workspace.take(message)
         }
-        wasUpgraded = false
+        (upgrades, wasAppUpdated) = (0, false)
         // In the window first, whose title and appearance the screen sets.
         window.contentView = workspace
         workspace.take(message)
@@ -275,17 +301,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func end(_ why: Connection.End) {
-        show(.after(why, wasUpgraded: wasUpgraded))
+        let isRelease = build?.isRelease ?? true
+        if why.isServerTooOld, upgrades == 1, !isRelease { return upgrade() }
+        show(
+            .after(
+                why, wasUpgraded: upgrades > 0, wasAppUpdated: wasAppUpdated,
+                isRelease: isRelease))
     }
 
     private func upgrade() {
         guard let server else { return attach() }
         show(.upgrading)
+        let app = build
+        let isStillTooOld = upgrades > 0
         DispatchQueue.global(qos: .userInitiated).async {
-            let failure = server.upgrade()
+            let failure = server.upgrade(to: app, isStillTooOld: isStillTooOld)
             DispatchQueue.main.async {
                 if let failure { return self.show(.notUpgraded(failure)) }
-                self.wasUpgraded = true
+                self.upgrades += 1
+                self.attach()
+            }
+        }
+    }
+
+    /// Ends this app when it goes through.
+    private func updateApp() {
+        guard let server else { return attach() }
+        show(.updatingApp)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let failure = server.updateApp()
+            DispatchQueue.main.async {
+                if let failure { return self.show(.appNotUpdated(failure)) }
+                self.wasAppUpdated = true
                 self.attach()
             }
         }

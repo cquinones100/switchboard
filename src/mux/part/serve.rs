@@ -738,6 +738,7 @@ impl Ctx for Server {
         ) -> Option<anyhow::Result<PaneId>>;
         fn keep_width(pane: PaneId, keep: u16);
         fn say_for(client: Option<ClientId>, text: &str, seconds: u64);
+        fn say_as(client: Option<ClientId>, text: &str, seconds: u64, kind: &'static str);
         fn to_clipboard(client: Option<ClientId>, text: &str);
         fn unsay(client: ClientId);
         fn views_follow(answered: Option<&str>);

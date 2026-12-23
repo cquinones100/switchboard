@@ -259,7 +259,10 @@ final class AttachTests: XCTestCase {
         try wait("the end") { window.end != nil }
         XCTAssertEqual(window.end, .serverTooOld)
         XCTAssertNil(window.screen)
-        XCTAssertEqual(Status.after(.serverTooOld, wasUpgraded: false).remedy, .upgrade)
+        XCTAssertEqual(
+            Status.after(
+                .serverTooOld, wasUpgraded: false, wasAppUpdated: false, isRelease: true
+            ).remedy, .upgrade)
     }
 
     func testAServerThatNeverAnswersIsTooOld() throws {
@@ -278,7 +281,12 @@ final class AttachTests: XCTestCase {
         let window = Window(server, home: home)
         try wait("the end") { window.end != nil }
         XCTAssertEqual(window.end, .otherVersion(9))
-        XCTAssertNil(Status.after(.otherVersion(9), wasUpgraded: false).remedy)
+        XCTAssertEqual(
+            Status.after(.otherVersion(9), wasUpgraded: false, wasAppUpdated: false, isRelease: true).remedy,
+            .updateApp)
+        XCTAssertEqual(
+            Status.after(.otherVersion(9), wasUpgraded: false, wasAppUpdated: true, isRelease: true).remedy,
+            .tryAgain)
     }
 
     func testAnUpgradeThatFailsSaysWhy() throws {
@@ -286,6 +294,6 @@ final class AttachTests: XCTestCase {
             #"[ "$1" = upgrade ] && echo "no such command" >&2; exit 1"#,
             at: home.appending(path: "bin/switchboard"))
         let server = Server(binary: binary, environment: [:], home: home)
-        XCTAssertEqual(server.upgrade(), "no such command\n")
+        XCTAssertEqual(server.upgrade(to: nil, isStillTooOld: false), "no such command\n")
     }
 }

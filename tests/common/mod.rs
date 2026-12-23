@@ -246,7 +246,11 @@ impl TestServer {
     pub fn start_from_copy_with_env(env: &[(&str, &str)]) -> (TestServer, PathBuf) {
         let dir = TempDir::new("sbt");
         let home = dir.path().join("home");
-        let state = dir.path().join("s");
+        // Given empty, the state is the home's, as `start_in_home` has it.
+        let state = match env.contains(&("SWITCHBOARD_STATE_DIR", "")) {
+            true => home.join(".local/state/switchboard"),
+            false => dir.path().join("s"),
+        };
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(home.join(".profile"), "PS1='$ '\n").unwrap();
         let bin_dir = dir.path().join("bin");
