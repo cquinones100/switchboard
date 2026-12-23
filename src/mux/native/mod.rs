@@ -22,8 +22,9 @@
 //!   shows in the side panel, its PDFs whole;
 //! - the address of the page a tab's browser view shows, which the client
 //!   opens in a view of its own: it gets none of the browser view's frames;
-//! - how the workspace's keys are pressed on a Mac (`mac_keys`), and the
-//!   palette's commands for its menu bar (`commands`);
+//! - how the workspace's keys are pressed on a Mac (`mac_keys`), the
+//!   palette's commands for its menu bar and its own palette (`commands`), and
+//!   when to open that;
 //! - the paths of files to show in its Quick Look (`preview`);
 //! - when to index your notes and tabs in Spotlight (`spotlight`).
 //!
@@ -170,6 +171,9 @@ pub struct Native {
     /// What it was last sent of the boxes and mission control, and where
     /// each box sent as cells was cut from.
     boxes: boxes::Told,
+    /// Whether it is to open its palette once it has the next screen, whose
+    /// tab and pane the palette is for.
+    opens_palette: bool,
 }
 
 /// A native client as an upgrade hands it on.
@@ -635,6 +639,7 @@ impl Server {
             FromNative::Copy => return self.native_copy(id),
             FromNative::Commands => return self.ask_native_commands(id, 0),
             FromNative::Run(name) => return self.run_native_command(id, &name),
+            FromNative::Picked(name) => return self.native_picked(id, &name),
             FromNative::Notices(can) => {
                 if let Some(n) = self.clients.get_mut(&id).and_then(|c| c.native.as_mut()) {
                     n.notices = can;
@@ -752,6 +757,16 @@ impl Server {
         })
     }
 
+    /// Has a native client open its palette, on what it is about to show.
+    pub(crate) fn open_native_palette(&mut self, id: ClientId) {
+        if let Some(c) = self.clients.get_mut(&id)
+            && let Some(n) = c.native.as_mut()
+        {
+            n.opens_palette = true;
+            c.dirty = true;
+        }
+    }
+
     /// Sends a native client its screen, once everything is drawn into
     /// `frame`: `panes`, each drawn and where, `under` the frame before
     /// anything was drawn over them, and `drawn` the cells of the panes'
@@ -800,6 +815,7 @@ impl Server {
             pictures,
             tab,
             panes: areas,
+            pane: self.current_pane(id),
             title: tab.map(|t| self.tab_label(t)).unwrap_or_default(),
             light: crate::status::theme::light(),
             easy: self.takes_easy_keys(id),
@@ -827,6 +843,9 @@ impl Server {
         }
         if let Some(screen) = n.show(&frame.buf, &frame.links, screen) {
             let _ = c.tx.send(ServerMsg::Native(ToNative::Frame(screen)));
+        }
+        if std::mem::take(&mut n.opens_palette) {
+            let _ = c.tx.send(ServerMsg::Native(ToNative::Palette {}));
         }
         if let Some(tab) = tab
             && n.pages.get(&tab) != page.as_ref()

@@ -17,6 +17,7 @@ use switchboard_protocol::action::{
 use switchboard_protocol::frontend::Run;
 use switchboard_protocol::server::Reply;
 
+use super::asks::YesOrNo;
 use super::limits::{Audience, PHONES_ACTIONS};
 use super::state::{prompt_named, tab_id};
 use super::views::{choices_of, value_given, value_text};
@@ -50,6 +51,26 @@ fn need(name: &str, words: &str, takes: Takes, optional: bool) -> Need {
     }
 }
 
+/// What an action is about, the first its group. Those a palette's command is
+/// as well (`sides::core_actions`) are grouped as it is.
+fn tags_of(name: &str, on: Kind) -> &'static [&'static str] {
+    match (name, on) {
+        (names::READ_AGAIN, Kind::Pr) => &["github", "pr", "refresh"],
+        (names::READ_AGAIN, _) => &["ticket", "refresh"],
+        (names::REMIND | names::CLEAR_REMINDER, _) => &["tabs", "remind"],
+        (names::FLAG | names::UNFLAG, _) => &["tabs", "sidebar"],
+        (names::MARK_SEEN | names::CLOSE_TAB, _) => &["tabs"],
+        (names::NEW_CLAUDE, _) => &["tabs", "claude"],
+        (names::END_PANE, _) => &["panes"],
+        (names::RUN_IN_APP, _) => &["panes", "commands"],
+        (names::GO_TO_PAGE, _) => &["browser"],
+        (names::PAIR_PHONE, _) => &["phone"],
+        (names::PAUSE_AUTOPILOT | names::RESUME_AUTOPILOT, _) => &["autopilot"],
+        (names::SET, _) => &["settings"],
+        _ => &["claude"],
+    }
+}
+
 /// The actions the protocol names.
 fn own_actions() -> Vec<Action> {
     use Takes::{Choice, ChoiceOrWords, Choices, Pictures, Words};
@@ -57,7 +78,7 @@ fn own_actions() -> Vec<Action> {
         name: name.into(),
         words: words.into(),
         detail: detail.into(),
-        tags: Vec::new(),
+        tags: tags_of(name, on).iter().map(|t| t.to_string()).collect(),
         on,
         needs,
     };
@@ -81,7 +102,7 @@ fn own_actions() -> Vec<Action> {
         ),
         action(
             names::MESSAGE,
-            "Send its Claude a message",
+            "Send Claude a message",
             "",
             Kind::Pane,
             vec![
@@ -91,22 +112,16 @@ fn own_actions() -> Vec<Action> {
         ),
         action(
             names::DECLINE_AND_SAY,
-            "Decline what its Claude asks, and say why",
+            "Decline what Claude asks, and say why",
             "For a prompt that couldn't be read.",
             Kind::Pane,
             vec![need("words", "What to do instead", Words, false)],
         ),
-        action(
-            names::STOP,
-            "Stop its Claude's turn",
-            "",
-            Kind::Pane,
-            vec![],
-        ),
-        action(names::MARK_SEEN, "Mark it seen", "", Kind::Tab, vec![]),
+        action(names::STOP, "Stop Claude's turn", "", Kind::Pane, vec![]),
+        action(names::MARK_SEEN, "Mark the tab seen", "", Kind::Tab, vec![]),
         action(
             names::REMIND,
-            "Remind me of it",
+            "Remind me about the tab",
             "",
             Kind::Tab,
             vec![
@@ -116,39 +131,45 @@ fn own_actions() -> Vec<Action> {
         ),
         action(
             names::CLEAR_REMINDER,
-            "Clear its reminder",
+            "Clear the tab's reminder",
             "",
             Kind::Tab,
             vec![],
         ),
-        action(names::FLAG, "Flag it", "", Kind::Tab, vec![]),
-        action(names::UNFLAG, "Unflag it", "", Kind::Tab, vec![]),
+        action(names::FLAG, "Flag the tab", "", Kind::Tab, vec![]),
+        action(names::UNFLAG, "Unflag the tab", "", Kind::Tab, vec![]),
         action(
             names::CLOSE_TAB,
             "Close the tab",
-            "Asks first when a program runs in a pane another frontend shows.",
+            "Asks first when it ends a program someone may be looking at, and in the macOS app whenever one runs in it, or its worktree can go with it.",
             Kind::Tab,
             vec![],
         ),
         action(
             names::END_PANE,
             "End the pane",
-            "Asks first when a program runs in it and another frontend shows it.",
+            "Asks first when it ends a program someone may be looking at, in the macOS app while Settings' confirm_close is on.",
             Kind::Pane,
             vec![],
         ),
         action(
             names::NEW_CLAUDE,
             "Open a tab running Claude",
-            "",
+            "The directories picked before come first, then the one you're in. Claude starts from your shell, which stays in the tab when it exits.",
             Kind::Nothing,
             vec![
                 need("place", "Where", ChoiceOrWords, false),
                 need("words", "What to start it with", Words, true),
             ],
         ),
-        action(names::READ_AGAIN, "Read it again", "", Kind::Pr, vec![]),
-        action(names::READ_AGAIN, "Read it again", "", Kind::Ticket, vec![]),
+        action(names::READ_AGAIN, "Read the PR again", "", Kind::Pr, vec![]),
+        action(
+            names::READ_AGAIN,
+            "Read the ticket again",
+            "",
+            Kind::Ticket,
+            vec![],
+        ),
         action(
             names::PAUSE_AUTOPILOT,
             crate::remote::views::PAUSE,
@@ -179,7 +200,7 @@ fn own_actions() -> Vec<Action> {
         ),
         action(
             names::GO_TO_PAGE,
-            "Go to an address",
+            "Go to an address in the pane's page",
             "Or to a search for the words typed.",
             Kind::Pane,
             vec![need("address", "The address", Words, false)],
@@ -330,7 +351,7 @@ impl Server {
     fn may_run_on_tab(&self, name: &str, tab: TabId) -> Result<(), String> {
         let opts = self.tabs.get(&tab).map(|t| &t.opts);
         let has_reminder = opts.is_some_and(|o| o.contains_key("@remind_at"));
-        let is_flagged = opts.is_some_and(crate::tabs::pins::is_pinned);
+        let is_flagged = self.is_flagged(tab);
         match name {
             names::REMIND | names::CLEAR_REMINDER if !settings::is_on(Key::REMINDERS) => {
                 Err("Reminders are off in Settings.".into())
@@ -414,7 +435,7 @@ impl Server {
             return Ok(Some(Reply::Offers { offers }));
         }
         // The places are read from Claude Code's sessions.
-        let known = self.places_known();
+        let known = self.places_known(to, audience);
         self.frontend_reads(to, request, move || {
             let places = place_choices(&known);
             for offer in &mut offers {
@@ -427,10 +448,18 @@ impl Server {
         Ok(None)
     }
 
-    fn places_known(&self) -> Known {
+    /// What the places to start Claude in are listed from: the directory of
+    /// the tab in front of the one asking first, as M-t lists them. A phone's
+    /// is your home, by which its choice is checked as it runs.
+    fn places_known(&self, asking: ConnectionId, audience: Audience) -> Known {
+        let connection = self.part::<Frontends>().connections.get(&asking);
+        let looking = connection.and_then(|c| c.looking.as_ref());
+        let looking = looking.filter(|_| audience == Audience::Full);
+        let tab = looking.and_then(|l| self.tabs.get(&TabId(l.tab.as_ref()?.0)));
+        let here = tab.and_then(|tab| self.pane_own_dir(tab.active));
         Known {
             home: crate::paths::home(),
-            here: crate::paths::home(),
+            here: here.unwrap_or_else(crate::paths::home),
             pane_dirs: crate::work::serve::pane_dirs(self),
         }
     }
@@ -523,8 +552,11 @@ impl Server {
             });
         }
         self.may_run(audience, name, &run.on)?;
-        if !answered && let Some((words, list)) = self.would_end(to, name, &run.on) {
-            return Ok(Some(self.frontend_asks(to, run, words, list)));
+        if !answered && self.frontend_offers_removal(to, audience, run) {
+            return Ok(None);
+        }
+        if !answered && let Some(asked) = self.would_end(to, name, &run.on) {
+            return Ok(Some(self.frontend_asks(to, run, asked)));
         }
         let given = Given(&run.given);
         match &run.on {
@@ -676,6 +708,8 @@ impl Server {
             }
             names::STOP => self.with(|r: &mut Remote, ctx| r.stop(ctx, pane, Some(from), false))?,
             names::END_PANE => {
+                // A tab's Notes has its note remembered first.
+                self.with(|notes: &mut crate::notes::serve::Notes, ctx| notes.close(ctx, pane));
                 self.kill_pane(pane);
                 return Ok(said(""));
             }
@@ -728,7 +762,9 @@ impl Server {
     ) -> Result<Option<Outcome>, String> {
         let place = given.needed("place")?;
         let mut args: Vec<&str> = vec!["-s", audience.name(), "-c", place];
-        args.extend((audience == Audience::Full).then_some("-a"));
+        if audience == Audience::Full {
+            args.extend(["-a", "-k"]);
+        }
         args.extend(["--", given.one("words")]);
         let args: Vec<String> = args.into_iter().map(str::to_string).collect();
         let reply = self.frontend_finishes(to, run.request.clone(), |out| {
@@ -746,25 +782,43 @@ impl Server {
 
     // ── Asking first ────────────────────────────────────────────────────────
 
-    /// What closing a tab or ending a pane would end that someone else is
-    /// looking at: the question, and a line for each program. `None` when it
-    /// ends nothing another frontend shows and this one doesn't.
-    fn would_end(
+    /// What closing a tab or ending a pane would end that is on a screen
+    /// `asking` hasn't said is its own: the question, and a line for each
+    /// program. `None` when it ends nothing there. The macOS app draws its
+    /// panes over the native connection and names none, so it is asked about
+    /// whatever the tab runs, hidden or parked too, and about a pane while
+    /// "Ask before closing a pane" is on, as `M-b &` and `M-b x` ask: that
+    /// setting is no part of the first.
+    pub(super) fn would_end(
         &self,
         asking: ConnectionId,
         name: &str,
         on: &Target,
-    ) -> Option<(String, Vec<String>)> {
-        let (panes, words) = match (name, on) {
+    ) -> Option<YesOrNo> {
+        let is_the_app = self.frontend_draws_natively(asking);
+        if is_the_app && name == names::END_PANE && !settings::is_on(Key::CONFIRM_CLOSE) {
+            return None;
+        }
+        let (panes, words, yes) = match (name, on) {
             (names::CLOSE_TAB, Target::Tab { tab }) => {
-                (self.tab_panes(TabId(tab.0)), "Close the tab?")
+                let words = "Close the tab? These are still running and will end:";
+                let tab = TabId(tab.0);
+                let panes = if is_the_app {
+                    self.panes_with_parked(tab)
+                } else {
+                    self.tab_panes(tab)
+                };
+                (panes, words, "Close Tab")
             }
-            (names::END_PANE, Target::Pane { pane }) => (vec![PaneId(pane.0)], "End the pane?"),
+            (names::END_PANE, Target::Pane { pane }) => {
+                let words = "End the pane? This is still running and will end:";
+                (vec![PaneId(pane.0)], words, "End Pane")
+            }
             _ => return None,
         };
         let list: Vec<String> = panes
             .into_iter()
-            .filter(|pane| self.shown_elsewhere(asking, *pane))
+            .filter(|pane| is_the_app || self.shown_elsewhere(asking, *pane))
             .filter_map(|pane| {
                 let program = self.running(pane)?;
                 let tab = self.panes.get(&pane)?.tab;
@@ -772,9 +826,12 @@ impl Server {
                 Some(format!("{program} in tab {} {name}", self.tab_number(tab)))
             })
             .collect();
-        (!list.is_empty()).then(|| {
-            let words = format!("{words} It ends what runs on another screen.");
-            (words, list)
+        (!list.is_empty()).then(|| YesOrNo {
+            words: words.into(),
+            list,
+            no: "Cancel",
+            yes,
+            ends: true,
         })
     }
 }

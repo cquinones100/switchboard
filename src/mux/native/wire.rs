@@ -17,7 +17,7 @@ pub use crate::ui::windows::Window;
 use switchboard_ui::describe::{Act, Described};
 
 /// This protocol's version, which each side names as a client attaches.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 /// What a native client sends.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,6 +56,9 @@ pub enum FromNative {
     Commands,
     /// A command chosen in the menu bar, by its name.
     Run(String),
+    /// The command its own palette ran something of, by its name, which the
+    /// habits count as a pick of the palette's.
+    Picked(String),
     /// Whether the client can show notifications, as macOS allows it: said
     /// once it knows and as it changes. Until then none is sent to it.
     Notices(bool),
@@ -131,8 +134,11 @@ pub enum ToNative {
     /// How the keys are pressed, as the client attaches and as the bindings
     /// or `mac_meta_key` change.
     Keys(Keys),
-    /// The palette's commands, for the menu bar.
+    /// The palette's commands, for the menu bar and the app's own palette.
     Commands(Vec<Command>),
+    /// The palette was asked for, by its key, a button or a command: the
+    /// client opens its own.
+    Palette {},
     /// A notification to show.
     Notice(Notice),
     /// The tabs waiting on you, each time they change.
@@ -157,6 +163,18 @@ pub struct Keys {
     /// Each bound key, as it is pressed and the key to send for it. One in
     /// neither is sent as it is.
     pub bound: Vec<(Key, Key)>,
+    /// What opens the palette, which `Command` lists no command for.
+    pub palette: Shortcut,
+}
+
+/// The keys something is run by, as they are pressed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shortcut {
+    /// The one key, Cmd written as Alt; none for keys pressed one after
+    /// another, or with none bound.
+    pub key: Option<Key>,
+    /// In the Mac's marks, empty with none.
+    pub written: String,
 }
 
 /// A command of the palette's.
@@ -173,6 +191,19 @@ pub struct Command {
     pub written: String,
     /// It can't be used now.
     pub hidden: bool,
+    /// More on it.
+    pub detail: String,
+    /// All its tags.
+    pub tags: Vec<String>,
+    /// The core protocol's actions it is, which the app's palette runs in its
+    /// place: two when it goes back and forth (`sides::core_actions`).
+    pub actions: Vec<String>,
+    /// Whether it is the frontend's own rather than the server's
+    /// (`sides::side`): it moves around the client's screen.
+    pub own: bool,
+    /// For a command of the app in front, what `run-in-app` takes for it;
+    /// none for one run by its name alone.
+    pub in_app: Option<String>,
 }
 
 /// A notification.
@@ -322,6 +353,8 @@ pub struct Screen {
     /// The tab in front, and where its panes are.
     pub tab: Option<TabId>,
     pub panes: Vec<PaneArea>,
+    /// The tab's current pane, whether or not what is typed goes to it.
+    pub pane: Option<PaneId>,
     /// The name of the tab in front, for the window's title.
     #[serde(default)]
     pub title: String,

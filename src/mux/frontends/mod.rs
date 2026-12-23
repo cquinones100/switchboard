@@ -1,8 +1,8 @@
 //! The frontends that speak the core protocol (crates/protocol), each a
 //! connection on the server's socket whose first message is the protocol's
 //! `Hello` (`wire`), beside the terminals and the macOS app, which attach
-//! with frames of their own (src/mux/proto.rs). None of Switchboard's own
-//! frontends speaks it yet: the phone app is the first to move onto it.
+//! with frames of their own (src/mux/proto.rs). The macOS app speaks it for
+//! its palette beside the native protocol, which still draws its window.
 //!
 //! - `wire`: the connection, a frame a message each way.
 //! - `limits`: what each kind of frontend may see and do (`Welcome`), the

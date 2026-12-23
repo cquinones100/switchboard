@@ -396,6 +396,7 @@ impl Server {
     /// sends each follower what changed.
     pub(super) fn frontends_publish(&mut self) {
         self.frontends_let_go();
+        self.frontend_questions_settled();
         let f = self.part::<Frontends>();
         let mut wanted: Vec<(Audience, Followed)> = Vec::new();
         let followed = f

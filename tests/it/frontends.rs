@@ -554,6 +554,10 @@ fn a_phone_has_only_what_its_commands_allow() {
     phone.changed("the tab flagged", |c| {
         matches!(c, Change::Tab { tab: t } if t.id == tab && t.flagged).then_some(())
     });
+    let again = phone.run(names::FLAG, Target::Tab { tab: tab.clone() }, &[]);
+    assert!(matches!(again, Outcome::Refused { .. }), "{again:?}");
+    let off = phone.run(names::UNFLAG, Target::Tab { tab: tab.clone() }, &[]);
+    assert!(matches!(off, Outcome::Done(_)), "{off:?}");
     let shown = server.ok(&["capture-pane", "-t", &format!("%{}", claude.0)]);
     assert!(!shown.contains('x') && !shown.contains('y'), "{shown}");
 }
@@ -700,8 +704,12 @@ fn closing_a_tab_whose_program_is_on_another_screen_asks_first() {
     assert!(question.list[0].contains("sleep 600"), "{question:?}");
     assert!(question.list[0].contains("build"), "{question:?}");
     assert!(matches!(question.takes, Asked::Choices { .. }));
+    assert_eq!(
+        (question.yes.as_deref(), question.ends),
+        (Some("yes"), true)
+    );
 
-    let mut answers = |question, answer| {
+    let answers = |asking: &mut TestFrontend, question, answer| {
         asking.asked += 1;
         asking.say(FrontendMessage::Answer {
             request: RequestId(asking.asked),
@@ -711,9 +719,42 @@ fn closing_a_tab_whose_program_is_on_another_screen_asks_first() {
         asking.outcome()
     };
     let is_open = || tabs_of(&server).iter().any(|(t, _)| *t == tab);
-    let left = answers(question.id, Answer::Closed);
+    let left = answers(&mut asking, question.id, Answer::Closed);
     assert!(matches!(left, Outcome::Done(_)), "{left:?}");
     assert!(is_open(), "closed with no yes");
+    // Closed elsewhere while it is asked, it is taken down.
+    let (other_tab, other_pane) = new_tab(&server, "other");
+    let other_shown = format!("%{}", other_pane.0);
+    server.ok(&["send-keys", "-t", &other_shown, "-l", "sleep 600"]);
+    server.ok(&["send-keys", "-t", &other_shown, "Enter"]);
+    other.looks(&other_tab, &[(&other_pane, 80, 20)]);
+    other.ask(Wanted::Offers {
+        on: Target::Nothing,
+    });
+    let on_other = Target::Tab { tab: other_tab };
+    let until = common::deadline(Duration::from_secs(10));
+    let asks = |asking: &mut TestFrontend| match asking.ask(Wanted::Offers {
+        on: on_other.clone(),
+    }) {
+        Reply::Offers { offers } => offers.iter().any(|o| o.asks),
+        other => panic!("{other:?}"),
+    };
+    while !asks(&mut asking) {
+        assert!(Instant::now() < until, "the program never ran");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let Outcome::Asks { question: gone } = asking.run(names::CLOSE_TAB, on_other.clone(), &[])
+    else {
+        panic!("it closed with no question");
+    };
+    server.ok(&["kill-pane", "-t", &other_shown]);
+    asking.wait("the question gone", |m| {
+        matches!(m, ServerMessage::QuestionGone { question } if *question == gone.id).then_some(())
+    });
+    other.looks(&tab, &[(&pane, 80, 20)]);
+    other.ask(Wanted::Offers {
+        on: Target::Nothing,
+    });
     let question = ask(&mut asking);
     let yes = Answer::Choice {
         value: "yes".into(),
@@ -730,12 +771,103 @@ fn closing_a_tab_whose_program_is_on_another_screen_asks_first() {
 }
 
 #[test]
+fn the_app_is_asked_about_what_a_zoomed_tab_hides() {
+    let server = TestServer::start();
+    let mut terminal = server.attach(100, 30);
+    terminal.wait_text("$");
+    let (tab, pane) = tabs_of(&server).remove(0);
+    let shown = format!("%{}", pane.0);
+    server.ok(&["send-keys", "-t", &shown, "-l", "sleep 600"]);
+    server.ok(&["send-keys", "-t", &shown, "Enter"]);
+    server.ok(&["press", "split-right"]);
+    server.ok(&["press", "zoom"]);
+    wait_until(&server, "the new pane zoomed", || {
+        let tab = server.list()["sessions"][0]["tabs"][0].clone();
+        tab["zoomed"] == true && tab["panes"].as_array().unwrap().len() == 2
+    });
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[]);
+    let on = Target::Tab { tab: tab.clone() };
+    let until = common::deadline(Duration::from_secs(10));
+    let is_asked = |app: &mut TestFrontend| match app.ask(Wanted::Offers { on: on.clone() }) {
+        Reply::Offers { offers } => offers.iter().any(|o| o.asks),
+        other => panic!("{other:?}"),
+    };
+    while !is_asked(&mut app) {
+        assert!(Instant::now() < until, "the program never ran");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let Outcome::Asks { question } = app.run(names::CLOSE_TAB, on.clone(), &[]) else {
+        panic!("it closed with no question");
+    };
+    assert!(question.list[0].contains("sleep 600"), "{question:?}");
+}
+
+#[test]
+fn the_app_ends_a_pane_unasked_with_asking_before_closing_one_off() {
+    for asks in [true, false] {
+        let settings = format!(r#"{{ "confirm_close": {asks} }}"#);
+        let server = TestServer::start_with_settings(&settings);
+        server.attach(100, 30).wait_text("$");
+        let (_, pane) = new_tab(&server, "build");
+        let shown = format!("%{}", pane.0);
+        server.ok(&["send-keys", "-t", &shown, "-l", "sleep 600"]);
+        server.ok(&["send-keys", "-t", &shown, "Enter"]);
+        wait_until(&server, "the program", || {
+            server.list().to_string().contains("sleep")
+        });
+        let mut app = TestFrontend::connect(&server, Frontend::Mac, &[]);
+        let came = app.run(names::END_PANE, Target::Pane { pane }, &[]);
+        assert_eq!(matches!(came, Outcome::Asks { .. }), asks, "{came:?}");
+    }
+}
+
+#[test]
+fn the_app_closing_a_tab_in_an_unlanded_worktree_can_remove_it_too() {
+    let server = started();
+    let (repo, tree) = crate::worktree_sweep::unlanded_worktree(&server);
+    server.ok(&["new-tab", "-d", "-n", "work", "-c", tree.to_str().unwrap()]);
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[]);
+    let opened = tabs_of(&server).pop().unwrap().0;
+    let on = Target::Tab {
+        tab: opened.clone(),
+    };
+    let Outcome::Asks { question } = app.run(names::CLOSE_TAB, on, &[]) else {
+        panic!("it closed with no question");
+    };
+    assert!(!question.ends, "{question:?}");
+    let has = |line: &str| question.list.iter().any(|l| l.contains(line));
+    assert!(has("Removing it loses 1 untracked file"), "{question:?}");
+    assert!(has("Its branch keeps 1 commit"), "{question:?}");
+    app.asked += 1;
+    app.say(FrontendMessage::Answer {
+        request: RequestId(app.asked),
+        question: question.id,
+        answer: Answer::Choice {
+            value: "remove".into(),
+        },
+    });
+    let done = app.outcome();
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    wait_until(&server, "the tab closed", || {
+        tabs_of(&server).iter().all(|(tab, _)| *tab != opened)
+    });
+    wait_until(&server, "the worktree removed", || !tree.exists());
+    assert!(repo.exists());
+}
+
+#[test]
 fn a_tab_in_front_of_a_focused_frontend_is_seen() {
     let server = started();
     let (tab, pane) = new_tab(&server, "claude");
     stand_in(&server, &pane);
     let shown = format!("%{}", pane.0);
     let mut frontend = TestFrontend::connect(&server, Frontend::Terminal, &[Part::Tabs]);
+    // The app's own window says whether its tab is looked at.
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[]);
+    app.looks(&tab, &[]);
+    app.ask(Wanted::Offers {
+        on: Target::Nothing,
+    });
     server.ok(&["set", "-t", &shown, "@agent_state", "done"]);
     frontend.changed("the tab unseen", |c| {
         matches!(c, Change::Tab { tab: t } if t.id == tab && !t.seen).then_some(())
@@ -809,6 +941,26 @@ fn a_claude_starts_in_any_directory_for_a_frontend_on_the_computer() {
     std::fs::create_dir_all(&place).unwrap();
     let mut frontend = TestFrontend::connect(&server, Frontend::Mac, &[]);
     let place = place.to_string_lossy().into_owned();
+    // The directory of the tab in front of it is offered first.
+    server.ok(&["new-tab", "-d", "-n", "work", "-c", &place]);
+    let front = tabs_of(&server).pop().unwrap().0;
+    frontend.looks(&front, &[]);
+    let until = common::deadline(Duration::from_secs(10));
+    loop {
+        let offers = frontend.ask(Wanted::Offers {
+            on: Target::Nothing,
+        });
+        let Reply::Offers { offers } = offers else {
+            panic!("{offers:?}");
+        };
+        let new = offers.iter().find(|o| o.action == names::NEW_CLAUDE);
+        let first = new.and_then(|o| o.choices["place"].first()).cloned();
+        if first.as_ref().is_some_and(|c| c.value.ends_with("/work")) {
+            break;
+        }
+        assert!(Instant::now() < until, "{first:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let done = frontend.run(names::NEW_CLAUDE, Target::Nothing, &[("place", &place)]);
     let Outcome::Done(done) = done else {
         panic!("{done:?}");
@@ -839,6 +991,7 @@ fn a_phone_is_paired_by_the_frontend_used_last_on_the_computer() {
         _ => None,
     });
     assert_eq!(question.takes, Asked::Words);
+    assert_eq!((question.yes, question.ends), (None, false));
     assert!(question.words.contains("iPhone"));
     mac.asked += 1;
     mac.say(FrontendMessage::Answer {

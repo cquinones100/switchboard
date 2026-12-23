@@ -1402,7 +1402,7 @@ impl Server {
 
     /// The palette's "next time, press" a moment after a pick that has a
     /// key of its own, once for each key.
-    fn key_tip_later(&mut self, client: ClientId, key: &str) {
+    pub(crate) fn key_tip_later(&mut self, client: ClientId, key: &str) {
         let (name, shown) = tip::key_tip(key);
         if self.tip_was_seen(&name) {
             return;
@@ -1434,28 +1434,6 @@ impl Server {
     pub fn list_keys(&mut self, client: ClientId) {
         let rows = self.bindings.list();
         self.open(client, Box::new(keylist::KeyList::new(rows)), None);
-    }
-
-    /// M-p: every command, to type in and pick from; the pick runs as its
-    /// key would, then is remembered, and its key's tip comes a moment later.
-    /// With an app that has commands of its own in front (Notes, the PR
-    /// view, the ticket view, the diff), the app is asked first on its
-    /// socket, off the server's task, for what it offers where it is (and
-    /// Notes for the note it shows), listed ahead of the rest
-    /// (`palette::front_entries`); with no answer, they are left out.
-    pub fn open_palette(&mut self, client: ClientId) {
-        let in_front = self
-            .app_in_front(client)
-            .filter(|_| tokio::runtime::Handle::try_current().is_ok());
-        let Some((app, socket)) = in_front else {
-            self.open_palette_with(client, None);
-            return;
-        };
-        self.off_task(
-            client,
-            move || palette::ask(app, &socket),
-            |server, client, front| server.open_palette_with(client, front),
-        );
     }
 
     /// The app with commands of its own in front of the client, with the

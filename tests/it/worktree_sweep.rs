@@ -383,7 +383,7 @@ fn the_hourly_sweep_removes_a_squash_merged_prs_worktree_only_at_the_prs_head() 
 /// A clone of a bare origin with main pushed, and a worktree under its
 /// `.claude/worktrees` on a branch with a commit main lacks and a file
 /// not yet added.
-fn unlanded_worktree(server: &TestServer) -> (PathBuf, PathBuf) {
+pub(crate) fn unlanded_worktree(server: &TestServer) -> (PathBuf, PathBuf) {
     let (repo, tree) = landed_worktree(server);
     std::fs::write(tree.join("a.txt"), "a\n").unwrap();
     git(&tree, &["add", "a.txt"]);

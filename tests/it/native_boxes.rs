@@ -71,37 +71,47 @@ fn entries(m: &Mission) -> Vec<&Entry> {
     sections.flat_map(|s| &s.items).collect()
 }
 
-fn tabs(server: &TestServer) -> usize {
-    server.list()["sessions"][0]["tabs"]
-        .as_array()
-        .unwrap()
-        .len()
-}
-
 #[test]
-fn the_palette_is_a_list_whose_row_does_what_its_key_does() {
+fn a_list_is_searched_as_it_is_typed_in_and_a_row_does_what_its_key_does() {
     let server = TestServer::start();
     let mut native = NativeClient::attach(&server, 160, 40);
     native.wait_text("$");
-    server.ok(&["press", "palette"]);
-    native.wait("the palette", |c| list(c).is_some());
+    for name in ["apples", "pears"] {
+        let dir = server.dir.path().join(name);
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::write(dir.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        server.ok(&["new-tab", "-d", "-n", name, "-c", &dir.to_string_lossy()]);
+    }
+    let every = |c: &NativeClient| list(c).is_some_and(|l| l.of == 4);
+    let deadline = crate::common::deadline(std::time::Duration::from_secs(20));
+    while !every(&native) {
+        assert!(std::time::Instant::now() < deadline, "{:?}", list(&native));
+        if list(&native).is_some() {
+            key(&mut native, "Escape");
+            native.wait("the list gone", |c| list(c).is_none());
+        }
+        server.ok(&["press", "sidebar-repo"]);
+        native.wait("the repositories", |c| list(c).is_some());
+        native.settle();
+    }
     let whole = list(&native).unwrap().clone();
-    assert!(whole.of > 50 && whole.rows.iter().any(|r| !r.key.is_empty()));
     // It is no part of the screen's cells.
     assert!(!native.lines().concat().contains(&whole.prompt));
-    native.type_text("new tab");
+    native.type_text("pear");
     native.wait("what matches", |c| {
-        list(c).is_some_and(|l| l.typed.text == "new tab" && l.matched < whole.matched)
+        list(c).is_some_and(|l| l.typed.text == "pear" && l.matched == 1)
     });
-    let found = list(&native).unwrap();
-    let row = found
-        .rows
-        .iter()
-        .position(|r| r.text.starts_with("New tab"));
-    let row = found.first + row.unwrap_or_else(|| panic!("{:?}", found.rows));
+    let row = list(&native).unwrap().first;
     act(&mut native, Window::Main, describe::Act::Take(row));
     native.wait("the list gone", |c| list(c).is_none());
-    native.wait("a tab", |_| tabs(&server) == 2);
+    native.wait("it said", |c| {
+        let shown = c.boxes.shown.iter();
+        let mut said = shown.filter_map(|b| match &b.what {
+            What::Described(Described::Message(m)) => Some(format!("{m:?}")),
+            _ => None,
+        });
+        said.any(|m| m.contains("Sidebar: pears only"))
+    });
 }
 
 /// A tab's menu, by a right click on its line in the sidebar, where it is.
@@ -1151,8 +1161,10 @@ fn a_pane_clicked_through_what_is_drawn_over_it_takes_the_focus() {
     let first = native.screen.panes[0].pane;
     native.send(FromNative::Pane(first));
     native.wait("the first pane focused", |c| focused(c) == Some(first));
-    key(&mut native, "M-p");
+    server.ok(&["press", "close-tab"]);
     native.wait("a box with the keys instead", |c| focused(c).is_none());
+    // The tab's current pane is still said.
+    assert_eq!(native.screen.pane, Some(first));
 }
 
 #[test]
@@ -1164,8 +1176,8 @@ fn mission_control_and_a_box_left_open_close_with_an_upgrade() {
     native.wait("mission control", mission_in_front);
     native.send(FromNative::Front(Window::Main));
     native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
-    key(&mut native, "M-p");
-    native.wait("the palette", |c| list(c).is_some());
+    server.ok(&["press", "close-tab"]);
+    native.wait("the question", |c| question(c).is_some());
     let (code, out, err) = server.run(&["upgrade"]);
     assert_eq!(code, 0, "{out}{err}\nserver log: {}", server.log());
     native.wait("both closed", |c| {

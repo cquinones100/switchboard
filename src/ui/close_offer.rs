@@ -97,40 +97,45 @@ impl Server {
             .named(PLAIN);
         let near = self.clients.get(&client).and_then(|c| c.pressed_at);
         self.open(client, Box::new(plain), Some(then));
-        let (dirs, pids, others) = self.dirs_of(tab);
-        let in_a_worktree = !dirs.is_empty() && dirs.iter().all(|d| under_worktrees(d));
-        if !crate::worktree_sweep::serve::offers()
-            || !in_a_worktree
-            || tokio::runtime::Handle::try_current().is_err()
-        {
+        let Some(read) = self.reads_offer(tab) else {
             return;
-        }
+        };
+        self.off_task(client, read, move |ctx, client, found| {
+            let Some(found) = found else {
+                return;
+            };
+            let asked = Asked {
+                question,
+                programs,
+                found,
+                closed,
+                near,
+            };
+            ctx.ask_close_offered(client, tab, asked);
+        });
+    }
+
+    /// What reads, off the task, whether closing `tab` can offer to remove
+    /// its worktree; `None` when its panes are in none, or nothing is
+    /// offered.
+    pub(crate) fn reads_offer(
+        &self,
+        tab: TabId,
+    ) -> Option<impl FnOnce() -> Option<Offer> + Send + 'static> {
+        let (mut dirs, pids, others) = self.dirs_of(tab);
+        let in_a_worktree = !dirs.is_empty() && dirs.iter().all(|d| under_worktrees(d));
+        let is_offered = crate::worktree_sweep::serve::offers()
+            && in_a_worktree
+            && tokio::runtime::Handle::try_current().is_ok();
         let github = crate::settings::is_on(crate::settings::Key::GITHUB);
-        self.off_task(
-            client,
-            move || {
-                let mut dirs = dirs;
-                dirs.extend(pids.iter().filter_map(|p| crate::mux::procinfo::cwd_of(*p)));
-                offer::read(&offer::Ask {
-                    dirs,
-                    others,
-                    github,
-                })
-            },
-            move |ctx, client, found| {
-                let Some(found) = found else {
-                    return;
-                };
-                let asked = Asked {
-                    question,
-                    programs,
-                    found,
-                    closed,
-                    near,
-                };
-                ctx.ask_close_offered(client, tab, asked);
-            },
-        );
+        is_offered.then_some(move || {
+            dirs.extend(pids.iter().filter_map(|p| crate::mux::procinfo::cwd_of(*p)));
+            offer::read(&offer::Ask {
+                dirs,
+                others,
+                github,
+            })
+        })
     }
 
     /// The offer put in the plain question's place, while that question is
@@ -189,7 +194,7 @@ impl Server {
                 Outcome::Chose(REMOVE) => {
                     let pids = server.pids_of(tab);
                     if server.close_as_asked(client, tab, closed) {
-                        server.remove_offered(client, found, pids);
+                        server.remove_offered(Some(client), found, pids);
                     }
                 }
                 _ => {}
@@ -267,7 +272,7 @@ impl Server {
 
     /// The processes `tab`'s panes run (their own and the group in front),
     /// read before they are ended.
-    fn pids_of(&self, tab: TabId) -> Vec<u32> {
+    pub(crate) fn pids_of(&self, tab: TabId) -> Vec<u32> {
         self.panes_with_parked(tab)
             .iter()
             .filter_map(|p| self.panes.get(p))
@@ -277,12 +282,18 @@ impl Server {
     }
 
     /// The offered worktree removed once `pids` have ended and nothing the
-    /// question was built from has changed; what happened said.
-    fn remove_offered(&mut self, client: ClientId, found: Offer, pids: Vec<u32>) {
+    /// question was built from has changed; what happened said, on `client`
+    /// or the one used last.
+    pub(crate) fn remove_offered(
+        &mut self,
+        client: Option<ClientId>,
+        found: Offer,
+        pids: Vec<u32>,
+    ) {
         // Done though the client has gone, its words then for whoever is there.
         let answers = self.answers(client);
         let say = move |ctx: &mut dyn Ctx, text: String| {
-            let client = ctx.clients().contains_key(&client).then_some(client);
+            let client = client.filter(|c| ctx.clients().contains_key(c));
             answers.send(Event::to::<Ui>(UiEvent::Said { client, text }));
         };
         self.in_background(

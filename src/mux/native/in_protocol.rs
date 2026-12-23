@@ -33,6 +33,10 @@ const NATIVE: &[(&str, Covered)] = &[
     ),
     ("FromNative.Commands", At("Wanted.Offers")),
     ("FromNative.Run", At("FrontendMessage.Run")),
+    (
+        "FromNative.Picked",
+        Instead("nothing yet: the core protocol's runs aren't counted for the habits"),
+    ),
     ("FromNative.Notices", At("FrontendMessage.Notifications")),
     (
         "FromNative.Open",
@@ -86,6 +90,10 @@ const NATIVE: &[(&str, Covered)] = &[
     ),
     ("ToNative.Keys", Instead("the frontend's own keys")),
     ("ToNative.Commands", At("Holds.Actions")),
+    (
+        "ToNative.Palette",
+        Instead("the frontend's own palette, which its own key opens"),
+    ),
     ("ToNative.Notice", At("Change.Notification")),
     ("ToNative.Waiting", At("Tab.claude")),
     ("Data.Picture", At("Reply.Picture")),

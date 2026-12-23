@@ -11,6 +11,8 @@
 //! around its screen, arranges it or opens a part of it, which a frontend
 //! sending it is refused (src/mux/frontends/actions.rs).
 
+use switchboard_protocol::action::names;
+
 use super::keys::Action;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +101,20 @@ pub fn side(action: &Action) -> Option<Side> {
         Action::Coordinator => Side::Server,
     };
     Some(side)
+}
+
+/// The core protocol's actions a command is, when a frontend that draws its own
+/// palette runs one of them in its place: two for one that goes back and forth,
+/// of which one is allowed at a time.
+pub fn core_actions(action: &Action) -> &'static [&'static str] {
+    match action {
+        Action::NewClaudeTab => &[names::NEW_CLAUDE],
+        Action::CloseTab => &[names::CLOSE_TAB],
+        Action::ClosePane => &[names::END_PANE],
+        Action::TogglePin => &[names::FLAG, names::UNFLAG],
+        Action::RemindTab => &[names::REMIND],
+        _ => &[],
+    }
 }
 
 fn part_side(name: &str) -> Option<Side> {

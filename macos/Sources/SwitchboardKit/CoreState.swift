@@ -1,0 +1,756 @@
+import Foundation
+
+/// The parts of the server's state, a pane's screen and what is typed to a
+/// pane's program, as the core protocol has them (`Core`).
+extension Core {
+    /// A part to follow.
+    public enum Part: Codable, Hashable {
+        case tabs, panes, prompts, prs, tickets, notes, views, notifications, settings, actions, jobs
+        /// One pane's screen, and the conversation of the Claude in one.
+        case grid(PaneId)
+        case conversation(PaneId)
+
+        private static let plain: [PartKind: Part] = [
+            .tabs: .tabs, .panes: .panes, .prompts: .prompts, .prs: .prs, .tickets: .tickets,
+            .notes: .notes, .views: .views, .notifications: .notifications, .settings: .settings,
+            .actions: .actions, .jobs: .jobs,
+        ]
+
+        private enum Name: String, CodingKey { case type, pane }
+
+        public init(from decoder: Decoder) throws {
+            let part = try decoder.container(keyedBy: Name.self)
+            let kind = try part.decode(PartKind.self, forKey: .type)
+            switch kind {
+            case .grid: self = .grid(try part.decode(PaneId.self, forKey: .pane))
+            case .conversation: self = .conversation(try part.decode(PaneId.self, forKey: .pane))
+            default: self = Self.plain[kind]!
+            }
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var part = encoder.container(keyedBy: Name.self)
+            switch self {
+            case .grid(let pane):
+                try part.encode(PartKind.grid, forKey: .type)
+                try part.encode(pane, forKey: .pane)
+            case .conversation(let pane):
+                try part.encode(PartKind.conversation, forKey: .type)
+                try part.encode(pane, forKey: .pane)
+            default: try part.encode(Self.plain.first { $0.value == self }!.key, forKey: .type)
+            }
+        }
+    }
+
+    public enum PartKind: String, Codable {
+        case tabs, panes, prompts, grid, conversation, prs, tickets, notes, views, notifications
+        case settings, actions, jobs
+    }
+
+    /// A part whole.
+    public enum Holds: Codable, Equatable {
+        case tabs(groups: [Group], tabs: [Tab])
+        case panes([Pane])
+        case prompts([Prompt])
+        case grid(Grid)
+        case conversation(Conversation)
+        case prs([Pr])
+        case tickets([Ticket])
+        case notes([Note])
+        case views([View])
+        case notifications([Notification])
+        case settings([Setting])
+        case actions([Action])
+        case jobs([Job])
+
+        private enum Name: String, CodingKey {
+            case type, groups, tabs, panes, prompts, grid, conversation, prs, tickets, notes, views
+            case notifications, settings, actions, jobs
+        }
+
+        public init(from decoder: Decoder) throws {
+            let of = try decoder.container(keyedBy: Name.self)
+            switch try of.decode(PartKind.self, forKey: .type) {
+            case .tabs:
+                self = .tabs(
+                    groups: try of.decode([Group].self, forKey: .groups),
+                    tabs: try of.decode([Tab].self, forKey: .tabs))
+            case .panes: self = .panes(try of.decode([Pane].self, forKey: .panes))
+            case .prompts: self = .prompts(try of.decode([Prompt].self, forKey: .prompts))
+            case .grid: self = .grid(try of.decode(Grid.self, forKey: .grid))
+            case .conversation:
+                self = .conversation(try of.decode(Conversation.self, forKey: .conversation))
+            case .prs: self = .prs(try of.decode([Pr].self, forKey: .prs))
+            case .tickets: self = .tickets(try of.decode([Ticket].self, forKey: .tickets))
+            case .notes: self = .notes(try of.decode([Note].self, forKey: .notes))
+            case .views: self = .views(try of.decode([View].self, forKey: .views))
+            case .notifications:
+                self = .notifications(try of.decode([Notification].self, forKey: .notifications))
+            case .settings: self = .settings(try of.decode([Setting].self, forKey: .settings))
+            case .actions: self = .actions(try of.decode([Action].self, forKey: .actions))
+            case .jobs: self = .jobs(try of.decode([Job].self, forKey: .jobs))
+            }
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var of = encoder.container(keyedBy: Name.self)
+            func put(_ kind: PartKind, _ key: Name, _ value: some Encodable) throws {
+                try of.encode(kind, forKey: .type)
+                try of.encode(value, forKey: key)
+            }
+            switch self {
+            case .tabs(let groups, let tabs):
+                try put(.tabs, .groups, groups)
+                try of.encode(tabs, forKey: .tabs)
+            case .panes(let panes): try put(.panes, .panes, panes)
+            case .prompts(let prompts): try put(.prompts, .prompts, prompts)
+            case .grid(let grid): try put(.grid, .grid, grid)
+            case .conversation(let said): try put(.conversation, .conversation, said)
+            case .prs(let prs): try put(.prs, .prs, prs)
+            case .tickets(let tickets): try put(.tickets, .tickets, tickets)
+            case .notes(let notes): try put(.notes, .notes, notes)
+            case .views(let views): try put(.views, .views, views)
+            case .notifications(let told): try put(.notifications, .notifications, told)
+            case .settings(let settings): try put(.settings, .settings, settings)
+            case .actions(let actions): try put(.actions, .actions, actions)
+            case .jobs(let jobs): try put(.jobs, .jobs, jobs)
+            }
+        }
+    }
+}
+
+// MARK: Tabs, panes and prompts
+
+extension Core {
+    public struct Group: Codable, Equatable {
+        public let key: String
+        public let name: String
+    }
+
+    public struct Tab: Codable, Equatable, Identifiable {
+        public let id: TabId
+        public let number: Int
+        public let name: String
+        public let session: String
+        public let repository: String?
+        public let group: String
+        public let place: Int
+        public let claude: ClaudeState
+        public let since: Millis?
+        public let badge: Badge
+        public let waitsOn: String?
+        public let doing: Doing?
+        public let says: String
+        public let lastTurn: Turn?
+        public let seen: Bool
+        public let flagged: Bool
+        public let reminder: Reminder?
+        public let directory: String?
+        public let branch: String?
+        public let pr: PrId?
+        public let ticket: TicketId?
+        public let note: NoteId?
+        public let panes: [PaneId]
+    }
+
+    public enum ClaudeState: String, Codable { case waiting, done, working, background, idle }
+
+    public enum Badge: String, Codable {
+        case waiting, done, working, background, review, ci, queue, deploy, scheduled, monitor, idle
+        case queued, merged, landing, failing, flagged, later, reminder, slot
+    }
+
+    public struct Doing: Codable, Equatable {
+        public let tool: String
+        public let argument: String
+        public let since: Millis
+    }
+
+    public struct Turn: Codable, Equatable {
+        public let prompt: String
+        public let reply: String
+        public let at: Millis
+    }
+
+    public struct Reminder: Codable, Equatable {
+        public let at: Millis
+        public let note: String
+        public let due: Bool
+    }
+
+    public struct Pane: Codable, Equatable, Identifiable {
+        public let id: PaneId
+        public let tab: TabId
+        public let program: String
+        public let directory: String?
+        public let runsClaude: Bool
+        public let address: String?
+        public let prompt: PromptId?
+        public let page: String?
+        public let shown: [Shown]
+        public let commands: [Choice]
+    }
+
+    public struct Shown: Codable, Equatable {
+        public let at: Millis
+        public let pictures: [Picture]
+        public let beforeAfter: Bool
+    }
+
+    public struct Picture: Codable, Equatable {
+        public let id: PictureId
+        public let title: String
+    }
+
+    public struct Prompt: Codable, Equatable, Identifiable {
+        public let id: PromptId
+        public let pane: PaneId
+        public let beforeSession: Bool
+        public let question: String
+        public let options: [PromptOption]
+        public let on: PromptPlace?
+        public let several: Bool
+        public let words: Int?
+        public let steps: [Step]
+        public let showing: Int?
+        public let answers: [Given]
+    }
+
+    public struct PromptOption: Codable, Equatable {
+        public let number: Int
+        public let words: String
+        public let detail: String
+        public let ticked: Bool?
+    }
+
+    public enum PromptPlace: Codable, Equatable {
+        case option(Int)
+        case submit
+
+        private enum Name: String, CodingKey { case type, number }
+
+        public init(from decoder: Decoder) throws {
+            let of = try decoder.container(keyedBy: Name.self)
+            switch try of.decode(String.self, forKey: .type) {
+            case "option": self = .option(try of.decode(Int.self, forKey: .number))
+            case "submit": self = .submit
+            default:
+                throw DecodingError.dataCorruptedError(
+                    forKey: .type, in: of, debugDescription: "no such place")
+            }
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var of = encoder.container(keyedBy: Name.self)
+            switch self {
+            case .option(let number):
+                try of.encode("option", forKey: .type)
+                try of.encode(number, forKey: .number)
+            case .submit: try of.encode("submit", forKey: .type)
+            }
+        }
+    }
+
+    public struct Step: Codable, Equatable {
+        public let name: String
+        public let answered: Bool
+        public let submits: Bool
+    }
+
+    public struct Given: Codable, Equatable {
+        public let question: String
+        public let answer: String?
+        public let step: Int?
+    }
+
+    public struct Conversation: Codable, Equatable {
+        public let pane: PaneId
+        public let id: String
+        public let file: String?
+        public let messages: [Said]
+        public let from: UInt64
+        public let earlier: Bool
+    }
+
+    public struct Said: Codable, Equatable {
+        public let place: UInt64
+        public let who: Who
+        public let text: String
+        public let pictures: [Picture]
+        public let at: Millis?
+        public let queued: Bool
+    }
+
+    public struct Who: Codable, Equatable {
+        public enum Kind: String, Codable { case you, tab, claude, tool, error, showed, task, report }
+        public let type: Kind
+        /// Another tab's Claude's, the tab none once closed.
+        public let tab: TabId?
+        public let name: String?
+    }
+}
+
+// MARK: PRs, tickets and notes
+
+extension Core {
+    public struct Read: Codable, Equatable {
+        public let at: Millis?
+        public let reading: Bool
+        public let failed: String?
+    }
+
+    public struct Pr: Codable, Equatable, Identifiable {
+        public let id: PrId
+        public let title: String
+        public let url: String
+        public let line: String
+        public let state: PrState?
+        public let inMergeQueue: Bool
+        public let review: Review?
+        public let checks: CheckCounts
+        public let read: Read
+    }
+
+    public enum PrState: String, Codable { case draft, open, merged, closed }
+    public enum Review: String, Codable {
+        case needed, approved
+        case changesAsked = "changes_asked"
+    }
+
+    public struct CheckCounts: Codable, Equatable {
+        public let passed: Int
+        public let failed: Int
+        public let running: Int
+    }
+
+    public struct WholePr: Codable, Equatable {
+        public let pr: Pr
+        public let checks: [Check]
+        public let text: String?
+    }
+
+    public struct Check: Codable, Equatable {
+        public let name: String
+        public let state: CheckState
+    }
+
+    public enum CheckState: String, Codable { case passed, failed, running }
+
+    public struct Ticket: Codable, Equatable, Identifiable {
+        public let id: TicketId
+        public let title: String
+        public let url: String?
+        public let line: String
+        public let state: TicketState?
+        public let read: Read
+    }
+
+    public enum TicketState: String, Codable { case open, working, done, dropped }
+
+    public struct WholeTicket: Codable, Equatable {
+        public let ticket: Ticket
+        public let text: String?
+    }
+
+    public struct Note: Codable, Equatable, Identifiable {
+        public let id: NoteId
+        public let title: String
+        public let line: String
+        public let state: NoteState
+        public let read: Read
+    }
+
+    public enum NoteState: String, Codable {
+        case open, done
+        case noChecklist = "no_checklist"
+    }
+
+    public struct WholeNote: Codable, Equatable {
+        public let note: Note
+        public let text: String
+    }
+}
+
+// MARK: Mission control's views
+
+extension Core {
+    public struct View: Codable, Equatable, Identifiable {
+        public let id: ViewId
+        public let title: String
+        public let line: String
+        public let needsYou: Int
+        public let state: ItemState
+        public let groups: [ItemGroup]
+        public let offers: [Offer]
+        public let standing: Standing
+        public let holds: ViewHolds?
+    }
+
+    public struct Standing: Codable, Equatable {
+        public enum Kind: String, Codable {
+            case loading, loaded, empty, failed
+            case needsSetup = "needs_setup"
+        }
+        public let type: Kind
+        public let words: String?
+    }
+
+    public struct ItemGroup: Codable, Equatable {
+        public let title: String
+        public let items: [Item]
+    }
+
+    public struct Item: Codable, Equatable, Identifiable {
+        public let id: ItemId
+        public let title: String
+        public let detail: String
+        public let time: Millis?
+        public let state: ItemState
+        public let offers: [Offer]
+    }
+
+    public enum ItemState: String, Codable {
+        case working, landing, passed, failed, idle
+        case needsYou = "needs_you"
+    }
+
+    public enum ViewHolds: Codable, Equatable {
+        case usage(Usage)
+        case autopilot(AutopilotRun?)
+
+        private enum Name: String, CodingKey { case type, run }
+
+        public init(from decoder: Decoder) throws {
+            let of = try decoder.container(keyedBy: Name.self)
+            switch try of.decode(String.self, forKey: .type) {
+            case "usage": self = .usage(try Usage(from: decoder))
+            case "autopilot":
+                self = .autopilot(try of.decodeIfPresent(AutopilotRun.self, forKey: .run))
+            default:
+                throw DecodingError.dataCorruptedError(
+                    forKey: .type, in: of, debugDescription: "holds no such thing")
+            }
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            if case .usage(let usage) = self { try usage.encode(to: encoder) }
+            var of = encoder.container(keyedBy: Name.self)
+            switch self {
+            case .usage: try of.encode("usage", forKey: .type)
+            case .autopilot(let run):
+                try of.encode("autopilot", forKey: .type)
+                try of.encodeIfPresent(run, forKey: .run)
+            }
+        }
+    }
+
+    public struct Usage: Codable, Equatable {
+        public let limits: [Limit]
+        public let spentToday: Double
+        public let spentThisWeek: Double
+        public let tabs: [Spender]
+    }
+
+    public struct Limit: Codable, Equatable {
+        public let key: String
+        public let name: String
+        public let used: Double
+        public let resetsAt: Millis?
+        public let pace: Double?
+        public let state: LimitState
+    }
+
+    public enum LimitState: String, Codable { case fine, near, reached }
+
+    public struct Spender: Codable, Equatable {
+        public let tab: TabId?
+        public let number: Int?
+        public let name: String
+        public let spent: Double
+    }
+
+    public struct AutopilotRun: Codable, Equatable {
+        public let note: String
+        public let paused: Bool
+        public let pausedAt: Millis?
+        public let away: Bool
+        public let held: String?
+        public let said: String
+        public let tabsAtOnce: Int
+        public let spent: Double
+        public let spendLimit: Double?
+        public let weekly: WeeklyLimit?
+        public let doneBy: String
+        public let landedToday: Int
+        public let tabs: [AutopilotTab]
+    }
+
+    public struct WeeklyLimit: Codable, Equatable {
+        public let limit: Double
+        public let used: Double
+        public let resetsAt: Millis
+    }
+
+    public struct AutopilotTab: Codable, Equatable {
+        public let tab: TabId
+        public let group: String
+        public let started: Millis?
+    }
+}
+
+// MARK: Notifications and settings
+
+extension Core {
+    public struct Notification: Codable, Equatable, Identifiable {
+        public let id: NotificationId
+        public let title: String
+        public let text: String
+        public let at: Millis
+        public let tab: TabId?
+        public let asks: NotificationAsk?
+        public let read: Bool
+    }
+
+    public struct NotificationAsk: Codable, Equatable {
+        public let pane: PaneId
+        public let prompt: PromptId?
+        public let answers: [Choice]
+    }
+
+    public struct Setting: Codable, Equatable {
+        public let name: String
+        public let category: String
+        public let words: String
+        public let detail: String
+        public let kind: SettingKind
+        public let choices: [Choice]
+        public let value: SettingValue
+        public let scope: SettingScope
+    }
+
+    public enum SettingKind: String, Codable {
+        case words
+        case onOff = "on_off"
+        case oneOf = "one_of"
+    }
+
+    public enum SettingValue: Codable, Equatable {
+        case on(Bool)
+        case text(String)
+
+        public init(from decoder: Decoder) throws {
+            let value = try decoder.singleValueContainer()
+            if let on = try? value.decode(Bool.self) {
+                self = .on(on)
+            } else {
+                self = .text(try value.decode(String.self))
+            }
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var value = encoder.singleValueContainer()
+            switch self {
+            case .on(let on): try value.encode(on)
+            case .text(let text): try value.encode(text)
+            }
+        }
+    }
+
+    public enum SettingScope: String, Codable {
+        case everywhere
+        case thisComputer = "this_computer"
+    }
+}
+
+// MARK: A pane's screen
+
+extension Core {
+    public struct Grid: Codable, Equatable {
+        public let pane: PaneId
+        public let cols: Int
+        public let rows: Int
+        public let lines: [Row]
+        public let cursor: Cursor?
+        public let pictures: [Placed]
+        public let takesMouse: Bool
+        public let history: Int
+    }
+
+    public struct GridChange: Codable, Equatable {
+        public let pane: PaneId
+        public let lines: [Row]
+        public let cursor: Cursor?
+        public let pictures: [Placed]
+        public let takesMouse: Bool
+        public let history: Int
+    }
+
+    public struct Row: Codable, Equatable {
+        public let row: Int
+        public let runs: [Cells]
+    }
+
+    /// Cells side by side that look alike (`grid::Run`).
+    public struct Cells: Codable, Equatable {
+        public let col: Int
+        public let cells: [String]
+        public let foreground: Color
+        public let background: Color
+        public let styles: [Style]
+        public let link: String?
+    }
+
+    /// The app's own, one of the terminal's 256, or red, green and blue.
+    public enum Color: Codable, Equatable {
+        case standard
+        case index(UInt8)
+        case rgb([UInt8])
+
+        public init(from decoder: Decoder) throws {
+            let value = try decoder.singleValueContainer()
+            if value.decodeNil() {
+                self = .standard
+            } else if let index = try? value.decode(UInt8.self) {
+                self = .index(index)
+            } else {
+                self = .rgb(try value.decode([UInt8].self))
+            }
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var value = encoder.singleValueContainer()
+            switch self {
+            case .standard: try value.encodeNil()
+            case .index(let index): try value.encode(index)
+            case .rgb(let parts): try value.encode(parts)
+            }
+        }
+    }
+
+    public enum Style: String, Codable {
+        case bold, dim, italic, underlined, blinking, reversed, hidden
+        case crossedOut = "crossed_out"
+    }
+
+    public struct Cursor: Codable, Equatable {
+        public enum Shape: String, Codable {
+            case standard = "default"
+            case block, underline, bar
+        }
+        public let col: Int
+        public let row: Int
+        public let shape: Shape
+        public let blinks: Bool
+    }
+
+    public struct Placed: Codable, Equatable {
+        public let picture: PictureId
+        public let col: Int
+        public let row: Int
+        public let cols: Int
+        public let rows: Int
+        public let fromCol: Int
+        public let fromRow: Int
+        public let ofCols: Int
+        public let ofRows: Int
+        public let stretched: Bool
+    }
+}
+
+// MARK: What is typed to a pane's program
+
+extension Core {
+    public enum Input: Codable, Equatable {
+        case key(KeyCode, held: Held)
+        case paste(String)
+        case mouse(Mouse)
+
+        private enum Name: String, CodingKey { case type, code, held, text }
+
+        public init(from decoder: Decoder) throws {
+            let of = try decoder.container(keyedBy: Name.self)
+            switch try of.decode(String.self, forKey: .type) {
+            case "key":
+                self = .key(
+                    try of.decode(KeyCode.self, forKey: .code),
+                    held: try of.decode(Held.self, forKey: .held))
+            case "paste": self = .paste(try of.decode(String.self, forKey: .text))
+            case "mouse": self = .mouse(try Mouse(from: decoder))
+            default:
+                throw DecodingError.dataCorruptedError(
+                    forKey: .type, in: of, debugDescription: "no such input")
+            }
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            if case .mouse(let mouse) = self { try mouse.encode(to: encoder) }
+            var of = encoder.container(keyedBy: Name.self)
+            switch self {
+            case .key(let code, let held):
+                try of.encode("key", forKey: .type)
+                try of.encode(code, forKey: .code)
+                try of.encode(held, forKey: .held)
+            case .paste(let text):
+                try of.encode("paste", forKey: .type)
+                try of.encode(text, forKey: .text)
+            case .mouse: try of.encode("mouse", forKey: .type)
+            }
+        }
+    }
+
+    public struct Held: Codable, Equatable {
+        public let shift: Bool
+        public let alt: Bool
+        public let ctrl: Bool
+    }
+
+    public enum KeyCode: Codable, Equatable {
+        case char(String)
+        case f(Int)
+        /// One with a name: `enter`, `back_tab`, `left`.
+        case named(String)
+
+        private enum Name: String, CodingKey { case char, f }
+
+        public init(from decoder: Decoder) throws {
+            if let name = try? decoder.singleValueContainer().decode(String.self) {
+                self = .named(name)
+                return
+            }
+            let of = try decoder.container(keyedBy: Name.self)
+            if let number = try of.decodeIfPresent(Int.self, forKey: .f) {
+                self = .f(number)
+            } else {
+                self = .char(try of.decode(String.self, forKey: .char))
+            }
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            switch self {
+            case .named(let name):
+                var plain = encoder.singleValueContainer()
+                try plain.encode(name)
+            case .char(let char):
+                var of = encoder.container(keyedBy: Name.self)
+                try of.encode(char, forKey: .char)
+            case .f(let number):
+                var of = encoder.container(keyedBy: Name.self)
+                try of.encode(number, forKey: .f)
+            }
+        }
+    }
+
+    public struct Mouse: Codable, Equatable {
+        public enum Kind: String, Codable { case press, release, drag, move }
+        public enum Button: String, Codable {
+            case none, left, middle, right
+            case wheelUp = "wheel_up", wheelDown = "wheel_down"
+            case wheelLeft = "wheel_left", wheelRight = "wheel_right"
+        }
+        public let kind: Kind
+        public let button: Button
+        public let col: Int
+        public let row: Int
+        public let held: Held
+    }
+}

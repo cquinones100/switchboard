@@ -1035,12 +1035,13 @@ impl Server {
     /// "done": visiting the tab doesn't clear it, and the sidebar files it
     /// under Flagged, which M-a walks after Needs you. The first pin brings its tip.
     pub fn toggle_pin(&mut self, tab: TabId) {
-        let pinning = !self
-            .tabs
-            .get(&tab)
-            .and_then(|t| t.opts.get("@pinned"))
-            .is_some_and(|v| pinned(v));
-        self.set_pin(tab, pinning);
+        self.set_pin(tab, !self.is_flagged(tab));
+    }
+
+    /// Whether M-f has pinned the tab, which isn't its number's pin.
+    pub fn is_flagged(&self, tab: TabId) -> bool {
+        let opt = self.tabs.get(&tab).and_then(|t| t.opts.get("@pinned"));
+        opt.is_some_and(|v| pinned(v))
     }
 
     /// The tab pinned or unpinned, as M-f does, whichever it was.

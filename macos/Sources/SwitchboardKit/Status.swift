@@ -80,7 +80,7 @@ public struct Status: Equatable {
         _ end: Connection.End, wasUpgraded: Bool, wasAppUpdated: Bool, isRelease: Bool
     ) -> Status {
         switch end {
-        case .otherVersion(let version) where version > Wire.version:
+        case .otherVersion(let version, let speaks) where version > speaks:
             if wasAppUpdated {
                 return Status(
                     title: "The app is still too old for the server",

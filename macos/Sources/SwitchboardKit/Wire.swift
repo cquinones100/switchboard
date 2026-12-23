@@ -5,7 +5,7 @@ import Foundation
 /// from 0 at the top left.
 public enum Wire {
     /// The version of the protocol the app speaks (`native::VERSION`).
-    public static let version = 5
+    public static let version = 6
 }
 
 public struct Mods: Codable, Hashable {
@@ -115,6 +115,8 @@ public enum ToServer: Encodable, Equatable {
     case commands
     /// A command chosen in the menu bar, by its name.
     case run(String)
+    /// The command the app's palette ran something of.
+    case picked(String)
     /// Whether macOS lets the app show notifications.
     case notices(Bool)
     /// A tab to bring to the front.
@@ -140,7 +142,7 @@ public enum ToServer: Encodable, Equatable {
 
     private enum Outer: String, CodingKey { case Attach, Resize, Native }
     private enum Inner: String, CodingKey {
-        case Key, Program, Mouse, Paste, Focus, Scroll, Run, Notices, Open, Answer, Reply
+        case Key, Program, Mouse, Paste, Focus, Scroll, Run, Picked, Notices, Open, Answer, Reply
         case Page, Go, Shut, Pane, Front, Act, Over, Mission
     }
 
@@ -217,6 +219,7 @@ public enum ToServer: Encodable, Equatable {
         case .key(let key): try inner.encode(key, forKey: .Key)
         case .program(let key): try inner.encode(key, forKey: .Program)
         case .run(let name): try inner.encode(name, forKey: .Run)
+        case .picked(let name): try inner.encode(name, forKey: .Picked)
         case .mouse(let mouse): try inner.encode(mouse, forKey: .Mouse)
         case .paste(let text): try inner.encode(text, forKey: .Paste)
         case .focus(let has): try inner.encode(has, forKey: .Focus)
@@ -258,6 +261,8 @@ public enum FromServer: Equatable {
     case forget([UInt64])
     case keys(KeyTable)
     case commands([Command])
+    /// The palette was asked for: the app opens its own.
+    case palette
     /// Files to show together in Quick Look, by their paths.
     case preview(files: [String])
     /// Whether your notes and tabs are to be in Spotlight's index.
@@ -387,6 +392,8 @@ public struct Screen: Decodable, Equatable {
     public let cursor: Cursor?
     public let pictures: [Placed]
     public let tab: Int?
+    /// The tab's current pane, whether or not it has the keys.
+    public let pane: Int?
     public let panes: [PaneArea]
     /// The name of the tab in front; none from a server a version behind.
     public let title: String?

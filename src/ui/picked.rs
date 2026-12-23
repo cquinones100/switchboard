@@ -1,12 +1,66 @@
-//! What a command picked in the palette does, or one chosen in a native
-//! client's menu bar (src/mux/native/commands.rs), which runs it the same
-//! way.
+//! Opening the palette, and what a command picked in it does, or one chosen
+//! in a native client's menu bar (src/mux/native/commands.rs), which runs it
+//! the same way.
+
+use std::sync::Arc;
+use std::time::Instant;
 
 use super::palette::{self, Entry};
+use super::{Back, Came, Coming};
 use crate::mux::keys::Action;
+use crate::mux::part::CtxExt as _;
 use crate::mux::server::{ClientId, Server};
 
 impl Server {
+    /// M-p: every command, to type in and pick from; the pick runs as its
+    /// key would, then is remembered, and its key's tip comes a moment later.
+    /// With an app that has commands of its own in front (Notes, the PR
+    /// view, the ticket view, the diff), the app is asked first on its
+    /// socket, off the server's task, for what it offers where it is (and
+    /// Notes for the note it shows), listed ahead of the rest
+    /// (`palette::front_entries`); with no answer, they are left out. A native
+    /// client is told to open its own.
+    pub fn open_palette(&mut self, client: ClientId) {
+        if self.is_native(client) {
+            // It is no box of the server's for the next to come from.
+            self.forget_coming(client);
+            return self.open_native_palette(client);
+        }
+        let in_front = self
+            .app_in_front(client)
+            .filter(|_| tokio::runtime::Handle::try_current().is_ok());
+        let Some((app, socket)) = in_front else {
+            self.open_palette_with(client, None);
+            return;
+        };
+        self.off_task(
+            client,
+            move || palette::ask(app, &socket),
+            |server, client, front| server.open_palette_with(client, front),
+        );
+    }
+
+    /// Has Esc in the next box opened on a native client, by a command picked
+    /// in the palette it draws itself, open that palette again.
+    pub(crate) fn goes_back_to_palette(&mut self, client: ClientId) {
+        let Some(c) = self.clients.get_mut(&client) else {
+            return;
+        };
+        let back = Back {
+            reopen: Arc::new(|ctx, client| ctx.open_palette(client)),
+            kept: None,
+            before: None,
+        };
+        c.overlays.coming = Some(Coming {
+            came: Came {
+                back: Some(back),
+                reopen: None,
+            },
+            kept: None,
+            at: Instant::now(),
+        });
+    }
+
     /// Runs a command of the app in front's, picked in the palette or a
     /// native client's menu bar, the app answering on `socket`.
     pub(crate) fn run_front(
@@ -38,7 +92,7 @@ impl Server {
         let reads_the_view = matches!(&entry.action, Action::Part(c) if crate::mux::part::command(c).is_some_and(|(_, c)| c.reads_view))
             && crate::views::Views::shown_in_mission(self, client);
         let action = entry.action.clone();
-        let run = move |server: &mut Server, client| {
+        let run = move |server: &mut Server, client: ClientId| {
             let again = action.clone();
             server.reopens_with(
                 client,

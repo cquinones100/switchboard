@@ -105,7 +105,7 @@
 //!                                        change, until it hangs up
 //! phone-tab [-a] [-t pane] pr|ticket|note  a tab's PR, ticket or note as
 //!                                        JSON, -a read again (src/phone)
-//! claude-tab -s from (-c place | -l) [-p pane] [-a] [--] [prompt]
+//! claude-tab -s from (-c place | -l) [-p pane] [-a] [-k] [--] [prompt]
 //!                                        a tab in the background running
 //!                                        Claude in a place (src/remote)
 //! phone-pair <device>                    a box asking for the code the
@@ -376,7 +376,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "claude-tab",
-        "claude-tab -s <from> (-c <place> | -l) [-p <pane>] [-a] [--] [prompt]: from switchboard phone, a tab opened in the background running claude with [prompt] in <place>, answered <tab>, <pane> and where, tab-separated, or with -l the list of places asked from <pane>, a place a line; <place> is one the list of places asked from <pane> offers (the phone's New tab sheet, M-t's list, the pick kept as M-t keeps one), or with -a a repository's or worktree's name or any directory; refused for a place not listed, a worktree of someone else's PR checked out untrusted",
+        "claude-tab -s <from> (-c <place> | -l) [-p <pane>] [-a] [-k] [--] [prompt]: from switchboard phone, a tab opened in the background running claude with [prompt] in <place>, answered <tab>, <pane> and where, tab-separated, or with -l the list of places asked from <pane>, a place a line; <place> is one the list of places asked from <pane> offers (the phone's New tab sheet, M-t's list, the pick kept as M-t keeps one), or with -a a repository's or worktree's name or any directory, remembered as a pick with -k; refused for a place not listed, a worktree of someone else's PR checked out untrusted",
     ),
     (
         "phone-pair",

@@ -10,7 +10,7 @@ final class MenuBarTests: XCTestCase {
             """
             {"name":"\(tag)-\(n)","words":"\(tag) \(n)","menu":"\(tag)","written":"⌘D",
              "key":{"code":{"Char":"d"},"mods":{"shift":false,"alt":true,"ctrl":false}},
-             "hidden":\(hidden)}
+             "hidden":\(hidden),"detail":"","tags":[],"actions":[],"own":false,"in_app":null}
             """
         }
         let json = "[\((0..<count).map(one).joined(separator: ","))]"
@@ -23,14 +23,14 @@ final class MenuBarTests: XCTestCase {
             #"{"code":{"Char":"\#(c)"},"mods":{"shift":false,"alt":true,"ctrl":false}}"#
         }
         let pairs = bound.map { "[\(key($0)),\(key($0))]" }.joined(separator: ",")
-        let json = #"{"meta":"\#(meta)","kept":[\#(key("w"))],"bound":[\#(pairs)]}"#
+        let json = #"{"meta":"\#(meta)","kept":[\#(key("w"))],"bound":[\#(pairs)],"palette":{"key":\#(key("p")),"written":"⌥P"}}"#
         return try JSONDecoder().decode(KeyTable.self, from: Data(json.utf8))
     }
 
     /// As the server lists them with Option.
     private func everyMacs() throws -> [Command] {
         let one = { (name: String, key: String, written: String) in
-            #"{"name":"\#(name)","words":"\#(name)","menu":"tabs","key":\#(key),"written":"\#(written)","hidden":false}"#
+            #"{"name":"\#(name)","words":"\#(name)","menu":"tabs","key":\#(key),"written":"\#(written)","hidden":false,"detail":"","tags":[],"actions":[],"own":false,"in_app":null}"#
         }
         let n = #"{"code":{"Char":"n"},"mods":{"shift":false,"alt":true,"ctrl":false}}"#
         let f = #"{"code":{"Char":"F"},"mods":{"shift":false,"alt":true,"ctrl":false}}"#

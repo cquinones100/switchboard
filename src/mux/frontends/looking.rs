@@ -2,7 +2,8 @@
 //!
 //! A tab in front of a frontend whose window has the focus is being looked
 //! at: seen a moment later, as a terminal's is (`Server::agent_seen`), its
-//! notifications held back. A pane on two screens is one program with one
+//! notifications held back. The macOS app's window is looked at and used as
+//! the native client it is while it names no panes. A pane on two screens is one program with one
 //! size, so it takes the one of the screen used last, and goes back to its
 //! tab's once a terminal showing it is used, or no frontend shows it.
 
@@ -80,7 +81,10 @@ impl Server {
         };
         c.used = Some(now);
         let looking = c.looking.clone();
-        if c.on_the_computer() {
+        let is_here = c.on_the_computer();
+        // The keys of the app's window come as a native client's; that its
+        // tab in front changed isn't someone there.
+        if is_here && !self.frontend_draws_natively(id) {
             let watch = self.part_mut::<crate::presence::Watch>();
             (watch.last_input, watch.typed) = (now, true);
         }
@@ -133,7 +137,10 @@ impl Server {
     }
 
     fn frontends_at(&self, tab: TabId) -> impl Iterator<Item = &Connection> {
-        let connections = self.part::<Frontends>().connections.values();
+        let connections = self.part::<Frontends>().connections.iter();
+        // The macOS app's window is a native client, looked at as one.
+        let connections = connections.filter(|(id, _)| !self.frontend_draws_natively(**id));
+        let connections = connections.map(|(_, c)| c);
         connections.filter(move |c| {
             let has_it = |l: &Looking| l.focused && l.tab.as_ref().is_some_and(|t| t.0 == tab.0);
             c.looking.as_ref().is_some_and(has_it) && self.sees_tab(c.audience(), tab)
@@ -161,6 +168,16 @@ impl Server {
         self.clients
             .values()
             .filter(move |c| Some(&c.session) == session.as_ref())
+    }
+
+    /// Whether a connection is the macOS app's while its panes are drawn over
+    /// the native connection, so it names none.
+    pub(super) fn frontend_draws_natively(&self, id: ConnectionId) -> bool {
+        let connection = self.part::<Frontends>().connections.get(&id);
+        connection.is_some_and(|c| {
+            let names_panes = c.looking.as_ref().is_some_and(|l| !l.panes.is_empty());
+            c.frontend == switchboard_protocol::frontend::Frontend::Mac && !names_panes
+        })
     }
 
     /// Whether a pane is on the screen of a frontend other than `asking`,

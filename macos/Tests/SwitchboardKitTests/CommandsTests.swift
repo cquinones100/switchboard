@@ -4,16 +4,20 @@ import XCTest
 
 final class CommandsTests: XCTestCase {
     private func command(_ name: String, _ menu: String) -> Command {
-        Command(name: name, words: name, menu: menu, key: nil, written: "", hidden: false)
+        Command(
+            name: name, words: name, menu: menu, key: nil, written: "", hidden: false, detail: "",
+            tags: [menu], actions: [], own: false, inApp: nil)
     }
 
     func testACommandIsReadAndItsKeyWrittenWhereAMenuCantShowIt() throws {
         let json = #"""
             {"Native":{"Commands":[
               {"name":"diff","words":"Open the diff","menu":"git","key":{"code":{"Char":"d"},
-               "mods":{"shift":false,"alt":true,"ctrl":false}},"written":"⌘D","hidden":false},
+               "mods":{"shift":false,"alt":true,"ctrl":false}},"written":"⌘D","hidden":false,
+               "detail":"","tags":["git"],"actions":[],"own":false,"in_app":null},
               {"name":"detach","words":"Detach","menu":"session","key":null,"written":"⌘B D",
-               "hidden":true}]}}
+               "hidden":true,"detail":"","tags":["session"],"actions":[],"own":true,
+               "in_app":null}]}}
             """#
         guard case .commands(let list) = try Frames.decode(tag: 2, payload: Data(json.utf8)) else {
             return XCTFail("not the commands")
@@ -59,5 +63,6 @@ final class CommandsTests: XCTestCase {
         var meta = "cmd"
         var kept: [Key] = []
         let bound: [[Key]]
+        let palette = ["written": ""]
     }
 }

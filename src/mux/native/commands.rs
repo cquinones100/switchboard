@@ -1,5 +1,5 @@
-//! The palette's commands as a native client's menu bar lists them: every
-//! one `Server::commands_for` gives for it, the front app's among them and
+//! The palette's commands as a native client's menu bar and its own palette
+//! list them: every one `Server::commands_for` gives for it, the front app's among them and
 //! the hidden ones marked, each with its key as the app takes it
 //! (`mac_keys`). The client is sent the list as it attaches, as the tab, the
 //! pane or the app in front changes, and as it asks (its menu bar opening);
@@ -15,12 +15,13 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use super::mac_keys::{Pressed, marks};
-use super::wire::{Command, Keys, Meta, ToNative};
+use super::wire::{Command, Keys, Meta, Shortcut, ToNative};
 use crate::mux::input::{Key, KeyCode};
 use crate::mux::keys::Action;
 use crate::mux::part::CtxExt;
 use crate::mux::proto::ServerMsg;
 use crate::mux::server::{ClientId, Server};
+use crate::mux::sides::{self, Side};
 use crate::mux::{PaneId, TabId};
 use crate::ui::palette::{self, Entry, Front, FrontEntry};
 
@@ -77,7 +78,7 @@ impl Server {
             return;
         }
         if n.menu.made_for.replace(front).is_none() {
-            let keys = Pressed::new(&self.bindings, Meta::chosen()).table();
+            let keys = Pressed::new(&self.bindings, Meta::chosen()).table(&self.bindings);
             if n.menu.keys.as_ref() != Some(&keys) {
                 n.menu.keys = Some(keys.clone());
                 let _ = c.tx.send(ServerMsg::Native(ToNative::Keys(keys)));
@@ -158,10 +159,13 @@ impl Server {
         };
         n.menu.front = commands.front;
         n.menu.entries = commands.entries;
-        n.menu.answered = front;
+        n.menu.answered = front.clone();
         if n.menu.sent.as_ref() != Some(&list) {
             n.menu.sent = Some(list.clone());
             let _ = c.tx.send(ServerMsg::Native(ToNative::Commands(list)));
+        }
+        if let Some((front, pane)) = front.zip(self.current_pane(id)) {
+            self.frontend_app_offers(pane, &front);
         }
     }
 
@@ -196,6 +200,30 @@ impl Server {
         }
     }
 
+    /// Its palette runs something of this command, over either connection:
+    /// told just before a `Run`.
+    pub(super) fn native_picked(&mut self, id: ClientId, name: &str) {
+        let Some(native) = self.clients.get(&id).and_then(|c| c.native.as_ref()) else {
+            return;
+        };
+        let mut entries = native.menu.entries.iter();
+        let Some(entry) = entries.find(|e| e.action.name() == name).cloned() else {
+            // One of the app in front's, which has no key and isn't counted.
+            if native.menu.front.iter().any(|f| f.item.value == name) {
+                self.goes_back_to_palette(id);
+            }
+            return;
+        };
+        self.part_mut::<crate::usage::Usage>().count_pick(&entry);
+        // Esc in a box the command opens goes back to the palette.
+        if sides::core_actions(&entry.action).is_empty() {
+            self.goes_back_to_palette(id);
+        }
+        if let Some(key) = entry.keys.first() {
+            self.key_tip_later(id, key);
+        }
+    }
+
     /// Whether a box in either window keeps the keys until it is answered or
     /// closed, as a message, a tip or a picture doesn't. One run from
     /// mission control may open its box over the workspace's.
@@ -226,6 +254,12 @@ fn listed(commands: &palette::Commands, pressed: &Pressed) -> Vec<Command> {
         let first = tags.split(' ').next().unwrap_or_default();
         first.trim_start_matches('#').to_string()
     };
+    let all = |tags: &str| {
+        let tags = tags
+            .split(' ')
+            .map(|t| t.trim_start_matches('#').to_string());
+        tags.filter(|t| !t.is_empty()).collect()
+    };
     let front = commands.front.iter().map(|f| Command {
         name: f.item.value.clone(),
         words: f.item.text.clone(),
@@ -233,24 +267,28 @@ fn listed(commands: &palette::Commands, pressed: &Pressed) -> Vec<Command> {
         key: None,
         written: in_app(&f.item.key, pressed.meta),
         hidden: f.hidden,
+        // Between its words and its key, which have places of their own.
+        detail: f.preview.lines().nth(1).unwrap_or_default().to_string(),
+        tags: all(&f.item.tags),
+        actions: Vec::new(),
+        own: false,
+        in_app: f.pick.in_app(),
     });
     let entries = commands.entries.iter().map(|e| {
-        let keys = e.keys.iter().find_map(|k| pressed.sequence(k));
-        let keys = keys.unwrap_or_default();
+        let Shortcut { key, written } = pressed.shortcut(&e.keys);
+        let core = sides::core_actions(&e.action).iter();
         Command {
             name: e.action.name(),
             words: e.words.clone(),
             menu: menu(&e.tags),
-            key: match keys[..] {
-                [key] => Some(key),
-                _ => None,
-            },
-            written: keys
-                .iter()
-                .map(|k| marks(k, pressed.meta))
-                .collect::<Vec<_>>()
-                .join(" "),
+            key,
+            written,
             hidden: e.hidden,
+            detail: e.action.detail(),
+            tags: all(&e.tags),
+            actions: core.map(|a| a.to_string()).collect(),
+            own: sides::side(&e.action) == Some(Side::Frontend),
+            in_app: None,
         }
     });
     front.chain(entries).collect()
@@ -302,7 +340,16 @@ mod tests {
         let detach = one("detach");
         assert_eq!((detach.key, detach.written.as_str()), (None, "⌘B D"));
         // Rebound to a key the Mac keeps.
-        assert_eq!(one("diff").written, "⌃⌘X");
+        let diff = one("diff");
+        assert_eq!(diff.written, "⌃⌘X");
+        // The core action it is, which the app's palette lists in its place.
+        let new = one("new-claude-tab");
+        assert_eq!(
+            (new.actions.clone(), new.own),
+            (vec!["new-claude".into()], false)
+        );
+        assert!(new.tags.contains(&"claude".to_string()));
+        assert!(one("mission-control").own && diff.actions.is_empty());
         assert!(one("pr-view").hidden, "GitHub is off");
         assert!(!claude.hidden);
     }
