@@ -88,7 +88,8 @@ impl Server {
     /// says once it has taken over, or here with why nothing restarted:
     /// among them the default branch's full tests having failed, which only
     /// `--anyway` (`anyway`) goes past, since a command can't be asked.
-    pub fn latest_command(&mut self, asker: oneshot::Sender<Answer>, anyway: bool) {
+    pub fn latest_command(&mut self, asker: oneshot::Sender<Answer>, args: &[String]) {
+        let anyway = args.iter().any(|a| a == ANYWAY);
         if !crate::dev::build_is_from_clone() {
             let _ = asker.send(Answer::Reply(Reply::fail(LATEST_ONLY_IN_CLONE.to_string())));
             return;
