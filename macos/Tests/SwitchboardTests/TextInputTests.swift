@@ -10,7 +10,7 @@ final class TextInputTests: XCTestCase {
     private let nowhere = NSRange(location: NSNotFound, length: 0)
 
     func testWhatIsComposedIsSentOnlyAsItIsCommitted() {
-        let view = WorkspaceView()
+        let view = WorkspaceView(pictures: Pictures())
         var sent: [ToServer] = []
         view.send = { sent.append($0) }
         view.setMarkedText(
@@ -24,7 +24,7 @@ final class TextInputTests: XCTestCase {
     }
 
     func testWhatIsComposedIsCommittedOnceBeforeAnythingElse() {
-        let view = WorkspaceView()
+        let view = WorkspaceView(pictures: Pictures())
         var sent: [ToServer] = []
         view.send = { sent.append($0) }
         view.setMarkedText(
@@ -33,5 +33,16 @@ final class TextInputTests: XCTestCase {
         view.commitComposed()
         view.unmarkText()
         XCTAssertEqual(sent, KeyMap.keys(typing: "´").map { .key($0) })
+    }
+
+    func testABoxAndMissionControlComposeToo() {
+        var sent: [ToServer] = []
+        let view = KeyView(typing: Typing(send: { sent.append($0) }))
+        view.setMarkedText(
+            "´", selectedRange: NSRange(location: 1, length: 0), replacementRange: nowhere)
+        XCTAssertEqual(sent, [])
+        view.insertText("é", replacementRange: nowhere)
+        XCTAssertFalse(view.hasMarkedText())
+        XCTAssertEqual(sent, KeyMap.keys(typing: "é").map { .key($0) })
     }
 }

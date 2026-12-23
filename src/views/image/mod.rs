@@ -1006,11 +1006,11 @@ impl Views {
                 if !yes {
                     return;
                 }
-                let tx = server.queue();
+                let tx = server.answers(client);
                 tokio::task::spawn_blocking(move || {
                     Cache::here().clear();
                     let text = "The PR and ticket image cache is cleared.".to_string();
-                    let _ = tx.send(ServerEvent::to::<Views>(ViewsEvent::Say { client, text }));
+                    tx.send(ServerEvent::to::<Views>(ViewsEvent::Say { client, text }));
                 });
             },
         );

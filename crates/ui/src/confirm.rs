@@ -11,6 +11,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 
 use crate::Look;
+use crate::describe::{Act, Answer, Described, Question};
 use crate::draw::{self, BoxLine, BoxSpec, Drawn, Gesture, Hit};
 use crate::input::{Key, KeyCode, Mouse};
 use crate::overlay::{Outcome, Overlay, Step};
@@ -25,6 +26,7 @@ enum Button {
 
 pub struct Confirm {
     kind: &'static str,
+    unsaved: bool,
     text: String,
     list: Vec<String>,
     /// What Enter takes now.
@@ -46,6 +48,7 @@ impl Confirm {
     pub fn new(text: impl Into<String>) -> Confirm {
         Confirm {
             kind: "confirm",
+            unsaved: false,
             text: text.into(),
             list: Vec::new(),
             chosen: Button::Yes,
@@ -62,6 +65,13 @@ impl Confirm {
     /// program tells apart from the rest.
     pub fn named(mut self, kind: &'static str) -> Confirm {
         self.kind = kind;
+        self
+    }
+
+    /// It stands between you and something typed, which closing it from
+    /// outside would lose (`Overlay::unsaved`).
+    pub fn holding_text(mut self) -> Confirm {
+        self.unsaved = true;
         self
     }
 
@@ -102,12 +112,36 @@ impl Confirm {
 }
 
 impl Overlay for Confirm {
+    fn unsaved(&self) -> bool {
+        self.unsaved
+    }
+
     fn drawn(&self) -> Option<&crate::draw::Drawn> {
         self.drawn.as_ref()
     }
 
     fn kind(&self) -> &'static str {
         self.kind
+    }
+
+    fn described(&self) -> Option<Described> {
+        Some(Described::Question(Question {
+            text: self.text.clone(),
+            list: self.list.clone(),
+            chosen: match self.chosen {
+                Button::Yes => Answer::Yes,
+                Button::No => Answer::No,
+                Button::Close => Answer::Close,
+            },
+        }))
+    }
+
+    fn act(&mut self, act: Act) -> Step {
+        match act {
+            Act::Yes => Confirm::answer(Button::Yes),
+            Act::No | Act::Close => Confirm::answer(Button::No),
+            Act::Go(_) | Act::Take(_) => Step::Same,
+        }
     }
 
     fn stands_out(&self) -> Option<ratatui::layout::Rect> {

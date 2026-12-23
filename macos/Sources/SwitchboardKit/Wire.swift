@@ -5,7 +5,7 @@ import Foundation
 /// from 0 at the top left.
 public enum Wire {
     /// The version of the protocol the app speaks (`native::VERSION`).
-    public static let version = 3
+    public static let version = 4
 }
 
 public struct Mods: Codable, Hashable {
@@ -123,10 +123,25 @@ public enum ToServer: Encodable, Equatable {
     /// prompt it was shown for.
     case answer(pane: Int, prompt: String, reply: String)
     case reply(pane: Int, prompt: String?, text: String)
+    /// The page of a tab's browser view moved.
+    case page(tab: Int, address: String)
+    /// A pane something of the app's own is drawn over, clicked there.
+    case pane(Int)
+    /// Typed in the address bar of a tab's page.
+    case go(tab: Int, typed: String)
+    /// A tab's page closed, by its button or its key.
+    case shut(tab: Int)
+    /// The window what is typed goes to from here on.
+    case front(WindowName)
+    case act(box: UInt64, BoxAct)
+    /// The mouse over a box shown as cells, at one of its own.
+    case over(box: UInt64, Mouse)
+    case mission(MissionAct)
 
     private enum Outer: String, CodingKey { case Attach, Resize, Native }
     private enum Inner: String, CodingKey {
         case Key, Program, Mouse, Paste, Focus, Scroll, Run, Notices, Open, Answer, Reply
+        case Page, Go, Shut, Pane, Front, Act, Over, Mission
     }
 
     private struct Attach: Encodable {
@@ -157,6 +172,26 @@ public enum ToServer: Encodable, Equatable {
         let pane: Int
         let prompt: String?
         let text: String
+    }
+
+    private struct Moved: Encodable {
+        let tab: Int
+        let address: String
+    }
+
+    private struct Go: Encodable {
+        let tab: Int
+        let typed: String
+    }
+
+    private struct Acted: Encodable {
+        let id: UInt64
+        let act: BoxAct
+    }
+
+    private struct Over: Encodable {
+        let id: UInt64
+        let mouse: SwitchboardKit.Mouse
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -193,6 +228,15 @@ public enum ToServer: Encodable, Equatable {
             try inner.encode(Answer(pane: pane, prompt: prompt, reply: reply), forKey: .Answer)
         case .reply(let pane, let prompt, let text):
             try inner.encode(Reply(pane: pane, prompt: prompt, text: text), forKey: .Reply)
+        case .page(let tab, let address):
+            try inner.encode(Moved(tab: tab, address: address), forKey: .Page)
+        case .go(let tab, let typed): try inner.encode(Go(tab: tab, typed: typed), forKey: .Go)
+        case .shut(let tab): try inner.encode(tab, forKey: .Shut)
+        case .pane(let pane): try inner.encode(pane, forKey: .Pane)
+        case .front(let window): try inner.encode(window, forKey: .Front)
+        case .act(let id, let act): try inner.encode(Acted(id: id, act: act), forKey: .Act)
+        case .over(let id, let mouse): try inner.encode(Over(id: id, mouse: mouse), forKey: .Over)
+        case .mission(let act): try inner.encode(act, forKey: .Mission)
         case .attach, .resize, .copy, .commands: break
         }
     }
@@ -221,7 +265,10 @@ public enum FromServer: Equatable {
     /// A tab opened, closed or was renamed, said while they are to be.
     case tabsChanged
     case picture(key: UInt64, width: Int, height: Int, pixels: Data)
-    case file(name: String, Data)
+    case pdf(key: UInt64, Data)
+    case boxes(Boxes)
+    /// Mission control, `nil` once it has closed.
+    case mission(Mission?)
     case notice(Notice)
     case waiting(Waiting)
     /// One the app has no use for, or a later server's.
@@ -326,6 +373,8 @@ public struct PaneArea: Decodable, Equatable {
     public let scrolls: Bool
     /// Whether something is drawn over some of it.
     public let covered: Bool
+    /// Whether what is typed goes to it; none from a server a version behind.
+    public let focused: Bool?
 }
 
 /// A screen, as what changed since the last one.
@@ -367,4 +416,6 @@ public struct History: Decodable, Equatable {
 public struct Page: Decodable, Equatable {
     public let pane: Int
     public let address: String
+
+    public init(pane: Int, address: String) { (self.pane, self.address) = (pane, address) }
 }

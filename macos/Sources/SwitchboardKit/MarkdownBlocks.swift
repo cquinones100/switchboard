@@ -1,0 +1,131 @@
+import Foundation
+
+/// A description's Markdown as blocks to draw one under another: SwiftUI
+/// draws what is inside a line (`AttributedString`), not the blocks.
+public enum MarkdownBlock: Equatable {
+    case heading(Int, String)
+    case paragraph(String)
+    /// An item of a list: how deep, its bullet, number or box, its words.
+    case item(depth: Int, mark: String, String)
+    case quote(String)
+    /// A code block, by its language.
+    case code(String, String)
+    case table([[String]])
+    case rule
+
+    public static func parse(_ text: String) -> [MarkdownBlock] {
+        var blocks: [MarkdownBlock] = []
+        var words: [String] = []
+        var isUnderHeader = false
+        let end = {
+            if !words.isEmpty { blocks.append(.paragraph(words.joined(separator: "\n"))) }
+            words = []
+        }
+        let lines = withoutComments(text).components(separatedBy: "\n")
+        var at = 0
+        while at < lines.count {
+            let line = lines[at]
+            let bare = line.trimmingCharacters(in: .whitespaces)
+            at += 1
+            if let fence = ["```", "~~~"].first(where: bare.hasPrefix) {
+                end()
+                var code: [String] = []
+                while at < lines.count,
+                    !lines[at].trimmingCharacters(in: .whitespaces).hasPrefix(fence)
+                {
+                    code.append(lines[at])
+                    at += 1
+                }
+                at += 1
+                let language = bare.drop { $0 == fence.first }.trimmingCharacters(in: .whitespaces)
+                blocks.append(.code(language, code.joined(separator: "\n")))
+            } else if bare.isEmpty {
+                end()
+            } else if let heading = heading(bare) {
+                end()
+                blocks.append(heading)
+            } else if isRule(bare) {
+                end()
+                blocks.append(.rule)
+            } else if bare.hasPrefix(">") {
+                end()
+                let said = String(bare.dropFirst()).trimmingCharacters(in: .whitespaces)
+                if case .quote(let before) = blocks.last {
+                    blocks[blocks.count - 1] = .quote(before + "\n" + said)
+                } else {
+                    blocks.append(.quote(said))
+                }
+            } else if bare.hasPrefix("|") {
+                end()
+                let cells = cells(bare)
+                let isRuled = cells.allSatisfy { !$0.isEmpty && $0.allSatisfy("-: ".contains) }
+                if case .table(let rows) = blocks.last {
+                    // Only the line under the header rules it.
+                    if !isRuled || !isUnderHeader { blocks[blocks.count - 1] = .table(rows + [cells]) }
+                    isUnderHeader = false
+                } else {
+                    blocks.append(.table([cells]))
+                    isUnderHeader = true
+                }
+            } else if let item = item(line) {
+                end()
+                blocks.append(item)
+            } else if words.isEmpty, line.first == " ", case .item(let depth, let mark, let said) = blocks.last {
+                // A line going on with the item before it.
+                blocks[blocks.count - 1] = .item(depth: depth, mark: mark, said + "\n" + bare)
+            } else {
+                words.append(bare)
+            }
+        }
+        end()
+        return blocks
+    }
+
+    private static func withoutComments(_ text: String) -> String {
+        text.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "(?s)<!--.*?-->", with: "", options: .regularExpression)
+    }
+
+    private static func heading(_ line: String) -> MarkdownBlock? {
+        let level = line.prefix { $0 == "#" }.count
+        let rest = line.dropFirst(level)
+        guard (1...6).contains(level), rest.first == " " else { return nil }
+        return .heading(level, rest.trimmingCharacters(in: .whitespaces))
+    }
+
+    private static func isRule(_ line: String) -> Bool {
+        let marks = line.filter { $0 != " " }
+        guard marks.count >= 3, let first = marks.first else { return false }
+        return "-*_".contains(first) && marks.allSatisfy { $0 == first }
+    }
+
+    private static func cells(_ line: String) -> [String] {
+        var inside = Substring(line).dropFirst()
+        if inside.last == "|" { inside = inside.dropLast() }
+        return inside.split(separator: "|", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    private static func item(_ line: String) -> MarkdownBlock? {
+        let indent = line.prefix { $0 == " " || $0 == "\t" }
+        let depth = indent.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) } / 2
+        let rest = line.dropFirst(indent.count)
+        let number = rest.prefix { $0.isASCII && $0.isNumber }
+        var mark = "•"
+        var said: Substring
+        if let first = rest.first, "-*+".contains(first), rest.dropFirst().first == " " {
+            said = rest.dropFirst(2)
+        } else if !number.isEmpty, number.count < 10,
+            [". ", ") "].contains(String(rest.dropFirst(number.count).prefix(2)))
+        {
+            mark = number + "."
+            said = rest.dropFirst(number.count + 2)
+        } else {
+            return nil
+        }
+        for (box, drawn) in [("[ ] ", "☐"), ("[x] ", "☑"), ("[X] ", "☑")] where said.hasPrefix(box) {
+            (mark, said) = (drawn, said.dropFirst(4))
+        }
+        return .item(depth: depth, mark: mark, said.trimmingCharacters(in: .whitespaces))
+    }
+}

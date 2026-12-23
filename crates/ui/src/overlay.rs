@@ -22,6 +22,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
 
+use crate::describe::{Act, Described};
 use crate::input::{Key, Mouse};
 use crate::picker::Picked;
 use crate::pointer::{self, BoxPointer};
@@ -149,6 +150,13 @@ pub trait Overlay: AsAny + Send {
 
     fn mouse(&mut self, mouse: Mouse, look: &Look) -> Step;
 
+    /// Whether it holds something typed or changed that closing it would
+    /// lose, asked about before what is under it closes it (mission
+    /// control).
+    fn unsaved(&self) -> bool {
+        false
+    }
+
     /// Text pasted while it is up.
     fn paste(&mut self, _text: &str, _look: &Look) -> Step {
         Step::Same
@@ -183,6 +191,21 @@ pub trait Overlay: AsAny + Send {
     /// not (`Step::Through`, `Step::Pass`).
     fn passes_chords_on(&self) -> bool {
         self.lets_through()
+    }
+
+    /// What it holds, for a program that draws it itself (`describe`);
+    /// `None` for one drawn in cells wherever it shows.
+    fn described(&self) -> Option<Described> {
+        None
+    }
+
+    /// What the mouse did to it where it was drawn from `described`.
+    /// Closed is all one drawn in cells can be.
+    fn act(&mut self, act: Act) -> Step {
+        match act {
+            Act::Close => Step::Close(Outcome::Dismissed),
+            _ => Step::Same,
+        }
     }
 
     /// Where it last drew its box, for the pointer's shape over it.

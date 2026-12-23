@@ -7,6 +7,7 @@ use ratatui::style::{Color, Style};
 use ratatui::text::Span;
 
 use super::Mission;
+use super::described::{Entry, Paragraph, Words, tab_mark, words};
 use super::render::*;
 use super::tabs_view::*;
 use crate::sidebar::model::{self, Rules, TabModel, TabState};
@@ -533,6 +534,73 @@ pub(crate) fn asks_inside(tab: &TabModel, look: &CardLook, rows: usize, theme: &
     }
 }
 
+/// What a working tab is on now: its tool, what it was given, and for how
+/// long.
+fn now_words(tab: &TabModel, r: &Rules) -> (String, String, String) {
+    let (tool, arg, since) = match &tab.doing {
+        Some(d) => (
+            d.tool.clone(),
+            d.arg.split('\n').next().unwrap_or("").to_string(),
+            Some(d.since),
+        ),
+        None => (
+            // Between calls it is thinking; compacting says so itself.
+            tab.activity
+                .clone()
+                .filter(|a| a == "compacting context")
+                .unwrap_or_else(|| "thinking".into()),
+            String::new(),
+            None,
+        ),
+    };
+    // Waiting for a slot of the queue for heavy work, its mark is the
+    // slot's and its time how long it has waited (board 79).
+    let waiting = tab.slot.as_ref().filter(|s| s.waiting());
+    let since = waiting.map(|s| s.since).or(since);
+    let how_long = since.map_or_else(String::new, |s| {
+        when::ago(Some(s), r.now_secs(), Said::Short)
+    });
+    (tool, arg, how_long)
+}
+
+/// A working tab's chips: its slot, its way to land, its phase, its review
+/// round and its diff's size.
+fn doing_chips(tab: &TabModel, theme: &Theme) -> Vec<Span<'static>> {
+    let mut chips: Vec<Span<'static>> = Vec::new();
+    // The slot it waits for, with its place, or the one it holds, dim.
+    if let Some(slot) = &tab.slot {
+        let tone = if slot.waiting() {
+            Tone::Working
+        } else {
+            Tone::Dim
+        };
+        chips.extend(kit::chip(&slot.chip(), tone, false, theme));
+    }
+    if let Some(way) = tab.way {
+        chips.extend(kit::way_chip(way.chip(), false, theme));
+    }
+    if let Some(phase) = tab.phase.as_deref().filter(|p| !p.is_empty()) {
+        chips.extend(kit::chip(phase, Tone::Working, false, theme));
+    }
+    if tab.round > 0 {
+        chips.extend(kit::chip(
+            &crate::sidebar::model::round_words(tab, tab.round),
+            Tone::Landing,
+            false,
+            theme,
+        ));
+    }
+    if let Some((add, del)) = tab.size {
+        chips.extend(kit::chip(
+            &format!("+{add} −{del}"),
+            Tone::Dim,
+            false,
+            theme,
+        ));
+    }
+    chips
+}
+
 /// A working card: this turn so far, then the call it is on now and for
 /// how long, then the chips for its phase, review round and diff.
 pub(crate) fn doing_inside(tab: &TabModel, look: &CardLook, r: &Rules, theme: &Theme) -> Inside {
@@ -561,29 +629,8 @@ pub(crate) fn doing_inside(tab: &TabModel, look: &CardLook, r: &Rules, theme: &T
         lines.push(Vec::new());
     }
     lines.push(card_label("Now", Tone::Working, theme));
-    let (tool, arg, since) = match &tab.doing {
-        Some(d) => (
-            d.tool.clone(),
-            d.arg.split('\n').next().unwrap_or("").to_string(),
-            Some(d.since),
-        ),
-        None => (
-            // Between calls it is thinking; compacting says so itself.
-            tab.activity
-                .clone()
-                .filter(|a| a == "compacting context")
-                .unwrap_or_else(|| "thinking".into()),
-            String::new(),
-            None,
-        ),
-    };
-    // Waiting for a slot of the queue for heavy work, its mark is the
-    // slot's and its time how long it has waited (board 79).
     let waiting = tab.slot.as_ref().filter(|s| s.waiting());
-    let since = waiting.map(|s| s.since).or(since);
-    let how_long = since.map_or_else(String::new, |s| {
-        when::ago(Some(s), r.now_secs(), Said::Short)
-    });
+    let (tool, arg, how_long) = now_words(tab, r);
     let at = kit::columns(
         &[
             Col::Fixed {
@@ -633,38 +680,7 @@ pub(crate) fn doing_inside(tab: &TabModel, look: &CardLook, r: &Rules, theme: &T
     lines.push(now);
     let mut tight = false;
     if look.chips {
-        let mut chips: Vec<Span<'static>> = Vec::new();
-        // The slot it waits for, with its place, or the one it holds, dim.
-        if let Some(slot) = &tab.slot {
-            let tone = if slot.waiting() {
-                Tone::Working
-            } else {
-                Tone::Dim
-            };
-            chips.extend(kit::chip(&slot.chip(), tone, false, theme));
-        }
-        if let Some(way) = tab.way {
-            chips.extend(kit::way_chip(way.chip(), false, theme));
-        }
-        if let Some(phase) = tab.phase.as_deref().filter(|p| !p.is_empty()) {
-            chips.extend(kit::chip(phase, Tone::Working, false, theme));
-        }
-        if tab.round > 0 {
-            chips.extend(kit::chip(
-                &crate::sidebar::model::round_words(tab, tab.round),
-                Tone::Landing,
-                false,
-                theme,
-            ));
-        }
-        if let Some((add, del)) = tab.size {
-            chips.extend(kit::chip(
-                &format!("+{add} −{del}"),
-                Tone::Dim,
-                false,
-                theme,
-            ));
-        }
+        let chips = doing_chips(tab, theme);
         if !chips.is_empty() {
             lines.push(Vec::new());
             lines.push(chips);
@@ -842,5 +858,138 @@ pub(crate) fn card_2(tab: &TabModel, look: &CardLook, frame: usize, m: &Mission)
         edge,
         w: look.w,
         theme: *theme,
+    }
+}
+
+/// A tab as data, for a native client's window (`described`): its card, by
+/// what its Claude is doing, or its line on the shelf.
+pub(super) fn entry(tab: &TabModel, at: i64, card: bool, m: &Mission) -> Entry {
+    let (r, theme) = (&m.snap.rules, &m.snap.theme);
+    let color = tab.color.map(Color::from).unwrap_or(theme.bright);
+    let one = |text: &str, style| words(&[Span::styled(text.to_string(), style)]);
+    let mark = tab_mark(tab, m);
+    let dim = Tone::Dim.style(theme);
+    let mut lead = vec![mark];
+    lead.extend(one(&tab.index.to_string(), bold(color)));
+    if !card {
+        lead.extend(one(&tab.name, Tone::Text.style(theme)));
+        let mut body = words(
+            &tab.way
+                .map(|w| kit::way_chip(w.chip(), false, theme))
+                .unwrap_or_default(),
+        );
+        body.extend(one(&shelf_words(tab, r), dim));
+        return Entry {
+            at,
+            lead,
+            right: one(&shelf_when(tab, r), dim),
+            body: vec![Paragraph {
+                label: None,
+                words: body,
+            }],
+            ..Entry::default()
+        };
+    }
+    lead.extend(one(&card_name(tab), bold(theme.bright)));
+    if model::by_hand(tab, r).is_some() {
+        lead.extend(words(&kit::chip(model::BY_YOU, Tone::Dim, false, theme)));
+    }
+    let state = Mark::of_badge(model::badge_state(tab, r)).look().1;
+    let screen = m.snap.screens.get(&tab.id);
+    let shows_screen = tab.claude.is_none()
+        || m.card_screen == Some((tab.id, m.cursor)) && m.cursor == at as isize;
+    let mut body = Vec::new();
+    let mut say = |label: Option<(&str, Tone)>, words: Vec<Words>| {
+        let label = label.map(|(text, tone)| one(text, tone.style(theme)));
+        body.push(Paragraph {
+            label: label.and_then(|l| l.into_iter().next()),
+            words,
+        });
+    };
+    let text = Tone::Text.style(theme);
+    if shows_screen {
+        let lines = screen.map_or(&[][..], |s| &s.lines[..]);
+        for line in &lines[lines.len().saturating_sub(CARD_H - 5)..] {
+            say(None, words(line));
+        }
+    } else {
+        match tab.state {
+            TabState::Waiting => {
+                let (kind, asked, options) = ask_words(tab, screen);
+                say(Some((&kind, Tone::Needs)), one(&asked, text));
+                if !ask_whole(tab, screen) {
+                    say(None, one("the tab shows all of it", dim));
+                }
+                for (option, detail, _) in options.iter().take(9) {
+                    let mut said = one(&format!("· {option}"), text);
+                    if !detail.trim().is_empty() {
+                        said.extend(one(&format!("  {detail}"), dim));
+                    }
+                    say(None, said);
+                }
+                let before = tab.turn.as_ref().and_then(|t| t.before.as_deref());
+                let before = before.map(|b| unlinked(&text::plain(b)));
+                if let Some(before) = before.filter(|b| !b.is_empty()) {
+                    say(Some(("Before it asked", Tone::Dim)), one(&before, dim));
+                }
+            }
+            TabState::Working => {
+                let prompt = tab.turn.as_ref().map(|t| unlinked(&text::plain(&t.prompt)));
+                let turn = match (&tab.summary, prompt) {
+                    (Some(summary), _) => one(summary, text),
+                    (None, Some(prompt)) => one(&format!("› {prompt}"), dim),
+                    (None, None) => Vec::new(),
+                };
+                if !turn.is_empty() {
+                    say(Some(("This turn", Tone::Dim)), turn);
+                }
+                let (tool, arg, since) = now_words(tab, r);
+                let mut now = one(&tool, Tone::Text.bold(theme));
+                for part in [arg, since].iter().filter(|p| !p.is_empty()) {
+                    now.extend(one(&format!("  {part}"), dim));
+                }
+                say(Some(("Now", Tone::Working)), now);
+            }
+            _ => {
+                let tone = match tab.state {
+                    TabState::Done => Tone::Done,
+                    _ => Tone::Dim,
+                };
+                let said = match turn_words(tab) {
+                    Some(said) => one(&said, text),
+                    None => one(
+                        &tab.path
+                            .as_ref()
+                            .map(crate::paths::tilde)
+                            .unwrap_or_default(),
+                        dim,
+                    ),
+                };
+                say(Some(("Last turn", tone)), said);
+                say(None, one(&model::state_words(tab, r), dim));
+            }
+        }
+        for line in pr_lines(tab, CARD_W - 4, theme).iter().skip(2) {
+            say(None, words(line));
+        }
+    }
+    let mut foot = Vec::new();
+    if let Some(branch) = screen.and_then(|s| s.branch.as_deref()) {
+        foot.extend(one(&format!("{branch}  "), dim));
+    }
+    foot.extend(match tab.prs.len() {
+        0 => words(&checks_words(tab, theme)),
+        n => one(&format!("{n} PRs"), dim),
+    });
+    if tab.state == TabState::Working && !shows_screen {
+        foot.extend(words(&doing_chips(tab, theme)));
+    }
+    Entry {
+        at,
+        lead,
+        right: one(&state_for(tab, r), state.style(theme)),
+        body,
+        foot,
+        ..Entry::default()
     }
 }

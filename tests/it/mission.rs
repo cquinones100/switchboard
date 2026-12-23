@@ -1848,7 +1848,10 @@ fn ask_where_to_send(result: &str, is_error: bool) -> (TestServer, TestClient, P
 
 /// The same with Claude's answer held back until the file it was given's
 /// `.held` is removed.
-fn ask_where_to_send_held(result: &str, is_error: bool) -> (TestServer, TestClient, PathBuf) {
+pub(crate) fn ask_where_to_send_held(
+    result: &str,
+    is_error: bool,
+) -> (TestServer, TestClient, PathBuf) {
     let server = TestServer::start();
     let given = claude_answering(&server, result, is_error);
     std::fs::write(given.with_extension("held"), "").unwrap();
@@ -4914,7 +4917,7 @@ fn the_slack_reply_box_takes_s_enter_then_a_dash_and_the_words_after() {
 /// A Claude whose Slack connector answers `tool` with `result` (an error
 /// of the tool's with `is_error`), in `server`'s home; gives the file it
 /// writes each prompt's arguments in, a line a call.
-fn slack_connector(
+pub(crate) fn slack_connector(
     server: &TestServer,
     tool: &str,
     result: &str,
@@ -4978,16 +4981,22 @@ fn slack_reply_typed(server: &TestServer, client: &mut TestClient) -> String {
 
 /// A server whose Slack view holds one message in #dev from Ben, with
 /// replies on and how they go out left at its default, a draft.
-fn slack_with_a_message() -> TestServer {
+pub(crate) fn slack_with_a_message() -> TestServer {
+    slack_with("channel", false)
+}
+
+/// The same with the message of this kind, and the sidebar when asked.
+pub(crate) fn slack_with(kind: &str, sidebar: bool) -> TestServer {
     // Set from the start, so no thread is read before they hold.
     let server = start(json!({ "view_slack": true, "slack_threads": false,
-        "slack_background": false, "photos": false, "slack_reply": true }));
+        "slack_background": false, "photos": false, "slack_reply": true,
+        "sidebar": sidebar }));
     std::fs::create_dir_all(&server.state).unwrap();
     let secs = switchboard::util::now_ms() / 1000;
     std::fs::write(
         server.state.join("slack.json"),
         json!({ "checked": secs * 1000, "items": [
-            { "kind": "channel", "channel": "C1", "from": "Ben", "where": "#dev",
+            { "kind": kind, "channel": "C1", "from": "Ben", "where": "#dev",
                 "text": "a deploy question", "ts": format!("{}.000100", secs - 500),
                 "link": "https://acme.slack.com/archives/C1/p1" },
         ] })

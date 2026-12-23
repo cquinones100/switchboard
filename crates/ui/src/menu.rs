@@ -33,6 +33,7 @@ use ratatui::style::Style;
 use ratatui::text::Span;
 
 use crate::Look;
+use crate::describe::{self, Act, Described, Fact};
 use crate::draw::{self, BoxLine, BoxSpec, Drawn, Gesture, Hit};
 use crate::field::{Edit, Field};
 use crate::input::{Key, KeyCode, Mods, Mouse};
@@ -78,6 +79,11 @@ impl Filter {
     /// Esc, emptied and still typed for Backspace (the sidebar's, mission control's).
     pub fn after_close(key: Key) -> Option<Filter> {
         (key.code == KeyCode::Backspace).then(|| Filter::of("", true))
+    }
+
+    /// What is typed, for a program that draws it itself.
+    pub fn described(&self) -> crate::describe::Typed {
+        crate::describe::Typed::of(&self.field)
     }
 
     pub fn is_open(&self) -> bool {
@@ -287,6 +293,7 @@ enum Row {
 
 pub struct Menu {
     kind: &'static str,
+    unsaved: bool,
     title: String,
     /// The heading over an option, by the option's index.
     headings: Vec<(usize, String)>,
@@ -326,9 +333,17 @@ pub struct Menu {
 }
 
 impl Menu {
+    /// It stands between you and something typed, which closing it from
+    /// outside would lose (`Overlay::unsaved`).
+    pub fn holding_text(mut self) -> Menu {
+        self.unsaved = true;
+        self
+    }
+
     pub fn new(title: impl Into<String>, options: Vec<MenuOption>) -> Menu {
         Menu {
             kind: "menu",
+            unsaved: false,
             title: title.into(),
             headings: Vec::new(),
             keys_first: false,
@@ -604,6 +619,10 @@ pub fn wrap_step(at: usize, n: usize, down: bool) -> usize {
 }
 
 impl Overlay for Menu {
+    fn unsaved(&self) -> bool {
+        self.unsaved
+    }
+
     fn kept(&self) -> Option<crate::overlay::Kept> {
         Some(crate::overlay::Kept {
             typed: self.filter.typed().to_string(),
@@ -635,6 +654,52 @@ impl Overlay for Menu {
 
     fn kind(&self) -> &'static str {
         self.kind
+    }
+
+    fn described(&self) -> Option<Described> {
+        let searching = self.filter.is_open();
+        let options = self.shown.iter().map(|&i| {
+            let option = &self.options[i];
+            let heading = self.heading_at(i).filter(|_| !searching);
+            describe::MenuRow {
+                heading: heading.map(str::to_string),
+                label: option.label.clone(),
+                key: option.key.filter(|_| !option.unshown),
+                aside: option.aside.clone(),
+                detail: option.detail.clone(),
+            }
+        });
+        let chosen = self.shown.get(self.cursor).map(|&i| &self.options[i]);
+        let about = chosen.and_then(|o| o.about.as_ref());
+        Some(Described::Menu(describe::Menu {
+            title: self.title.clone(),
+            body: self.body.trim().to_string(),
+            search: searching.then(|| describe::Typed::of(&self.filter.field)),
+            of: self.options.len(),
+            options: options.collect(),
+            chosen: self.cursor,
+            about: about.map(|(heading, rows)| describe::About {
+                heading: heading.clone(),
+                facts: Fact::all(rows),
+            }),
+            under: Fact::all(&self.under),
+            foot: self.foot.as_ref().map(|(l, w)| Fact::new(l, w)),
+        }))
+    }
+
+    fn act(&mut self, act: Act) -> Step {
+        match act {
+            Act::Go(row) if row < self.shown.len() && row != self.cursor => {
+                self.cursor = row;
+                Step::Redraw
+            }
+            Act::Take(row) => match self.shown.get(row) {
+                Some(&i) => Step::Close(Outcome::Chose(i)),
+                None => Step::Same,
+            },
+            Act::Close => Step::Close(Outcome::Dismissed),
+            _ => Step::Same,
+        }
     }
 
     fn stands_out(&self) -> Option<ratatui::layout::Rect> {

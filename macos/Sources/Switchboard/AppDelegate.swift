@@ -3,16 +3,24 @@ import CoreSpotlight
 import QuickLookUI
 import SwitchboardKit
 
-/// The app: one window attached to the workspace's server, which it starts
-/// when none runs, or saying why it isn't. Closing the window quits the app
-/// and leaves the server running.
+/// The app: a window attached to the workspace's server, which it starts
+/// when none runs, or saying why it isn't, and mission control's window while
+/// it is open. Closing the first quits the app and leaves the server running.
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 1232, height: 826),
         styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
         backing: .buffered, defer: false)
-    private let workspace = WorkspaceView()
+    private let pictures = Pictures()
+    private lazy var workspace = WorkspaceView(pictures: pictures)
     private let menuBar = MenuBar()
+    private lazy var mission = MissionWindow(
+        pictures: pictures, typing: workspace.typing,
+        painter: { [unowned self] in workspace.cellPainter },
+        open: { [weak self] in if WebLink.url($0.absoluteString) != nil { self?.server?.open($0, from: nil) } })
+    /// The boxes up, and mission control, as last said.
+    private var boxes: Boxes?
+    private var shownMission: Mission?
     private lazy var status = StatusView { [weak self] in self?.act($0) }
     private let notifications = Notifications()
     private lazy var waiting = WaitingMenu { [weak self] in self?.open(tab: $0) }
@@ -52,6 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         notifications.allowed = { [weak self] in self?.tell(mayNotify: $0) }
         notifications.choose = { [weak self] in self?.choose($1, on: $0) }
         workspace.drop = { [weak self] in self?.type($0, into: $1) }
+        watchKeys()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
         notifications.askLeave()
@@ -139,13 +148,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationWillTerminate(_ notification: Notification) { notifications.letGo() }
 
-    func windowDidBecomeKey(_ notification: Notification) { workspace.focusChanged() }
-    func windowDidResignKey(_ notification: Notification) { workspace.focusChanged() }
+    func windowDidBecomeKey(_ notification: Notification) {
+        if window.contentView === workspace { connection?.send(.front(.main)) }
+    }
+
+    func windowWillClose(_ notification: Notification) { NSApp.terminate(nil) }
+
+    /// Any window's keys, a box's among them. Looked at once the one that
+    /// takes them has.
+    private func watchKeys() {
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) {
+                [weak self] _ in
+                DispatchQueue.main.async { self?.focusChanged() }
+            }
+        }
+    }
+
+    private func focusChanged() {
+        if window.contentView === workspace { workspace.focusChanged() }
+    }
 
     private func show(_ said: Status) {
         connection = nil
         menuBar.show([])
         take(.off)
+        (boxes, shownMission) = (nil, nil)
+        mission.close()
+        // A question's sheet would cover the button.
+        workspace.clear()
         status.show(said)
         window.title = "Switchboard"
         window.contentView = status
@@ -179,7 +210,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func attach(to server: Server, home: URL) {
         self.server = server
         DispatchQueue.global(qos: .utility).async { server.drops.removeOld() }
-        workspace.clear()
         connection = Connection(
             to: server, size: workspace.grid(in: window), home: home,
             receive: { [weak self] in self?.receive($0) },
@@ -201,6 +231,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case .commands(let commands): return menuBar.show(commands)
         case .notice(let notice): return notifications.show(notice)
         case .waiting(let now): return take(now)
+        case .mission(let now):
+            shownMission = now
+            return showMission()
+        case .boxes(let now):
+            let before = boxes?.front ?? .main
+            boxes = now
+            workspace.take(message)
+            showMission()
+            if now.front != before { bringToFront(now.front) }
+            return
         case .screen where window.contentView !== workspace: break
         default: return workspace.take(message)
         }
@@ -212,6 +252,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         workspace.focusChanged()
         sendUnsent()
         openChosen()
+    }
+
+    private func showMission() {
+        mission.show(shownMission, theme: workspace.cellPainter.theme)
+        mission.show(boxes)
+    }
+
+    private func bringToFront(_ name: WindowName) {
+        switch name {
+        case .main: window.makeKeyAndOrderFront(nil)
+        case .mission: mission.bringToFront()
+        }
     }
 
     private func end(_ why: Connection.End) {

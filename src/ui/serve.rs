@@ -9,7 +9,7 @@
 //! commands.
 
 use crate::mux::part::Ctx as _;
-use crate::mux::part::CtxExt;
+use crate::mux::part::{Answers, CtxExt};
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
@@ -20,6 +20,7 @@ use super::palette::{self, Entry};
 use super::picker::Order;
 use super::picture::{self, Picture};
 use super::pictures::{self, Pictures};
+use super::windows::Window;
 use super::{
     Back, Came, Coming, Confirm, Layer, Look, Menu, Message, Outcome, Overlay, PickItem, Picked,
     Picker, Step, Then, Tip, Ui, UiEvent, keylist, message, tip,
@@ -48,6 +49,12 @@ enum Spare {
 /// Why pictures can't go beside a tab no client shows.
 const NO_TAB: &str = "no workspace on screen shows the tab";
 
+/// Why pictures aren't shown on a client the server draws no images for.
+const NO_IMAGES: &str = "this terminal doesn't draw the workspace's images";
+
+/// Why a PDF past what a frame to the app holds isn't shown in it.
+const TOO_BIG: &str = "the PDF is too large to show in the app";
+
 /// Why pictures can't go beside a tab whose pane leaves no room.
 const NO_SIDE_PANEL: &str =
     "the tab has no side panel (a split side by side, or a pane too wide to leave room beside it)";
@@ -59,7 +66,9 @@ mod looks;
 enum Kind {
     /// One the server may draw itself.
     Picture,
-    /// A picture it doesn't decode, a video or a PDF: the desktop's viewer.
+    /// A PDF: beside the pane on a native client, else the desktop's viewer.
+    Pdf,
+    /// A picture it doesn't decode or a video: the desktop's viewer.
     Viewer,
 }
 
@@ -70,14 +79,12 @@ impl Kind {
             "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tif" | "tiff" => Some(Kind::Picture),
             // No SVG: one may carry a script, and a browser may be what
             // the desktop opens it with.
-            "heic" | "avif" | "pdf" | "mp4" | "mov" | "m4v" | "webm" => Some(Kind::Viewer),
+            "pdf" => Some(Kind::Pdf),
+            "heic" | "avif" | "mp4" | "mov" | "m4v" | "webm" => Some(Kind::Viewer),
             _ => None,
         }
     }
 }
-
-/// What reaches the server's task from one of its own.
-type ToServer = tokio::sync::mpsc::UnboundedSender<Event>;
 
 /// Whether the macOS app shows a file in its Quick Look while attached: one
 /// the server can't draw, or nothing on a client that draws no images
@@ -91,9 +98,9 @@ fn is_for_quick_look(file: &std::path::Path, draws: bool) -> bool {
 /// Opens a file with what the desktop opens it with, from a task of its
 /// own; one it couldn't open is said on the client, since whoever asked
 /// was already told it would show.
-fn open_file(file: &std::path::Path, tx: &ToServer, client: Option<ClientId>) {
+fn open_file(file: &std::path::Path, tx: &Answers, client: Option<ClientId>) {
     if let Err(why) = crate::platform::open(&file.to_string_lossy()) {
-        let _ = tx.send(Event::to::<Ui>(UiEvent::Said {
+        tx.send(Event::to::<Ui>(UiEvent::Said {
             client,
             text: format!("{why:#}"),
         }));
@@ -104,10 +111,10 @@ fn open_file(file: &std::path::Path, tx: &ToServer, client: Option<ClientId>) {
 /// (`trust::is_untrusted`, which runs git, so from a task of its own),
 /// said on the client when it is: nothing of such a worktree is decoded
 /// or handed to the desktop.
-pub(crate) fn untrusted(file: &std::path::Path, tx: &ToServer, client: Option<ClientId>) -> bool {
+pub(crate) fn untrusted(file: &std::path::Path, tx: &Answers, client: Option<ClientId>) -> bool {
     let held = file.parent().is_some_and(crate::trust::is_untrusted);
     if held {
-        let _ = tx.send(Event::to::<Ui>(UiEvent::Said {
+        tx.send(Event::to::<Ui>(UiEvent::Said {
             client,
             text: format!("look: {} is in a PR's untrusted worktree", file.display()),
         }));
@@ -122,7 +129,7 @@ pub(crate) fn untrusted(file: &std::path::Path, tx: &ToServer, client: Option<Cl
 pub(crate) fn open_outside(
     files: Vec<std::path::PathBuf>,
     number: usize,
-    tx: ToServer,
+    tx: Answers,
     client: Option<ClientId>,
     vetted: bool,
     draws: bool,
@@ -203,7 +210,8 @@ impl Server {
         let Some(c) = self.clients.get_mut(&client) else {
             return;
         };
-        if let Some(at) = c.pressed_at {
+        let near = c.pressed_at;
+        if let Some(at) = near {
             overlay.open_near(at);
         }
         c.overlays.look = Look::read_for(c.truecolor());
@@ -220,10 +228,11 @@ impl Server {
             came = coming.came;
         }
         c.overlays.layers.push(Layer {
-            overlay,
             then,
             about,
             came,
+            near,
+            ..Layer::new(overlay)
         });
         self.overlays_changed(client);
     }
@@ -346,13 +355,15 @@ impl Server {
     /// Closes every overlay of a kind on a client, each opener told it was
     /// dismissed.
     pub fn close_overlays(&mut self, client: ClientId, kind: &str) {
+        self.close_layers(client, |l| l.overlay.kind() == kind);
+    }
+
+    /// Closes the overlays `which` picks, as `close_overlays` does.
+    pub(crate) fn close_layers(&mut self, client: ClientId, which: impl FnMut(&Layer) -> bool) {
         let Some(c) = self.clients.get_mut(&client) else {
             return;
         };
-        let (gone, kept): (Vec<Layer>, Vec<Layer>) = std::mem::take(&mut c.overlays.layers)
-            .into_iter()
-            .partition(|l| l.overlay.kind() == kind);
-        c.overlays.layers = kept;
+        let gone = c.overlays.take(which);
         for layer in gone {
             self.finished(client, layer, Outcome::Dismissed);
         }
@@ -465,8 +476,11 @@ impl Server {
                     // that has its pane's keys (the restart's steps)
                     // passes them to the bindings alone, never to the pane
                     // under the picture, and a paste nowhere.
-                    let held_under = !c.overlays.lets_through()
-                        && c.overlays.find::<Picture>().is_some_and(|p| p.focused);
+                    let mut own = c.overlays.layers.iter();
+                    let picture =
+                        own.find_map(|l| l.overlay.as_ref().as_any().downcast_ref::<Picture>());
+                    let held_under =
+                        !c.overlays.lets_through() && picture.is_some_and(|p| p.focused);
                     if (now == Some(false) || held_under) && matches!(parsed.input, Input::Key(_)) {
                         return Handed::Held(parsed);
                     }
@@ -479,7 +493,17 @@ impl Server {
         }
     }
 
-    fn finish_top(&mut self, id: ClientId, outcome: Outcome) {
+    /// What an act on the box on top asked for, which let the keys through
+    /// before it or didn't: pictures beside a pane, the keys or a menu.
+    pub(crate) fn pictures_acted(&mut self, id: ClientId, let_through: bool) {
+        let holds = |c: &crate::mux::server::Client| !c.overlays.lets_through();
+        if let_through && self.clients.get(&id).is_some_and(holds) {
+            self.pictures_took_keys(id);
+        }
+        self.picture_menu_asked(id);
+    }
+
+    pub(crate) fn finish_top(&mut self, id: ClientId, outcome: Outcome) {
         self.finish_top_by(id, outcome, false);
     }
 
@@ -617,6 +641,7 @@ impl Server {
             return;
         };
         c.dirty = true;
+        c.overlays.settle();
         let deadline = c.overlays.deadline();
         self.sync_motion(id);
         if let Some(at) = deadline {
@@ -636,7 +661,7 @@ impl Server {
             return;
         };
         let header = !c.header_keys.is_empty();
-        let motion = !c.overlays.layers.is_empty() || sidebar || header || c.takes_pointer();
+        let motion = !c.overlays.main().is_empty() || sidebar || header || c.takes_pointer();
         // A pointer that stops following the mouse (its terminal no longer
         // takes the shapes) is put back to the beam now.
         if !c.takes_pointer() && c.pointer.take().is_some() {
@@ -678,7 +703,10 @@ impl Server {
                     Ok(img) => {
                         self.close_overlays(client, "picture");
                         let shown = Picture::new(pane, &title, img);
-                        self.open(client, Box::new(shown), None);
+                        // Over its pane, whichever window has the keys.
+                        self.in_window(client, Some(Window::Main), |server| {
+                            server.open(client, Box::new(shown), None);
+                        });
                     }
                     Err(why) => self.say(Some(client), &why),
                 }
@@ -704,14 +732,22 @@ impl Server {
                 // hidden until the tab is in front again; ones M-g brings
                 // back say so instead of opening outside, and only those
                 // shown beside the pane are kept for it.
-                let spare = self.look_spare(client, tab, over);
+                let pdfs = shown.iter().all(|s| s.pdf.is_some());
+                let spare = self.look_spare(client, tab, over, pdfs);
                 if let Spare::Gone(why) = spare {
                     if brought_back {
                         return self.say(Some(client), &looks::not_here(why));
                     }
                     let files = shown.into_iter().map(|s| s.file).collect();
                     let number = self.tab_number(tab);
-                    open_outside(files, number, self.tx.clone(), Some(client), true, true);
+                    open_outside(
+                        files,
+                        number,
+                        self.answers(client),
+                        Some(client),
+                        true,
+                        true,
+                    );
                     return;
                 }
                 if !brought_back {
@@ -731,15 +767,8 @@ impl Server {
                 // when Claude shows them, were they on top of it.
                 if let Some(c) = self.clients.get_mut(&client) {
                     c.overlays.look = Look::read_for(c.truecolor());
-                    c.overlays.layers.insert(
-                        0,
-                        Layer {
-                            overlay: Box::new(pictures),
-                            then: None,
-                            about: None,
-                            came: Came::default(),
-                        },
-                    );
+                    let under = c.overlays.of_mut(Window::Main);
+                    under.insert(0, Layer::new(Box::new(pictures)));
                 }
                 if brought_back && matches!(spare, Spare::At { .. }) {
                     self.pictures_took_keys(client);
@@ -755,7 +784,8 @@ impl Server {
     /// off the server's task. Where there
     /// are no such columns on a terminal that draws the server's images (a
     /// split, a wide pane), or with more than `pictures::MOST` of them, each opens with what the desktop opens it with, printing why,
-    /// as a video or a PDF always does, and a picture this can't decode, from a
+    /// as a video always does and a PDF does but in a native client, which
+    /// draws its pages itself, and a picture this can't decode, from a
     /// copy named `tab-<n> <file name>` (`looks::open_titled`), the video and that
     /// picture in the macOS app's Quick Look while it is attached. Anything else is
     /// refused, by the ending of the file a name leads to with links
@@ -851,25 +881,44 @@ impl Server {
             let files = files.iter().map(|(f, _)| f.clone()).collect();
             crate::phone::serve::Phone::look(self, tab, files, before_after);
         }
-        let pictures = files.iter().filter(|(_, k)| *k == Kind::Picture).count();
+        // A native client shows a PDF beside the pane too, drawing its pages
+        // itself with the server's images off, when only its pictures go
+        // elsewhere.
+        let native = client.is_some_and(|id| self.is_native(id));
+        let on = client.and_then(|c| self.clients.get(&c));
+        let draws = on.is_none_or(|c| self.graphics_of(c).is_some());
+        let has = |kind: Kind| files.iter().any(|(_, k)| *k == kind);
+        let left_out = native && !draws && has(Kind::Picture);
+        let too_big = native
+            && files
+                .iter()
+                .any(|(f, k)| *k == Kind::Pdf && !looks::holds(f));
+        let beside = |(file, kind): &&(std::path::PathBuf, Kind)| match kind {
+            Kind::Picture => !left_out,
+            Kind::Pdf => native && looks::holds(file),
+            Kind::Viewer => false,
+        };
+        let quick_look = !draws && crate::mux::native::has_quick_look(&self.clients);
+        let place = match quick_look && (has(Kind::Picture) || has(Kind::Viewer)) {
+            false => "the desktop's viewer",
+            true if has(Kind::Pdf) => "the app's Quick Look, a PDF in the desktop's viewer",
+            true => "the app's Quick Look",
+        };
+        let pictures = files.iter().filter(beside).count();
         #[cfg(feature = "browser")] // A page beside the pane closes for them.
         crate::browser::serve::room_for_pictures(self, tab, pictures, over.is_none());
-        // A native client opens a PDF itself.
-        let is_native = |id: &ClientId| self.clients.get(id).is_some_and(|c| c.native.is_some());
-        if let Some(id) = client.filter(is_native) {
-            crate::mux::native::show_pdfs(&mut files, number, id, &self.tx);
-            if files.is_empty() {
-                return Reply::ok("");
-            }
-        }
         // Why the pictures can't go beside the pane, said back so whoever
         // asked (Claude, mostly) can tell you where they went.
         let outside = match (client, tab) {
-            _ if pictures == 0 => Err(None),
+            _ if pictures == 0 => Err(match (left_out, too_big) {
+                (true, _) => Some(NO_IMAGES.to_string()),
+                (_, true) => Some(TOO_BIG.to_string()),
+                _ => None,
+            }),
             _ if pictures > pictures::MOST => {
                 Err(Some(format!("more than {} pictures", pictures::MOST)))
             }
-            (Some(client), Some(tab)) => match self.look_spare(client, tab, over) {
+            (Some(client), Some(tab)) => match self.look_spare(client, tab, over, native) {
                 Spare::Gone(why) => Err(Some(why.to_string())),
                 _ => Ok((client, tab)),
             },
@@ -879,38 +928,22 @@ impl Server {
             Ok(beside) => beside,
             Err(why) => {
                 let files = files.into_iter().map(|(f, _)| f).collect();
-                let on = client.and_then(|c| self.clients.get(&c));
-                let draws = on.is_none_or(|c| self.graphics_of(c).is_some());
-                open_outside(files, number, self.tx.clone(), client, false, draws);
-                let place = match draws || !crate::mux::native::has_quick_look(&self.clients) {
-                    true => "the desktop's viewer",
-                    false => "the app's Quick Look",
-                };
+                open_outside(files, number, self.answers(client), client, false, draws);
                 return Reply::ok(
                     why.map(|why| format!("Opening in {place}: {why}\n"))
                         .unwrap_or_default(),
                 );
             }
         };
-        let tx = self.tx.clone();
+        let tx = self.answers(client);
         tokio::task::spawn_blocking(move || {
             let (mut shown, mut outside) = (Vec::new(), Vec::new());
             for (file, kind) in files {
                 if untrusted(&file, &tx, Some(client)) {
                     continue;
                 }
-                let read = (kind == Kind::Picture)
-                    .then(|| picture::decode(&file).ok())
-                    .flatten();
-                match read {
-                    Some(img) => shown.push(pictures::Shown {
-                        title: file
-                            .file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .unwrap_or_default(),
-                        file,
-                        img,
-                    }),
+                match looks::read(&file, kind, native, draws) {
+                    Some(read) => shown.push(read),
                     // In Quick Look a picture this couldn't decode too.
                     None => {
                         let quick_look = !crate::mux::native::is_pdf(&file);
@@ -919,7 +952,7 @@ impl Server {
                 }
             }
             looks::open_titled(&outside, number, &tx, Some(client));
-            let _ = tx.send(Event::to::<Ui>(UiEvent::Look {
+            tx.send(Event::to::<Ui>(UiEvent::Look {
                 client,
                 tab,
                 shown,
@@ -928,7 +961,18 @@ impl Server {
                 over,
             }));
         });
-        Reply::ok("")
+        let place = match quick_look {
+            true => "the app's Quick Look",
+            false => "the desktop's viewer",
+        };
+        let mut said = String::new();
+        if left_out {
+            said += &format!("Opening the pictures in {place}: {NO_IMAGES}\n");
+        }
+        if too_big {
+            said += &format!("Opening the PDF in the desktop's viewer: {TOO_BIG}\n");
+        }
+        Reply::ok(said)
     }
 
     /// Where pictures shown beside a tab's pane go on a client: the empty
@@ -938,8 +982,9 @@ impl Server {
     /// over the screen is in front of columns the tab has. With no such
     /// columns, a tool the pictures were asked for from (`over`: the diff,
     /// which takes the side panel itself, or stands in a pane's place)
-    /// holds them over it until they are closed.
-    fn look_spare(&self, client: ClientId, tab: TabId, over: Option<PaneId>) -> Spare {
+    /// holds them over it until they are closed. `pdfs` where they are all
+    /// PDFs, whose pages a native client draws with the server's images off.
+    fn look_spare(&self, client: ClientId, tab: TabId, over: Option<PaneId>, pdfs: bool) -> Spare {
         let Some(c) = self.clients.get(&client) else {
             return Spare::Gone(NO_TAB);
         };
@@ -950,8 +995,8 @@ impl Server {
         if !s.tabs.contains(&tab) {
             return Spare::Gone(NO_TAB);
         }
-        if self.graphics_of(c).is_none() {
-            return Spare::Gone("this terminal doesn't draw the workspace's images");
+        if self.graphics_of(c).is_none() && !(pdfs && self.is_native(client)) {
+            return Spare::Gone(NO_IMAGES);
         }
         // A zoomed pane covers the side panel the tab has once zoomed out.
         let (spread, pane) = s.unzoomed_areas(t);
@@ -962,7 +1007,7 @@ impl Server {
         if beside.is_none() && tool.is_none() {
             return Spare::Gone(NO_SIDE_PANEL);
         }
-        let covered = c.overlays.layers.iter().any(|l| l.overlay.covers_screen());
+        let covered = c.overlays.main().iter().any(|l| l.overlay.covers_screen());
         if s.current != tab || covered || (t.zoomed && beside.is_some()) {
             return Spare::Hidden;
         }
@@ -982,7 +1027,7 @@ impl Server {
     pub(crate) fn looks_beside(&self, tab: TabId) -> bool {
         self.clients.values().any(|c| {
             c.overlays
-                .layers
+                .main()
                 .iter()
                 .any(|l| pictures_of(l).is_some_and(|p| p.tab == tab))
         })
@@ -995,18 +1040,18 @@ impl Server {
         let Some(c) = self.clients.get(&id) else {
             return;
         };
-        let tabs: Vec<(TabId, Option<PaneId>)> = c
+        let tabs: Vec<(TabId, Option<PaneId>, bool)> = c
             .overlays
-            .layers
+            .main()
             .iter()
-            .filter_map(|l| pictures_of(l).map(|p| (p.tab, p.over)))
+            .filter_map(|l| pictures_of(l).map(|p| (p.tab, p.over, p.only_pdfs())))
             .collect();
         if tabs.is_empty() {
             return;
         }
         let spares: Vec<(TabId, Spare)> = tabs
             .into_iter()
-            .map(|(tab, over)| (tab, self.look_spare(id, tab, over)))
+            .map(|(tab, over, pdfs)| (tab, self.look_spare(id, tab, over, pdfs)))
             .collect();
         let gone: Vec<TabId> = spares
             .iter()
@@ -1035,10 +1080,10 @@ impl Server {
         // picture's own menu takes the keys and leaves the choice.
         let covered_by_through = c
             .overlays
-            .layers
+            .main()
             .last()
             .is_some_and(|l| l.overlay.lets_through() && !l.overlay.as_any().is::<Pictures>());
-        for layer in &mut c.overlays.layers {
+        for layer in c.overlays.of_mut(Window::Main) {
             let Some(p) = layer.overlay.as_any_mut().downcast_mut::<Pictures>() else {
                 continue;
             };
@@ -1060,11 +1105,11 @@ impl Server {
         }
         // Input reaches the top layer only, so hidden pictures go under
         // the ones shown, which then take M-Esc, a click and the wheel.
-        let (hidden, rest): (Vec<Layer>, Vec<Layer>) = std::mem::take(&mut c.overlays.layers)
+        let layers = c.overlays.of_mut(Window::Main);
+        let (hidden, rest): (Vec<Layer>, Vec<Layer>) = std::mem::take(layers)
             .into_iter()
             .partition(|l| pictures_of(l).is_some_and(|p| p.area.is_none()));
-        c.overlays.layers = hidden;
-        c.overlays.layers.extend(rest);
+        layers.extend(hidden.into_iter().chain(rest));
     }
 
     /// Opens the menu of the picture chosen beside a pane (UX 2.0 board
@@ -1093,12 +1138,12 @@ impl Server {
             client,
             Menu::of(title, &options),
             move |server, client, chose| {
-                let tx = server.tx.clone();
+                let tx = server.answers(client);
                 match chose {
                     Some(0) => {
                         tokio::task::spawn_blocking(move || {
                             if let Err(e) = crate::platform::reveal(&file) {
-                                let _ = tx.send(Event::to::<Ui>(UiEvent::Said {
+                                tx.send(Event::to::<Ui>(UiEvent::Said {
                                     client: Some(client),
                                     text: format!("Couldn't show it: {e:#}"),
                                 }));
@@ -1141,10 +1186,7 @@ impl Server {
         let Some(c) = self.clients.get_mut(&client) else {
             return;
         };
-        let (gone, kept): (Vec<Layer>, Vec<Layer>) = std::mem::take(&mut c.overlays.layers)
-            .into_iter()
-            .partition(|l| pictures_of(l).is_some_and(&which));
-        c.overlays.layers = kept;
+        let gone = c.overlays.take(|l| pictures_of(l).is_some_and(&which));
         if gone.is_empty() {
             return;
         }
@@ -1197,16 +1239,16 @@ impl Server {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let tx = self.tx.clone();
+        let tx = self.answers(client);
         tokio::task::spawn_blocking(move || {
             let read = picture::decode(&file);
             // A file this can't draw (a kind the decoder doesn't read)
             // opens in Quick Look or the desktop's viewer, as it did
             // before, since the asker was already told it would show.
-            if read.is_err() && crate::mux::native::preview::show(&file, &tx).is_ok() {
+            if read.is_err() && crate::mux::native::preview::show(&file, tx.queue()).is_ok() {
                 return;
             }
-            let _ = tx.send(Event::to::<Ui>(UiEvent::Picture {
+            tx.send(Event::to::<Ui>(UiEvent::Picture {
                 client,
                 pane,
                 title,
@@ -1222,10 +1264,8 @@ impl Server {
         let Some(c) = self.clients.get_mut(&id) else {
             return;
         };
-        let (due, kept): (Vec<Layer>, Vec<Layer>) = std::mem::take(&mut c.overlays.layers)
-            .into_iter()
-            .partition(|l| l.overlay.deadline().is_some_and(|d| d <= now));
-        c.overlays.layers = kept;
+        let is_due = |l: &Layer| l.overlay.deadline().is_some_and(|d| d <= now);
+        let due = c.overlays.take(is_due);
         if due.is_empty() {
             return;
         }
@@ -1286,8 +1326,9 @@ impl Server {
         else {
             return;
         };
-        // One message at a time: a new one takes the place of one still up.
-        self.close_overlays(id, kind);
+        // One message at a time in a window: a new one takes the place of
+        // one still up there.
+        self.close_own(id, kind);
         self.open(id, Box::new(Message::new(text, seconds).named(kind)), None);
     }
 
@@ -1303,19 +1344,8 @@ impl Server {
         else {
             return;
         };
-        self.close_overlays(id, "message");
+        self.close_own(id, "message");
         self.open(id, Box::new(Message::with_list(text, list)), None);
-    }
-
-    /// What a client's message says while it is up, in its box.
-    pub fn message_shown(&self, client: ClientId) -> Option<String> {
-        let c = self.clients.get(&client)?;
-        c.overlays.find::<Message>().map(|m| m.text().to_string())
-    }
-
-    /// Closes a client's message.
-    pub fn unsay(&mut self, client: ClientId) {
-        self.close_overlays(client, "message");
     }
 
     // ── Tips ─────────────────────────────────────────────────────────────────
@@ -1422,13 +1452,10 @@ impl Server {
             self.open_palette_with(client, None);
             return;
         };
-        self.in_background(
+        self.off_task(
+            client,
             move || palette::ask(app, &socket),
-            move |server, front| {
-                if server.clients().contains_key(&client) {
-                    server.open_palette_with(client, front);
-                }
-            },
+            |server, client, front| server.open_palette_with(client, front),
         );
     }
 
@@ -1442,7 +1469,7 @@ impl Server {
         client: ClientId,
     ) -> Option<(palette::Front, std::path::PathBuf)> {
         let session = self.clients.get(&client).map(|c| c.session.clone())?;
-        if self.sidebar_focused(&session) || self.mission_open(client) {
+        if self.sidebar_focused(&session) || self.mission_in_front(client) {
             return None;
         }
         let here = self.current_pane(client)?;

@@ -31,6 +31,32 @@ pub(super) fn not_here(why: &str) -> String {
     format!("Can't show this tab's pictures: {why}.")
 }
 
+/// Whether a frame to a native client holds a file.
+pub(super) fn holds(file: &Path) -> bool {
+    std::fs::metadata(file).is_ok_and(|m| m.len() <= crate::mux::native::MOST_FILE)
+}
+
+/// Reads a file to show beside a pane: a picture, or for a native client a
+/// PDF a frame to it holds. None for what is opened outside: a picture too
+/// where the server's images aren't drawn (`draws`).
+pub(super) fn read(file: &Path, kind: Kind, native: bool, draws: bool) -> Option<pictures::Shown> {
+    let (img, pdf) = match kind {
+        Kind::Picture if draws => (picture::decode(file).ok()?, None),
+        Kind::Pdf if native && holds(file) => {
+            let bytes = std::fs::read(file).ok()?;
+            (image::RgbaImage::new(1, 1), Some(bytes.into()))
+        }
+        _ => return None,
+    };
+    let title = file.file_name().unwrap_or_default().to_string_lossy();
+    Some(pictures::Shown {
+        title: title.into_owned(),
+        file: file.to_path_buf(),
+        img,
+        pdf,
+    })
+}
+
 /// Opens files a tab shows in the desktop's viewer, which titles its
 /// window with the file's name, each as a copy named `tab-<n> <file name>`
 /// (`titled_copy`); the file itself where no numbered tab shows it or no
@@ -40,7 +66,7 @@ pub(super) fn not_here(why: &str) -> String {
 pub(super) fn open_titled(
     files: &[(PathBuf, bool)],
     number: usize,
-    tx: &ToServer,
+    tx: &Answers,
     client: Option<ClientId>,
 ) {
     let dir = crate::paths::cache_dir().join("look");
@@ -54,7 +80,7 @@ pub(super) fn open_titled(
         .filter(|(_, is_for_quick_look)| *is_for_quick_look)
         .map(|(f, _)| f.as_path())
         .collect();
-    let in_app = !quick.is_empty() && crate::mux::native::preview::in_app(&quick, tx);
+    let in_app = !quick.is_empty() && crate::mux::native::preview::in_app(&quick, tx.queue());
     for (file, is_for_quick_look) in &files {
         if !(in_app && *is_for_quick_look) {
             open_file(file, tx, client);
@@ -147,7 +173,7 @@ impl Server {
             let mut any = false;
             for p in c
                 .overlays
-                .layers
+                .of_mut(Window::Main)
                 .iter_mut()
                 .filter_map(|l| l.overlay.as_any_mut().downcast_mut::<Pictures>())
                 .filter(|p| p.chosen_file().is_some())
@@ -162,7 +188,7 @@ impl Server {
         }
         let chosen = self.clients.get_mut(&client).is_some_and(|c| {
             c.overlays
-                .layers
+                .of_mut(Window::Main)
                 .iter_mut()
                 .rev()
                 .filter_map(|l| l.overlay.as_any_mut().downcast_mut::<Pictures>())
@@ -196,40 +222,54 @@ impl Server {
         if kept.is_empty() {
             return self.say(Some(client), NONE_KEPT);
         }
-        if let Spare::Gone(why) = self.look_spare(client, tab, None) {
+        let has_pdf = kept.iter().any(|f| crate::mux::native::is_pdf(f));
+        if let Spare::Gone(why) = self.look_spare(client, tab, None, has_pdf) {
             return self.say(Some(client), &not_here(why));
         }
-        let tx = self.tx.clone();
+        let native = self.is_native(client);
+        let on = self.clients.get(&client);
+        let draws = on.is_some_and(|c| self.graphics_of(c).is_some());
+        let tx = self.answers(client);
         tokio::task::spawn_blocking(move || {
             let mut shown = Vec::new();
+            let (mut pdfs, mut undrawn) = (0, 0);
             for kept in kept {
                 // Held to what `look` checks, links followed again, since
                 // a file may have changed since it was shown.
                 let Ok(file) = kept.canonicalize() else {
                     continue;
                 };
-                if !file.is_file()
-                    || Kind::of(&file) != Some(Kind::Picture)
-                    || crate::trust::in_review_dir(&file)
-                    || untrusted(&file, &tx, Some(client))
-                {
+                let Some(kind) = Kind::of(&file).filter(|_| file.is_file()) else {
+                    continue;
+                };
+                if crate::trust::in_review_dir(&file) || untrusted(&file, &tx, Some(client)) {
                     continue;
                 }
-                if let Ok(img) = picture::decode(&file).map(pictures::scaled_to_side) {
-                    shown.push(pictures::Shown {
-                        title: file
-                            .file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .unwrap_or_default(),
-                        file,
-                        img,
-                    });
+                // There still, but only the macOS app draws its pages.
+                if kind == Kind::Pdf && !native {
+                    pdfs += 1;
+                    continue;
+                }
+                if kind == Kind::Picture && !draws {
+                    undrawn += 1;
+                    continue;
+                }
+                if let Some(mut read) = read(&file, kind, native, draws) {
+                    read.img = pictures::scaled_to_side(read.img);
+                    shown.push(read);
                 }
             }
+            let only_there = "A PDF shown in this tab shows beside the pane in the macOS app alone";
+            let left_out = match (pdfs, undrawn) {
+                (0, 0) => None,
+                (0, _) => Some(not_here(NO_IMAGES)),
+                _ => Some(only_there.to_string()),
+            };
             let event = if shown.is_empty() {
+                let gone = "The pictures shown in this tab are gone.";
                 UiEvent::Said {
                     client: Some(client),
-                    text: "The pictures shown in this tab are gone.".to_string(),
+                    text: left_out.clone().unwrap_or_else(|| gone.to_string()),
                 }
             } else {
                 UiEvent::Look {
@@ -241,7 +281,14 @@ impl Server {
                     over: None,
                 }
             };
-            let _ = tx.send(Event::to::<Ui>(event));
+            let left_out = left_out.filter(|_| matches!(event, UiEvent::Look { .. }));
+            tx.send(Event::to::<Ui>(event));
+            if let Some(text) = left_out {
+                tx.send(Event::to::<Ui>(UiEvent::Said {
+                    client: Some(client),
+                    text,
+                }));
+            }
         });
     }
 

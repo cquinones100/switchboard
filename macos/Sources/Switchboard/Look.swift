@@ -1,0 +1,173 @@
+import SwiftUI
+import SwitchboardKit
+
+/// The colors of the boxes and of mission control's window, the design's
+/// boards 232 to 239, beside the ones the workspace's cells have.
+struct Look: Equatable {
+    let theme: Theme
+
+    var text: Color { Color(theme.text) }
+    var dim: Color { named(8) }
+    var accent: Color { named(6) }
+    var yellow: Color { named(3) }
+    var red: Color { named(1) }
+    /// Text on the accent.
+    var onAccent: Color { theme.isLight ? .white : Color(theme.background) }
+    var window: Color { Color(theme.background) }
+    var list: Color { shade(0x11121A, 0xF1F2F5) }
+    var card: Color { shade(0x1B1E29, 0xF7F7F9) }
+    var box: Color { shade(0x20243A, 0xFFFFFF) }
+    var field: Color { shade(0x15161E, 0xF1F2F5) }
+    var chosen: Color { shade(0x262B40, 0xE3E8F2) }
+    var line: Color { shade(0x2A2E3D, 0xDCDEE4) }
+
+    private func named(_ index: UInt8) -> Color {
+        Color(theme.rgb(.index(index), standard: theme.text))
+    }
+
+    private func shade(_ dark: Int, _ light: Int) -> Color {
+        let hex = theme.isLight ? light : dark
+        let part = { (shift: Int) in Double(hex >> shift & 0xFF) / 255 }
+        return Color(.sRGB, red: part(16), green: part(8), blue: part(0))
+    }
+
+    func color(_ cell: CellColor) -> Color { Color(theme.rgb(cell, standard: theme.text)) }
+}
+
+extension Color {
+    init(_ rgb: RGB) { self.init(cgColor: rgb.cgColor) }
+}
+
+extension RGB {
+    var nsColor: NSColor { NSColor(cgColor: cgColor) ?? .textColor }
+}
+
+private struct LookKey: EnvironmentKey {
+    static let defaultValue = Look(theme: .dark)
+}
+
+extension EnvironmentValues {
+    var look: Look {
+        get { self[LookKey.self] }
+        set { self[LookKey.self] = newValue }
+    }
+}
+
+/// Where the cursor of the text typed into was last drawn, in its window.
+final class Caret {
+    var rect = CGRect.zero
+}
+
+private struct NamesKeysKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// Whether the words are Switchboard's own, whose keys are shown as they
+    /// are pressed on a Mac.
+    var namesKeys: Bool {
+        get { self[NamesKeysKey.self] }
+        set { self[NamesKeysKey.self] = newValue }
+    }
+}
+
+private struct ComposedKey: EnvironmentKey { static let defaultValue = "" }
+private struct CaretKey: EnvironmentKey { static let defaultValue = Caret() }
+
+extension EnvironmentValues {
+    /// What the text input is composing (TextInput.swift).
+    var composed: String {
+        get { self[ComposedKey.self] }
+        set { self[ComposedKey.self] = newValue }
+    }
+    var caret: Caret {
+        get { self[CaretKey.self] }
+        set { self[CaretKey.self] = newValue }
+    }
+}
+
+/// Text being typed, its cursor drawn: the server has the keys, so no field
+/// of the system's holds it.
+struct TypedText: View {
+    @Environment(\.look) private var look
+    @Environment(\.composed) private var composed
+    @Environment(\.caret) private var caret
+    /// None where nothing is being typed.
+    let typed: Typed?
+    let placeholder: String
+    var hasKeys = true
+
+    var body: some View {
+        let parts = typed?.parts ?? (before: "", after: "")
+        HStack(spacing: 0) {
+            Text(parts.before).foregroundStyle(look.text)
+            if typed != nil, hasKeys {
+                Text(composed).underline().foregroundStyle(look.text)
+                Rectangle().fill(look.accent).frame(width: 1.5, height: 16)
+                    .background(
+                        GeometryReader { place in
+                            let at = place.frame(in: .global)
+                            Color.clear.onChange(of: at, initial: true) { caret.rect = at }
+                        })
+            }
+            if (typed?.text ?? "").isEmpty, composed.isEmpty {
+                Text(placeholder).foregroundStyle(look.dim)
+            } else {
+                Text(parts.after).foregroundStyle(look.text)
+            }
+            Spacer(minLength: 0)
+        }
+        .lineLimit(1)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+extension String {
+    /// Its keys as they are pressed on a Mac, in its marks.
+    var withMacKeys: String { KeyTable.marking(KeyTable.current, in: self) }
+}
+
+/// A button drawn as its label alone, the keys staying the server's.
+struct Bare: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.7 : 1).contentShape(Rectangle())
+    }
+}
+
+extension View {
+    /// Lit while the mouse is over it.
+    func lit() -> some View { modifier(Lit()) }
+
+    func onRightClick(_ act: @escaping () -> Void) -> some View {
+        overlay(RightClick(act: act))
+    }
+}
+
+private struct Lit: ViewModifier {
+    @State private var isUnderMouse = false
+
+    func body(content: Content) -> some View {
+        content.brightness(isUnderMouse ? 0.06 : 0).onHover { isUnderMouse = $0 }
+    }
+}
+
+/// Takes the right button's presses alone, which SwiftUI gives no gesture.
+struct RightClick: NSViewRepresentable {
+    let act: () -> Void
+
+    final class Catcher: NSView {
+        var act: () -> Void = {}
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            let event = NSApp.currentEvent
+            let isRight =
+                event?.type == .rightMouseDown
+                || event?.type == .leftMouseDown && event?.modifierFlags.contains(.control) == true
+            return isRight ? super.hitTest(point) : nil
+        }
+
+        override func rightMouseDown(with event: NSEvent) { act() }
+        override func mouseDown(with event: NSEvent) { act() }
+    }
+
+    func makeNSView(context: Context) -> Catcher { Catcher() }
+    func updateNSView(_ view: Catcher, context: Context) { view.act = act }
+}

@@ -9,11 +9,15 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::mission::described;
+pub use crate::mission::described::Mission;
 use crate::mux::input::{Key, Mouse};
 use crate::mux::{PaneId, TabId};
+pub use crate::ui::windows::Window;
+use switchboard_ui::describe::{Act, Described};
 
 /// This protocol's version, which each side names as a client attaches.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// What a native client sends.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +43,12 @@ pub enum FromNative {
     Scroll { pane: PaneId, rows: i32 },
     /// The page of the tab's browser view moved to this address.
     Page { tab: TabId, address: String },
+    /// Typed in the address bar of the tab's page: an address, or words to
+    /// search for, which the page is told where to go for.
+    Go { tab: TabId, typed: String },
+    /// The tab's page closed by its button or key, which no pane's keyboard
+    /// mode has a say in.
+    Shut(TabId),
     /// What is selected in the pane, for the clipboard.
     Copy,
     /// The menu bar is opening: the commands as they are now, sent when
@@ -64,6 +74,19 @@ pub enum FromNative {
         prompt: Option<String>,
         text: String,
     },
+    /// A pane the client draws something of its own over (a page) clicked
+    /// there: it takes the focus, the click itself being the page's.
+    Pane(PaneId),
+    /// The window the keys and pastes after this are typed in, as you go
+    /// from one to the other.
+    Front(Window),
+    /// What the mouse did to a box (`Boxes`), by its id. Its keys are typed
+    /// as any other.
+    Act { id: u64, act: Act },
+    /// The mouse over a box shown as cells, at a cell of its own.
+    Over { id: u64, mouse: Mouse },
+    /// What the mouse did in mission control's window.
+    Mission(described::Act),
 }
 
 /// What the server sends a native client.
@@ -80,8 +103,13 @@ pub enum ToNative {
     History(History),
     /// The page of a tab's browser view, as the view opens, as the page
     /// moves and as the view closes (`None`), said while the tab is the one
-    /// in front.
+    /// in front, or once it has closed.
     Page { tab: TabId, shown: Option<Page> },
+    /// The boxes up, as they or what they hold change.
+    Boxes(Boxes),
+    /// Mission control as its window shows it, as it changes; none once it
+    /// has closed.
+    Mission(Option<Box<Mission>>),
     /// The mouse pointer's shape, by its CSS cursor name.
     Pointer(String),
     /// Text for the clipboard.
@@ -193,8 +221,81 @@ pub enum Data {
     /// A picture's pixels, 8-bit RGBA (not premultiplied), row by row, sent
     /// once for its key. It may come after the screen that places it.
     Picture { key: u64, width: u32, height: u32 },
-    /// A file `switchboard look` shows, a PDF, whole.
-    File { name: String },
+    /// A PDF `switchboard look` shows, whole, sent once for its key.
+    Pdf { key: u64 },
+}
+
+/// The boxes a client draws itself, over or beside what `Screen` has.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Boxes {
+    /// The window that has the keys, which the client brings to the front
+    /// when it changes.
+    pub front: Window,
+    /// Bottom first, the last in each window taking its keys.
+    pub shown: Vec<Shown>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shown {
+    pub id: u64,
+    pub window: Window,
+    /// The cell of the screen clicked to open it, which it opens beside;
+    /// none for one a key opened.
+    pub near: Option<(u16, u16)>,
+    /// The tab it is about, as its header names it.
+    pub about: Option<String>,
+    pub what: What,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum What {
+    /// A menu, a question, a list or a message.
+    Described(Described),
+    /// A box of its own kind over mission control's window, as cells. In the
+    /// workspace's window such a box is in `Screen`.
+    Cells(Cells),
+    /// What `switchboard look` shows beside a tab's pane.
+    Looks(Looks),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cells {
+    pub cols: u16,
+    pub rows: u16,
+    pub lines: Vec<Row>,
+    pub cursor: Option<Cursor>,
+    pub pictures: Vec<Placed>,
+}
+
+/// Pictures and PDFs in the side panel, over these cells of the screen.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Looks {
+    pub x: u16,
+    pub y: u16,
+    pub cols: u16,
+    pub rows: u16,
+    pub title: String,
+    /// The tab's name.
+    pub tab: String,
+    pub items: Vec<Look>,
+    /// The chosen one, while they have the keys.
+    pub chosen: Option<usize>,
+    /// The first of those shown, while more are up than fit.
+    pub first: usize,
+    /// Where boxes drawn as cells are over them on the screen: each one's
+    /// column, row, columns and rows.
+    pub under: Vec<[u16; 4]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Look {
+    pub title: String,
+    /// The `Data` it is, a picture's or a PDF's.
+    pub key: u64,
+    pub pdf: bool,
+    /// A picture's size in pixels, as its file has it.
+    pub width: u32,
+    pub height: u32,
 }
 
 /// A screen.
@@ -268,6 +369,32 @@ pub enum Color {
 }
 
 impl Color {
+    pub fn of(color: ratatui::style::Color) -> Color {
+        use ratatui::style::Color as C;
+        let index = match color {
+            C::Reset => return Color::Default,
+            C::Rgb(r, g, b) => return Color::Rgb([r, g, b]),
+            C::Indexed(n) => n,
+            C::Black => 0,
+            C::Red => 1,
+            C::Green => 2,
+            C::Yellow => 3,
+            C::Blue => 4,
+            C::Magenta => 5,
+            C::Cyan => 6,
+            C::Gray => 7,
+            C::DarkGray => 8,
+            C::LightRed => 9,
+            C::LightGreen => 10,
+            C::LightYellow => 11,
+            C::LightBlue => 12,
+            C::LightMagenta => 13,
+            C::LightCyan => 14,
+            C::White => 15,
+        };
+        Color::Index(index)
+    }
+
     fn is_default(&self) -> bool {
         *self == Color::Default
     }
@@ -321,6 +448,8 @@ pub struct PaneArea {
     /// Whether something is drawn over some of it, so a page laid over it
     /// would hide that.
     pub covered: bool,
+    /// Whether what is typed in the window goes to it.
+    pub focused: bool,
 }
 
 /// The page a browser view shows, and the view's pane.

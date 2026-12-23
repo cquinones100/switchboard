@@ -17,7 +17,9 @@
 //! - a pane's rows around its view while it is scrolled back, so the client
 //!   can move them by less than a row (`History`). The place itself is the
 //!   pane's, one for every client, as with the wheel in a terminal;
-//! - a PDF `switchboard look` shows, whole (`send_file`);
+//! - the boxes up, and mission control in a window of its own, as what
+//!   they hold rather than as cells (`boxes`), with what `switchboard look`
+//!   shows in the side panel, its PDFs whole;
 //! - the address of the page a tab's browser view shows, which the client
 //!   opens in a view of its own: it gets none of the browser view's frames;
 //! - how the workspace's keys are pressed on a Mac (`mac_keys`), and the
@@ -44,13 +46,15 @@
 //! terminal does, nothing shows Chrome's frames, so the browser view is told
 //! to close it, and to start it again once a terminal has the tab in front
 //! (`Server::rest_browser_views`). In between (neither has it in front) it
-//! stays as it is, so moving between tabs doesn't start and stop it.
+//! stays as it is, so moving between tabs doesn't start and stop it, one
+//! only starting closed while native clients alone are attached.
 //!
 //! Notifications, their answers and the tabs waiting on you are `notices`'s.
 //!
 //! An upgrade hands on that a client is native and the pictures it holds
 //! (`Handed`); the new build says its version and sends the screen whole.
 
+pub mod boxes;
 mod commands;
 mod mac_keys;
 pub mod notices;
@@ -60,11 +64,10 @@ pub(crate) mod spotlight;
 pub mod wire;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::Rect;
-use ratatui::style::Color;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 use unicode_width::UnicodeWidthStr;
@@ -79,10 +82,9 @@ use super::terminal::Colors;
 use super::upgrade::Handover;
 use super::{MouseReporting, PaneId, PaneModes, TabId};
 use crate::ui::pointer::Pointer;
-use crate::ui::serve::{open_outside, untrusted};
 use alacritty_terminal::vte::ansi::Rgb;
 use pictures::{Pictures, PicturesEvent, Sent};
-use wire::{Data, FromNative, History, PaneArea, Row, Run, Screen, ToNative};
+use wire::{FromNative, History, PaneArea, Row, Run, Screen, ToNative};
 
 /// The colors a native client draws in where the cells name none: the text,
 /// the background and the 16 of the palette, as the macOS app has them
@@ -121,8 +123,8 @@ pub fn colors(light: bool) -> Colors {
 pub use commands::InFront;
 pub use wire::VERSION;
 
-/// The largest file sent whole, leaving room in a frame for what it is.
-const MOST_FILE: u64 = (proto::MAX_FRAME - (64 << 10)) as u64;
+/// The largest PDF sent whole, leaving room in a frame for what it is.
+pub const MOST_FILE: u64 = (proto::MAX_FRAME - (64 << 10)) as u64;
 
 type Tx = mpsc::UnboundedSender<ServerMsg>;
 
@@ -161,6 +163,9 @@ pub struct Native {
     spotlight: spotlight::Told,
     /// Whether it shows files in its Quick Look, as it said attaching.
     quick_look: bool,
+    /// What it was last sent of the boxes and mission control, and where
+    /// each box sent as cells was cut from.
+    boxes: boxes::Told,
 }
 
 /// A native client as an upgrade hands it on.
@@ -267,6 +272,7 @@ impl Native {
             cells: None,
             screen: Screen::default(),
             menu: commands::Menu::default(),
+            boxes: boxes::Told::default(),
             ..self
         }
     }
@@ -345,8 +351,8 @@ fn rows_of(buf: &Buffer, links: &Links, before: Option<&(Buffer, Links)>, first:
             let run = Run {
                 x,
                 cells: vec![cell.symbol().to_string()],
-                fg: color(cell.fg),
-                bg: color(cell.bg),
+                fg: wire::Color::of(cell.fg),
+                bg: wire::Color::of(cell.bg),
                 attrs: cell.modifier.bits(),
                 link: link.map(|l| l.to_string()),
             };
@@ -367,31 +373,6 @@ fn rows_of(buf: &Buffer, links: &Links, before: Option<&(Buffer, Links)>, first:
         }
     }
     rows
-}
-
-fn color(color: Color) -> wire::Color {
-    let index = match color {
-        Color::Reset => return wire::Color::Default,
-        Color::Rgb(r, g, b) => return wire::Color::Rgb([r, g, b]),
-        Color::Indexed(n) => n,
-        Color::Black => 0,
-        Color::Red => 1,
-        Color::Green => 2,
-        Color::Yellow => 3,
-        Color::Blue => 4,
-        Color::Magenta => 5,
-        Color::Cyan => 6,
-        Color::Gray => 7,
-        Color::DarkGray => 8,
-        Color::LightRed => 9,
-        Color::LightGreen => 10,
-        Color::LightYellow => 11,
-        Color::LightBlue => 12,
-        Color::LightMagenta => 13,
-        Color::LightCyan => 14,
-        Color::White => 15,
-    };
-    wire::Color::Index(index)
 }
 
 fn cursor_of(frame: &Frame) -> Option<wire::Cursor> {
@@ -464,48 +445,6 @@ pub(crate) fn is_pdf(file: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
 }
 
-/// Takes the PDFs out of what `switchboard look` shows on a native client
-/// and sends them to it, or, one a frame can't hold, opens it on the
-/// desktop as for a terminal.
-pub fn show_pdfs<K>(
-    files: &mut Vec<(PathBuf, K)>,
-    number: usize,
-    client: ClientId,
-    tx: &mpsc::UnboundedSender<Event>,
-) {
-    let pdfs: Vec<PathBuf> = files
-        .extract_if(.., |(f, _)| is_pdf(f))
-        .map(|f| f.0)
-        .collect();
-    if pdfs.is_empty() {
-        return;
-    }
-    let tx = tx.clone();
-    tokio::task::spawn_blocking(move || {
-        for file in pdfs {
-            if !untrusted(&file, &tx, Some(client)) && !send_file(&file, client, &tx) {
-                open_outside(vec![file], number, tx.clone(), Some(client), true, true);
-            }
-        }
-    });
-}
-
-/// Reads a file and has it sent to a native client: whether it could be,
-/// being one a frame holds.
-fn send_file(file: &Path, client: ClientId, tx: &mpsc::UnboundedSender<Event>) -> bool {
-    let fits = std::fs::metadata(file).is_ok_and(|m| m.len() <= MOST_FILE);
-    let Some(bytes) = fits.then(|| std::fs::read(file).ok()).flatten() else {
-        return false;
-    };
-    let name = file.file_name().unwrap_or_default().to_string_lossy();
-    let event = NativeEvent::File {
-        client,
-        name: name.into_owned(),
-        bytes,
-    };
-    tx.send(Event::to::<NativeClients>(event)).is_ok()
-}
-
 /// What the server keeps for its native clients together.
 #[derive(Default)]
 pub struct NativeClients {
@@ -545,12 +484,6 @@ pub enum NativeEvent {
         /// Whether the view has Chrome closed.
         resting: bool,
         tx: Tx,
-    },
-    /// A file read, to send.
-    File {
-        client: ClientId,
-        name: String,
-        bytes: Vec<u8>,
     },
     Pictures(PicturesEvent),
     /// Something of a notification's to do now (src/mux/native/notices.rs).
@@ -611,16 +544,6 @@ impl Part for NativeClients {
             }
             #[cfg(not(feature = "browser"))]
             NativeEvent::Went { .. } => {}
-            NativeEvent::File {
-                client,
-                name,
-                bytes,
-            } => {
-                if let Some(c) = ctx.clients().get(&client) {
-                    let what = Data::File { name };
-                    let _ = c.tx.send(ServerMsg::NativeData { what, bytes });
-                }
-            }
             NativeEvent::Later(event) => {
                 ctx.when_back::<NativeClients>(move |ctx| ctx.native_later(event));
             }
@@ -635,6 +558,17 @@ impl Part for NativeClients {
     }
 }
 
+/// Has a native client told a tab's page once more even where it is that
+/// already, which loads it again. Known still, by no address, so it is told
+/// when the page is gone.
+#[cfg(feature = "browser")]
+pub(crate) fn tell_page_again(c: &mut Client, tab: TabId) {
+    if let Some(page) = c.native.as_mut().and_then(|n| n.pages.get_mut(&tab)) {
+        page.address.clear();
+        c.dirty = true;
+    }
+}
+
 impl Server {
     /// What a native client sent; from any other, nothing.
     pub(super) fn native_input(&mut self, id: ClientId, sent: FromNative) {
@@ -644,15 +578,19 @@ impl Server {
         let input = match sent {
             FromNative::Key(key) => Input::Key(key.normalized()),
             FromNative::Program(key) => return self.native_program_key(id, key.normalized()),
-            FromNative::Mouse(m) => Input::Mouse(m),
+            FromNative::Mouse(m) => return self.native_mouse(id, m),
             FromNative::Paste(text) => Input::Paste(text),
             FromNative::Focus(true) => Input::FocusIn,
             FromNative::Focus(false) => Input::FocusOut,
             FromNative::Scroll { pane, rows } => return self.native_scroll(id, pane, rows),
             #[cfg(feature = "browser")]
-            FromNative::Page { tab, address } => return self.native_page(id, tab, &address),
+            FromNative::Page { tab, address } => return self.native_page(id, tab, &address, true),
+            #[cfg(feature = "browser")]
+            FromNative::Go { tab, typed } => return self.native_go(id, tab, &typed),
+            #[cfg(feature = "browser")]
+            FromNative::Shut(tab) => return self.native_shut(id, tab),
             #[cfg(not(feature = "browser"))]
-            FromNative::Page { .. } => return,
+            FromNative::Page { .. } | FromNative::Go { .. } | FromNative::Shut(_) => return,
             FromNative::Copy => return self.native_copy(id),
             FromNative::Commands => return self.ask_native_commands(id, 0),
             FromNative::Run(name) => return self.run_native_command(id, &name),
@@ -670,6 +608,17 @@ impl Server {
             } => return self.native_answer(pane, prompt, &reply),
             FromNative::Reply { pane, prompt, text } => {
                 return self.native_reply(pane, prompt, text);
+            }
+            FromNative::Pane(pane) => return self.native_pane(id, pane),
+            FromNative::Front(window) => return self.native_front(id, window),
+            FromNative::Act { id: on, act } => return self.native_act(id, on, act),
+            FromNative::Over { id: on, mouse } => return self.native_over(id, on, mouse),
+            FromNative::Mission(act) => {
+                // Said by the app itself, with nobody there.
+                if !matches!(act, crate::mission::described::Act::Fits { .. }) {
+                    self.take_input(id, Vec::new());
+                }
+                return self.mission_act(id, act);
             }
         };
         let raw = raw_of(&input);
@@ -718,15 +667,33 @@ impl Server {
         }
     }
 
+    /// Whether a pane is in the tab the client has in front.
+    fn shows_pane(&self, id: ClientId, pane: PaneId) -> bool {
+        let shown = self.clients.get(&id).map(|c| c.session.as_str());
+        self.pane_tab(pane)
+            .and_then(|tab| self.session_of_tab(tab).filter(|s| s.current == tab))
+            .is_some_and(|s| Some(s.name.as_str()) == shown)
+    }
+
+    fn native_pane(&mut self, id: ClientId, pane: PaneId) {
+        self.take_input(id, Vec::new());
+        self.native_front(id, wire::Window::Main);
+        let boxed = self
+            .clients
+            .get(&id)
+            .is_none_or(|c| !c.overlays.lets_through());
+        if !boxed && self.shows_pane(id, pane) {
+            if let Some(session) = self.clients.get(&id).map(|c| c.session.clone()) {
+                self.sidebar_leave(&session);
+            }
+            self.focus_pane(pane);
+        }
+    }
+
     fn native_scroll(&mut self, id: ClientId, pane: PaneId, rows: i32) {
         // In use, as by the wheel, though it is no key and no mouse.
         self.take_input(id, Vec::new());
-        let shown = self.clients.get(&id).map(|c| c.session.as_str());
-        let in_front = self
-            .pane_tab(pane)
-            .and_then(|tab| self.session_of_tab(tab).filter(|s| s.current == tab))
-            .is_some_and(|s| Some(s.name.as_str()) == shown);
-        if !in_front || !self.scrolls(pane) {
+        if !self.shows_pane(id, pane) || !self.scrolls(pane) {
             return;
         }
         if let Some(n) = self.clients.get_mut(&id).and_then(|c| c.native.as_mut()) {
@@ -756,6 +723,11 @@ impl Server {
         panes: &[(PaneId, Rect)],
         drawn: Option<Drawn>,
     ) {
+        let focused = self.clients.get(&id).and_then(|c| {
+            let boxed = c.overlays.main().iter().any(|l| !l.overlay.lets_through());
+            let elsewhere = boxed || self.sidebar_focused(&c.session);
+            self.current_pane(id).filter(|_| !elsewhere)
+        });
         let areas: Vec<PaneArea> = panes
             .iter()
             .map(|(pane, r)| PaneArea {
@@ -766,9 +738,12 @@ impl Server {
                 rows: r.height,
                 scrolls: self.scrolls(*pane),
                 covered: covered(under, &frame.buf, *r),
+                focused: focused == Some(*pane),
             })
             .collect();
         let pictures = self.native_pictures(id, &mut frame, &drawn.unwrap_or_default());
+        let more = self.draw_boxes(id);
+        self.pictures_let_go(id, pictures.iter().map(|p| p.key).chain(more));
         let tab = self
             .clients
             .get(&id)
@@ -789,12 +764,26 @@ impl Server {
             easy: self.takes_easy_keys(id),
         };
         self.native_menu(id);
+        // A tab since closed, in front no more, still has its page open there.
+        let known = self.clients.get(&id).and_then(|c| c.native.as_ref());
+        let is_gone = |tab: &TabId, page: &wire::Page| {
+            self.tab(*tab).is_none() || !self.panes.contains_key(&page.pane)
+        };
+        let gone: Vec<TabId> = known.map_or_else(Vec::new, |n| {
+            let pages = n.pages.iter().filter(|(t, p)| is_gone(t, p));
+            pages.map(|(t, _)| *t).collect()
+        });
         let Some(c) = self.clients.get_mut(&id) else {
             return;
         };
         let Some(n) = c.native.as_mut() else {
             return;
         };
+        for tab in gone.into_iter().filter(|t| Some(*t) != tab) {
+            n.pages.remove(&tab);
+            let said = ToNative::Page { tab, shown: None };
+            let _ = c.tx.send(ServerMsg::Native(said));
+        }
         if let Some(screen) = n.show(&frame.buf, &frame.links, screen) {
             let _ = c.tx.send(ServerMsg::Native(ToNative::Frame(screen)));
         }
@@ -850,20 +839,46 @@ impl Server {
         None
     }
 
-    /// A native client's page moved: the tab's from now on, where its
-    /// browser view may open it, which goes there too.
+    /// What was typed in a native client's address bar goes where it goes
+    /// in the browser view's own.
     #[cfg(feature = "browser")]
-    fn native_page(&mut self, id: ClientId, tab: TabId, address: &str) {
+    fn native_go(&mut self, id: ClientId, tab: TabId, typed: &str) {
+        use crate::browser::address;
+        match address::go(typed, &address::search_page()) {
+            Ok(to) => self.native_page(id, tab, to.url(), false),
+            Err(why) => self.say(Some(id), &why),
+        }
+    }
+
+    /// A native client's page closed, and the browser view it stands for.
+    #[cfg(feature = "browser")]
+    fn native_shut(&mut self, id: ClientId, tab: TabId) {
+        self.take_input(id, Vec::new());
+        if let Some(view) = crate::browser::serve::open_in(self, tab) {
+            crate::views::Views::close_view(self, view);
+        }
+    }
+
+    /// A native client's page moved, or is to (`is_there`): the tab's from
+    /// now on, where its browser view may open it, which goes there too.
+    #[cfg(feature = "browser")]
+    fn native_page(&mut self, id: ClientId, tab: TabId, address: &str, is_there: bool) {
         use crate::browser::{TAB_BROWSE, cdp, check_address, serve};
         let (Ok(address), Some(pane)) = (check_address(address), serve::open_in(self, tab)) else {
             return;
         };
+        if !is_there && let Some(c) = self.clients.get_mut(&id) {
+            tell_page_again(c, tab);
+        }
         if self.tab_opt(tab, TAB_BROWSE).as_ref() == Some(&address) {
             return;
         }
-        let counted = address.clone();
-        tokio::task::spawn_blocking(move || cdp::count(&counted));
-        if let Some(n) = self.clients.get_mut(&id).and_then(|c| c.native.as_mut()) {
+        // One it is told to go to is counted as it is told.
+        if is_there {
+            let counted = address.clone();
+            tokio::task::spawn_blocking(move || cdp::count(&counted));
+        }
+        if is_there && let Some(n) = self.clients.get_mut(&id).and_then(|c| c.native.as_mut()) {
             // It is there already, so it isn't told.
             let address = address.clone();
             n.pages.insert(tab, wire::Page { pane, address });
@@ -890,6 +905,21 @@ impl Server {
             }
         }
         let tabs: HashMap<PaneId, TabId> = self.panes.iter().map(|(p, s)| (*p, s.tab)).collect();
+        // One starting in a tab nobody has in front rests while the app
+        // alone shows its session.
+        let for_app = |tab: &TabId| {
+            let session = self.session_of_tab(*tab).map(|s| &s.name);
+            let mut on = self
+                .clients
+                .values()
+                .filter(|c| Some(&c.session) == session);
+            on.clone().next().is_some() && on.all(|c| c.native.is_some())
+        };
+        let starting = self.part::<NativeClients>().views.iter();
+        let starting: HashSet<PaneId> = starting
+            .filter(|(pane, view)| !view.told && tabs.get(pane).is_some_and(for_app))
+            .map(|(pane, _)| *pane)
+            .collect();
         let at: HashMap<PaneId, String> = self
             .part::<NativeClients>()
             .views
@@ -902,7 +932,8 @@ impl Server {
                 return false;
             };
             // One whose tab nobody has in front stays as it is.
-            let rests = fronts.get(tab).map_or(view.resting, |terminal| !terminal);
+            let behind = view.resting || starting.contains(pane);
+            let rests = fronts.get(tab).map_or(behind, |terminal| !terminal);
             if view.told && view.resting == rests {
                 return !view.tx.is_closed();
             }
@@ -973,6 +1004,7 @@ fn history_of(pane: &super::pane::Pane) -> History {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::style::Color;
     use ratatui::style::{Modifier, Style};
 
     #[test]
@@ -1050,13 +1082,13 @@ mod tests {
 
     #[test]
     fn a_color_goes_as_a_number_three_or_null() {
-        let json = |c| serde_json::to_string(&color(c)).unwrap();
+        let json = |c| serde_json::to_string(&wire::Color::of(c)).unwrap();
         assert_eq!(json(Color::Reset), "null");
         assert_eq!(json(Color::LightBlue), "12");
         assert_eq!(json(Color::Rgb(1, 2, 3)), "[1,2,3]");
         for c in [Color::Reset, Color::Indexed(200), Color::Rgb(9, 8, 7)] {
             let back: wire::Color = serde_json::from_str(&json(c)).unwrap();
-            assert_eq!(back, color(c));
+            assert_eq!(back, wire::Color::of(c));
         }
     }
 

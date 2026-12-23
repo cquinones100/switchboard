@@ -21,7 +21,7 @@ use super::choices::{self, Do, Handoff};
 use super::{MissionEvent, MissionState, summary};
 use crate::items::{Item, Target};
 use crate::mux::TabId;
-use crate::mux::part::Ctx as _;
+use crate::mux::part::{Ctx as _, CtxExt as _};
 use crate::mux::server::{ClientId, Event, Server};
 use crate::tabs::TabNames;
 use crate::ui::draw;
@@ -247,7 +247,12 @@ impl Server {
         sends: bool,
         suggested: Option<&[Suggestion]>,
     ) {
-        self.mission_close(client);
+        // In a window of its own, mission control stays under the picker until
+        // a tab is chosen, so none opens over a pane being typed in.
+        let apart = |c: &crate::mux::server::Client| c.overlays.mission_apart();
+        if !self.clients.get(&client).is_some_and(apart) {
+            self.mission_close(client);
+        }
         let tabs = self.claude_tab_rows();
         if tabs.is_empty() {
             self.say(Some(client), "No tab runs Claude to send it to.");
@@ -271,6 +276,7 @@ impl Server {
             let Some(value) = picked.map(|p| p.value) else {
                 return;
             };
+            server.mission_close(client);
             if value == NEW {
                 server.mission_do(client, Do::TabFor(Box::new(h)), "Open a tab for it");
                 return;
@@ -371,14 +377,16 @@ impl Server {
             *ask += 1;
             *ask
         };
-        // Up for as long as the run may take.
+        // Up for as long as the run may take, and one of an earlier ask,
+        // whose answer is dropped, closed in either window.
+        self.close_overlays(client, ASKING);
         self.say_as(
             Some(client),
             "Asking Claude which tab this belongs in…",
             summary::TIMEOUT.as_secs() + 5,
             ASKING,
         );
-        let tx = self.tx.clone();
+        let tx = self.answers(client);
         tokio::spawn(async move {
             let asked: Vec<(usize, TabId)> = tabs.iter().map(|t| t.number).zip(ids).collect();
             let found = summary::one_shot(
@@ -390,7 +398,7 @@ impl Server {
             )
             .await
             .and_then(|answer| suggestions(&answer, &asked));
-            let _ = tx.send(Event::to::<MissionState>(MissionEvent::TabSuggested(
+            tx.send(Event::to::<MissionState>(MissionEvent::TabSuggested(
                 Box::new(Answered {
                     client,
                     ask,
@@ -415,7 +423,7 @@ impl Server {
         let still_asking = self
             .clients
             .get(&client)
-            .is_some_and(|c| c.overlays.layers.iter().any(|l| l.overlay.kind() == ASKING));
+            .is_some_and(|c| c.overlays.every().any(|l| l.overlay.kind() == ASKING));
         if !latest || !still_asking {
             return;
         }

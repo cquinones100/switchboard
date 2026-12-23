@@ -31,6 +31,7 @@ use crate::agent::State;
 use crate::mux::server::{Client, ClientId, Event, Opened, PaneSlot, Session, Tab};
 use crate::mux::upgrade::Handover;
 use crate::tabs::prs::TabPr;
+use crate::ui::windows::Window;
 use crate::ui::{Outcome, Overlay};
 
 /// One feature of the server, ticked and handed its events by the registry.
@@ -252,6 +253,9 @@ pub trait Ctx {
 
     /// The server's queue, for a part's task to send to (`To::new`).
     fn queue(&self) -> mpsc::UnboundedSender<Event>;
+
+    /// Handles an event now, as when it comes off the queue.
+    fn handle(&mut self, event: Event);
 
     /// Sends an event after a wait.
     fn send_later(&self, after: Duration, event: Event);
@@ -999,8 +1003,8 @@ pub trait Ctx {
     fn in_place_of_last(&mut self, client: crate::mux::server::ClientId);
     /// Closes mission control on a client, and whatever is open over it.
     fn mission_close(&mut self, client: crate::mux::server::ClientId);
-    /// Whether a client has mission control open.
-    fn mission_open(&self, client: crate::mux::server::ClientId) -> bool;
+    /// Whether mission control is open in the window that has a client's keys.
+    fn mission_in_front(&self, client: crate::mux::server::ClientId) -> bool;
     /// How the next box opened on a client opens again, for one opened from
     /// it to go back to it: M-p's palette, and the command picked in it.
     fn reopens_with(&mut self, client: crate::mux::server::ClientId, reopen: crate::ui::Reopen);
@@ -1096,8 +1100,48 @@ pub trait CtxExt: Ctx {
         self.open(client, Box::new(picker), Some(then));
     }
 
+    /// Does what comes after a wait in the window it was started from, while
+    /// that one is still open, the keys staying in the one they are in by
+    /// now.
+    fn in_window(
+        &mut self,
+        client: ClientId,
+        window: Option<Window>,
+        then: impl FnOnce(&mut Self),
+    ) {
+        let away_from = self.clients_mut().get_mut(&client).and_then(|c| {
+            let front = c.overlays.front();
+            let elsewhere = window.filter(|w| c.overlays.mission_apart() && *w != front)?;
+            c.overlays.bring(elsewhere);
+            Some((front, c.overlays.answering.replace(elsewhere)))
+        });
+        then(self);
+        if let Some((front, answering)) = away_from
+            && let Some(c) = self.clients_mut().get_mut(&client)
+        {
+            c.overlays.answering = answering;
+            if c.overlays.mission_apart() {
+                c.overlays.bring(front);
+            }
+        }
+    }
+
+    /// The server's queue for a task that answers this client: each event is
+    /// handled in the window the client asked in, as `in_window` does.
+    fn answers(&self, client: impl Into<Option<ClientId>>) -> Answers {
+        let asked = client.into().and_then(|id| {
+            let c = self.clients().get(&id)?;
+            Some((id, c.overlays.front()))
+        });
+        Answers {
+            tx: self.queue(),
+            asked,
+        }
+    }
+
     /// Runs `work` off the server's task and `then` with what it gives,
-    /// back on it, while the client is still attached.
+    /// back on it, while the client is still attached, in the window it was
+    /// started from.
     fn off_task<T: Send + 'static>(
         &self,
         client: ClientId,
@@ -1107,14 +1151,23 @@ pub trait CtxExt: Ctx {
         if tokio::runtime::Handle::try_current().is_err() {
             return;
         }
-        let tx = self.queue();
-        tokio::task::spawn_blocking(move || {
-            let found = work();
-            let _ = tx.send(Event::Run(Box::new(move |ctx| {
-                if ctx.clients().contains_key(&client) {
-                    then(ctx, client, found);
-                }
-            })));
+        // The window is read once the command has run, which may open mission
+        // control for what comes to stand over (autopilot's settings); one
+        // that is itself an answer is in the window that is handled in.
+        let answering = self.clients().get(&client);
+        let answering = answering.and_then(|c| c.overlays.answering);
+        self.soon(move |ctx| {
+            let front = ctx.clients().get(&client).map(|c| c.overlays.front());
+            let window = answering.or(front);
+            let tx = ctx.queue();
+            tokio::task::spawn_blocking(move || {
+                let found = work();
+                let _ = tx.send(Event::Run(Box::new(move |ctx| {
+                    if ctx.clients().contains_key(&client) {
+                        ctx.in_window(client, window, |ctx| then(ctx, client, found));
+                    }
+                })));
+            });
         });
     }
 
@@ -1153,6 +1206,29 @@ pub trait CtxExt: Ctx {
 }
 
 impl<C: Ctx + ?Sized> CtxExt for C {}
+
+/// The server's queue for a client's answers (`CtxExt::answers`).
+#[derive(Clone)]
+pub struct Answers {
+    tx: mpsc::UnboundedSender<Event>,
+    asked: Option<(ClientId, Window)>,
+}
+
+impl Answers {
+    pub fn send(&self, event: Event) {
+        let _ = self.tx.send(match self.asked {
+            Some((client, window)) => Event::Run(Box::new(move |ctx| {
+                ctx.in_window(client, Some(window), |ctx| ctx.handle(event));
+            })),
+            None => event,
+        });
+    }
+
+    /// The queue itself, for what no window is about.
+    pub fn queue(&self) -> &mpsc::UnboundedSender<Event> {
+        &self.tx
+    }
+}
 
 /// Something run on the server's task, sent from off it (`Event::Run`).
 pub type Run = Box<dyn FnOnce(&mut dyn Ctx) + Send>;

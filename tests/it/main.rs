@@ -41,6 +41,7 @@ mod mission_links;
 mod mission_nav;
 mod mux;
 mod native;
+mod native_boxes;
 mod notes_workspace;
 mod notify;
 mod nvim;

@@ -72,3 +72,54 @@ public struct CommandMenus: Equatable {
         more = menus.filter { $0.commands.count < Self.enough }
     }
 }
+
+extension KeyTable {
+    /// The table the server last sent, which the keys words name are shown by.
+    public static var current: KeyTable?
+
+    private static let named: [String: (code: Key.Code, mark: String)] = [
+        "Space": (.char(" "), "Space"), "Enter": (.named("Enter"), "↩"),
+        "Tab": (.named("Tab"), "⇥"), "BTab": (.named("BackTab"), "⇧⇥"),
+        "Escape": (.named("Esc"), "⎋"), "Esc": (.named("Esc"), "⎋"),
+        "BSpace": (.named("Backspace"), "⌫"), "Delete": (.named("Delete"), "⌦"),
+        "Left": (.named("Left"), "←"), "Right": (.named("Right"), "→"),
+        "Up": (.named("Up"), "↑"), "Down": (.named("Down"), "↓"),
+        "Home": (.named("Home"), "↖"), "End": (.named("End"), "↘"),
+        "PPage": (.named("PageUp"), "⇞"), "NPage": (.named("PageDown"), "⇟"),
+        "IC": (.named("Insert"), "Insert"), "DC": (.named("Delete"), "⌦"),
+    ]
+    private static let written = try! NSRegularExpression(
+        pattern: #"(?<![\w-])(C-)?M-(S-)?((?:Space|Enter|BTab|Tab|Escape|Esc|BSpace|Delete|Left|Right|Up|Down|Home|End|PPage|NPage|IC|DC|F\d+)\b|\S(?![A-Za-z0-9]))"#)
+
+    /// The words with each `M-` key in them in the Mac's marks, as the table
+    /// has it pressed: `M-d` is `⌘D`, and `M-c`, moved off the Mac's own,
+    /// `⌃⌘C`.
+    public static func marking(_ table: KeyTable?, in words: String) -> String {
+        let text = NSMutableString(string: words)
+        let all = NSRange(location: 0, length: text.length)
+        for found in written.matches(in: words, range: all).reversed() {
+            let holds = { (group: Int) in found.range(at: group).location != NSNotFound }
+            let name = text.substring(with: found.range(at: 3))
+            let function = name.count > 1 ? Int(name.dropFirst()).map(Key.Code.function) : nil
+            guard
+                let code = named[name]?.code ?? function
+                    ?? name.unicodeScalars.first.map(Key.Code.char)
+            else { continue }
+            let key = Key(code, Mods(shift: holds(2), alt: true, ctrl: holds(1))).normalized
+            let pressed = table?.bound.first { $0.value == key }?.key ?? key
+            var isShifted = pressed.mods.shift || pressed.code == .named("BackTab")
+            var mark = named.values.first { $0.code == pressed.code }?.mark ?? name
+            if case .char(let scalar) = pressed.code, scalar != " " {
+                isShifted = isShifted || scalar.properties.isUppercase
+                mark = String(Character(scalar)).uppercased()
+            }
+            if case .function(let number) = pressed.code { mark = "F\(number)" }
+            if pressed.code == .named("BackTab") { mark = "⇥" }
+            let held =
+                (pressed.mods.ctrl ? "⌃" : "") + (isShifted ? "⇧" : "")
+                + (pressed.mods.alt ? "⌘" : "")
+            text.replaceCharacters(in: found.range, with: held + mark)
+        }
+        return text as String
+    }
+}

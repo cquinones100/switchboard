@@ -92,7 +92,8 @@ pub(crate) fn notes_index(paths: Vec<String>, reply: oneshot::Sender<Answer>) {
 impl Server {
     /// `open-note <path>`, which prints `starting` where it is to be asked
     /// again in a moment: a note opened in Notes, gone to in the app while
-    /// one is attached, where Spotlight's was chosen, else in the terminal
+    /// one is attached, where Spotlight's was chosen (in the workspace's
+    /// window, mission control's left open), else in the terminal
     /// used last.
     pub(crate) fn cmd_open_note(&mut self, args: &[String]) -> Result<Reply, String> {
         let [path] = args else {
@@ -110,8 +111,11 @@ impl Server {
         {
             return Ok(Reply::ok("starting\n"));
         }
-        self.mission_close(client);
-        self.with(|notes: &mut Notes, ctx| notes.open_note(ctx, client, &note));
+        self.native_front(client, super::wire::Window::Main);
+        self.leave_mission(client, move |server, client| {
+            server.mission_close(client);
+            server.with(|notes: &mut Notes, ctx| notes.open_note(ctx, client, &note));
+        });
         Ok(Reply::ok(""))
     }
 
@@ -121,7 +125,8 @@ impl Server {
         let args: Vec<String> = args.iter().filter(|a| *a != "-a").cloned().collect();
         let tab = self.target_tab(&args, None)?;
         let client = self.app_or_latest("switch-client")?;
-        self.mission_go(client, tab);
+        self.native_front(client, super::wire::Window::Main);
+        self.leave_mission(client, move |server, client| server.mission_go(client, tab));
         Ok(Reply::ok(""))
     }
 

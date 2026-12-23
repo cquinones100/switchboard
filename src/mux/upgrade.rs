@@ -64,12 +64,14 @@ use tokio::sync::oneshot;
 
 use super::build_row::{Build, Shown, Steps};
 use super::pane::{HandedPane, Pane, PaneAdopt};
+use super::part::CtxExt as _;
 use super::persist::Saved;
 use super::proto::{self, ServerMsg};
 use super::server::{Answer, ClientId, Event, Held, Hold, Loop, PaneSlot, Reply, Server};
 use super::{PaneId, pty};
 use crate::agent::PaneAgent;
 use crate::ui::message::ListRow;
+use crate::ui::windows::Window;
 use crate::{paths, settings};
 
 /// The handover file's shape, which `server --handover-version` prints: a
@@ -416,8 +418,9 @@ pub struct Upgrade {
 struct Pending {
     /// The `switchboard upgrade` waiting for its answer.
     asker: Option<oneshot::Sender<Answer>>,
-    /// The terminal whose key asked.
+    /// The terminal whose key asked, and its window.
     client: Option<ClientId>,
+    window: Option<Window>,
     /// The new binary said it can take over.
     checked: bool,
     /// The binary the restart execs.
@@ -552,9 +555,11 @@ impl Server {
         on: Option<PathBuf>,
     ) {
         let on = on.or_else(binary);
+        let asked_on = client.and_then(|c| self.clients.get(&c));
         let pending = Pending {
             asker,
             client,
+            window: asked_on.map(|c| c.overlays.front()),
             checked: false,
             on: on.clone().unwrap_or_default(),
             note: String::new(),
@@ -668,13 +673,15 @@ impl Server {
         }
         let u = self.part_mut::<Upgrade>();
         (u.building, u.latest_asker) = (true, asker);
-        let tx = self.tx.clone();
+        let tx = self.answers(client);
         tokio::task::spawn_blocking(move || {
             let report = |report: super::latest::Report| {
-                let _ = tx.send(Event::to::<Upgrade>(UpgradeEvent::Progress(report)));
+                let _ = tx
+                    .queue()
+                    .send(Event::to::<Upgrade>(UpgradeEvent::Progress(report)));
             };
             let result = super::latest::bring_up_to_date(&paths::home(), &binary, &report);
-            let _ = tx.send(Event::to::<Upgrade>(UpgradeEvent::Built(client, result)));
+            tx.send(Event::to::<Upgrade>(UpgradeEvent::Built(client, result)));
         });
     }
 
@@ -928,7 +935,7 @@ impl Server {
             format!("Switchboard can't restart on the new build: {why}. It goes on as it was.");
         eprintln!("switchboard server: {text}");
         if pending.asker.is_none() || pending.say_too {
-            self.say(pending.client, &text);
+            self.say_in(pending.client, pending.window, &text);
         }
         if let Some(asker) = pending.asker {
             let _ = asker.send(Answer::Reply(Reply::fail(text)));
@@ -1021,6 +1028,7 @@ pub(super) async fn hand_over(server: &mut Server, lp: &mut Loop<'_>) {
     let pending_note = pending.note.clone();
     server.part_mut::<Upgrade>().handing = true;
     let client = pending.client;
+    let asked = (client, pending.window);
     let say_too = pending.say_too;
     let asker = match pending.asker {
         Some(asker) => take_asker(asker).await,
@@ -1032,7 +1040,7 @@ pub(super) async fn hand_over(server: &mut Server, lp: &mut Loop<'_>) {
         fail(
             server,
             asker,
-            client,
+            asked,
             say_too,
             "its socket couldn't be handed over".into(),
         )
@@ -1051,7 +1059,7 @@ pub(super) async fn hand_over(server: &mut Server, lp: &mut Loop<'_>) {
     };
     if let Some(why) = why_not {
         resume(server, lp, listener, Vec::new());
-        fail(server, asker, client, say_too, why).await;
+        fail(server, asker, asked, say_too, why).await;
         return;
     }
     super::persist::finish_writing(server);
@@ -1152,7 +1160,7 @@ pub(super) async fn hand_over(server: &mut Server, lp: &mut Loop<'_>) {
         }
     };
     resume(server, lp, listener, held);
-    fail(server, asker, client, say_too, why).await;
+    fail(server, asker, asked, say_too, why).await;
 }
 
 /// Every attached terminal's connection, given back by its task once what
@@ -1206,7 +1214,7 @@ fn resume(
 async fn fail(
     server: &mut Server,
     asker: Option<OwnedFd>,
-    client: Option<ClientId>,
+    (client, window): (Option<ClientId>, Option<Window>),
     say_too: bool,
     why: String,
 ) {
@@ -1217,7 +1225,7 @@ async fn fail(
     let text = format!("Switchboard can't restart on the new build: {why}. It goes on as it was.");
     eprintln!("switchboard server: {text}");
     if asker.is_none() || say_too {
-        server.say(client, &text);
+        server.say_in(client, window, &text);
     }
     if let Some(stream) = asker {
         answer(stream, Reply::fail(text)).await;

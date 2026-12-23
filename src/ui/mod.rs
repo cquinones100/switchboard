@@ -30,6 +30,8 @@
 //!   part draws with.
 //! - `layout`: the narrowest screen on which no view's panes stack
 //!   (`SIDE_BY_SIDE`), `switchboard headless`'s size.
+//! - `windows`: the two windows a native client shows, each with a stack
+//!   of its own.
 //! - `picture`: a picture shown full size over its pane, in place of
 //!   Quick Look.
 //! - `message`: say.sh's box in the middle, which any key closes (but `j` and `k`, which scroll one taller than the screen).
@@ -79,6 +81,7 @@ pub mod picture;
 pub mod pictures;
 pub mod serve;
 pub mod tip;
+pub mod windows;
 
 pub use switchboard_ui::{
     AsAny, Canvas, Confirm, Kept, Look, Menu, MenuOption, Message, Outcome, PickItem, Picked,
@@ -106,6 +109,26 @@ pub(crate) struct Layer {
     pub about: Option<String>,
     /// The box Esc goes back to, and how this one opens again.
     pub came: Came,
+    /// What a native client names it by, and the cell of the click that
+    /// opened it (src/mux/native/boxes.rs).
+    pub id: u64,
+    pub near: Option<(u16, u16)>,
+}
+
+impl Layer {
+    /// An overlay nobody is told the end of, come from no other box.
+    pub fn new(overlay: Box<dyn Overlay>) -> Layer {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Layer {
+            overlay,
+            then: None,
+            about: None,
+            came: Came::default(),
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            near: None,
+        }
+    }
 }
 
 /// Opens a box again: its opener run once more.
@@ -143,7 +166,14 @@ pub(crate) struct Coming {
 /// A client's overlays, the top one taking its input.
 #[derive(Default)]
 pub struct Stack {
+    /// Those of the window with the keys, and the other window's, which
+    /// only a native client has (`windows`).
     pub(crate) layers: Vec<Layer>,
+    pub(crate) behind: Vec<Layer>,
+    pub(crate) front: windows::Window,
+    /// The window an answer is being handled in, while the keys wait in the
+    /// other (`CtxExt::in_window`).
+    pub(crate) answering: Option<windows::Window>,
     pub(crate) look: Look,
     /// The tab the next box opened is about, while `Server::about_tab`
     /// opens it.
@@ -200,18 +230,19 @@ impl Stack {
 
     /// The topmost overlay of a type, to read what it shows.
     pub fn find<T: Overlay>(&self) -> Option<&T> {
-        self.layers
-            .iter()
-            .rev()
+        let every = self.layers.iter().rev().chain(self.behind.iter().rev());
+        every
+            .into_iter()
             .find_map(|l| l.overlay.as_ref().as_any().downcast_ref::<T>())
     }
 
     /// The topmost overlay of a type, to change what it shows; the server
     /// draws the client again after.
     pub fn find_mut<T: Overlay>(&mut self) -> Option<&mut T> {
-        self.layers
-            .iter_mut()
-            .rev()
+        let behind = self.behind.iter_mut().rev();
+        let every = self.layers.iter_mut().rev().chain(behind);
+        every
+            .into_iter()
             .find_map(|l| l.overlay.as_mut().as_any_mut().downcast_mut::<T>())
     }
 
@@ -224,6 +255,7 @@ impl Stack {
     pub fn deadline(&self) -> Option<Instant> {
         self.layers
             .iter()
+            .chain(&self.behind)
             .filter_map(|l| l.overlay.deadline())
             .min()
     }
@@ -237,47 +269,55 @@ impl Stack {
         if self.layers.is_empty() {
             return;
         }
-        let mut look = self.look;
-        let mut beside = beside;
-        // Where the shadow of the topmost box so far is in the frame's images.
-        let mut shadow: Option<usize> = None;
-        for layer in &mut self.layers {
-            if layer.overlay.covers_screen() {
-                beside = None;
-            }
-            look.middle = beside.filter(|_| layer.about.is_some());
-            layer.overlay.draw_frame(frame, &look);
-            let header = layer.overlay.drawn().and_then(|d| d.header_end);
-            if let (Some((from, to)), Some(tab)) = (header, &layer.about) {
-                // A pane beside the lone pane: no shadow, nothing dimmed,
-                // the tab it is about named after its title.
-                let words = format!("   {tab}");
-                let y = layer.overlay.drawn().map_or(0, |d| d.outer.y);
-                let style = ratatui::style::Style::new().fg(look.theme.dim);
-                draw::put_line(
-                    &mut frame.buf,
-                    from,
-                    y,
-                    to.saturating_sub(from),
-                    &ratatui::text::Line::from(Span::styled(words, style)),
-                );
-                continue;
-            }
-            if let Some(outer) = layer.overlay.stands_out() {
-                dim_behind(&mut frame.buf, outer, &look.theme);
-                // Only the topmost box casts a shadow: one under a box over
-                // it would show through that box's surface, since a shadow
-                // is placed over the backgrounds.
-                if let Some(at) = shadow.take() {
-                    frame.images.remove(at);
-                }
-                let before = frame.images.len();
-                images::shadow(frame, "box/shadow", outer);
-                shadow = (frame.images.len() > before).then_some(before);
-            }
-        }
+        draw_layers(self.layers.iter_mut(), self.look, frame, beside);
         if !self.lets_through() {
             frame.cursor = self.layers.last().and_then(|l| l.overlay.cursor());
+        }
+    }
+}
+
+/// Draws overlays over a frame, bottom first (`Stack::draw`).
+pub(crate) fn draw_layers<'a>(
+    layers: impl Iterator<Item = &'a mut Layer>,
+    mut look: Look,
+    frame: &mut Frame,
+    mut beside: Option<Rect>,
+) {
+    // Where the shadow of the topmost box so far is in the frame's images.
+    let mut shadow: Option<usize> = None;
+    for layer in layers {
+        if layer.overlay.covers_screen() {
+            beside = None;
+        }
+        look.middle = beside.filter(|_| layer.about.is_some());
+        layer.overlay.draw_frame(frame, &look);
+        let header = layer.overlay.drawn().and_then(|d| d.header_end);
+        if let (Some((from, to)), Some(tab)) = (header, &layer.about) {
+            // A pane beside the lone pane: no shadow, nothing dimmed,
+            // the tab it is about named after its title.
+            let words = format!("   {tab}");
+            let y = layer.overlay.drawn().map_or(0, |d| d.outer.y);
+            let style = ratatui::style::Style::new().fg(look.theme.dim);
+            draw::put_line(
+                &mut frame.buf,
+                from,
+                y,
+                to.saturating_sub(from),
+                &ratatui::text::Line::from(Span::styled(words, style)),
+            );
+            continue;
+        }
+        if let Some(outer) = layer.overlay.stands_out() {
+            dim_behind(&mut frame.buf, outer, &look.theme);
+            // Only the topmost box casts a shadow: one under a box over
+            // it would show through that box's surface, since a shadow
+            // is placed over the backgrounds.
+            if let Some(at) = shadow.take() {
+                frame.images.remove(at);
+            }
+            let before = frame.images.len();
+            images::shadow(frame, "box/shadow", outer);
+            shadow = (frame.images.len() > before).then_some(before);
         }
     }
 }
@@ -399,12 +439,8 @@ mod tests {
     fn only_the_topmost_of_stacked_boxes_casts_an_image_shadow() {
         let mut stack = Stack::default();
         for text in ["under", "a longer message over it"] {
-            stack.layers.push(Layer {
-                overlay: Box::new(Message::new(text, 5)),
-                then: None,
-                about: None,
-                came: Came::default(),
-            });
+            let message = Box::new(Message::new(text, 5));
+            stack.layers.push(Layer::new(message));
         }
         let mut f = frame_behind(60, 12);
         f.graphics = Some(crate::mux::graphics::Graphics::kitty((8, 16)));

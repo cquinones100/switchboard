@@ -758,7 +758,7 @@ impl Extras {
             client,
             move || crate::cmd::update_main::update(&dir),
             |server, client, done| {
-                server.close_overlays(client, "message");
+                server.unsay(client);
                 let text = match done {
                     Ok(said) => said,
                     Err(why) => format!("update-main: {why}"),
@@ -789,7 +789,7 @@ impl Extras {
                 Ok::<String, String>(text)
             },
             move |server, client, done| {
-                server.close_overlays(client, "message");
+                server.unsay(client);
                 let text = done.unwrap_or_else(|why| format!("Couldn't run the setup: {why}"));
                 let mut lines = vec![vec![(String::new(), Tone::Plain)]];
                 lines.extend(

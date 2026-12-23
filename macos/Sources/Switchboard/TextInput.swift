@@ -1,10 +1,90 @@
 import AppKit
 import SwitchboardKit
 
-/// The system's text input over the panes: Option's dead keys, an input
-/// method and dictation compose here (`composed`, drawn at the cursor), and
-/// what they commit goes to the server as typed.
-extension WorkspaceView: NSTextInputClient {
+/// A box drawn over a view that keeps the keys, where what is composed in
+/// that view is to show, at the box's own cursor.
+protocol ComposingBox: NSView {
+    var lent: String { get set }
+    var lentRect: NSRect { get }
+}
+
+extension CellPainter {
+    func composed(_ text: String) -> NSAttributedString {
+        NSAttributedString(
+            string: text,
+            attributes: [
+                .font: font, .underlineStyle: NSUnderlineStyle.single.rawValue,
+                .foregroundColor: theme.text.nsColor, .backgroundColor: theme.background.nsColor,
+            ])
+    }
+}
+
+/// A view whose keys are the server's: the workspace, a box or mission
+/// control. What types goes through the system's text input: Option's dead
+/// keys, an input method and dictation compose here (`composed`, drawn where
+/// it will be typed), and what they commit goes to the server as typed.
+class TypingView: NSView, NSTextInputClient {
+    var typing = Typing()
+    /// What the text input is composing, the key it was given, and whether
+    /// it made anything of it.
+    private(set) var composed = ""
+    private var composing: NSEvent?
+    private var isTaken = false
+
+    /// Something is about to be sent.
+    func willType() {}
+    /// Whether it has a use of its own for a key.
+    func takes(_ key: Key) -> Bool { false }
+    /// Where what is composed is drawn, and that it is to be drawn again.
+    var composedRect: NSRect { .zero }
+    func redrawComposed() {}
+    /// Whether it has the keys macOS would take for a control or a menu.
+    var takesEquivalents: Bool { window?.firstResponder === self }
+
+    override func keyDown(with event: NSEvent) {
+        let press = typing.press(of: event)
+        if press == .mac { return super.keyDown(with: event) }
+        NSCursor.setHiddenUntilMouseMoves(true)
+        // What is being composed has every key until it is done.
+        if press == .text || hasMarkedText() { return compose(event) }
+        sendKey(press)
+    }
+
+    func sendKey(_ press: KeyMap.Press) {
+        willType()
+        switch press {
+        case .key(let key): if !takes(key) { typing.send(.key(key)) }
+        case .program(let key): typing.send(.program(key))
+        case .text, .mac: break
+        }
+    }
+
+    /// The keys macOS would take for a control or a menu: any with Ctrl, a
+    /// function key, and Cmd's but for those left to it.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let press = typing.press(of: event)
+        let isCommand = event.modifierFlags.contains(.command)
+        var isOurs = event.modifierFlags.contains(.control)
+        if case .key(let key) = press, case .function = key.code { isOurs = true }
+        guard isCommand ? press != .mac : isOurs, takesEquivalents else {
+            return super.performKeyEquivalent(with: event)
+        }
+        if isCommand {
+            commitComposed()
+            sendKey(press)
+        } else {
+            keyDown(with: event)
+        }
+        return true
+    }
+
+    @objc func paste(_ sender: Any?) {
+        guard let text = NSPasteboard.general.string(forType: .string) else { return }
+        commitComposed()
+        willType()
+        typing.send(.paste(text))
+    }
+
     /// Gives a key to the text input; one it makes no text of is sent as the
     /// key it is.
     func compose(_ event: NSEvent) {
@@ -23,50 +103,28 @@ extension WorkspaceView: NSTextInputClient {
         inputContext?.discardMarkedText()
     }
 
+    /// Drops what is being composed, its server gone.
+    func forgetComposed() {
+        setComposed("")
+        inputContext?.discardMarkedText()
+    }
+
     private func type(_ text: String) {
         if text.isEmpty { return }
-        settleFocused()
-        for key in KeyMap.keys(typing: text) { send(.key(key)) }
+        willType()
+        for key in KeyMap.keys(typing: text) where !takes(key) { typing.send(.key(key)) }
     }
 
     private func setComposed(_ text: String) {
-        if !composed.isEmpty { setNeedsDisplay(composedRect) }
+        if text == composed { return }
+        redrawComposed()
         composed = text
-        if !composed.isEmpty { setNeedsDisplay(composedRect) }
+        redrawComposed()
         inputContext?.invalidateCharacterCoordinates()
     }
 
     private func plain(_ string: Any) -> String {
         (string as? NSAttributedString)?.string ?? string as? String ?? ""
-    }
-
-    // MARK: Where it is drawn
-
-    private var composedText: NSAttributedString {
-        NSAttributedString(
-            string: composed,
-            attributes: [
-                .font: painter.font, .underlineStyle: NSUnderlineStyle.single.rawValue,
-                .foregroundColor: painter.theme.text.nsColor,
-                .backgroundColor: painter.theme.background.nsColor,
-            ])
-    }
-
-    /// At the cursor, or where it last was while the program hides it,
-    /// moved left to fit the window.
-    private var composedRect: NSRect {
-        let at = rect(lastCursor.x, lastCursor.y, 1, 1)
-        let width = composedText.size().width.rounded(.up)
-        let x = max(0, min(at.minX, bounds.width - width))
-        return NSRect(x: x, y: at.minY, width: max(width, at.width), height: at.height)
-    }
-
-    func drawComposed() {
-        if composed.isEmpty { return }
-        let rect = composedRect
-        painter.theme.background.nsColor.setFill()
-        rect.fill()
-        composedText.draw(in: rect)
     }
 
     // MARK: NSTextInputClient
@@ -116,8 +174,4 @@ extension WorkspaceView: NSTextInputClient {
     func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
         window?.convertToScreen(convert(composedRect, to: nil)) ?? .zero
     }
-}
-
-private extension RGB {
-    var nsColor: NSColor { NSColor(cgColor: cgColor) ?? .textColor }
 }

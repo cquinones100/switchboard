@@ -5,7 +5,7 @@ import SwitchboardKit
 /// your font, its pictures as images at the display's scale, a pane's
 /// history at any pixel; and what you type and point at, sent as it is.
 /// What is shown and what a key does is the server's to say.
-final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
+final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
     var send: (ToServer) -> Void = { _ in }
     /// Opens a link from a pane.
     var openLink: (URL, Int?) -> Void = { _, _ in }
@@ -15,21 +15,24 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
     private(set) var painter: CellPainter
     private var cells = Cells()
     private var screen: Screen?
-    private var pictures: [UInt64: CGImage] = [:]
+    let pictures: Pictures
+    /// Each tab's page, and the view of it, kept as the tab goes behind.
     private var pages: [Int: Page] = [:]
+    private var pageViews: [Int: PageView] = [:]
+    /// The pane of the page that had the keys when last looked.
+    private var pageWithKeys: Int?
     /// The panes at a place between two rows, over the screen's cells.
     private var scrolled: [Int: ScrolledPaneView] = [:]
     /// The panes the server has scrolled back.
     private var scrolledBack: Set<Int> = []
-    private let pageView = PageView()
+    private var looks: (id: UInt64, held: Looks)?
+    private var looksView: KeyView?
+    private let pdfScroller = PDFScroller()
+    private var boxes: BoxPresenter?
+    private var monitor: Any?
 
     /// How the keys are pressed, once the server has said.
     private var keys: KeyTable?
-    /// What the text input is composing, the key it was given, and whether
-    /// it made anything of it (TextInput.swift).
-    var composed = ""
-    var composing: NSEvent?
-    var isTaken = false
     /// Where the cursor is, or last was.
     private(set) var lastCursor = (x: 0, y: 0)
 
@@ -47,15 +50,25 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
     /// the title bar, or opening a link) isn't either.
     private var held: Set<Mouse.Button> = []
 
-    init() {
+    init(pictures: Pictures) {
+        self.pictures = pictures
         painter = CellPainter(font: FontChoice.current, scale: 2, theme: .dark)
         super.init(frame: .zero)
+        typing = Typing(
+            send: { [weak self] in self?.send($0) }, keys: { [weak self] in self?.keys },
+            isEasy: { [weak self] in self?.screen?.easy == true })
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
         clipsToBounds = true
-        pageView.isHidden = true
-        pageView.open = { [weak self] in self?.openLink($0, $1) }
-        addSubview(pageView)
+        boxes = BoxPresenter(
+            .main, over: self, pictures: pictures, typing: typing,
+            painter: { [unowned self] in painter },
+            place: { [unowned self] in rect($0[0], $0[1], 1, 1) }, anchor: { nil })
+        monitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.keyDown, .leftMouseDown, .rightMouseDown]
+        ) { [weak self] in
+            self?.pdfTakes($0) == true || self?.pageTakes($0) == true ? nil : $0
+        }
         registerForDraggedTypes(Dropped.types)
         addTrackingArea(
             NSTrackingArea(
@@ -64,6 +77,11 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    deinit { monitor.map(NSEvent.removeMonitor) }
+
+    /// The painter of its cells, which mission control's boxes share.
+    var cellPainter: CellPainter { painter }
 
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { true }
@@ -76,14 +94,18 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
         case .screen(let screen): show(screen)
         case .history(let history): show(history)
         case .picture(let key, let width, let height, let pixels):
-            pictures[key] = image(width: width, height: height, pixels: pixels)
+            pictures.take(key, width: width, height: height, pixels: pixels)
             for placed in screen?.pictures ?? [] where placed.key == key {
                 setNeedsDisplay(rect(placed.x, placed.y, placed.cols, placed.rows))
             }
         case .forget(let keys):
-            for key in keys { pictures[key] = nil }
+            pictures.forget(keys)
+        case .pdf(let key, let bytes): pictures.take(key, pdf: bytes)
+        case .boxes(let boxes): show(boxes)
         case .page(let tab, let page):
             pages[tab] = page
+            if let page { pageViews[tab]?.goAgain(to: page) }
+            if page == nil { pageViews.removeValue(forKey: tab)?.removeFromSuperview() }
             placePage()
         case .pointer(let name):
             pointer = cursor(named: name)
@@ -91,9 +113,10 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
         case .clipboard(let text):
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
-        case .file(let name, let bytes): open(bytes, name)
-        case .keys(let table): keys = table
-        case .commands, .output, .exit, .hello, .notice, .waiting, .preview, .spotlight,
+        case .keys(let table):
+            keys = table
+            KeyTable.current = table
+        case .commands, .output, .exit, .hello, .mission, .notice, .waiting, .preview, .spotlight,
             .tabsChanged, .other:
             break
         }
@@ -101,9 +124,15 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
 
     /// Forgets all a server sent, before attaching to one again.
     func clear() {
-        (cells, screen, pictures, pages) = (Cells(), nil, [:], [:])
+        (cells, screen, pages) = (Cells(), nil, [:])
         (scrolledBack, lastMove, sentSize) = ([], nil, nil)
-        (composed, keys) = ("", nil)
+        keys = nil
+        forgetComposed()
+        (sentFocus, pageWithKeys) = (nil, nil)
+        pictures.clear()
+        for view in pageViews.values { view.removeFromSuperview() }
+        pageViews = [:]
+        show(nil)
         for pane in scrolled.keys { endScroll(pane) }
         placePage()
     }
@@ -118,6 +147,7 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
             || before?.panes.map(\.x) != now.panes.map(\.x)
         if theme != painter.theme {
             painter.theme = theme
+            placeLooks()
             window?.appearance = NSAppearance(named: theme.isLight ? .aqua : .darkAqua)
         }
         if let cursor = now.cursor {
@@ -165,44 +195,127 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
         scrolled.removeValue(forKey: pane)?.removeFromSuperview()
     }
 
-    private func image(width: Int, height: Int, pixels: Data) -> CGImage? {
-        guard width > 0, height > 0, pixels.count >= width * height * 4,
-            let provider = CGDataProvider(data: pixels as CFData),
-            let space = CGColorSpace(name: CGColorSpace.sRGB)
-        else { return nil }
-        return CGImage(
-            width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
-            bytesPerRow: width * 4, space: space,
-            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue), provider: provider,
-            decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    // MARK: The boxes and the side panel
+
+    private func show(_ now: Boxes?) {
+        let found = now?.shown.lazy.compactMap { box -> (id: UInt64, held: Looks)? in
+            guard case .looks(let held) = box.what else { return nil }
+            return (box.id, held)
+        }.first
+        looks = found
+        placeLooks()
+        boxes?.show(now)
     }
 
-    /// Opens a PDF `switchboard look` showed in the desktop's viewer.
-    private func open(_ bytes: Data, _ name: String) {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "look-\(UUID())")
-        let file = folder.appending(path: (name as NSString).lastPathComponent)
-        guard file.pathExtension.lowercased() == "pdf" else { return }
-        do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try bytes.write(to: file)
-            NSWorkspace.shared.open(file)
-        } catch {
-            NSAlert(error: error).runModal()
+    private func placeLooks() {
+        guard let looks else {
+            looksView?.removeFromSuperview()
+            looksView = nil
+            return
         }
+        let view = looksView ?? KeyView(typing: typing, takesKeys: false)
+        if looksView == nil {
+            view.fills()
+            // Under the boxes.
+            addSubview(view, positioned: .below, relativeTo: nil)
+            looksView = view
+        }
+        let shown = LooksView(
+            looks: looks.held, pictures: pictures, scroller: pdfScroller,
+            openLink: { [weak self] in self?.openLink($0, nil) },
+            act: { [weak self] in self?.send(.act(box: looks.id, $0)) })
+        let frame = rect(looks.held.x, looks.held.y, looks.held.cols, looks.held.rows)
+        view.holes = looks.held.under.filter { $0.count == 4 }.map {
+            rect($0[0], $0[1], $0[2], $0[3]).offsetBy(dx: -frame.minX, dy: -frame.minY)
+        }
+        view.show(shown.mask(Holed(holes: view.holes)), look: Look(theme: painter.theme))
+        view.frame = frame
     }
 
     private func placePage() {
-        guard let screen, let page = screen.tab.flatMap({ pages[$0] }),
-            let area = screen.panes.first(where: { $0.pane == page.pane }), !area.covered,
-            area.rows > 1
-        else {
-            pageView.isHidden = true
-            return
+        let page = screen?.tab.flatMap { tab in pages[tab].map { (tab, $0) } }
+        let area = page.flatMap { page in
+            screen?.panes.first { $0.pane == page.1.pane && !$0.covered && $0.rows > 1 }
         }
-        // Its first row is the browser view's header.
-        pageView.frame = rect(area.x, area.y + 1, area.cols, area.rows - 1)
-        pageView.show(page, background: painter.theme.background)
-        pageView.isHidden = false
+        for (tab, view) in pageViews where tab != page?.0 || area == nil { view.isHidden = true }
+        guard let (tab, shown) = page, let area else { return keepKeys(nil, nil) }
+        let view = pageViews[tab] ?? open(shown, in: tab)
+        view.frame = rect(area.x, area.y, area.cols, area.rows)
+        view.show(shown, background: painter.theme.background)
+        view.isHidden = false
+        keepKeys(area.focused == true ? shown.pane : nil, view)
+    }
+
+    private func open(_ page: Page, in tab: Int) -> PageView {
+        let view = PageView(
+            pane: page.pane,
+            moved: { [weak self] address in
+                guard let self else { return }
+                pages[tab] = pages[tab].map { Page(pane: $0.pane, address: address) }
+                send(.page(tab: tab, address: address))
+            },
+            typed: { [weak self] in self?.send(.go(tab: tab, typed: $0)) },
+            openLink: { [weak self] in self?.openLink($0, $1) },
+            close: { [weak self] in self?.send(.shut(tab: tab)) })
+        pageViews[tab] = view
+        addSubview(view, positioned: .below, relativeTo: nil)
+        return view
+    }
+
+    /// Gives the page the keys as the server gives them its pane, and takes
+    /// them back as it takes them away.
+    private func keepKeys(_ pane: Int?, _ view: PageView?) {
+        // A page closed with the keys leaves them to no view.
+        if pane == nil, window?.firstResponder === window { window?.makeFirstResponder(self) }
+        let isHeldByHidden = pageViews.values.contains { $0.isHidden && $0.hasKeys }
+        if pane == pageWithKeys, !isHeldByHidden { return }
+        pageWithKeys = pane
+        if pane != nil, let view {
+            if !view.hasKeys { view.takeKeys() }
+        } else if isHeldByHidden || view?.hasKeys == true {
+            window?.makeFirstResponder(self)
+        }
+    }
+
+    /// PDFKit takes the mouse over its pages, and the keys after a click: a
+    /// press there chooses the PDF as one on a picture does, a right one
+    /// opens its menu, and the keys stay the server's.
+    private func pdfTakes(_ event: NSEvent) -> Bool {
+        guard let window, event.window === window, let looks, let looksView else { return false }
+        if event.type == .keyDown {
+            let held = window.firstResponder as? NSView
+            if held?.isDescendant(of: looksView) == true, typing.press(of: event) != .mac {
+                window.makeFirstResponder(self)
+            }
+            return false
+        }
+        guard let hit = window.contentView?.hitTest(event.locationInWindow),
+            let at = pdfScroller.place(of: hit)
+        else { return false }
+        let isMenu = event.type == .rightMouseDown || event.modifierFlags.contains(.control)
+        if isMenu || at != looks.held.chosen { send(.act(box: looks.id, isMenu ? .take(at) : .go(at))) }
+        return isMenu
+    }
+
+    /// What a page is typed or clicked that isn't the page's: the workspace's
+    /// keys, which have Cmd, and the view's own. A click gives its pane
+    /// the focus on its way.
+    private func pageTakes(_ event: NSEvent) -> Bool {
+        guard let window, event.window === window, let tab = screen?.tab,
+            let view = pageViews[tab], !view.isHidden
+        else { return false }
+        guard event.type == .keyDown else {
+            let hit = window.contentView?.hitTest(event.locationInWindow)
+            if hit?.isDescendant(of: view) == true, pageWithKeys != view.pane {
+                send(.pane(view.pane))
+            }
+            return false
+        }
+        guard view.hasKeys, case .key(let key) = typing.press(of: event) else { return false }
+        if view.press(key) { return true }
+        guard key.mods.alt else { return false }
+        typing.send(.key(key))
+        return true
     }
 
     // MARK: Its size
@@ -232,6 +345,8 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
             send(.resize(size))
         }
         placePage()
+        placeLooks()
+        boxes?.layOut()
         needsDisplay = true
     }
 
@@ -296,7 +411,10 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
         for (y, row) in cells.rows.enumerated() where needsToDraw(rect(0, y, cells.cols, 1)) {
             painter.draw(withCursor(row, y), at: rect(0, y, 1, 1).origin, in: context)
         }
-        for placed in screen?.pictures ?? [] { draw(placed, context) }
+        for placed in screen?.pictures ?? []
+        where needsToDraw(rect(placed.x, placed.y, placed.cols, placed.rows)) {
+            pictures.draw(placed, in: context, rect: rect)
+        }
         drawThinCursor(context)
         drawComposed()
     }
@@ -317,7 +435,9 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
     }
 
     private var cursor: Cursor? { screen?.cursor }
-    private var hasKeys: Bool { window?.isKeyWindow == true }
+    private var hasKeys: Bool {
+        window?.isKeyWindow == true || boxes?.owns(NSApp.keyWindow) == true
+    }
 
     private func isBlock(_ cursor: Cursor) -> Bool {
         cursor.shape == .block || cursor.shape == .standard
@@ -356,29 +476,6 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
         }
     }
 
-    private func draw(_ placed: Placed, _ context: CGContext) {
-        let shown = rect(placed.x, placed.y, placed.cols, placed.rows)
-        guard needsToDraw(shown), let picture = pictures[placed.key], placed.from.count == 2,
-            placed.of.count == 2
-        else { return }
-        var box = rect(
-            placed.x - placed.from[0], placed.y - placed.from[1], placed.of[0], placed.of[1])
-        if !placed.stretched {
-            let size = CGSize(width: picture.width, height: picture.height)
-            let fit = min(box.width / size.width, box.height / size.height)
-            box = box.insetBy(
-                dx: (box.width - size.width * fit) / 2, dy: (box.height - size.height * fit) / 2)
-        }
-        context.saveGState()
-        context.clip(to: shown)
-        context.interpolationQuality = .high
-        // An image is drawn with y growing up.
-        context.translateBy(x: box.minX, y: box.maxY)
-        context.scaleBy(x: 1, y: -1)
-        context.draw(picture, in: CGRect(origin: .zero, size: box.size))
-        context.restoreGState()
-    }
-
     private func redrawCursor(_ cursor: Cursor?) {
         guard let cursor else { return }
         // Its row, since a ligature it was in joins again.
@@ -396,56 +493,61 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
         }
     }
 
-    /// The window took or lost the keys.
+    private var sentFocus: Bool?
+
+    /// A window of the app's took or lost the keys, which the server is told
+    /// of the app as a whole.
     func focusChanged() {
         if !hasKeys { commitComposed() }
-        send(.focus(hasKeys))
+        let isInFront = NSApp.isActive && NSApp.keyWindow != nil
+        if isInFront != sentFocus {
+            sentFocus = isInFront
+            send(.focus(isInFront))
+        }
         isCursorOn = true
         redrawCursor(cursor)
         startBlinking()
     }
 
+    // MARK: What is being composed
+
+    /// At the cursor, or where it last was while the program hides it,
+    /// moved left to fit the window.
+    override var composedRect: NSRect {
+        if let inBox = boxes?.composedRect { return inBox }
+        // A box drawn in cells over the panes has a cursor of its own.
+        let isUnderBox = screen?.cursor == nil && screen?.panes.contains { $0.covered } == true
+        let cursor = (isUnderBox ? cells.fieldCursor : nil) ?? lastCursor
+        let at = rect(cursor.x, cursor.y, 1, 1)
+        let width = painter.composed(composed).size().width.rounded(.up)
+        let x = max(0, min(at.minX, bounds.width - width))
+        return NSRect(x: x, y: at.minY, width: max(width, at.width), height: at.height)
+    }
+
+    override func redrawComposed() {
+        boxes?.compose(composed)
+        if !composed.isEmpty { setNeedsDisplay(composedRect) }
+    }
+
+    private func drawComposed() {
+        if composed.isEmpty || boxes?.composedRect != nil { return }
+        let rect = composedRect
+        painter.theme.background.nsColor.setFill()
+        rect.fill()
+        painter.composed(composed).draw(in: rect)
+    }
+
     // MARK: The keyboard
 
-    private func press(of event: NSEvent) -> KeyMap.Press {
-        KeyMap.press(for: event, keys: keys, isEasy: screen?.easy == true)
-    }
+    override func willType() { settleFocused() }
+    override func takes(_ key: Key) -> Bool { scrollsPDF(key) }
 
-    override func keyDown(with event: NSEvent) {
-        let press = press(of: event)
-        if press == .mac { return super.keyDown(with: event) }
-        NSCursor.setHiddenUntilMouseMoves(true)
-        // What is being composed has every key until it is done.
-        if press == .text || hasMarkedText() { return compose(event) }
-        sendKey(press)
-    }
-
-    func sendKey(_ press: KeyMap.Press) {
-        settleFocused()
-        switch press {
-        case .key(let key): send(.key(key))
-        case .program(let key): send(.program(key))
-        case .text, .mac: break
-        }
-    }
-
-    /// The keys macOS would take for a control or a menu: any with Ctrl, a
-    /// function key, and Cmd's but for those left to it.
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let press = press(of: event)
-        let isCommand = event.modifierFlags.contains(.command)
-        var isOurs = event.modifierFlags.contains(.control)
-        if case .key(let key) = press, case .function = key.code { isOurs = true }
-        guard isCommand ? press != .mac : isOurs, window?.firstResponder === self else {
-            return super.performKeyEquivalent(with: event)
-        }
-        if isCommand {
-            commitComposed()
-            sendKey(press)
-        } else {
-            keyDown(with: event)
-        }
-        return true
+    /// The chosen PDF's pages, which only the app has, move by its keys.
+    private func scrollsPDF(_ key: Key) -> Bool {
+        guard let held = looks?.held, let chosen = held.chosen, boxes?.isBlocking == false,
+            held.items.indices.contains(chosen), held.items[chosen].pdf
+        else { return false }
+        return pdfScroller.press(key, at: chosen, isAlone: held.items.count == 1)
     }
 
     /// Only easy mode has something to cut, and takes the key itself.
@@ -454,13 +556,6 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
     }
 
     @objc func copy(_ sender: Any?) { send(.copy) }
-
-    @objc func paste(_ sender: Any?) {
-        guard let text = NSPasteboard.general.string(forType: .string) else { return }
-        commitComposed()
-        settleFocused()
-        send(.paste(text))
-    }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
@@ -481,6 +576,7 @@ final class WorkspaceView: NSView, NSMenuItemValidation, NSFontChanging {
     /// The pane a drop would be typed into: none under a box, which would
     /// hide it.
     private func target(of drag: NSDraggingInfo) -> Int? {
+        guard boxes?.isBlocking != true else { return nil }
         let area = pane(at: convert(drag.draggingLocation, from: nil))
         return area.flatMap { $0.covered ? nil : $0.pane }
     }

@@ -38,7 +38,7 @@ use super::shown::{self, Shown};
 use super::{ViewsEvent, page, seen};
 use crate::integrations::{github, linear};
 use crate::items::Item;
-use crate::mux::part::{Ctx, CtxExt, Part};
+use crate::mux::part::{Answers, Ctx, CtxExt, Part};
 use crate::mux::server::{ClientId, Event};
 use crate::mux::{Direction, PaneId, TabId};
 use crate::net::{self, ErrorKind};
@@ -960,28 +960,19 @@ impl Views {
     }
 
     /// Says something on `client` from off the task.
-    fn say_later(tx: &tokio::sync::mpsc::UnboundedSender<Event>, client: ClientId, text: String) {
-        let _ = tx.send(Event::to::<Views>(ViewsEvent::Say { client, text }));
+    fn say_later(tx: &Answers, client: ClientId, text: String) {
+        tx.send(Event::to::<Views>(ViewsEvent::Say { client, text }));
     }
 
     /// `open_link` from a task off the server's.
-    fn open_link_later(
-        tx: &tokio::sync::mpsc::UnboundedSender<Event>,
-        client: ClientId,
-        url: String,
-    ) {
+    fn open_link_later(tx: &Answers, client: ClientId, url: String) {
         Self::open_where_later(tx, client, url, false);
     }
 
     /// A link opened later, in the browser view beside the client's pane
     /// when `beside`, else as `open_link` opens one.
-    fn open_where_later(
-        tx: &tokio::sync::mpsc::UnboundedSender<Event>,
-        client: ClientId,
-        url: String,
-        beside: bool,
-    ) {
-        let _ = tx.send(Event::to::<Views>(ViewsEvent::Open {
+    fn open_where_later(tx: &Answers, client: ClientId, url: String, beside: bool) {
+        tx.send(Event::to::<Views>(ViewsEvent::Open {
             client,
             url,
             beside,
@@ -1052,15 +1043,15 @@ impl Views {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        let tx = ctx.queue();
+        let tx = ctx.answers(client);
         runtime.spawn_blocking(move || {
             let words = links::opening_words(&url, &links::Via::Link);
-            let _ = tx.send(Event::to::<Views>(ViewsEvent::Opening {
+            tx.send(Event::to::<Views>(ViewsEvent::Opening {
                 client,
                 words: words.clone(),
             }));
             let shown = links::open_url_watched(&url, &links::Via::Link).map_err(|e| e.to_string());
-            let _ = tx.send(Event::to::<Views>(ViewsEvent::Opened {
+            tx.send(Event::to::<Views>(ViewsEvent::Opened {
                 client,
                 words,
                 shown,
@@ -1112,7 +1103,7 @@ impl Views {
         let Some((_, _, dir)) = Self::here(ctx, client) else {
             return;
         };
-        let tx = ctx.queue();
+        let tx = ctx.answers(client);
         tokio::spawn(async move {
             let what = if repo { "the repository" } else { "the PR" };
             let repo_url = |r: github::Repo| format!("https://github.com/{r}");
@@ -1228,7 +1219,7 @@ impl Views {
             self.open_link_where(ctx, client, url, beside);
             return;
         }
-        let tx = ctx.queue();
+        let tx = ctx.answers(client);
         tokio::spawn(async move {
             match found.link("M-l open ticket").await {
                 Ok(Some(url)) => Self::open_where_later(&tx, client, url, beside),
@@ -1276,11 +1267,11 @@ impl Views {
             self.copy_said(ctx, client, &link);
             return;
         }
-        let tx = ctx.queue();
+        let tx = ctx.answers(client);
         tokio::spawn(async move {
             let said = match found.link("copy the ticket's URL").await {
                 Ok(Some(text)) => {
-                    let _ = tx.send(Event::to::<Views>(ViewsEvent::Copy { client, text }));
+                    tx.send(Event::to::<Views>(ViewsEvent::Copy { client, text }));
                     return;
                 }
                 Ok(None) => found.no_link_words(),
@@ -1295,12 +1286,12 @@ impl Views {
         let Some((_, _, dir)) = Self::here(ctx, client) else {
             return;
         };
-        let tx = ctx.queue();
+        let tx = ctx.answers(client);
         tokio::spawn(async move {
             let said = match github::pr_for_branch(&dir, "copy the PR").await {
                 Ok(Some(pr)) => {
                     let text = if url { pr.url } else { pr.number.to_string() };
-                    let _ = tx.send(Event::to::<Views>(ViewsEvent::Copy { client, text }));
+                    tx.send(Event::to::<Views>(ViewsEvent::Copy { client, text }));
                     return;
                 }
                 Ok(None) => "This branch has no pull request.".to_string(),
@@ -1316,7 +1307,7 @@ impl Views {
         let Some((_, _, dir)) = Self::here(ctx, client) else {
             return;
         };
-        let tx = ctx.queue();
+        let tx = ctx.answers(client);
         tokio::spawn(async move {
             let source = "open the merge queue";
             let queue = match github::pr_for_branch(&dir, source).await {
@@ -1361,7 +1352,7 @@ impl Views {
             Some(client),
             &format!("Looking up the Linear project for {id}..."),
         );
-        let tx = ctx.queue();
+        let tx = ctx.answers(client);
         tokio::spawn(async move {
             let said = match linear::project_url(&id, "open the ticket's project").await {
                 Ok(Some(url)) => {
@@ -1694,11 +1685,19 @@ impl Views {
         source: Source,
         rows: Vec<Found>,
     ) {
-        if let Some(c) = ctx.client_mut(client)
-            && let Some(b) = c.overlays.find_mut::<SearchBox>()
-            && b.answered(id, source, rows)
-        {
-            c.dirty = true;
+        let Some(c) = ctx.client_mut(client) else {
+            return;
+        };
+        // Either window may hold one.
+        for l in c.overlays.every_mut() {
+            if let Some(b) = l.overlay.as_mut().as_any_mut().downcast_mut::<SearchBox>()
+                && b.asks(id)
+            {
+                if b.answered(id, source, rows) {
+                    c.dirty = true;
+                }
+                return;
+            }
         }
     }
 
@@ -1879,11 +1878,7 @@ impl Views {
     /// tabs is: what it shows as text (`mission::view_text`), its chosen
     /// row's Slack thread after the row, and its rows in that order.
     fn in_front(ctx: &dyn Ctx, client: ClientId) -> Option<InFront> {
-        let m = ctx
-            .clients()
-            .get(&client)?
-            .overlays
-            .find::<crate::mission::Mission>()?;
+        let m = ctx.clients().get(&client)?.overlays.mission()?;
         let view = m.current()?;
         let chosen = m.chosen_item().map(|_| m.cursor as usize);
         let beside = m
@@ -1931,7 +1926,7 @@ impl Views {
     pub(crate) fn shown_in_mission(ctx: &dyn Ctx, client: ClientId) -> bool {
         ctx.clients()
             .get(&client)
-            .and_then(|c| c.overlays.find::<crate::mission::Mission>())
+            .and_then(|c| c.overlays.mission())
             .is_some_and(|m| m.current().is_some())
     }
 
@@ -2087,7 +2082,7 @@ impl Views {
             && !copy
         {
             let n = ctx.tab_number(tab);
-            if ctx.mission_open(client) {
+            if ctx.mission_in_front(client) {
                 ctx.mission_close(client);
             }
             ctx.go_to_tab(client, tab);
@@ -2138,7 +2133,7 @@ impl Views {
                     server.to_clipboard(Some(client), &n);
                     server.say(Some(client), &format!("Copied tab {n}"));
                 } else {
-                    if server.mission_open(client) {
+                    if server.mission_in_front(client) {
                         server.mission_close(client);
                     }
                     server.go_to_tab(client, tab);
@@ -2173,7 +2168,7 @@ impl Views {
             return;
         }
         // Read beside the tab's pane, which mission control would cover.
-        if ctx.mission_open(client) {
+        if ctx.mission_in_front(client) {
             ctx.mission_close(client);
         }
         let pane = Some(pane)
@@ -2353,12 +2348,12 @@ impl Views {
                 if !file.is_file() {
                     return server.say(Some(client), &format!("{} is gone", paths::tilde(&file)));
                 }
-                let tx = server.queue();
+                let tx = server.answers(client);
                 tokio::task::spawn_blocking(move || {
                     let opened = if folder {
                         crate::platform::reveal(&file)
                     } else if quick_look.contains(&target) {
-                        crate::mux::native::preview::show(&file, &tx)
+                        crate::mux::native::preview::show(&file, tx.queue())
                     } else {
                         crate::platform::open(&target)
                     };

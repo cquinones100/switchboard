@@ -37,4 +37,22 @@ final class CommandsTests: XCTestCase {
         XCTAssertEqual(menus.help.map(\.name), ["c"])
         XCTAssertEqual(menus.app.map(\.name), ["d"])
     }
+
+    func testKeysNamedInWordsAreInTheMacsMarksAsTheyArePressed() throws {
+        let table = try JSONDecoder().decode(
+            KeyTable.self,
+            from: JSONEncoder().encode(
+                Sample(bound: [[Key(.char("c"), Mods(alt: true, ctrl: true)), Key(.char("c"), Mods(alt: true))]])))
+        let marked = { KeyTable.marking(table, in: $0) }
+        XCTAssertEqual(marked("M-c or M-d, then M-N"), "⌃⌘C or ⌘D, then ⇧⌘N")
+        XCTAssertEqual(marked("C-M-u, M-Space and M-["), "⌃⌘U, ⌘Space and ⌘[")
+        XCTAssertEqual(marked("XM-b and C-l"), "XM-b and C-l")
+        XCTAssertEqual(marked("M-F4, M-PPage or M-1-9"), "⌘F4, ⌘⇞ or ⌘1-9")
+        XCTAssertEqual(marked("An M-series Mac, an M-dash"), "An M-series Mac, an M-dash")
+    }
+
+    private struct Sample: Encodable {
+        var kept: [Key] = []
+        let bound: [[Key]]
+    }
 }

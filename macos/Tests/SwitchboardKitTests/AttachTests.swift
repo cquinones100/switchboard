@@ -79,6 +79,8 @@ final class AttachTests: XCTestCase {
         var history: History?
         var keys: KeyTable?
         var commands: [Command] = []
+        var boxes: Boxes?
+        var mission: Mission?
         var end: Connection.End?
         var previewed: [String]?
         var isSpotlightOn: Bool?
@@ -100,6 +102,8 @@ final class AttachTests: XCTestCase {
             case .commands(let commands): self.commands = commands
             case .preview(let files): previewed = files
             case .spotlight(let on): isSpotlightOn = on
+            case .boxes(let boxes): self.boxes = boxes
+            case .mission(let mission): self.mission = mission
             default: break
             }
         }
@@ -195,6 +199,31 @@ final class AttachTests: XCTestCase {
             .compactMap { Int($0.map(\.text).joined().trimmingCharacters(in: .whitespaces)) }
         XCTAssertGreaterThan(given.count, area.rows)
         XCTAssertEqual(given, Array(given[0]..<given[0] + given.count))
+    }
+
+    func testABoxAndMissionControlAreDescribedAndTakeTheMouse() throws {
+        let server = try startServer()
+        let window = Window(server, home: home)
+        try wait("a prompt") { window.shows("$") }
+        window.connection?.send(.key(Key(.char("p"), Mods(alt: true))))
+        try wait("the palette") {
+            if case .list(let list) = window.boxes?.shown.first?.what { !list.rows.isEmpty } else { false }
+        }
+        let palette = try XCTUnwrap(window.boxes?.shown.first)
+        window.connection?.send(.act(box: palette.id, .close))
+        try wait("it closed") { window.boxes?.shown.isEmpty == true }
+
+        window.connection?.send(.key(Key(.char(" "), Mods(alt: true))))
+        try wait("mission control in front") {
+            window.boxes?.front == .mission && window.mission?.title == "Tabs"
+        }
+        XCTAssertEqual(window.mission?.groups.isEmpty, false)
+        window.connection?.send(.mission(.row(0)))
+        try wait("the tab's menu") {
+            if case .menu = window.boxes?.shown.first?.what { true } else { false }
+        }
+        window.connection?.send(.mission(.close))
+        try wait("it closed") { window.mission == nil && window.boxes?.front == .main }
     }
 
     /// A server standing in for one from before the native protocol.

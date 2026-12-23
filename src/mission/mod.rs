@@ -81,6 +81,8 @@
 //! - `settings_view`: the Settings view as a board: the
 //!   categories and your files at the left, the category in front's
 //!   options with their switches beside them.
+//! - `described`: what mission control shows as data, for the window a
+//!   native client draws it in.
 //! - `diagrams`: the Mermaid diagrams of the description beside the PR and
 //!   ticket boards, drawn as pictures off the server's task and kept.
 //! - `serve`: the server's side: opening it, its keys and mouse, the menus,
@@ -93,6 +95,7 @@ pub mod busy;
 pub mod calendar;
 pub mod choices;
 pub mod ci_view;
+pub mod described;
 pub mod diagrams;
 pub mod find_key;
 pub mod grid;
@@ -489,6 +492,8 @@ pub struct Mission {
     /// over it): the view and the item it was scrolled on, and its first
     /// line shown. Another view or item shows its pane from the top.
     pub side: Option<(usize, String, usize)>,
+    /// How a native client laid that pane out itself.
+    pub fits: Option<page::Fits>,
     /// The pane's scroll bar is being dragged (`Spot::PaneBar`), from where
     /// (`kit::scroll_grab`).
     pub pane_bar_drag: Option<crate::ui::kit::Grab>,
@@ -643,6 +648,7 @@ impl Mission {
             reopen_kind: Default::default(),
             alone: Default::default(),
             side: None,
+            fits: None,
             pane_bar_drag: None,
             side_widths: HashMap::new(),
             side_drag: None,
@@ -902,7 +908,7 @@ impl Mission {
     /// What the pane beside shows, which its scroll is kept for: the chosen
     /// item, or none (the Calendar's next day on an empty one); in the
     /// Reminders view with the chosen day too, which it may not be on.
-    fn side_key(&self) -> Option<String> {
+    pub(super) fn side_key(&self) -> Option<String> {
         if let Some(v) = self.current().filter(|v| v.id == reminders::ID) {
             return Some(reminders::scroll_key(self, v));
         }
@@ -1325,13 +1331,6 @@ impl Mission {
         out
     }
 
-    pub fn side_last(&self) -> Option<usize> {
-        self.hits.iter().find_map(|h| match h.spot {
-            Spot::Side(last) => Some(last),
-            _ => None,
-        })
-    }
-
     /// The view in front, after the tabs; `None` on the tabs.
     /// Whether the Usage view's services with no requests today are left
     /// out, as today's board leaves them (the week's board and the plain
@@ -1752,9 +1751,11 @@ pub enum After {
 pub enum MissionEvent {
     /// Time for the spinners to turn.
     Spin,
-    /// An option at work under the busy box has done: what to say of it.
+    /// An option at work under the busy box has done: the box, and what to
+    /// say of it.
     Done {
         client: ClientId,
+        busy: Option<u64>,
         note: Option<String>,
         after: Option<After>,
     },
@@ -1782,6 +1783,8 @@ pub enum MissionEvent {
     /// several shown, or what was done said.
     Reanswer {
         client: ClientId,
+        /// The window it was answered in.
+        window: Option<crate::ui::windows::Window>,
         tab: TabId,
         note: String,
     },
@@ -1801,7 +1804,11 @@ pub enum MissionEvent {
     },
     /// An Inbox notification marked read in Linear as its menu closed, or
     /// why it couldn't be.
-    InboxRead { id: String, error: Option<String> },
+    InboxRead {
+        client: ClientId,
+        id: String,
+        error: Option<String>,
+    },
     /// The note items that name a Calendar event, by its item's id.
     CalendarNotes(String, Vec<calendar::NoteLine>),
     /// The worktrees no tab is in, from wherever they are known; `None`

@@ -27,6 +27,7 @@
 //! something (a browser, Linear, git) runs in a task of its own under the
 //! busy box and answers with its part's event.
 
+use crate::mux::native::boxes;
 use crate::mux::part::Ctx as _;
 use crate::mux::part::CtxExt;
 use crate::sidebar::history::Sidebar;
@@ -55,6 +56,7 @@ use crate::sidebar::text::SPINNER_MS;
 use crate::tabs::TabNames;
 use crate::ui::kit::nav::{self, Move};
 use crate::ui::menu::{Filter, Filtered};
+use crate::ui::windows::Window;
 use crate::ui::{Confirm, Menu, MenuOption, Outcome, Theme};
 use crate::usage::ViewKind;
 use crate::{paths, settings, util};
@@ -264,8 +266,8 @@ impl Server {
 
     /// M-Space: mission control, or, when it is open, closed.
     pub fn toggle_mission(&mut self, client: ClientId) {
-        if self.mission_open(client) {
-            self.mission_close(client);
+        if self.mission_in_front(client) {
+            self.leave_mission(client, |s, c| s.mission_close(c));
         } else {
             self.open_mission(client, Opening::Tabs);
         }
@@ -278,6 +280,15 @@ impl Server {
             .is_some_and(|c| c.overlays.find::<Mission>().is_some())
     }
 
+    /// Whether mission control is open in the window that has the keys: a
+    /// native client's has one of its own, and leaves the workspace's as it
+    /// is without it.
+    pub fn mission_in_front(&self, client: ClientId) -> bool {
+        self.clients
+            .get(&client)
+            .is_some_and(|c| c.overlays.mission().is_some())
+    }
+
     /// Opens mission control on a client (or brings the one open there to
     /// the view asked for).
     pub fn open_mission(&mut self, client: ClientId, how: Opening) {
@@ -285,6 +296,12 @@ impl Server {
             return;
         }
         let fresh = !self.mission_open(client);
+        if self.is_native(client)
+            && let Some(c) = self.clients.get_mut(&client)
+        {
+            c.overlays.bring(Window::Mission);
+            c.dirty = true;
+        }
         if fresh {
             let mut m = Mission::new();
             m.side_widths = super::side_widths();
@@ -492,15 +509,51 @@ impl Server {
         self.mission_prepare(client);
     }
 
+    /// Does `then`, which closes mission control with whatever is open over
+    /// it, or those boxes alone: after a question when one of them holds
+    /// what would be lost, which a second close leaves to be answered, and
+    /// not at all while a wait is up, which no key closes either (what a
+    /// refused Slack reply opens again belongs over mission control).
+    pub(crate) fn leave_mission(
+        &mut self,
+        client: ClientId,
+        then: impl FnOnce(&mut Server, ClientId) + Send + 'static,
+    ) {
+        const ASKS: &str = "leave-mission";
+        let Some(c) = self.clients.get(&client) else {
+            return;
+        };
+        let layers = c.overlays.layers.iter().rev();
+        let over: Vec<_> = layers
+            .map(|l| &l.overlay)
+            .take_while(|o| o.kind() != "mission")
+            .collect();
+        if !c.overlays.kinds().contains(&"mission") {
+            return then(self, client);
+        }
+        if over.iter().any(|o| ["busy", ASKS].contains(&o.kind())) {
+            return;
+        }
+        if !over.iter().any(|o| o.unsaved()) {
+            return then(self, client);
+        }
+        let question = "Lose what isn't saved in the box over mission control?";
+        let question = Confirm::new(question).named(ASKS);
+        self.ask(client, question, |server, client, yes| {
+            if yes {
+                then(server, client);
+            }
+        });
+    }
+
     /// Closes mission control on a client, and whatever is open over it.
     pub fn mission_close(&mut self, client: ClientId) {
         let Some(c) = self.clients.get(&client) else {
             return;
         };
-        let kinds = c.overlays.kinds();
-        let Some(at) = kinds.iter().position(|k| *k == "mission") else {
+        if !c.overlays.kinds().contains(&"mission") {
             return;
-        };
+        }
         let leaving = c.overlays.find::<Mission>().map(left).unwrap_or_default();
         let shown = c
             .overlays
@@ -508,13 +561,25 @@ impl Server {
             .filter(|m| m.walk_unsettled())
             .map(Mission::view_shown);
         self.settle_view_left(client, shown);
-        let above: Vec<&'static str> = kinds[at + 1..].to_vec();
-        for kind in above.into_iter().rev() {
-            self.close_overlays(client, kind);
-        }
+        self.close_over_mission(client);
         self.close_overlays(client, "mission");
         for then in leaving {
             then(self);
+        }
+    }
+
+    /// Closes the boxes over mission control, which stays.
+    pub(crate) fn close_over_mission(&mut self, client: ClientId) {
+        // One that closing opens in its place (a reply's box behind its
+        // question) goes too, rather than staying up over the pane.
+        for _ in 0..9 {
+            let layers = self.clients.get(&client).map(|c| &c.overlays.layers);
+            let top = layers.and_then(|l| l.last());
+            let Some(over) = top.filter(|l| l.overlay.kind() != "mission") else {
+                break;
+            };
+            let id = over.id;
+            self.close_layers(client, |l| l.id == id);
         }
     }
 
@@ -563,7 +628,7 @@ impl Server {
     }
 
     /// What the last action did, in mission control's footer when it is
-    /// open, else in a box.
+    /// open and has the keys, else in a box.
     pub fn mission_note(&mut self, client: ClientId, note: impl Into<String>) {
         let note = note.into();
         if note.trim().is_empty() {
@@ -577,7 +642,11 @@ impl Server {
             usize::from(c.cols.saturating_sub(side))
         });
         let cut = crate::ui::draw::width(&note) + 2 > room;
-        match self.mission_mut(client) {
+        // Behind the workspace, in a native client's window of its own, its
+        // footer may be out of sight.
+        let has_keys = |c: &crate::mux::server::Client| c.overlays.mission().is_some();
+        let in_front = self.clients.get(&client).is_some_and(has_keys);
+        match self.mission_mut(client).filter(|_| in_front) {
             Some(m) => {
                 m.note = Some(note.clone());
                 if let Some(c) = self.clients.get_mut(&client) {
@@ -788,6 +857,12 @@ impl Server {
             .and_then(|c| self.session(&c.session))
             .map_or(0, |s| s.main_area().x)
             .min(cols.saturating_sub(1));
+        // In a native client's window, drawn off the screen, with its list
+        // of views a column of its own.
+        let (cols, rows, left) = match self.is_native(client) {
+            true => (boxes::COLS, boxes::ROWS, 0),
+            false => (cols, rows, left),
+        };
         let screens = self.mission_screens();
         let boxed = self.mission_boxed(client);
         let Some(mut m) = self.take_mission(client) else {
@@ -1256,9 +1331,12 @@ impl Server {
                 self.part_mut::<MissionState>().spin_pending = false;
                 let mut again = false;
                 for c in self.clients.values_mut() {
-                    let kinds = c.overlays.kinds();
-                    let busy = kinds.contains(&"busy");
-                    let cards = c.overlays.top() == Some("mission")
+                    let busy = c.overlays.every().any(|l| l.overlay.kind() == "busy");
+                    let on_top = |w| {
+                        let top = c.overlays.of(w).last();
+                        top.is_some_and(|l| l.overlay.kind() == "mission")
+                    };
+                    let cards = [Window::Main, Window::Mission].into_iter().any(on_top)
                         && c.overlays.find::<Mission>().is_some_and(|m| {
                             (m.view == 0 || m.grid_has(super::grid::TABS))
                                 && m.snap.tabs.iter().any(|t| {
@@ -1275,11 +1353,16 @@ impl Server {
                 }
             }
             MissionEvent::Relabel { client, text } => {
-                if let Some(c) = self.clients.get_mut(&client)
-                    && let Some(busy) = c.overlays.find_mut::<Busy>()
-                {
-                    busy.set_text(text);
-                    c.dirty = true;
+                // The window it was asked in, whose busy box is its own: the
+                // other may have one too.
+                if let Some(c) = self.clients.get_mut(&client) {
+                    let mut own = c.overlays.layers.iter_mut();
+                    if let Some(busy) =
+                        own.find_map(|l| l.overlay.as_mut().as_any_mut().downcast_mut::<Busy>())
+                    {
+                        busy.set_text(text);
+                        c.dirty = true;
+                    }
                 }
             }
             // On mission control's footer while its launch is still the one
@@ -1305,10 +1388,11 @@ impl Server {
             }
             MissionEvent::Done {
                 client,
+                busy,
                 note,
                 after,
             } => {
-                self.close_overlays(client, "busy");
+                self.close_layers(client, |l| Some(l.id) == busy);
                 if let Some(after) = after {
                     self.mission_after(client, after);
                 }
@@ -1317,13 +1401,20 @@ impl Server {
                 }
             }
             MissionEvent::Press { pane, presses } => self.press(pane, presses),
-            MissionEvent::Reanswer { client, tab, note } => {
+            MissionEvent::Reanswer {
+                client,
+                tab,
+                window,
+                note,
+            } => {
                 let found = self.prompt_of(tab);
-                if found.is_some() && self.clients.contains_key(&client) {
-                    self.open_answer(client, tab, Some(note));
-                } else {
-                    self.mission_note(client, note);
-                }
+                self.in_window(client, window, |server| {
+                    if found.is_some() && server.clients.contains_key(&client) {
+                        server.open_answer(client, tab, Some(note));
+                    } else {
+                        server.mission_note(client, note);
+                    }
+                });
             }
             MissionEvent::TabSuggested(answered) => self.tab_suggested(*answered),
             MissionEvent::Worktrees(found, landings) => {
@@ -1355,8 +1446,8 @@ impl Server {
                 value,
                 last,
             } => super::inbox_view::ticket_read(self, ticket, value, last),
-            MissionEvent::InboxRead { id, error } => {
-                super::inbox_view::marked_read(self, id, error)
+            MissionEvent::InboxRead { client, id, error } => {
+                super::inbox_view::marked_read(self, client, id, error)
             }
             MissionEvent::CalendarNotes(id, lines) => {
                 self.part_mut::<MissionState>().calendar_notes_busy = false;
@@ -1501,7 +1592,7 @@ impl Server {
         let Some(c) = self.clients.get(&client) else {
             return Some(parsed);
         };
-        if c.overlays.find::<Mission>().is_none() {
+        if c.overlays.mission().is_none() {
             return Some(parsed);
         }
         // A tip over it closes on any key, which goes on to mission control
@@ -1509,7 +1600,7 @@ impl Server {
         let kinds = c.overlays.kinds();
         let key = matches!(parsed.input, Input::Key(_));
         if key && kinds.ends_with(&["mission", "tip"]) {
-            self.close_overlays(client, "tip");
+            self.close_own(client, "tip");
         }
         let top = self
             .clients
@@ -1523,7 +1614,7 @@ impl Server {
             .is_some_and(|c| c.overlays.top() == Some("find-key"));
         match &parsed.input {
             Input::Key(k) if Some(*k) == close_key && !finding => {
-                self.mission_close(client);
+                self.leave_mission(client, |s, c| s.mission_close(c));
                 None
             }
             _ if !top => Some(parsed),
@@ -2142,6 +2233,11 @@ impl Server {
         let mouse = Mouse { col, ..mouse };
         let then = mouse_in(m, mouse);
         save_side(m);
+        self.mission_then(client, then);
+    }
+
+    /// Does what the mouse asked of mission control.
+    fn mission_then(&mut self, client: ClientId, then: Then) {
         match then {
             Then::Nothing => {}
             Then::Redraw => self.mission_dirty(client),
@@ -2276,6 +2372,109 @@ impl Server {
         show_view(m, view);
         self.mission_prepare(client);
         self.mission_dirty(client);
+    }
+
+    /// What the mouse did in a native client's window of mission control
+    /// (`described::Act`), as a click on the same part does in a terminal.
+    pub(crate) fn mission_act(&mut self, client: ClientId, act: super::described::Act) {
+        use super::described::Act;
+        // Said as it lays it out, whichever window has the keys.
+        if let Act::Fits { last, rows } = act {
+            if let Some(m) = self.mission_mut(client) {
+                m.lay_side(last, rows);
+            }
+            return self.mission_dirty(client);
+        }
+        let Some(c) = self.clients.get_mut(&client) else {
+            return;
+        };
+        // Its own window's, whichever has the keys, unless a box covers it.
+        if let Act::Scroll(lines) = act {
+            let on_top = c.overlays.of(Window::Mission).last();
+            if on_top.is_some_and(|l| l.overlay.kind() == "mission")
+                && let Some(m) = self.mission_mut(client)
+            {
+                let last = m.side_last().unwrap_or(0);
+                m.scroll_side(lines as isize, last);
+                save_side(m);
+            }
+            self.mission_dirty(client);
+            return self.mission_changed();
+        }
+        c.overlays.bring(Window::Mission);
+        c.overlays.settle();
+        c.dirty = true;
+        self.forget_coming(client);
+        // A box over it has the mouse, as it has the keys.
+        let covered = self
+            .clients
+            .get(&client)
+            .is_none_or(|c| c.overlays.top() != Some("mission"));
+        if covered {
+            if act == Act::Close {
+                self.leave_mission(client, |s, c| s.mission_close(c));
+            }
+            return;
+        }
+        let Some(m) = self.mission_mut(client) else {
+            return;
+        };
+        super::nav::end_typing(m);
+        let views = m.snap.views.len();
+        let nowhere = Mouse {
+            kind: MouseKind::Press,
+            button: MouseButton::Left,
+            col: u16::MAX,
+            row: 0,
+            mods: Mods::NONE,
+        };
+        let then = match act {
+            Act::Fits { .. } | Act::Scroll(_) => Then::Nothing,
+            Act::Close => Then::Close,
+            Act::View(at) | Act::ViewMenu(at) if at > views => Then::Nothing,
+            Act::View(at) => {
+                m.focus = None;
+                m.jump = None;
+                if let Some(f) = m.filter.as_mut() {
+                    f.keep();
+                }
+                show_view(m, at);
+                Then::Prepare
+            }
+            Act::ViewMenu(at) => {
+                m.focus = None;
+                m.jump = None;
+                if let Some(f) = m.filter.as_mut() {
+                    f.keep();
+                }
+                if at != m.view {
+                    show_view(m, at);
+                    self.mission_prepare(client);
+                }
+                Then::Press(Key::new(KeyCode::Char('m'), Mods::NONE))
+            }
+            Act::Filter => left_press(m, nowhere, Spot::Filter),
+            Act::ViewsFilter => {
+                m.nav_filter.get_or_insert_default().open();
+                Then::Redraw
+            }
+            Act::Row(at) => left_press(m, nowhere, Spot::Index(at as isize)),
+            Act::RowMenu(at) => right_press(m, nowhere, Some(Spot::Index(at as isize))),
+            Act::Cell(cell) => left_press(m, nowhere, Spot::Cell(cell)),
+            Act::CellRow(cell, at) => {
+                left_press(m, nowhere, Spot::Cell(cell));
+                choose_row(m, at as isize)
+            }
+            Act::Resize(cols) => {
+                m.set_side_width(cols);
+                Then::Redraw
+            }
+        };
+        if let Some(m) = self.mission_mut(client) {
+            save_side(m);
+        }
+        self.mission_then(client, then);
+        self.mission_changed();
     }
 
     /// Draws a client's mission control again.
@@ -3287,12 +3486,12 @@ impl Server {
             Do::Open(url) => {
                 // The busy box says where it is opening as soon as that is
                 // read, and lasts until the browser comes to the front.
-                let tx = self.tx.clone();
+                let tx = self.answers(client);
                 let via = crate::links::Via::Link;
                 self.mission_busy(client, label, None, open_under_busy(tx, client, url, via));
             }
             Do::OpenCalendar(url) => {
-                let tx = self.tx.clone();
+                let tx = self.answers(client);
                 let via = crate::links::Via::Calendar;
                 self.mission_busy(client, label, None, open_under_busy(tx, client, url, via));
             }
@@ -3720,12 +3919,15 @@ impl Server {
             return;
         }
         self.open(client, Box::new(Busy::new(format!("{label}…"))), None);
+        let opened = self.clients.get(&client);
+        let busy = opened.and_then(|c| c.overlays.layers.last()).map(|l| l.id);
         self.mission_spin_later();
-        let tx = self.tx.clone();
+        let tx = self.answers(client);
         tokio::spawn(async move {
             let (note, after) = work.await;
-            let _ = tx.send(Event::to::<MissionState>(MissionEvent::Done {
+            tx.send(Event::to::<MissionState>(MissionEvent::Done {
                 client,
+                busy,
                 note,
                 after,
             }));
@@ -3762,7 +3964,7 @@ impl Server {
                 // so with mission control open a box says it whole too, as
                 // `SlackUnshown` does.
                 if let Some(said) = token_refused
-                    && self.mission_open(client)
+                    && self.mission_in_front(client)
                 {
                     self.say(Some(client), &said);
                 }
@@ -3780,10 +3982,10 @@ impl Server {
                 token_refused,
             } => {
                 // The footer says why the token wasn't used, as a send does,
-                // while there is one: with mission control closed the draft's
+                // while there is one: with it not in this window the draft's
                 // box says it alone, rather than a second box over it.
                 if let Some(unused) = &token_refused
-                    && self.mission_open(client)
+                    && self.mission_in_front(client)
                 {
                     self.mission_note(client, unused.clone());
                 }
@@ -4087,12 +4289,14 @@ impl Server {
                         .filter(|p| **p == screen::Press::Settle)
                         .count();
                     let settle = Duration::from_millis(screen::PASTE_SETTLE_MS);
+                    let window = self.clients.get(&client).map(|c| c.overlays.front());
                     self.press(pane, presses);
                     self.send_later(
                         REANSWER_AFTER + settle * pauses as u32,
                         Event::to::<MissionState>(MissionEvent::Reanswer {
                             client,
                             tab,
+                            window,
                             note: screen::answer_said(&a),
                         }),
                     );
@@ -4632,175 +4836,178 @@ fn mouse_in(m: &mut Mission, mouse: Mouse) -> Then {
             Then::Nothing
         }
         (MouseKind::Press, MouseButton::Left) => {
-            let Some(spot) = hit else {
-                return Then::Nothing;
-            };
-            // A key on the footer is pressed as typed, the focus kept for it.
-            if let Spot::Key(key) = spot {
-                m.hover = None;
-                // The click is the key, never the one Tab's focus is on.
-                m.focus = None;
-                // A key acts on the chosen row or the view: a filter being
-                // typed is kept, done typing, rather than given the key; the
-                // filter's own footer (the arrows move, Enter keeps it, esc
-                // clears it) takes its key as typed, the filter typing on.
-                let filters_own = m.filter.as_ref().is_some_and(|f| f.is_open())
-                    && matches!(
-                        key.code,
-                        KeyCode::Enter | KeyCode::Esc | KeyCode::Up | KeyCode::Down
-                    );
-                if !filters_own && let Some(f) = m.filter.as_mut() {
-                    f.keep();
-                }
-                return Then::Press(key);
-            }
-            // A click puts away the focus ring Tab draws, and the light.
-            m.focus = None;
-            m.hover = None;
-            // A click in one of the view's panes gives it the focus, as
-            // `C-w` and a direction do.
-            // A row drawn in the pane beside (a reminder in the Reminders
-            // detail) gives that pane the focus.
-            let in_side = m.hits.iter().any(|h| {
-                matches!(h.spot, Spot::Side(_))
-                    && h.y == mouse.row
-                    && (h.x0..=h.x1).contains(&mouse.col)
-            });
-            let pane = match spot {
-                Spot::Index(_) if in_side => Some(Pane::Beside),
-                // A picture may be the list's thumbnail or the thread's, so
-                // it leaves the focus where it is.
-                Spot::Side(_) | Spot::PaneBar { .. } => Some(Pane::Beside),
-                Spot::Category(_) => Some(Pane::Panel),
-                Spot::Choose(_)
-                    if m.current()
-                        .and_then(|v| mission_view::of(v.id))
-                        .is_some_and(|own| own.panel_at(m, mouse.col)) =>
-                {
-                    Some(Pane::Panel)
-                }
-                Spot::Index(_)
-                | Spot::Menu(_)
-                | Spot::Part(..)
-                | Spot::Check(..)
-                | Spot::Day(_)
-                | Spot::Choose(_) => Some(Pane::List),
-                _ => None,
-            };
-            if let Some(pane) = pane {
-                m.pane = Some((m.view, pane));
-                // Another pane takes the keys from a filter being typed,
-                // its words kept.
-                if pane != Pane::List
-                    && let Some(f) = m.filter.as_mut()
-                {
-                    f.keep();
-                }
-            }
-            match spot {
-                Spot::Close => Then::Close,
-                Spot::Filter => {
-                    m.filter.get_or_insert_default().open();
-                    // What the filter finds is the list's, which takes the focus.
-                    m.pane = None;
-                    Then::Prepare
-                }
-                Spot::Group(g) if first_of(m, g) != Some(m.view) => {
-                    open_group(m, g);
-                    Then::Prepare
-                }
-                Spot::Group(_) => Then::Redraw,
-                Spot::Cell(cell) => {
-                    m.focus_cell(cell);
-                    Then::Prepare
-                }
-                Spot::View(v) if v != m.view => {
-                    show_view(m, v);
-                    Then::Prepare
-                }
-                Spot::View(_) => Then::Redraw,
-                Spot::Index(i) if i == m.cursor && m.chosen_check().is_none() => {
-                    row_clicked(m);
-                    // The Reminders view's chosen day goes to the reminder
-                    // clicked, which Enter then acts on.
-                    chosen_moved(m);
-                    Then::Enter
-                }
-                spot @ (Spot::Check(..) | Spot::Day(_)) => {
-                    let own = m.current().and_then(|v| mission_view::of(v.id));
-                    match own.and_then(|own| own.clicked(m, spot)) {
-                        Some(true) => Then::Enter,
-                        Some(false) => Then::Prepare,
-                        None => Then::Nothing,
-                    }
-                }
-                Spot::Key(k) => Then::Press(k),
-                // A row's menu button or a setting's switch: chosen and
-                // opened or flipped in one click, a filter being typed
-                // ending first so Enter reaches the row.
-                Spot::Menu(i) => {
-                    if let Some(f) = m.filter.as_mut() {
-                        f.keep();
-                    }
-                    m.cursor = i;
-                    row_clicked(m);
-                    Then::Enter
-                }
-                Spot::Part(i, n) => {
-                    if let Some(f) = m.filter.as_mut() {
-                        f.keep();
-                    }
-                    m.cursor = i;
-                    row_clicked(m);
-                    Then::Part(n)
-                }
-                Spot::Index(i) => {
-                    m.cursor = i;
-                    m.at_top = false;
-                    row_clicked(m);
-                    if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
-                        own.clicked(m, Spot::Index(i));
-                    }
-                    chosen_moved(m);
-                    Then::Prepare
-                }
-                Spot::Side(_) | Spot::InPlace | Spot::Paged(_) => Then::Redraw,
-                Spot::SideEdge(width) => {
-                    m.side_drag = Some(mouse.col + width as u16);
-                    Then::Redraw
-                }
-                Spot::PaneBar { row, body, total } => {
-                    m.pane_bar_drag = Some(m.side_bar_grab((row, body, total)));
-                    // Drawn again whether it moved or not: the press gave
-                    // the pane the focus.
-                    m.side_bar_to((row, body, total), None);
-                    Then::Redraw
-                }
-                Spot::Category(i) => {
-                    m.cursor = i;
-                    row_clicked(m);
-                    Then::Prepare
-                }
-                Spot::Choose(i) => {
-                    m.cursor = i;
-                    row_clicked(m);
-                    if m.focus.is_some() {
-                        m.focus = Some(Focus::Item);
-                    }
-                    Then::Prepare
-                }
-                // A picture clicked in the thread shows, a filter being
-                // typed ending first.
-                Spot::Picture(n) => {
-                    if let Some(f) = m.filter.as_mut() {
-                        f.keep();
-                    }
-                    m.picture_clicked = Some(n);
-                    Then::Picture
-                }
-            }
+            hit.map_or(Then::Nothing, |spot| left_press(m, mouse, spot))
         }
         _ => Then::Nothing,
+    }
+}
+
+/// Puts the cursor on an item, as a click does.
+fn choose_row(m: &mut Mission, i: isize) -> Then {
+    m.cursor = i;
+    m.at_top = false;
+    row_clicked(m);
+    if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
+        own.clicked(m, Spot::Index(i));
+    }
+    chosen_moved(m);
+    Then::Prepare
+}
+
+/// A left press on a part of mission control.
+fn left_press(m: &mut Mission, mouse: Mouse, spot: Spot) -> Then {
+    // A key on the footer is pressed as typed, the focus kept for it.
+    if let Spot::Key(key) = spot {
+        m.hover = None;
+        // The click is the key, never the one Tab's focus is on.
+        m.focus = None;
+        // A key acts on the chosen row or the view: a filter being
+        // typed is kept, done typing, rather than given the key; the
+        // filter's own footer (the arrows move, Enter keeps it, esc
+        // clears it) takes its key as typed, the filter typing on.
+        let filters_own = m.filter.as_ref().is_some_and(|f| f.is_open())
+            && matches!(
+                key.code,
+                KeyCode::Enter | KeyCode::Esc | KeyCode::Up | KeyCode::Down
+            );
+        if !filters_own && let Some(f) = m.filter.as_mut() {
+            f.keep();
+        }
+        return Then::Press(key);
+    }
+    // A click puts away the focus ring Tab draws, and the light.
+    m.focus = None;
+    m.hover = None;
+    // A click in one of the view's panes gives it the focus, as
+    // `C-w` and a direction do.
+    // A row drawn in the pane beside (a reminder in the Reminders
+    // detail) gives that pane the focus.
+    let in_side = m.hits.iter().any(|h| {
+        matches!(h.spot, Spot::Side(_)) && h.y == mouse.row && (h.x0..=h.x1).contains(&mouse.col)
+    });
+    let pane = match spot {
+        Spot::Index(_) if in_side => Some(Pane::Beside),
+        // A picture may be the list's thumbnail or the thread's, so
+        // it leaves the focus where it is.
+        Spot::Side(_) | Spot::PaneBar { .. } => Some(Pane::Beside),
+        Spot::Category(_) => Some(Pane::Panel),
+        Spot::Choose(_)
+            if m.current()
+                .and_then(|v| mission_view::of(v.id))
+                .is_some_and(|own| own.panel_at(m, mouse.col)) =>
+        {
+            Some(Pane::Panel)
+        }
+        Spot::Index(_)
+        | Spot::Menu(_)
+        | Spot::Part(..)
+        | Spot::Check(..)
+        | Spot::Day(_)
+        | Spot::Choose(_) => Some(Pane::List),
+        _ => None,
+    };
+    if let Some(pane) = pane {
+        m.pane = Some((m.view, pane));
+        // Another pane takes the keys from a filter being typed,
+        // its words kept.
+        if pane != Pane::List
+            && let Some(f) = m.filter.as_mut()
+        {
+            f.keep();
+        }
+    }
+    match spot {
+        Spot::Close => Then::Close,
+        Spot::Filter => {
+            m.filter.get_or_insert_default().open();
+            // What the filter finds is the list's, which takes the focus.
+            m.pane = None;
+            Then::Prepare
+        }
+        Spot::Group(g) if first_of(m, g) != Some(m.view) => {
+            open_group(m, g);
+            Then::Prepare
+        }
+        Spot::Group(_) => Then::Redraw,
+        Spot::Cell(cell) => {
+            m.focus_cell(cell);
+            Then::Prepare
+        }
+        Spot::View(v) if v != m.view => {
+            show_view(m, v);
+            Then::Prepare
+        }
+        Spot::View(_) => Then::Redraw,
+        Spot::Index(i) if i == m.cursor && m.chosen_check().is_none() => {
+            row_clicked(m);
+            // The Reminders view's chosen day goes to the reminder
+            // clicked, which Enter then acts on.
+            chosen_moved(m);
+            Then::Enter
+        }
+        spot @ (Spot::Check(..) | Spot::Day(_)) => {
+            let own = m.current().and_then(|v| mission_view::of(v.id));
+            match own.and_then(|own| own.clicked(m, spot)) {
+                Some(true) => Then::Enter,
+                Some(false) => Then::Prepare,
+                None => Then::Nothing,
+            }
+        }
+        Spot::Key(k) => Then::Press(k),
+        // A row's menu button or a setting's switch: chosen and
+        // opened or flipped in one click, a filter being typed
+        // ending first so Enter reaches the row.
+        Spot::Menu(i) => {
+            if let Some(f) = m.filter.as_mut() {
+                f.keep();
+            }
+            m.cursor = i;
+            row_clicked(m);
+            Then::Enter
+        }
+        Spot::Part(i, n) => {
+            if let Some(f) = m.filter.as_mut() {
+                f.keep();
+            }
+            m.cursor = i;
+            row_clicked(m);
+            Then::Part(n)
+        }
+        Spot::Index(i) => choose_row(m, i),
+        Spot::Side(_) | Spot::InPlace | Spot::Paged(_) => Then::Redraw,
+        Spot::SideEdge(width) => {
+            m.side_drag = Some(mouse.col + width as u16);
+            Then::Redraw
+        }
+        Spot::PaneBar { row, body, total } => {
+            m.pane_bar_drag = Some(m.side_bar_grab((row, body, total)));
+            // Drawn again whether it moved or not: the press gave
+            // the pane the focus.
+            m.side_bar_to((row, body, total), None);
+            Then::Redraw
+        }
+        Spot::Category(i) => {
+            m.cursor = i;
+            row_clicked(m);
+            Then::Prepare
+        }
+        Spot::Choose(i) => {
+            m.cursor = i;
+            row_clicked(m);
+            if m.focus.is_some() {
+                m.focus = Some(Focus::Item);
+            }
+            Then::Prepare
+        }
+        // A picture clicked in the thread shows, a filter being
+        // typed ending first.
+        Spot::Picture(n) => {
+            if let Some(f) = m.filter.as_mut() {
+                f.keep();
+            }
+            m.picture_clicked = Some(n);
+            Then::Picture
+        }
     }
 }
 
@@ -5717,14 +5924,14 @@ fn jump_key(m: &mut Mission, k: Key) {
 /// that is read and lasts until the browser comes to the front; gives what
 /// to say when it didn't open or hasn't shown yet.
 pub(crate) async fn open_under_busy(
-    tx: tokio::sync::mpsc::UnboundedSender<Event>,
+    tx: crate::mux::part::Answers,
     client: ClientId,
     url: String,
     via: crate::links::Via,
 ) -> Option<String> {
     let opened = tokio::task::spawn_blocking(move || {
         let text = crate::links::opening_words(&url, &via);
-        let _ = tx.send(Event::to::<MissionState>(MissionEvent::Relabel {
+        tx.send(Event::to::<MissionState>(MissionEvent::Relabel {
             client,
             text,
         }));
@@ -7026,6 +7233,27 @@ mod tests {
         assert_eq!((m.cursor, m.side_top()), (cursor, 4), "half its 8 rows");
         half_page(&mut m, -1, still);
         assert_eq!((m.cursor, m.side_top()), (cursor, 0), "and back");
+    }
+
+    #[test]
+    fn a_pane_beside_scrolls_as_far_as_a_native_client_laid_it_out() {
+        let mut m = ci_mission();
+        side_rows(&mut m, 2..10, 0);
+        assert_eq!(m.side_last(), Some(0), "it fits its cells");
+        m.lay_side(9, 12);
+        let still = |_: &mut Mission, _| -> bool { panic!("the list stays") };
+        half_page(&mut m, 1, still);
+        assert_eq!(m.side_top(), 6, "half the 12 rows it shows");
+        half_page(&mut m, 1, still);
+        assert_eq!(m.side_top(), 9);
+        // Taller than the lines drawn, it still reaches the last of them.
+        m.hits.clear();
+        side_rows(&mut m, 2..10, 10);
+        m.lay_side(0, 30);
+        assert_eq!(m.side_last(), Some(10));
+        // Another item is laid out anew.
+        m.view += 1;
+        assert_ne!(m.side_last(), Some(9));
     }
 
     #[test]

@@ -38,7 +38,6 @@
 //! audit.
 
 use std::io::{self, Write};
-use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -926,9 +925,10 @@ fn say_and_wait(words: &str) -> ExitCode {
 }
 
 /// Waits, saying why, for a terminal that shows pictures, as after a
-/// restart no client has attached to yet: true once one has, false when a
-/// key or a click closes the view first.
-fn wait_for_graphics() -> bool {
+/// restart no client has attached to yet: true once one has, or once
+/// `resting` says a native client draws the page itself, false when a key or
+/// a click closes the view first.
+fn wait_for_graphics(mut resting: impl FnMut() -> bool) -> bool {
     let Ok(_screen) = Screen::enter() else {
         return false;
     };
@@ -942,6 +942,9 @@ fn wait_for_graphics() -> bool {
     // The workspace asked once a second, as it answers over its socket.
     let mut asked = Instant::now();
     let attached = || {
+        if resting() {
+            return true;
+        }
         if asked.elapsed() < Duration::from_secs(1) {
             return false;
         }
@@ -971,28 +974,12 @@ pub fn run() -> ExitCode {
             Err(e) => return say_and_wait(&e),
         },
     };
-    if !graphics::apps_draw() && !wait_for_graphics() {
-        return ExitCode::FAILURE;
-    }
-    let Some(chrome) = cdp::find_chrome() else {
-        return say_and_wait(cdp::NEEDS_CHROME);
-    };
     let (cols, rows, cell) = pane_size();
     let mut viewer = Viewer::new(cols, rows, cell, address.clone());
     // A blank page opens with its address bar edited, for where to go.
     if address == super::BLANK {
         viewer.head.edit();
     }
-    let hangup = catch_hangup();
-    // The terminal taken first, so Ctrl-C while Chrome starts is a key
-    // rather than a signal that would leave Chrome holding the profile.
-    let screen = match Screen::enter() {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("switchboard: can't take the terminal: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
     let (tx, rx) = channel::<In>();
     let heard: std::sync::Arc<dyn Fn(Heard) + Send + Sync> = {
         let tx = tx.clone();
@@ -1014,7 +1001,38 @@ pub fn run() -> ExitCode {
     // is one from before it did.
     frames.open();
     let first = rx.recv_timeout(Duration::from_millis(500));
-    let resting = matches!(first, Ok(In::Frames(Heard::View(ToView::Rest))));
+    let mut resting = matches!(first, Ok(In::Frames(Heard::View(ToView::Rest))));
+    // A page a native client draws needs neither a terminal that shows
+    // pictures nor Chrome. What else is said while waiting for one is taken
+    // once the view is up.
+    let mut later = std::collections::VecDeque::new();
+    if !resting && !graphics::apps_draw() {
+        let told = || {
+            for said in rx.try_iter() {
+                match said {
+                    In::Frames(Heard::View(ToView::Rest)) => resting = true,
+                    In::Frames(Heard::View(ToView::Wake)) => resting = false,
+                    other => later.push_back(other),
+                }
+            }
+            resting
+        };
+        if !wait_for_graphics(told) {
+            return ExitCode::FAILURE;
+        }
+    }
+    let (cols, rows, cell) = pane_size();
+    viewer.resize(cols, rows, cell);
+    let hangup = catch_hangup();
+    // The terminal taken first, so Ctrl-C while Chrome starts is a key
+    // rather than a signal that would leave Chrome holding the profile.
+    let screen = match Screen::enter() {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("switchboard: can't take the terminal: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     // The tab's page as the server has it, and whether the page is there
     // because a native client led it: where Chrome lands then (a sign-in its
     // own profile is sent to) is no move of yours, which would take the
@@ -1026,13 +1044,12 @@ pub fn run() -> ExitCode {
     // Whether Chrome is to be open: one that is and didn't start is tried
     // again as the page is next moved or reloaded.
     let mut awake = !resting;
-    let mut page = Chrome::closed(chrome, tx.clone());
+    let mut page = Chrome::closed(tx.clone());
     if resting {
         frames.rest(true);
         viewer.head.said = None;
-    } else if let Err(e) = page.start(address, viewer.size()) {
-        drop(screen);
-        return say_and_wait(&e);
+    } else {
+        page.start(address, viewer.size());
     }
     crate::notes::app::mark_pane("@allow_passthrough", true);
     if let Some(fd) = hangup {
@@ -1050,7 +1067,6 @@ pub fn run() -> ExitCode {
     };
     draw_all(&viewer, ids[frames.shown]);
 
-    let mut later = std::collections::VecDeque::new();
     // Whether frames come at half size, as you scroll, and when you last
     // did: once SETTLE has passed, a sharp frame is asked for. An animation
     // alone keeps its frames sharp.
@@ -1131,7 +1147,7 @@ pub fn run() -> ExitCode {
                 if !page.open {
                     frames.rest(false);
                     led = true;
-                    page.start_again(tabs.clone(), viewer.size());
+                    page.start(tabs.clone(), viewer.size());
                 }
                 Act::Same
             }
@@ -1166,7 +1182,7 @@ pub fn run() -> ExitCode {
                 led = true;
                 if awake && !page.open {
                     frames.rest(false);
-                    page.start_again(to, viewer.size());
+                    page.start(to, viewer.size());
                 } else {
                     page.ask(Ask::Navigate(to));
                 }
@@ -1280,7 +1296,7 @@ pub fn run() -> ExitCode {
             if awake {
                 viewer.head.said = None;
                 frames.rest(false);
-                page.start_again(viewer.head.address.clone(), viewer.size());
+                page.start(viewer.head.address.clone(), viewer.size());
             }
         }
         if let Act::Ask(a) | Act::RedrawAsk(a) | Act::RepaintAsk(a) = &act
@@ -1348,9 +1364,14 @@ pub fn run() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// This computer's Chrome started for the views, or found running.
+fn launch(size: Size) -> Result<cdp::Launched, String> {
+    let chrome = cdp::find_chrome().ok_or(cdp::NEEDS_CHROME)?;
+    cdp::launch(&chrome, &super::profile_dir(), size.css, size.scale)
+}
+
 /// The view's page in Chrome, which may be closed and started again.
 struct Chrome {
-    path: PathBuf,
     tx: Sender<In>,
     /// Counts the times it was started.
     nth: u32,
@@ -1363,9 +1384,8 @@ struct Chrome {
 }
 
 impl Chrome {
-    fn closed(path: PathBuf, tx: Sender<In>) -> Chrome {
+    fn closed(tx: Sender<In>) -> Chrome {
         Chrome {
-            path,
             tx,
             nth: 0,
             open: false,
@@ -1380,25 +1400,19 @@ impl Chrome {
         let _ = self.asks.send(ask);
     }
 
-    /// Starts Chrome, or finds it running, and opens the page.
-    fn start(&mut self, address: String, size: Size) -> Result<(), String> {
-        let launched = cdp::launch(&self.path, &super::profile_dir(), size.css, size.scale)?;
-        self.run(move || Ok(launched), address, size);
-        Ok(())
-    }
-
-    /// `start` after `close`, on the page's thread, once the last page has
-    /// closed; why it couldn't be is said in the header.
-    fn start_again(&mut self, address: String, size: Size) {
-        let (path, before) = (self.path.clone(), self.task.take());
-        let launch = move || {
+    /// Starts Chrome, or finds it running, and opens the page, on the page's
+    /// thread, once the last page has closed; why it couldn't be is said in
+    /// the header, the view still hearing the server.
+    fn start(&mut self, address: String, size: Size) {
+        let before = self.task.take();
+        let start = move || {
             if let Some(before) = before {
                 let _ = before.join();
                 cdp::wait_closed(&super::profile_dir());
             }
-            cdp::launch(&path, &super::profile_dir(), size.css, size.scale)
+            launch(size)
         };
-        self.run(launch, address, size);
+        self.run(start, address, size);
     }
 
     /// The page driven on a runtime of its own in the Chrome `launch`

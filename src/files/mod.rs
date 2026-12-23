@@ -69,7 +69,8 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::Value;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::mux::server::Event;
+use crate::mux::part::Answers;
+use crate::mux::server::{ClientId, Event};
 use crate::{paths, settings, util, worktree};
 
 /// The setting that turns this on, kept in this computer's own
@@ -534,6 +535,9 @@ pub fn print(dir: &Path) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
 /// What a sync has to tell the server.
 #[derive(Debug)]
 pub enum FilesEvent {
+    /// One of the others found by a look a client asked for by hand, which
+    /// it is told to.
+    Asked(ClientId, Box<FilesEvent>),
     /// Something to say.
     Said(String),
     /// leak-check found these in the commits whose tip is `tip`, which
@@ -546,16 +550,21 @@ static ANSWERS: Mutex<Option<HashMap<String, bool>>> = Mutex::new(None);
 /// A sync asked for now (M-p's "Sync your Switchboard files now", or an
 /// answer given).
 static NOW: AtomicBool = AtomicBool::new(false);
-/// One asked for by hand, which says how it went whatever happened.
-static BY_HAND: AtomicBool = AtomicBool::new(false);
+/// One asked for by hand, which says how it went whatever happened, to the
+/// client and in the window that asked.
+static BY_HAND: Mutex<Option<(ClientId, Answers)>> = Mutex::new(None);
 
-/// Records the answer to a `Found`, and has the next look act on it.
-pub fn answer(tip: &str, push: bool) {
+/// Records the answer to a `Found`, and has the next look act on it, a yes
+/// as a sync asked for by hand, which tells who answered how it went.
+pub fn answer(tip: &str, push: bool, client: ClientId, answers: Answers) {
     ANSWERS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get_or_insert_with(HashMap::new)
         .insert(tip.to_string(), push);
+    if push {
+        return sync_now(client, answers);
+    }
     NOW.store(true, Ordering::SeqCst);
 }
 
@@ -568,8 +577,8 @@ fn answered(tip: &str) -> Option<bool> {
 }
 
 /// Has the next look pull and push now, and say how it went.
-pub fn sync_now() {
-    BY_HAND.store(true, Ordering::SeqCst);
+pub fn sync_now(client: ClientId, answers: Answers) {
+    *BY_HAND.lock().unwrap_or_else(|e| e.into_inner()) = Some((client, answers));
     NOW.store(true, Ordering::SeqCst);
 }
 
@@ -674,10 +683,8 @@ pub fn sync(
 /// One look: the clone made when it is missing, and a sync when the folder
 /// changed, a pull is due or one was asked for. Gives what to tell the
 /// server.
-fn look(state: &mut Following) -> Vec<FilesEvent> {
+fn look(state: &mut Following, now: bool, by_hand: bool) -> Vec<FilesEvent> {
     let mut events = Vec::new();
-    let now = NOW.swap(false, Ordering::SeqCst);
-    let by_hand = BY_HAND.swap(false, Ordering::SeqCst);
     let Some(named) = named() else {
         let problem = problem();
         if let Some(why) = problem
@@ -866,16 +873,23 @@ pub async fn follow(tx: UnboundedSender<Event>) {
             continue;
         }
         let looked = tokio::task::spawn_blocking(move || {
-            let events = look(&mut state);
-            (state, events)
+            let now = NOW.swap(false, Ordering::SeqCst);
+            let by = BY_HAND.lock().unwrap_or_else(|e| e.into_inner()).take();
+            let events = look(&mut state, now, by.is_some());
+            (state, events, by)
         })
         .await;
-        let Ok((kept, events)) = looked else {
+        let Ok((kept, events, by)) = looked else {
             state = Following::default();
             continue;
         };
         state = kept;
         for event in events {
+            if let Some((client, answers)) = &by {
+                let event = FilesEvent::Asked(*client, Box::new(event));
+                answers.send(Event::to::<serve::Files>(event));
+                continue;
+            }
             if tx.send(Event::to::<serve::Files>(event)).is_err() {
                 return;
             }

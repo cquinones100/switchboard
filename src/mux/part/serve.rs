@@ -165,6 +165,10 @@ impl Ctx for Server {
         self.tx.clone()
     }
 
+    fn handle(&mut self, event: Event) {
+        Server::handle(self, event);
+    }
+
     fn persist_tick(&mut self) {
         crate::mux::persist::tick(self);
     }
@@ -629,7 +633,7 @@ impl Ctx for Server {
         fn session_of_tab(tab: TabId) -> Option<&Session>;
         fn away_now() -> bool;
         fn tab_in_front(tab: TabId) -> bool;
-        fn mission_open(client: ClientId) -> bool;
+        fn mission_in_front(client: ClientId) -> bool;
     }
 
     forward! { &mut self:

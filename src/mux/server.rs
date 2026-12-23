@@ -2367,7 +2367,7 @@ impl Server {
         match place {
             Place::Tab(tab) => {
                 s.trail.set_view(None);
-                if self.mission_open(client) {
+                if self.mission_in_front(client) {
                     self.mission_close(client);
                 }
                 self.select_tab_as(session, tab, true);
@@ -2417,7 +2417,7 @@ impl Server {
             .find_mut::<crate::mission::Mission>()
             .is_some_and(crate::mission::Mission::take_settled_walk);
         let walked = walked || settles;
-        let mission = c.overlays.find::<crate::mission::Mission>();
+        let mission = c.overlays.mission();
         if let Some(asked) = c.view_held {
             let asking = !c.overlays.lets_through();
             let still_held = mission.is_none() && (asking || !asked);
@@ -2958,7 +2958,7 @@ impl Server {
         let a_view_shows = self.clients.values().any(|c| {
             c.session == session
                 && c.overlays
-                    .find::<crate::mission::Mission>()
+                    .mission()
                     .and_then(crate::mission::Mission::trail_view)
                     .is_some()
         });
@@ -3320,7 +3320,7 @@ impl Server {
         let look = *c.overlays.look();
         let over = c
             .overlays
-            .layers
+            .main()
             .iter()
             .rev()
             .find_map(|l| l.overlay.pointer(col, row, &look));
@@ -3878,7 +3878,7 @@ impl Server {
             // opens mission control's or the Notifications window's menu, as
             // its key does there, and a pane has none.
             Action::ContextMenu => {
-                if self.mission_open(id) {
+                if self.mission_in_front(id) {
                     self.mission_context_menu(id);
                 } else if !pane.is_some_and(|p| self.notices_context_menu(id, p)) {
                     self.say(Some(id), "Nothing chosen here has a menu.");
@@ -4462,7 +4462,7 @@ impl Server {
                 // column closes it, as a press beside its list does; a drag
                 // that went off and came back is no click.
                 if !moved && m.col == press.col {
-                    if !self.mission_open(id) {
+                    if !self.mission_in_front(id) {
                         self.sidebar_mouse(id, press);
                     } else if !wandered {
                         self.mission_mouse(id, press);
@@ -4701,7 +4701,7 @@ impl Server {
         let pictures = super::sixel::Sixel::pictures_drawn(self, &frame, &panes, way, ends);
         let beside = self.boxes_beside(&session);
         let c = self.clients.get_mut(&id).expect("checked above");
-        frame.cover_links(|frame| c.overlays.draw(frame, beside));
+        frame.cover_links(|frame| super::native::boxes::draw_over(c, frame, beside));
         c.header_keys = header_keys;
         c.dirty = false;
         // Pictures as sixel where their placeholders still show (the
@@ -4862,10 +4862,10 @@ impl Server {
                 compose::draw_spare(&mut frame.buf, spread, area, &theme);
                 // A box about the tab hides them, since it opens in these
                 // columns as a pane.
-                let boxed = c.overlays.layers.iter().any(|l| l.about.is_some());
+                let boxed = c.overlays.main().iter().any(|l| l.about.is_some());
                 // So do pictures shown there (`switchboard look`).
                 let boxed = boxed
-                    || c.overlays.layers.iter().any(|l| {
+                    || c.overlays.main().iter().any(|l| {
                         l.overlay
                             .as_any()
                             .downcast_ref::<crate::ui::pictures::Pictures>()
@@ -4925,7 +4925,7 @@ impl Server {
             }
             let palette_open = c
                 .overlays
-                .layers
+                .main()
                 .iter()
                 .any(|l| l.overlay.kind() == "palette");
             for area in std::iter::once(area).chain(bottom_at.filter(|a| a.height > 0)) {

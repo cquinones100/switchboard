@@ -212,7 +212,7 @@ impl Part for Health {
         let open: Vec<ClientId> = ctx
             .clients()
             .iter()
-            .filter(|(_, c)| c.overlays.layers.iter().any(|l| l.overlay.kind() == BOX))
+            .filter(|(_, c)| c.overlays.every().any(|l| l.overlay.kind() == BOX))
             .map(|(id, _)| *id)
             .collect();
         for client in open {
@@ -224,7 +224,7 @@ impl Part for Health {
             let layers = ctx
                 .clients_mut()
                 .get_mut(&client)
-                .map(|c| &mut c.overlays.layers);
+                .map(|c| c.overlays.every_mut());
             for layer in layers.into_iter().flatten() {
                 if layer.overlay.kind() == BOX
                     && let Some(menu) = layer.overlay.as_any_mut().downcast_mut::<Menu>()

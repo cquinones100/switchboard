@@ -15,6 +15,7 @@ use crate::mission::view_acts::{Facts, Whole};
 use crate::mission::views::{Group, View, ViewId};
 use crate::mission::{After, Focus, Mission, MissionEvent, Pane, Spot};
 use crate::mux::input::{Key, KeyCode};
+use crate::mux::part::CtxExt as _;
 use crate::mux::server::{ClientId, Event, Server};
 use crate::settings;
 use crate::ui::kit::Tone;
@@ -803,16 +804,16 @@ impl Server {
         // box wraps it.
         let shown: String = name.chars().filter(|c| !c.is_control()).collect();
         let shown = crate::ui::draw::cut(&shown, 60);
-        let (tx, row, over) = (self.tx.clone(), item.id.clone(), note.clone());
+        let (tx, row, over) = (self.answers(client), item.id.clone(), note.clone());
         self.part_mut::<MissionState>().slack_launches += 1;
         let launch = self.part::<MissionState>().slack_launches;
         m.slack_launch = launch;
         tokio::task::spawn_blocking(move || {
-            if let Err(why) = crate::mux::native::preview::show(&file, &tx) {
+            if let Err(why) = crate::mux::native::preview::show(&file, tx.queue()) {
                 eprintln!(
                     "switchboard server: Slack file {id} chosen from {row}: showing {shown}: {why:#}"
                 );
-                let _ = tx.send(Event::to::<MissionState>(MissionEvent::SlackUnshown {
+                tx.send(Event::to::<MissionState>(MissionEvent::SlackUnshown {
                     client,
                     launch,
                     over,
@@ -902,8 +903,11 @@ impl Server {
                     let got = crate::day::slack_reply::people(&state, &sign_in.team).await;
                     let _ = tx.send(Event::Run(Box::new(move |ctx| {
                         if let Some(c) = ctx.client_mut(client)
-                            && let Some(b) = c.overlays.find_mut::<ReplyBox>()
-                            && b.id == id
+                            // Either window may hold one.
+                            && let Some(b) = c.overlays.every_mut().find_map(|l| {
+                                let b = l.overlay.as_mut().as_any_mut().downcast_mut::<ReplyBox>();
+                                b.filter(|b| b.id == id)
+                            })
                         {
                             match got {
                                 Ok(people) => b.set_people(people),
@@ -935,7 +939,9 @@ impl Server {
                 }
                 let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
                 let quoted = format!("\"{}\"", crate::ui::draw::cut(first, 60));
-                let question = Confirm::new(reply.question()).list(vec![reply.readers(), quoted]);
+                let question = Confirm::new(reply.question())
+                    .list(vec![reply.readers(), quoted])
+                    .holding_text();
                 server.ask(client, question, move |server, client, yes| {
                     if !yes {
                         // Kept: a reply Slack may have taken still says so.
@@ -966,7 +972,7 @@ impl Server {
         way: crate::day::slack_reply::Way,
     ) {
         use crate::day::slack_reply::{Delivered, Delivery, Way, deliver_with, token_unused};
-        let tx = self.tx.clone();
+        let tx = self.answers(client);
         let state = crate::day::Dirs::here().state;
         let signed_in = crate::day::slack_reply::sends_as_you(&state);
         let label = match way {
@@ -1098,7 +1104,7 @@ impl Server {
         if there.is_some() {
             options.push(MenuOption::new("Take me to it"));
         }
-        let menu = Menu::new("No draft made", options).body(why);
+        let menu = Menu::new("No draft made", options).body(why).holding_text();
         self.choose(client, menu, move |server, client, chose| {
             server.slack_reply_box_with(client, reply, &text, mentions, None);
             if let (Some(1), Some(link)) = (chose, there) {

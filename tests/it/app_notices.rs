@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use switchboard::mux::input::{Key, KeyCode, Mods};
-use switchboard::mux::native::wire::{Ask, FromNative, Notice};
+use switchboard::mux::native::wire::{Ask, FromNative, Notice, Window};
 
 use crate::agent::{hook, session_file};
 use crate::common::{self, TestServer};
@@ -441,7 +441,7 @@ fn a_wait_under_mission_control_is_seen_once_it_closes() {
     app.send(FromNative::Focus(true));
     let space = Key::new(KeyCode::Char(' '), Mods::ALT);
     app.send(FromNative::Key(space));
-    app.wait_text("Notifications");
+    app.wait("mission control", |a| a.mission.is_some());
     let seen = |a: &NativeClient| {
         let tabs = a.waiting.as_ref().map(|w| &w.tabs)?;
         tabs.first().map(|t| t.seen)
@@ -454,6 +454,24 @@ fn a_wait_under_mission_control_is_seen_once_it_closes() {
     assert_eq!(seen(&app), Some(false));
     app.send(FromNative::Key(space));
     app.wait("seen", |a| seen(a) == Some(true));
+}
+
+#[test]
+fn a_wait_beside_mission_controls_window_is_seen_from_the_workspaces() {
+    let server = start(&[]);
+    let mut app = app(&server);
+    let pane = claude(&server, 0);
+    app.send(FromNative::Focus(true));
+    app.send(FromNative::Key(Key::new(KeyCode::Char(' '), Mods::ALT)));
+    app.wait("mission control", |a| a.mission.is_some());
+    app.send(FromNative::Front(Window::Main));
+    let request = json!({"tool_name": "Bash", "tool_use_id": "one"});
+    hook(&server, &pane, "PermissionRequest", request);
+    app.wait("seen", |a| {
+        let waiting = a.waiting.as_ref();
+        waiting.is_some_and(|w| w.tabs.first().is_some_and(|t| t.seen))
+    });
+    assert!(app.mission.is_some());
 }
 
 #[test]

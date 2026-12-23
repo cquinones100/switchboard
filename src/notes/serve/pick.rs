@@ -214,7 +214,8 @@ impl Notes {
             .and_then(|t| ctx.dir_of(t.active))
             .or_else(|| ctx.tab_path(tab).map(std::path::Path::to_path_buf));
         let named = label.clone();
-        ctx.in_background(
+        ctx.off_task(
+            client,
             move || {
                 let repo = dir
                     .as_deref()
@@ -229,8 +230,8 @@ impl Notes {
                     crate::util::now_secs(),
                 )
             },
-            move |server, listed| {
-                if !server.clients().contains_key(&client) || !server.tabs().contains_key(&tab) {
+            move |server, client, listed| {
+                if !server.tabs().contains_key(&tab) {
                     return;
                 }
                 let kit = Some(

@@ -36,7 +36,7 @@ use super::{
 };
 use crate::connector::Connection;
 use crate::items::{Item, ViewData};
-use crate::mux::part::{Ctx, Part};
+use crate::mux::part::{Ctx, CtxExt, Part};
 use crate::mux::server::{ClientId, Event};
 use crate::sidebar::serve::Notices;
 use crate::{connector, settings, util};
@@ -1482,11 +1482,11 @@ impl Day {
         service: String,
         client: Option<ClientId>,
     ) {
-        let tx = ctx.queue();
+        let tx = ctx.answers(client);
         tokio::spawn(async move {
             let at = util::now_ms();
             let connection = connector::check(&service).await;
-            let _ = tx.send(Event::to::<Day>(DayEvent::Connector {
+            tx.send(Event::to::<Day>(DayEvent::Connector {
                 service,
                 at,
                 connection,

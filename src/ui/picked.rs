@@ -3,6 +3,7 @@
 //! way.
 
 use super::palette::{self, Entry};
+use crate::mux::keys::Action;
 use crate::mux::server::{ClientId, Server};
 
 impl Server {
@@ -35,16 +36,33 @@ impl Server {
         // Over mission control, a pick that isn't one of its views runs
         // in the pane it was opened over, once it has closed; one that
         // reads the view in front keeps it while a view is.
-        let reads_the_view = matches!(&entry.action, crate::mux::keys::Action::Part(c) if crate::mux::part::command(c).is_some_and(|(_, c)| c.reads_view))
+        let reads_the_view = matches!(&entry.action, Action::Part(c) if crate::mux::part::command(c).is_some_and(|(_, c)| c.reads_view))
             && crate::views::Views::shown_in_mission(self, client);
-        if self.mission_open(client) && !entry.action.in_mission() && !reads_the_view {
-            self.mission_close(client);
-        }
         let action = entry.action.clone();
-        self.reopens_with(
-            client,
-            std::sync::Arc::new(move |s, c| s.act(c, action.clone())),
-        );
-        self.act(client, entry.action.clone());
+        let run = move |server: &mut Server, client| {
+            let again = action.clone();
+            server.reopens_with(
+                client,
+                std::sync::Arc::new(move |s, c| s.act(c, again.clone())),
+            );
+            server.act(client, action);
+        };
+        let closes = !entry.action.in_mission() && !reads_the_view;
+        if self.mission_in_front(client) {
+            // Over a box there holding what isn't saved, any command waits
+            // on its question, since what it opens may close mission
+            // control later; in a terminal that box has the keys.
+            let boxes = self.clients.get(&client).map(|c| &c.overlays.layers);
+            let holds = boxes.is_some_and(|l| l.iter().any(|l| l.overlay.unsaved()));
+            return self.leave_mission(client, move |server, client| {
+                if closes {
+                    server.mission_close(client);
+                } else if holds {
+                    server.close_over_mission(client);
+                }
+                run(server, client);
+            });
+        }
+        run(self, client);
     }
 }

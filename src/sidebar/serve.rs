@@ -204,7 +204,7 @@ impl Server {
             // sidebar, which has no keys in mission control, the edge waits
             // for mission control to close, so the mouse does no more than
             // the keys.
-            let shown = match c.overlays.find::<crate::mission::Mission>() {
+            let shown = match c.overlays.main_mission() {
                 Some(m) => !m.own_column,
                 None => self.sidebar_shown(&s.name),
             };
@@ -255,7 +255,7 @@ impl Server {
         };
         if !self.part::<Sidebar>().focused(&session)
             || !self.sidebar_shown(&session)
-            || self.mission_open(client)
+            || self.mission_in_front(client)
         {
             return false;
         }
@@ -1757,7 +1757,7 @@ impl Server {
         if !self.part::<Sidebar>().focused(&session) {
             return (false, false);
         }
-        if *action == Action::ContextMenu && !self.mission_open(client) {
+        if *action == Action::ContextMenu && !self.mission_in_front(client) {
             self.sidebar_menu_key(client, &session, TabMenuFrom::SidebarPeek);
             return (true, true);
         }

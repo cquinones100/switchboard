@@ -64,6 +64,7 @@ use ratatui::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::Look;
+use crate::describe::{self, Act, Described, Fact};
 use crate::draw::{self, BoxLine, BoxSpec, Drawn, Gesture, Hit, Place};
 use crate::field::{Edit, Field};
 use crate::input::{Key, KeyCode, Mods, Mouse, MouseButton, MouseKind};
@@ -915,6 +916,76 @@ impl Overlay for Picker {
 
     fn stands_out(&self) -> Option<ratatui::layout::Rect> {
         self.drawn.as_ref().map(|d| d.outer)
+    }
+
+    fn described(&self) -> Option<Described> {
+        let last = self.shown.len().saturating_sub(describe::MOST_ROWS);
+        let first = self.cursor.saturating_sub(describe::MOST_ROWS / 2);
+        let first = first.min(last);
+        let rows = self.shown.iter().skip(first).take(describe::MOST_ROWS);
+        let rows = rows.map(|(i, matched)| {
+            let item = &self.items[*i];
+            // The letters matched are counted in graphemes.
+            let mut matches = Vec::new();
+            let mut at = 0;
+            for (n, letter) in item.text.graphemes(true).enumerate() {
+                let next = at + letter.chars().count() as u32;
+                if matched.binary_search(&(n as u32)).is_ok() {
+                    matches.extend(at..next);
+                }
+                at = next;
+            }
+            describe::ListRow {
+                text: item.text.clone(),
+                matches,
+                tags: item.tags.clone(),
+                key: item.key.clone(),
+                off: item.off,
+                heading: item.off && self.headings,
+                marked: self.marked.contains(i),
+            }
+        });
+        let mut keys = Vec::new();
+        if let Some((enter, other)) = &self.also {
+            keys.extend([Fact::new("↵", enter), Fact::new("ctrl-o", other)]);
+        }
+        if self.free {
+            keys.push(Fact::new("alt-↵", "take what's typed"));
+        }
+        if self.multi {
+            keys.push(Fact::new("tab", "mark"));
+        }
+        let chosen = self.shown.get(self.cursor);
+        let preview = chosen.and_then(|(i, _)| self.previews.get(*i));
+        Some(Described::List(describe::List {
+            title: self.title.clone(),
+            prompt: self.prompt.clone(),
+            typed: describe::Typed::of(&self.field),
+            header: self.header.clone(),
+            matched: self.shown.len(),
+            of: self.total(),
+            first,
+            rows: rows.collect(),
+            chosen: self.cursor,
+            preview: preview.cloned().unwrap_or_default(),
+            beside: self.beside,
+            keys,
+        }))
+    }
+
+    fn act(&mut self, act: Act) -> Step {
+        match act {
+            Act::Go(row) if row != self.cursor && self.takes(row) => {
+                self.cursor = row;
+                Step::Redraw
+            }
+            Act::Take(row) if self.takes(row) => {
+                self.cursor = row;
+                self.pick()
+            }
+            Act::Close => Step::Close(Outcome::Dismissed),
+            _ => Step::Same,
+        }
     }
 
     fn draw(&mut self, buf: &mut Buffer, look: &Look) {

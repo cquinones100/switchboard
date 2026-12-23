@@ -318,7 +318,7 @@ pub fn grid(tabs: &[TabModel], r: &Rules, cols: usize, open: bool, repos_folded:
 /// did, which is the first to go on a narrow screen.
 /// A shelf line's column after the name: the tabs a waiting tab waits on
 /// (`after 12`), a landing tab's place, else how long it has been as it is.
-fn shelf_when(tab: &TabModel, r: &Rules) -> String {
+pub(crate) fn shelf_when(tab: &TabModel, r: &Rules) -> String {
     if model::waiting(tab, r) {
         model::after_words(tab)
     } else if tab.landing.is_some() {
@@ -328,16 +328,8 @@ fn shelf_when(tab: &TabModel, r: &Rules) -> String {
     }
 }
 
-pub(crate) fn shelf_line(
-    tab: &TabModel,
-    widths: (usize, usize),
-    cols: usize,
-    chosen: bool,
-    m: &Mission,
-) -> Line {
-    let (r, theme) = (&m.snap.rules, &m.snap.theme);
-    let (name_w, when_w) = widths;
-    let when = shelf_when(tab, r);
+/// What a tab's line on the shelf says of it.
+pub(crate) fn shelf_words(tab: &TabModel, r: &Rules) -> String {
     // A landing tab's state is its place in line, said already.
     // A tab with no Claude is where it is.
     let what = turn_words(tab)
@@ -360,10 +352,23 @@ pub(crate) fn shelf_line(
         what
     };
     // A reminder come due in another repository than the filter's names it.
-    let what = match tab.from_repo.as_ref().filter(|_| tab.outside_filter) {
+    match tab.from_repo.as_ref().filter(|_| tab.outside_filter) {
         Some(repo) => format!("{repo} · {what}"),
         None => what,
-    };
+    }
+}
+
+pub(crate) fn shelf_line(
+    tab: &TabModel,
+    widths: (usize, usize),
+    cols: usize,
+    chosen: bool,
+    m: &Mission,
+) -> Line {
+    let (r, theme) = (&m.snap.rules, &m.snap.theme);
+    let (name_w, when_w) = widths;
+    let when = shelf_when(tab, r);
+    let what = shelf_words(tab, r);
     let number = tab.index.to_string();
     let at = kit::columns(
         &[

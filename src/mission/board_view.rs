@@ -12,6 +12,7 @@ use ratatui::text::Span;
 use serde_json::Value;
 
 use super::choices::{Choice, Ctx, Do, Work, choice, names, pr_places, tab_naming, text};
+use super::described::{Entry, Paragraph, Words, words};
 use super::mission_view::{Asking, Beside, Canvas, Hints, MissionView};
 use super::render::{
     ACCENT, About, BOARD_MIN, Picture, RED, Row, SIDE_AT, SIDE_W, board_hits, bold, fg, more_lit,
@@ -497,11 +498,7 @@ fn board_cards(
         rows.resize(body - week_h, Vec::new());
     }
     if week_h > 0 {
-        let title = if tickets {
-            "Closed this week"
-        } else {
-            "Merged this week"
-        };
+        let title = week_title(view);
         rows.push(vec![kit::head_rule(board_w, theme)]);
         rows.push(kit::label(
             title,
@@ -574,8 +571,59 @@ fn board_cards(
     pictures
 }
 
+/// The name of the row under a board's columns.
+pub(super) fn week_title(view: &View) -> &'static str {
+    if view.id == TICKETS {
+        "Closed this week"
+    } else {
+        "Merged this week"
+    }
+}
+
+/// An item's card as data: its number, what its edge says, its title and
+/// the line under it, or for one in the week's row when and by whom.
+pub(super) fn entry(m: &Mission, view: &View, at: i64, item: &Item, past: bool) -> Entry {
+    let theme = &m.snap.theme;
+    let tickets = view.id == TICKETS;
+    let face = match tickets {
+        true => ticket_face(item, m, theme),
+        false => pr_face(item, m, theme),
+    };
+    let faint = past || face.done;
+    let label = if faint { fg(theme.faint) } else { bold(ACCENT) };
+    let title = if faint { theme.faint } else { theme.text };
+    let foot = match past {
+        true => vec![Span::styled(
+            week_words(item, tickets, m.snap.now_secs),
+            fg(theme.faint),
+        )],
+        false => face.meta,
+    };
+    Entry {
+        at,
+        lead: words(&[Span::styled(face.label, label)]),
+        right: words(&face.right),
+        body: vec![Paragraph {
+            label: None,
+            words: words(&[Span::styled(face.title, fg(title))]),
+        }],
+        foot: words(&foot),
+        ..Entry::default()
+    }
+}
+
+/// The line of facts under the chosen item's title in the pane beside.
+pub(super) fn facts(m: &Mission, view: &View, item: &Item) -> Vec<Words> {
+    let theme = &m.snap.theme;
+    match view.id {
+        PRS => words(&pr_facts(item, theme)),
+        TICKETS => words(&ticket_facts(item, theme)),
+        _ => Vec::new(),
+    }
+}
+
 /// A board column's tone: where a PR or ticket stands, as the kit marks it.
-fn column_tone(column: &str) -> Tone {
+pub(super) fn column_tone(column: &str) -> Tone {
     match column {
         "In progress" => Tone::Needs,
         "In review" => Tone::Working,
@@ -797,6 +845,18 @@ fn week_words(item: &Item, tickets: bool, now_secs: i64) -> String {
 /// changed and checks, a rule, then its body through Markdown.
 fn pr_about(item: &Item, side_w: usize, theme: &Theme, images: Option<&Images>) -> About {
     let inner = side_w.saturating_sub(3);
+    let head = kit::pane(&item.title, pr_facts(item, theme), inner, theme);
+    with_description(
+        head,
+        item.data["body"].as_str().unwrap_or(""),
+        crate::views::pr::PLACE,
+        inner,
+        theme,
+        images,
+    )
+}
+
+fn pr_facts(item: &Item, theme: &Theme) -> Vec<Span<'static>> {
     let d = &item.data;
     let mut facts: Vec<String> = Vec::new();
     if let Some(a) = d["author"].as_str().filter(|a| !a.is_empty()) {
@@ -830,15 +890,7 @@ fn pr_about(item: &Item, side_w: usize, theme: &Theme, images: Option<&Images>) 
         named.extend(fact_line);
         fact_line = named;
     }
-    let head = kit::pane(&item.title, fact_line, inner, theme);
-    with_description(
-        head,
-        d["body"].as_str().unwrap_or(""),
-        crate::views::pr::PLACE,
-        inner,
-        theme,
-        images,
-    )
+    fact_line
 }
 
 /// The chosen ticket's description beside the board: its ID and title
@@ -846,6 +898,18 @@ fn pr_about(item: &Item, side_w: usize, theme: &Theme, images: Option<&Images>) 
 /// assignee, a rule, then its description through Markdown.
 fn ticket_about(item: &Item, side_w: usize, theme: &Theme, images: Option<&Images>) -> About {
     let inner = side_w.saturating_sub(3);
+    let head = kit::pane(&item.title, ticket_facts(item, theme), inner, theme);
+    with_description(
+        head,
+        item.data["description"].as_str().unwrap_or(""),
+        crate::views::ticket::PLACE,
+        inner,
+        theme,
+        images,
+    )
+}
+
+fn ticket_facts(item: &Item, theme: &Theme) -> Vec<Span<'static>> {
     let d = &item.data;
     let dim = |s: String| Span::styled(s, fg(theme.dim));
     let mut facts = vec![dim(d["state"].as_str().unwrap_or("").to_string())];
@@ -868,15 +932,7 @@ fn ticket_about(item: &Item, side_w: usize, theme: &Theme, images: Option<&Image
     .filter(|s| !s.is_empty())
     .collect();
     facts.push(dim(format!(" · {}", rest.join(" · "))));
-    let head = kit::pane(&item.title, facts, inner, theme);
-    with_description(
-        head,
-        d["description"].as_str().unwrap_or(""),
-        crate::views::ticket::PLACE,
-        inner,
-        theme,
-        images,
-    )
+    facts
 }
 
 /// h and l on a board: the next column with items in it, at the same row
