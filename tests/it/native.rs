@@ -352,11 +352,17 @@ fn the_app_is_told_to_open_a_palette_of_its_own_by_whatever_opens_the_servers() 
     assert_eq!(native.screen.pane, Some(pane));
     native.send(key("M-p"));
     native.wait("its palette", |c| c.palettes == 1);
+    // Esc in a box a command picked in it opened goes back to it.
+    native.send(FromNative::Picked("search-everything".into()));
+    native.send(FromNative::Run("search-everything".into()));
+    native.wait_text("Search");
+    native.send(key("Escape"));
+    native.wait("back to it", |c| c.palettes == 2);
     // Over mission control, and by a command.
     native.send(FromNative::Run("mission-control".into()));
     native.wait("mission control", |c| c.boxes.front == Window::Mission);
     server.ok(&["press", "palette"]);
-    native.wait("it again", |c| c.palettes == 2);
+    native.wait("it again", |c| c.palettes == 3);
     assert!(native.boxes.shown.is_empty());
     // For another tab, it comes once that tab is the one shown.
     server.ok(&["new-tab", "-d"]);
@@ -365,7 +371,7 @@ fn the_app_is_told_to_open_a_palette_of_its_own_by_whatever_opens_the_servers() 
     assert_ne!(native.screen.tab, Some(other));
     native.send(FromNative::Open(other));
     native.send(key("M-p"));
-    native.wait("it for the other tab", |c| c.palettes == 3);
+    native.wait("it for the other tab", |c| c.palettes == 4);
     assert_eq!(native.screen.tab, Some(other));
     // Bound after the prefix, it has no one key.
     std::fs::write(

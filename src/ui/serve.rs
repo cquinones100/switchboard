@@ -1402,7 +1402,7 @@ impl Server {
 
     /// The palette's "next time, press" a moment after a pick that has a
     /// key of its own, once for each key.
-    fn key_tip_later(&mut self, client: ClientId, key: &str) {
+    pub(crate) fn key_tip_later(&mut self, client: ClientId, key: &str) {
         let (name, shown) = tip::key_tip(key);
         if self.tip_was_seen(&name) {
             return;

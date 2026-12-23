@@ -435,7 +435,7 @@ impl Server {
             return Ok(Some(Reply::Offers { offers }));
         }
         // The places are read from Claude Code's sessions.
-        let known = self.places_known(to);
+        let known = self.places_known(to, audience);
         self.frontend_reads(to, request, move || {
             let places = place_choices(&known);
             for offer in &mut offers {
@@ -449,10 +449,12 @@ impl Server {
     }
 
     /// What the places to start Claude in are listed from: the directory of
-    /// the tab in front of the one asking first, as M-t lists them.
-    fn places_known(&self, asking: ConnectionId) -> Known {
+    /// the tab in front of the one asking first, as M-t lists them. A phone's
+    /// is your home, by which its choice is checked as it runs.
+    fn places_known(&self, asking: ConnectionId, audience: Audience) -> Known {
         let connection = self.part::<Frontends>().connections.get(&asking);
         let looking = connection.and_then(|c| c.looking.as_ref());
+        let looking = looking.filter(|_| audience == Audience::Full);
         let tab = looking.and_then(|l| self.tabs.get(&TabId(l.tab.as_ref()?.0)));
         let here = tab.and_then(|tab| self.pane_own_dir(tab.active));
         Known {

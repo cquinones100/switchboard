@@ -14,6 +14,8 @@ final class MissionWindow: NSObject, NSWindowDelegate {
     private let content: KeyView
     private var boxes: BoxPresenter?
     var resized: () -> Void = {}
+    /// It is about to go, with whatever is still over it.
+    var closing: (NSWindow) -> Void = { _ in }
 
     init(
         pictures: Pictures, typing: Typing, painter: @escaping () -> CellPainter,
@@ -60,6 +62,7 @@ final class MissionWindow: NSObject, NSWindowDelegate {
     func close() {
         boxes?.show(nil)
         (model.mission, model.chosen) = (nil, nil)
+        if window.isVisible { closing(window) }
         window.orderOut(nil)
     }
 

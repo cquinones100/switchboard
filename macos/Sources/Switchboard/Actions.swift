@@ -248,6 +248,21 @@ final class Actions {
         if saidPanel != nil { drawSaid() }
     }
 
+    /// A window is about to go: what is up over it goes over the one left,
+    /// but the palette, which closes with it.
+    func leave(_ window: NSWindow) {
+        if palette?.panel.parent === window { closePalette() }
+        for panel in [form?.panel, question?.panel] {
+            guard let panel, panel.sheetParent === window else { continue }
+            window.endSheet(panel)
+            outside.window().beginSheet(panel)
+        }
+        if let panel = saidPanel?.panel, panel.parent === window {
+            put(away: panel)
+            drawSaid()
+        }
+    }
+
     // MARK: The palette
 
     /// Opens the palette over the window in front, on what is in front now; a

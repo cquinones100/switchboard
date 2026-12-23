@@ -64,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menuBar.run = { [weak self] in self?.connection?.send(.run($0)) }
         menuBar.openPalette = { [weak self] in self?.actions.openPalette() }
         mission.resized = { [weak self] in self?.actions.layOut() }
+        mission.closing = { [weak self] in self?.actions.leave($0) }
         menuBar.opening = { [weak self] in self?.connection?.send(.commands) }
         window.title = "Switchboard"
         window.titlebarAppearsTransparent = true
@@ -218,11 +219,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func show(_ said: Status) {
         connection?.close()
         connection = nil
-        actions.stop()
         menuBar.show([], keys: nil)
         take(.off)
         (boxes, shownMission) = (nil, nil)
         mission.close()
+        // Which may have a last word to say, over the window left.
+        actions.stop()
         // A question's sheet would cover the button.
         workspace.clear()
         status.show(said)

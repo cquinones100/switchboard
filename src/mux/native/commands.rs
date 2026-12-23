@@ -200,12 +200,21 @@ impl Server {
         }
     }
 
-    /// Its palette ran something of this command, over either connection.
+    /// Its palette runs something of this command, over either connection:
+    /// told just before a `Run`.
     pub(super) fn native_picked(&mut self, id: ClientId, name: &str) {
         let native = self.clients.get(&id).and_then(|c| c.native.as_ref());
         let mut entries = native.into_iter().flat_map(|n| &n.menu.entries);
-        if let Some(entry) = entries.find(|e| e.action.name() == name).cloned() {
-            self.part_mut::<crate::usage::Usage>().count_pick(&entry);
+        let Some(entry) = entries.find(|e| e.action.name() == name).cloned() else {
+            return;
+        };
+        self.part_mut::<crate::usage::Usage>().count_pick(&entry);
+        // Esc in a box the command opens goes back to the palette.
+        if sides::core_actions(&entry.action).is_empty() {
+            self.goes_back_to_palette(id);
+        }
+        if let Some(key) = entry.keys.first() {
+            self.key_tip_later(id, key);
         }
     }
 
