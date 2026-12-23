@@ -565,6 +565,89 @@ fn same_as_blames_the_change_whatever_another_family_of_jobs_skipped() {
     );
 }
 
+/// The workflow runs on a commit, each a run's id and its workflow's.
+fn workflow_runs(of: &[(u32, u32)]) -> (u16, Value) {
+    let runs: Vec<Value> = of
+        .iter()
+        .map(|(run, workflow)| json!({ "id": run, "workflow_id": workflow }))
+        .collect();
+    (200, json!({ "workflow_runs": runs }))
+}
+
+fn job_of_run(name: &str, run: u32, conclusion: &str) -> Value {
+    let mut job = failed_job(name, run, 9);
+    job["conclusion"] = json!(conclusion);
+    job
+}
+
+const LANDING_RUNS: &str = "/repos/o/r/actions/runs?head_sha=abc123&per_page=100&page=1";
+const BASE_RUNS: &str = "/repos/o/r/actions/runs?head_sha=base1&per_page=100&page=1";
+
+/// A landing and a default branch with two runs each: the first, of
+/// workflow 1, skips `Tests`, and the second, of workflow `second`, runs
+/// it, failing on the landing and ending as `base` on the default branch.
+fn run_twice(second: u32, base: Value) -> Fake {
+    Fake::start(move |path, _| match path {
+        STATUSES | BASE_STATUSES => no_statuses(),
+        CHECK_RUNS => runs(vec![
+            job_of_run("Lint", 70, "success"),
+            job_of_run("Tests", 70, "skipped"),
+            job_of_run("Lint", 77, "success"),
+            failed_job("Tests", 77, 5),
+        ]),
+        BASE_CHECK_RUNS => runs(vec![job_of_run("Tests", 80, "skipped"), base.clone()]),
+        LANDING_RUNS => workflow_runs(&[(70, 1), (77, second)]),
+        BASE_RUNS => workflow_runs(&[(80, 1), (88, second)]),
+        "/repos/o/r/actions/jobs/5/logs" | "/repos/o/r/actions/jobs/6/logs" => {
+            nextest_log(&["wait_ci::same_as"])
+        }
+        _ => (404, json!({ "message": "Not Found" })),
+    })
+}
+
+#[test]
+fn same_as_reads_a_workflow_s_runs_on_a_commit_as_one_and_never_two_workflows_jobs() {
+    let failed = || failed_job("Tests", 88, 6);
+    let passed = || job_of_run("Tests", 88, "success");
+    for (second, base, answer) in [
+        (1, failed(), "base-failing"),
+        (1, passed(), "change-failing"),
+        (2, failed(), "mixed"),
+        (2, passed(), "mixed"),
+    ] {
+        assert_eq!(
+            said(&wait_ci(
+                &run_twice(second, base),
+                &["--repo", "o/r", "--sha", "abc123", "--same-as", "base1"]
+            )),
+            format!("{answer} abc123 77 Tests\n")
+        );
+    }
+}
+
+#[test]
+fn same_as_reads_past_a_page_of_skipped_jobs() {
+    const SECOND_PAGE: &str = "/repos/o/r/commits/base1/check-runs?per_page=100&page=2";
+    let fake = Fake::start(|path, _| match path {
+        STATUSES | BASE_STATUSES => no_statuses(),
+        CHECK_RUNS => runs(vec![failed_job("Tests", 77, 5)]),
+        BASE_CHECK_RUNS => runs(vec![job_of_run("Tests", 90, "skipped"); 100]),
+        SECOND_PAGE => runs(vec![failed_job("Tests", 88, 6)]),
+        BASE_RUNS => workflow_runs(&[(90, 1), (88, 1)]),
+        "/repos/o/r/actions/jobs/5/logs" | "/repos/o/r/actions/jobs/6/logs" => {
+            nextest_log(&["wait_ci::same_as"])
+        }
+        _ => (404, json!({ "message": "Not Found" })),
+    });
+    assert_eq!(
+        said(&wait_ci(
+            &fake,
+            &["--repo", "o/r", "--sha", "abc123", "--same-as", "base1"]
+        )),
+        "base-failing abc123 77 Tests\n"
+    );
+}
+
 #[test]
 fn same_as_can_t_tell_a_failure_whose_log_it_can_t_read() {
     let fake = Fake::start(|path, _| match path {

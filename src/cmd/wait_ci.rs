@@ -25,7 +25,9 @@
 //! there, a failed job there whose tests can't be read, a log with an error
 //! besides its tests' (a build or lint error), two jobs of the same name
 //! (in two workflows), a log that can't be read, or a base GitHub doesn't
-//! answer for. `base-failing` waits for the landing's other jobs to finish,
+//! answer for. A workflow that ran more than once on a commit is read as one
+//! run, each job as it last ran, so one skipped in a run counts as skipped
+//! only when no run ran it. `base-failing` waits for the landing's other jobs to finish,
 //! since one yet to fail may be the change's (with `--now`, it is `mixed`
 //! while they run). The tests are read from cargo's and nextest's lines in
 //! each failed job's log (`failing_tests`), by their path, so a landing
@@ -277,6 +279,58 @@ fn family(name: &str) -> String {
     PARTITION.replace_all(name, "#").into_owned()
 }
 
+fn did_not_run(check_run: &Value) -> bool {
+    matches!(text(check_run, "conclusion"), "skipped" | "neutral")
+}
+
+/// The workflow each GitHub Actions run on a commit is of, by the run's id.
+async fn workflows_of(repo: &str, sha: &str) -> anyhow::Result<BTreeMap<String, u64>> {
+    let mut workflows = BTreeMap::new();
+    for page in 1.. {
+        let path = format!("repos/{repo}/actions/runs?head_sha={sha}&per_page=100&page={page}");
+        let answer = github::rest("GET", &path, None, SOURCE).await?;
+        let runs = answer.get("workflow_runs").and_then(Value::as_array);
+        let runs = runs.map_or(&[][..], Vec::as_slice);
+        workflows.extend(runs.iter().filter_map(|run| {
+            let id = run.get("id")?.as_u64()?.to_string();
+            Some((id, run.get("workflow_id")?.as_u64()?))
+        }));
+        if runs.len() < 100 {
+            break;
+        }
+    }
+    Ok(workflows)
+}
+
+/// A commit's check runs with a workflow run on it more than once read as
+/// one (a push's run that skips the tests, and an hourly one of them all):
+/// of one workflow's jobs of a name, the newest that ran, or the newest
+/// when none did. Jobs of a name whose workflows differ, or can't be told,
+/// all stay.
+async fn across_runs(repo: &str, sha: &str, check_runs: &[Value]) -> Vec<Value> {
+    let names: BTreeSet<&str> = check_runs.iter().map(|c| text(c, "name")).collect();
+    if names.len() == check_runs.len() {
+        return check_runs.to_vec();
+    }
+    let workflows = workflows_of(repo, sha).await.unwrap_or_default();
+    let workflow = |c: &Value| run_of(c).and_then(|run| workflows.get(&run).copied());
+    let rank = |c: &Value| {
+        let run = run_of(c).and_then(|run| run.parse::<u64>().ok());
+        (!did_not_run(c), run)
+    };
+    check_runs
+        .iter()
+        .filter(|job| {
+            let of = workflow(job);
+            of.is_none()
+                || !check_runs.iter().any(|c| {
+                    text(c, "name") == text(job, "name") && workflow(c) == of && rank(c) > rank(job)
+                })
+        })
+        .cloned()
+        .collect()
+}
+
 /// Whose the landing's failed check runs are, by the run at `base`: a
 /// failed job's tests are each set beside what that run did with them in
 /// a job of its family, its other partitions included (`parts_of`), and a
@@ -284,10 +338,12 @@ fn family(name: &str) -> String {
 /// passed there, and can't be told otherwise. Two jobs of one
 /// name can't be paired, and a base GitHub can't be asked about is
 /// `Mixed`.
-async fn blame_of(repo: &str, landing: &[Value], base: &str) -> Blame {
-    let Ok((_, base_runs)) = check_runs(repo, base, SOURCE).await else {
+async fn blame_of(repo: &str, sha: &str, landing: &[Value], base: &str) -> Blame {
+    let Ok((base, base_runs)) = check_runs(repo, base, SOURCE).await else {
         return Blame::Mixed;
     };
+    let landing = &across_runs(repo, sha, landing).await;
+    let base_runs = across_runs(repo, &base, &base_runs).await;
     let mut base_failing: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut base_passing: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     // The families whose run on the default branch didn't pass whole and
@@ -300,8 +356,7 @@ async fn blame_of(repo: &str, landing: &[Value], base: &str) -> Blame {
     for job in &base_runs {
         let name = text(job, "name");
         let kin = family(name);
-        let ran = text(job, "status") == "completed"
-            && !matches!(text(job, "conclusion"), "skipped" | "neutral");
+        let ran = text(job, "status") == "completed" && !did_not_run(job);
         if !ran {
             unsure.insert(kin);
             continue;
@@ -431,11 +486,13 @@ pub async fn look(repo: &str, at: &str, source: &str) -> anyhow::Result<(String,
 }
 
 /// What `look` sees before it is summed up: the commit's hash and its
-/// check runs, its statuses read as check runs.
+/// check runs, its statuses read as check runs. Every page of the check
+/// runs is read, since a default branch left where it is gathers more of
+/// them with each scheduled run.
 async fn check_runs(repo: &str, at: &str, source: &str) -> anyhow::Result<(String, Vec<Value>)> {
     let checks = format!("repos/{repo}/commits/{at}/check-runs?per_page=100");
     let statuses = format!("repos/{repo}/commits/{at}/status?per_page=100");
-    let checks = github::rest("GET", &checks, None, source).await?;
+    let mut page = github::rest("GET", &checks, None, source).await?;
     let statuses = github::rest("GET", &statuses, None, source).await?;
     let list = |answer: &Value, key: &str| {
         answer
@@ -444,7 +501,13 @@ async fn check_runs(repo: &str, at: &str, source: &str) -> anyhow::Result<(Strin
             .cloned()
             .unwrap_or_default()
     };
-    let mut all = list(&checks, "check_runs");
+    let mut all = list(&page, "check_runs");
+    let mut number = 1;
+    while list(&page, "check_runs").len() == 100 {
+        number += 1;
+        page = github::rest("GET", &format!("{checks}&page={number}"), None, source).await?;
+        all.extend(list(&page, "check_runs"));
+    }
     all.extend(list(&statuses, "statuses").iter().map(as_check_run));
     let sha = statuses
         .get("sha")
@@ -596,7 +659,7 @@ fn failure_line(
     let word = match same_as {
         Some(base) => {
             let still_running = all.iter().any(|c| text(c, "status") != "completed");
-            match util::block_on(blame_of(repo, all, base)) {
+            match util::block_on(blame_of(repo, sha, all, base)) {
                 Blame::Base if still_running && waiting => return None,
                 Blame::Base if still_running => Blame::Mixed.word(),
                 blame => blame.word(),
@@ -683,6 +746,14 @@ mod tests {
             super::seen_required(&all[2..], &required),
             super::Seen::Nothing,
             "none of them there yet is no CI yet"
+        );
+        assert_eq!(
+            super::seen_required(
+                &[run("Tests", "skipped"), run("Formatting", "success")],
+                &required
+            ),
+            super::Seen::Passed,
+            "a required job skipped by its own `if:` counts as passed"
         );
         assert!(matches!(
             super::seen_required(&[run("Tests", "failure")], &required),
