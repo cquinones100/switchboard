@@ -1160,10 +1160,13 @@ async fn keys(
     } else {
         (vec![text], true)
     };
-    // The app gives a press up after five seconds (its SCREEN_WAIT_MS), so
-    // the server presses nothing it is handed later, which would land on
-    // whatever the pane shows by then once tapped again.
-    let until = crate::util::now_ms() + 5_000;
+    // When the app gives the press up (its SCREEN_WAIT_MS after sending
+    // it, by the computer's clock as the screen's reads give it), so the
+    // server presses nothing handed over later, delayed on the network or
+    // by the server, which would land on whatever the pane shows by then
+    // once tapped again; never later than five seconds from now.
+    let latest = crate::util::now_ms() + 5_000;
+    let until = body["until"].as_i64().map_or(latest, |at| at.min(latest));
     ask(move |s| {
         s.keys(&pane, &words, typed, Some(FROM), Some(until))
             .map(|()| String::new())

@@ -2977,6 +2977,8 @@ function composer() {
 // How long a read or a press of the screen may take before it is given up,
 // a press given up dropping the ones after it.
 const SCREEN_WAIT_MS = 5000;
+// How far the computer's clock is ahead of the phone's, from the last read.
+let screenClock = 0;
 const SCREEN_MS = 500; // how often the open screen is read again
 const SCREEN_ZOOM_MOST = 4;
 let screenShown = null; // { n, index, box, pan, term, error, ctrl, ctrlLit, field, timer, reading, again, said, zoom, data, pinch }
@@ -3136,7 +3138,10 @@ function sendKeys(body, failed) {
       return givenBack(shownNow.n);
     }
     try {
-      await whileSending(() => requestWithin("/api/tabs/" + shownNow.n + "/keys", body, SCREEN_WAIT_MS));
+      // When it is given up, by the computer's clock, so the computer
+      // presses nothing that reaches it later.
+      const until = Date.now() + screenClock + SCREEN_WAIT_MS;
+      await whileSending(() => requestWithin("/api/tabs/" + shownNow.n + "/keys", { ...body, until }, SCREEN_WAIT_MS));
       // A view opened again while this was waiting gets its kept text now.
       givenBack(shownNow.n);
       if (screenShown === shownNow) readScreen();
@@ -3180,6 +3185,7 @@ async function readScreen() {
     const data = await requestWithin("/api/tabs/" + shownNow.n + "/screen", undefined, SCREEN_WAIT_MS);
     // An answer cut off is a read that failed, the last good screen kept.
     if (!data || !Array.isArray(data.lines)) throw new Error("the screen couldn't be read");
+    if (typeof data.now === "number") screenClock = data.now - Date.now();
     if (screenShown !== shownNow) return;
     shownNow.data = data;
     screenSays("");

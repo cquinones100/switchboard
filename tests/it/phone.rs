@@ -6164,7 +6164,12 @@ document.removeEventListener = () => {};
 const posted = [];
 let reads = 0;
 ctx.fetch = (path, opts) => {
-  if (opts && opts.method === "POST") posted.push(path + " " + opts.body);
+  // Each press says when the phone gives it up, left out of what is shown.
+  if (opts && opts.method === "POST") {
+    const { until, ...rest } = JSON.parse(opts.body);
+    if (typeof until !== "number") throw new Error("a press without its deadline");
+    posted.push(path + " " + JSON.stringify(rest));
+  }
   else if (path.endsWith("/screen")) reads++;
   const screen = { cols: 10, rows: 2, cursor: [2, 1], lines: [[["hi", "#ff0000", null, 1]], [["ab", null, null, 0]]] };
   return Promise.resolve({ ok: true, status: 200, json: async () => (path.endsWith("/screen") ? screen : {}) });

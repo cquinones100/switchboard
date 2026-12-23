@@ -501,6 +501,9 @@ impl Remote {
         };
         screen["fg"] = serde_json::json!(hex(colors.fg));
         screen["bg"] = serde_json::json!(hex(colors.bg));
+        // The computer's clock, by which a front-end says when it gives up
+        // on a press (`claude-keys -u`).
+        screen["now"] = serde_json::json!(crate::util::now_ms());
         Ok(Reply::ok(format!("{screen}\n")))
     }
 
