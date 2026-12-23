@@ -197,7 +197,7 @@ impl Part for MergeQueue {
                         // is said once they have.
                         let looked = looked
                             .map(|said| broke = said)
-                            .map_err(|e| format!("the full tests: {e}"));
+                            .map_err(|e| format!("the full tests: {e:#}"));
                         let told = match due.queue {
                             true => handle
                                 .block_on(train::step(&at, &forge, crate::util::now_ms()))

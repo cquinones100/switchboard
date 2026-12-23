@@ -252,7 +252,7 @@ fn a_second_try_that_passes_holds_nothing_and_keeps_what_was_flaky() {
 }
 
 #[test]
-fn a_run_that_skipped_a_job_or_was_cancelled_says_nothing() {
+fn a_run_that_skipped_a_job_or_was_canceled_says_nothing() {
     let w = World::new("light");
     w.breaks(2);
     w.fake.light.borrow_mut().push(3);
@@ -511,7 +511,7 @@ fn a_look_that_fails_long_after_the_second_try_began_is_made_again() {
     w.run(2, 1, "failure");
     w.look();
     w.run(2, 2, "failure");
-    w.now.set(w.now.get() + 2 * AGAIN_MS);
+    w.now.set(w.now.get() + 2 * BEGIN_MS);
     w.fake.offline.set(true);
     assert!(util_step(&w).is_err());
     w.fake.offline.set(false);
@@ -568,9 +568,16 @@ fn a_second_try_github_keeps_refusing_leaves_the_failure_standing() {
     w.fake.rerun_refused.set(true);
     w.run(2, 1, "failure");
     assert!(util_step(&w).is_err());
+    assert_eq!(w.full().last, 2, "kept with its second try");
     assert!(util_step(&w).is_err());
-    assert!(w.look().is_some());
+    let said = w.look().unwrap();
+    assert!(
+        said.contains("GitHub refused") && !said.contains("twice"),
+        "{said}"
+    );
     assert!(w.full().holds().is_some());
+    let body = w.fake.issues.borrow()[0].1.clone();
+    assert!(body.contains("a flaky test isn't ruled out"), "{body}");
 }
 
 #[test]

@@ -9,7 +9,7 @@
 //! job skips those that wait on it, so a skip alone doesn't say: a workflow
 //! with a job waiting on its tests is watched by its scheduled runs, not its
 //! pushes). The newest full run that ended decides, one run again by hand
-//! included; one cancelled says nothing, nor does one that tested nothing:
+//! included; one canceled says nothing, nor does one that tested nothing:
 //! an hourly workflow may fail in the job that chooses the others, all
 //! skipped, on a commit whose full run failed before, rather than test it
 //! again. A failed build skipping the tests that wait on it looks the same,
@@ -45,9 +45,9 @@ use crate::integrations::github;
 /// What the issue's body carries to be found by.
 pub const MARK: &str = "<!-- switchboard: full tests -->";
 
-/// How long a second try may take before the run is given up on, for the
-/// next one to say.
-const AGAIN_MS: i64 = 3 * 60 * 60 * 1000;
+/// How long a second try GitHub took may not have begun before it is asked
+/// for again.
+const BEGIN_MS: i64 = 10 * 60 * 1000;
 
 /// How many runs GitHub lists at a time, and how many such pages are read
 /// for the failure that runs testing nothing repeat.
@@ -77,7 +77,7 @@ pub struct Run {
 
 impl Run {
     /// Whether it ended passing or failing; `None` while it runs, or for
-    /// one that says nothing (cancelled, skipped).
+    /// one that says nothing (canceled, skipped).
     fn ended(&self) -> Option<bool> {
         match (self.status.as_str(), self.conclusion.as_str()) {
             ("completed", "success") => Some(true),
@@ -259,8 +259,13 @@ async fn second_try(at: &Repo, main: &impl Main, now: i64) -> Result<()> {
         again.since = now;
         super::change(&at.common, |q| q.full.again = Some(again.clone()))?;
     }
-    let ended = run.ended().filter(|_| run.attempt > again.attempt);
-    match ended {
+    if run.attempt == again.attempt {
+        return match now - again.since > BEGIN_MS {
+            true => try_again(at, main, &run, again.names, now).await,
+            false => Ok(()),
+        };
+    }
+    match run.ended() {
         Some(true) => passed(at, &run, again.names),
         Some(false) => {
             let names = names_of(at, main, &main.jobs(run.id).await?).await?;
@@ -268,11 +273,10 @@ async fn second_try(at: &Repo, main: &impl Main, now: i64) -> Result<()> {
                 super::change(&at.common, |q| q.full.again = None)?;
                 return Ok(());
             }
-            broke(at, &run, names, now)
+            broke(at, &run, names, None, now)
         }
-        None if run.status == "completed" && run.attempt > again.attempt
-            || now - again.since > AGAIN_MS =>
-        {
+        // Canceled.
+        None if run.status == "completed" => {
             super::change(&at.common, |q| q.full.again = None)?;
             Ok(())
         }
@@ -282,7 +286,8 @@ async fn second_try(at: &Repo, main: &impl Main, now: i64) -> Result<()> {
 
 /// Whether you went on past a break whose failures these all are.
 fn gone_on_past(broken: Option<&Broken>, names: &[String]) -> bool {
-    broken.is_some_and(|b| b.went_on && names.iter().all(|n| b.names.contains(n)))
+    let known = |b: &Broken| !names.is_empty() && names.iter().all(|n| b.names.contains(n));
+    broken.is_some_and(|b| b.went_on && known(b))
 }
 
 /// Runs a failed run's failed jobs again, or, once GitHub has refused
@@ -294,21 +299,31 @@ async fn try_again(
     names: Vec<String>,
     now: i64,
 ) -> Result<()> {
-    let asked = main.run_again(run.id).await;
-    let refused = super::change(&at.common, |q| {
-        let before = q.full.again.as_ref().map_or(0, |a| a.refused);
-        let refused = before + u32::from(asked.is_err());
+    // Kept with the run judged before GitHub is asked, so a server ending
+    // meanwhile asks again.
+    super::change(&at.common, |q| {
+        q.full.last = q.full.last.max(run.id);
         q.full.again = Some(Again {
             run: run.id,
             attempt: run.attempt,
             names: names.clone(),
-            since: if asked.is_ok() { now } else { 0 },
-            refused,
+            since: 0,
+            refused: q.full.again.as_ref().map_or(0, |a| a.refused),
         });
-        refused
+    })?;
+    let asked = main.run_again(run.id).await;
+    let refused = super::change(&at.common, |q| {
+        let Some(again) = q.full.again.as_mut() else {
+            return 0;
+        };
+        match asked.is_ok() {
+            true => again.since = now,
+            false => again.refused += 1,
+        }
+        again.refused
     })?;
     match asked {
-        Err(_) if refused >= super::TRIES => broke(at, run, names, now),
+        Err(e) if refused >= super::TRIES => broke(at, run, names, Some(format!("{e:#}")), now),
         asked => asked,
     }
 }
@@ -432,13 +447,12 @@ async fn failed(
     }
     let full = super::read(&at.common).full;
     let known = full.holds().is_some() || gone_on_past(full.broken.as_ref(), &names);
-    judged(at, run.id)?;
     if known {
-        return Ok(());
+        return judged(at, run.id);
     }
     // Someone ran it again already.
     if run.attempt > 1 {
-        return broke(at, run, names, now);
+        return broke(at, run, names, None, now);
     }
     try_again(at, main, run, names, now).await
 }
@@ -482,7 +496,13 @@ fn passed(at: &Repo, run: &Run, flaky: Vec<String>) -> Result<()> {
 }
 
 /// The full tests failed twice: the queue and autopilot are held.
-fn broke(at: &Repo, run: &Run, names: Vec<String>, now: i64) -> Result<()> {
+fn broke(
+    at: &Repo,
+    run: &Run,
+    names: Vec<String>,
+    refused: Option<String>,
+    now: i64,
+) -> Result<()> {
     judged(at, run.id)?;
     super::change(&at.common, |q| {
         q.full.again = None;
@@ -492,6 +512,7 @@ fn broke(at: &Repo, run: &Run, names: Vec<String>, now: i64) -> Result<()> {
             commit: run.commit.clone(),
             url: run.url.clone(),
             names,
+            refused,
             at: now,
             ..Broken::default()
         });
@@ -521,12 +542,16 @@ async fn report(at: &Repo, label: Option<&str>, main: &impl Main) -> Result<Opti
         super::change(&at.common, |q| q.full.close = None)?;
     }
     let words = format!(
-        "{}'s full tests failed twice: {}. Its merge queue is held and autopilot paused until {}.",
+        "{}'s full tests failed{}: {}. Its merge queue is held and autopilot paused until {}.",
         at.branch,
+        match &broken.refused {
+            Some(why) => format!(", and GitHub refused to run them again ({why})"),
+            None => " twice".into(),
+        },
         named(&broken.names),
         match &filed {
             Ok(issue) => format!("a PR closing #{issue} lands"),
-            Err(e) => format!("they pass (couldn't file an issue, trying again: {e})"),
+            Err(e) => format!("they pass (couldn't file an issue, trying again: {e:#})"),
         }
     );
     match filed {
@@ -548,8 +573,12 @@ async fn file(
     if let Some(open) = main.filed(&broken.url).await? {
         if !open.names_run {
             let words = format!(
-                "The full tests of `{}` failed again, on both tries of [this run]({}):\n\n{}",
+                "The full tests of `{}` failed again, on {} [this run]({}):\n\n{}",
                 at.branch,
+                match broken.refused.is_some() {
+                    true => "the one try GitHub allowed of",
+                    false => "both tries of",
+                },
                 broken.url,
                 listed(&names)
             );
@@ -610,7 +639,7 @@ fn body(branch: &str, broken: &Broken, names: &[String], landed: &[String]) -> S
     };
     format!(
         "## Today\n\n\
-         The full tests of `{branch}` fail: [this run]({url}) failed, and so did its failed jobs run once more. \
+         The full tests of `{branch}` fail: [this run]({url}) failed, and {again}. \
          Until the fix lands, or a later full run passes, Switchboard's merge queue lands no other PR and autopilot starts no other work.\n\n\
          Failed:\n\n{failed}\n\n{landed}\n\n\
          ## Change\n\n\
@@ -618,6 +647,11 @@ fn body(branch: &str, broken: &Broken, names: &[String], landed: &[String]) -> S
          ## Acceptance criteria\n\n\
          - The full tests pass on the fix, merged onto `{branch}` as it is.\n\n{MARK}\n",
         url = broken.url,
+        again = match broken.refused.is_some() {
+            true =>
+                "GitHub refused to run its failed jobs once more, so a flaky test isn't ruled out",
+            false => "so did its failed jobs run once more",
+        },
         failed = listed(names),
     )
 }
@@ -835,12 +869,17 @@ impl Main for GitHub {
                 ),
             }
         };
-        Ok(list(&answer, "commits")
-            .iter()
-            .rev()
-            .take(LISTED)
-            .map(link)
-            .collect())
+        let commits = list(&answer, "commits");
+        let mut landed: Vec<String> = commits.iter().rev().take(LISTED).map(link).collect();
+        let total = answer.get("total_commits").and_then(Value::as_u64);
+        let left = total.unwrap_or(0).saturating_sub(landed.len() as u64);
+        if left > 0 {
+            landed.push(format!(
+                "- {left} more, in [the comparison](https://github.com/{}/compare/{from}...{to})",
+                self.repo
+            ));
+        }
+        Ok(landed)
     }
 
     async fn filed(&self, run_url: &str) -> Result<Option<Filed>> {

@@ -64,7 +64,7 @@ pub struct Again {
     /// The attempt that failed: a higher one is the second try.
     pub attempt: u64,
     pub names: Vec<String>,
-    /// When it was asked for (ms); 0 while GitHub hasn't taken it.
+    /// When GitHub took it (ms); 0 until then.
     pub since: i64,
     /// How many times in a row GitHub didn't.
     pub refused: u32,
@@ -80,6 +80,8 @@ pub struct Broken {
     pub url: String,
     /// The tests that failed, or the jobs where a log names none.
     pub names: Vec<String>,
+    /// GitHub's answer refusing the second try, when there was none.
+    pub refused: Option<String>,
     /// When the hold began (ms).
     pub at: i64,
     /// The issue filed for it.

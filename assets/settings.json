@@ -458,7 +458,7 @@
     "key": "view_landing",
     "category": "Mission control: Landing",
     "label": "Landing view",
-    "description": "While a tab is landing or waiting to land, mission control shows each repository's merge queue (everyone's PRs in it, asked of GitHub every 15 seconds, or read from Switchboard's own), in queue order, with the tab that has each; a waiting one's menu moves it or takes it out",
+    "description": "While a tab is landing or waiting to land, or a default branch's full tests have failed (the row whose menu has \"Go on anyway\"), mission control shows each repository's merge queue (everyone's PRs in it, asked of GitHub every 15 seconds, or read from Switchboard's own), in queue order, with the tab that has each; a waiting one's menu moves it or takes it out",
     "default": true
   },
   {

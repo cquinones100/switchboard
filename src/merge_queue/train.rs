@@ -61,7 +61,7 @@
 //! one alone and none ahead: any other train ends, its PRs back in line.
 //! The queue starts the full tests' workflow by hand on that train's branch
 //! once it is pushed, and that run alone decides it (its push's own checks
-//! may be the quick ones, or cancelled by it), so the fix is tested whole
+//! may be the quick ones, or canceled by it), so the fix is tested whole
 //! on the default branch as it is, and again when that moves. A run that
 //! skipped a job isn't full, and holds the queue rather than land the fix
 //! untested.

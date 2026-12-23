@@ -74,7 +74,7 @@ impl MissionView for LandingView {
     }
 
     fn detail(&self) -> &'static str {
-        "There only while something lands. A landing queue's row moves up, down or out from its menu; merge queues are asked of GitHub and hold everyone's PRs. Settings' \"Landing view\" (view_landing)."
+        "There only while something lands, or a default branch's full tests have failed, whose row has \"Go on anyway\". A landing queue's row moves up, down or out from its menu; merge queues are asked of GitHub and hold everyone's PRs. Settings' \"Landing view\" (view_landing)."
     }
 
     fn tags(&self) -> &'static [&'static str] {
