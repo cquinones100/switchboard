@@ -262,8 +262,12 @@ fn this_terminal() -> String {
 /// Whether a terminal, by its `TERM` or `TERM_PROGRAM`, speaks kitty's
 /// graphics protocol with placeholders: Ghostty and kitty do.
 pub fn speaks_kitty(term: &str) -> bool {
-    let term = term.to_lowercase();
-    term.contains("ghostty") || term.contains("kitty")
+    is_ghostty(term) || term.to_lowercase().contains("kitty")
+}
+
+/// Whether a terminal, by its `TERM` or `TERM_PROGRAM`, is Ghostty.
+fn is_ghostty(term: &str) -> bool {
+    term.to_lowercase().contains("ghostty")
 }
 
 /// Whether a terminal gets sixel or may once it answers DA1: one that does,
@@ -585,20 +589,30 @@ pub fn delete_placed(id: u32) -> Vec<u8> {
 pub enum FramesWay {
     /// Each whole frame's pixels in a shared-memory object the server
     /// makes, named in the command (`t=s`), which the terminal reads and
-    /// removes; the changed rectangles inline. Ghostty and kitty on this
-    /// computer.
+    /// removes; the changed rectangles inline. kitty on this computer.
     Shared,
-    /// Every frame's pixels inline (`t=d`): Ghostty or kitty reached over
-    /// SSH, or whose client doesn't say it is local.
+    /// Every frame's pixels inline (`t=d`): kitty reached over SSH, or
+    /// whose client doesn't say it is local.
     Inline,
-    /// Each whole frame as a new image, inline and compressed, with no
-    /// frame updates (`a=f`): a terminal kitty's protocol is chosen for
-    /// that isn't Ghostty or kitty, which may not take kitty's animation.
-    Whole,
+    /// Each whole frame as a new image, with no frame updates (`a=f`), its
+    /// pixels in shared memory as `Shared`'s where `shared`, else inline
+    /// and compressed: Ghostty, which before 1.4 refuses kitty's animation
+    /// commands and so would keep its first picture, `shared` on this
+    /// computer; and any other terminal kitty's protocol is chosen for,
+    /// which may not take them either, never `shared`.
+    Whole { shared: bool },
     /// Each whole frame as the JPEG Chrome sent, inline, with no frame
     /// updates: `switchboard headless`, which shows a picture's bytes as a
     /// browser does, whatever their format.
     Jpeg,
+}
+
+impl FramesWay {
+    /// Whether the terminal gets each frame as a new image, so the view
+    /// switches its cells between two (`frames::SWAP`).
+    pub fn is_whole(self) -> bool {
+        matches!(self, FramesWay::Whole { .. })
+    }
 }
 
 /// The word a client adds to what it attaches as when it runs on this
@@ -619,8 +633,12 @@ pub fn frames_way(term: &str) -> Option<FramesWay> {
     }
     Some(if says(term, HEADLESS) {
         FramesWay::Jpeg
+    } else if is_ghostty(term) {
+        FramesWay::Whole {
+            shared: says(term, LOCAL),
+        }
     } else if !speaks_kitty(term) {
-        FramesWay::Whole
+        FramesWay::Whole { shared: false }
     } else if says(term, LOCAL) {
         FramesWay::Shared
     } else {
@@ -651,11 +669,19 @@ fn with_pixels(keys: &str, pixels: Pixels) -> Vec<u8> {
 /// A frame of `size` pixels, RGB, sent as image `id` placed on its
 /// placeholders, `cols` by `rows` cells, in place of whatever the id held.
 pub fn frame_new(id: u32, cols: u16, rows: u16, size: (u32, u32), pixels: Pixels) -> Vec<u8> {
-    let (w, h) = size;
-    with_pixels(
-        &format!("a=T,U=1,f=24,s={w},v={h},q=2,i={id},c={cols},r={rows}"),
-        pixels,
-    )
+    with_pixels(&new_keys(id, cols, rows, size), pixels)
+}
+
+/// `frame_new` for a terminal sent every frame that way
+/// (`FramesWay::Whole`): under one placement id (`p=1`), since Ghostty
+/// before 1.4 keeps the placements of an image replaced under its id, so
+/// they would pile up, one a frame, those of an old size among them.
+pub fn frame_again(id: u32, cols: u16, rows: u16, size: (u32, u32), pixels: Pixels) -> Vec<u8> {
+    with_pixels(&format!("{},p=1", new_keys(id, cols, rows, size)), pixels)
+}
+
+fn new_keys(id: u32, cols: u16, rows: u16, (w, h): (u32, u32)) -> String {
+    format!("a=T,U=1,f=24,s={w},v={h},q=2,i={id},c={cols},r={rows}")
 }
 
 /// The rectangle `w` by `h` at `x`, `y` of image `id` drawn anew from
@@ -1060,16 +1086,27 @@ mod tests {
     }
 
     #[test]
-    fn frames_go_by_shared_memory_only_to_kitty_s_terminals_here() {
+    fn frames_go_by_shared_memory_only_to_kitty_s_terminals_here_and_whole_to_ghostty() {
         assert_eq!(
-            frames_way("xterm-ghostty ghostty truecolor local"),
+            frames_way("xterm-kitty truecolor local"),
             Some(FramesWay::Shared)
         );
         assert_eq!(
-            frames_way("xterm-ghostty ghostty truecolor"),
+            frames_way("xterm-kitty truecolor"),
             Some(FramesWay::Inline),
             "over SSH, or a client too old to say"
         );
+        for ghostty in ["xterm-ghostty ghostty", "xterm-256color ghostty"] {
+            assert_eq!(
+                frames_way(&format!("{ghostty} truecolor local")),
+                Some(FramesWay::Whole { shared: true })
+            );
+            assert_eq!(
+                frames_way(&format!("{ghostty} truecolor")),
+                Some(FramesWay::Whole { shared: false }),
+                "over SSH, or a client too old to say"
+            );
+        }
         assert_eq!(
             frames_way("xterm-ghostty ghostty truecolor headless"),
             Some(FramesWay::Jpeg)
