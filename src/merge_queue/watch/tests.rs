@@ -21,6 +21,8 @@ struct Fake {
     issues: RefCell<Vec<(String, String, Option<String>)>>,
     comments: RefCell<Vec<(u64, String)>>,
     fixes: RefCell<Fixes>,
+    offline: Cell<bool>,
+    closed: RefCell<Vec<u64>>,
     /// No log can be read.
     unread: Cell<bool>,
     /// The issue was deleted.
@@ -32,11 +34,17 @@ fn gone(words: &str) -> anyhow::Error {
 }
 
 impl Main for Fake {
-    async fn runs(&self, _workflow: &str, _branch: &str) -> Result<Vec<Run>> {
-        Ok(self.runs.borrow().clone())
+    async fn runs(&self, _workflow: &str, _branch: &str, page: u32) -> Result<Vec<Run>> {
+        let mut runs = self.runs.borrow().clone();
+        runs.sort_by_key(|r| std::cmp::Reverse(r.id));
+        let before = PAGE * (page as usize - 1);
+        Ok(runs.into_iter().skip(before).take(PAGE).collect())
     }
 
     async fn run(&self, id: u64) -> Result<Run> {
+        if self.offline.get() {
+            return Err(anyhow::anyhow!("no route to host"));
+        }
         let runs = self.runs.borrow();
         let found = runs.iter().find(|r| r.id == id).cloned();
         found.ok_or_else(|| gone("Not Found"))
@@ -101,7 +109,13 @@ impl Main for Fake {
     }
 
     async fn reopen(&self, _issue: u64) -> Result<()> {
-        self.fixes.borrow_mut().set_aside = false;
+        self.fixes.borrow_mut().closed = false;
+        Ok(())
+    }
+
+    async fn close(&self, issue: u64) -> Result<()> {
+        self.closed.borrow_mut().push(issue);
+        *self.open.borrow_mut() = None;
         Ok(())
     }
 
@@ -414,22 +428,26 @@ fn the_newest_failed_run_run_again_by_hand_ends_the_break_and_an_older_one_doesn
 }
 
 #[test]
-fn an_issue_set_aside_while_it_holds_is_opened_again_and_not_once_gone_on_past() {
+fn an_issue_closed_while_it_holds_is_opened_again_and_not_once_gone_on_past() {
     let w = World::new("aside");
     w.breaks(2);
-    w.fake.fixes.borrow_mut().set_aside = true;
+    w.fake.fixes.borrow_mut().closed = true;
     w.look();
-    assert!(!w.fake.fixes.borrow().set_aside, "opened again");
+    assert!(!w.fake.fixes.borrow().closed, "opened again");
     assert_eq!(w.fake.comments.borrow().len(), 1);
     merge_queue::change(&w.repo.common, full::go_on).unwrap();
-    w.fake.fixes.borrow_mut().set_aside = true;
+    w.fake.fixes.borrow_mut().closed = true;
     w.look();
-    assert!(w.fake.fixes.borrow().set_aside, "yours to close by then");
+    assert!(w.fake.fixes.borrow().closed, "yours to close by then");
 }
 
 #[test]
 fn a_run_failing_only_because_its_commit_failed_before_says_nothing() {
     let w = World::new("repeats");
+    // A push's run passes with jobs skipped, so the workflow chooses them.
+    w.run(1, 1, "success");
+    w.fake.light.borrow_mut().push(1);
+    w.look();
     w.breaks(2);
     // The next hour's run of the same commit, which tests nothing.
     let repeat = |id: u64| {
@@ -449,6 +467,78 @@ fn a_run_failing_only_because_its_commit_failed_before_says_nothing() {
     w.run(2, 3, "success");
     w.look();
     assert!(w.full().broken.is_none(), "run again by hand");
+}
+
+#[test]
+fn a_failure_behind_pages_of_runs_repeating_it_is_found_and_ends_by_hand() {
+    let w = World::new("pages");
+    w.run(1, 1, "success");
+    w.fake.light.borrow_mut().push(1);
+    w.look();
+    w.run(2, 2, "failure");
+    for id in 3..70 {
+        w.run(id, 1, "failure");
+        w.fake.light.borrow_mut().push(id);
+    }
+    assert!(w.look().is_some());
+    assert_eq!(w.full().broken.unwrap().run, 2);
+    w.run(2, 3, "success");
+    w.look();
+    assert!(w.full().broken.is_none(), "though it is on no first page");
+}
+
+#[test]
+fn a_run_testing_nothing_with_no_failure_before_it_holds_nothing() {
+    let w = World::new("nothing");
+    w.run(1, 1, "success");
+    w.run(2, 1, "failure");
+    w.fake.light.borrow_mut().extend([1, 2]);
+    assert_eq!(w.look(), None);
+    assert!(w.full().again.is_none() && w.fake.reruns.borrow().is_empty());
+}
+
+#[test]
+fn a_look_that_fails_long_after_the_second_try_began_is_made_again() {
+    let w = World::new("woke");
+    w.run(2, 1, "failure");
+    w.look();
+    w.run(2, 2, "failure");
+    w.now.set(w.now.get() + 2 * AGAIN_MS);
+    w.fake.offline.set(true);
+    assert!(util_step(&w).is_err());
+    w.fake.offline.set(false);
+    assert!(w.look().is_some());
+    assert!(w.full().holds().is_some());
+}
+
+#[test]
+fn a_pass_closes_the_issue_no_pr_is_open_for() {
+    let w = World::new("closes");
+    w.breaks(2);
+    w.run(3, 1, "success");
+    w.look();
+    assert_eq!(*w.fake.closed.borrow(), [31]);
+    assert_eq!(w.full().close, None);
+    let w = World::new("leaves");
+    w.breaks(2);
+    w.fake.fixes.borrow_mut().open = vec![40];
+    w.look();
+    w.run(3, 1, "success");
+    w.look();
+    assert!(w.fake.closed.borrow().is_empty(), "its PR closes it");
+}
+
+#[test]
+fn a_pass_nobody_looked_at_before_a_failure_is_the_last_pass() {
+    let w = World::new("unseen");
+    w.breaks(2);
+    w.run(3, 1, "success");
+    w.run(4, 1, "failure");
+    w.look();
+    let full = w.full();
+    assert_eq!(full.passed.unwrap().run, 3);
+    assert!(full.broken.is_none(), "that pass ended the first break");
+    assert_eq!(full.again.unwrap().run, 4);
 }
 
 #[test]
@@ -491,14 +581,14 @@ fn github_s_answers_are_read_for_this_repository_alone() {
         json!({ "number": n, "state": state, "baseRefName": base, "mergedAt": "2026-01-01T00:00:00Z",
                 "repository": { "nameWithOwner": repo } })
     };
-    let answer = json!({ "repository": { "issue": { "state": "CLOSED", "stateReason": "DUPLICATE", "closedByPullRequestsReferences": { "nodes": [
+    let answer = json!({ "repository": { "issue": { "state": "CLOSED", "closedByPullRequestsReferences": { "nodes": [
         pr(5, "OPEN", "me/r", "main"), pr(6, "OPEN", "them/r", "main"),
         pr(7, "MERGED", "me/r", "next"), pr(8, "CLOSED", "me/r", "main"),
     ] } } } });
     let fixes = fixes_of(&answer, "me/r", "main");
     assert_eq!(fixes.open, [5]);
     assert_eq!(fixes.merged, None);
-    assert!(fixes.set_aside);
+    assert!(fixes.closed);
 }
 
 #[test]

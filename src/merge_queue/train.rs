@@ -257,7 +257,7 @@ impl Forge for GitHub {
 
     async fn full_run(&self, workflow: &str, branch: &str, commit: &str) -> Result<(Seen, bool)> {
         use super::watch::{self, Main};
-        let runs = self.runs(workflow, branch).await?;
+        let runs = self.runs(workflow, branch, 1).await?;
         let started = runs
             .into_iter()
             .filter(|r| r.event == "workflow_dispatch" && r.commit == commit)

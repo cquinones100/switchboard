@@ -9,9 +9,12 @@
 //! job skips those that wait on it, so a skip alone doesn't say: a workflow
 //! with a job waiting on its tests is watched by its scheduled runs, not its
 //! pushes). The newest full run that ended decides, one run again by hand
-//! included; one cancelled says nothing, nor does one failing with jobs
-//! skipped on a commit whose full run failed before it, which an hourly
-//! workflow does rather than test the commit again.
+//! included; one cancelled says nothing, nor does one that tested nothing:
+//! an hourly workflow may fail in the job that chooses the others, all
+//! skipped, on a commit whose full run failed before, rather than test it
+//! again. A failed build skipping the tests that wait on it looks the same,
+//! so that is read so only of a workflow known to choose its jobs, by a run
+//! that passed with some skipped.
 //!
 //! A failed run's failed jobs run once more first, so a test that fails now
 //! and then stops nothing: passing then, the run counts as passed, its flaky
@@ -26,10 +29,10 @@
 //!
 //! The fix is a PR closing that issue. The hold goes once one merges into
 //! the default branch, however it was merged, or a newer full run passes; a
-//! run from before the fix landed is not judged. The issue closed as a
-//! duplicate or not planned while it holds is opened again, since nothing
-//! else says what lands. Gone on past, the same
-//! failures hold nothing again until a full run passes.
+//! run from before the fix landed is not judged. The issue closed any other
+//! way while it holds is opened again, since nothing else says what lands;
+//! once a run passes with no PR open for it, it is closed. Gone on past, the
+//! same failures hold nothing again until a full run passes.
 
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -45,6 +48,14 @@ pub const MARK: &str = "<!-- switchboard: full tests -->";
 /// How long a second try may take before the run is given up on, for the
 /// next one to say.
 const AGAIN_MS: i64 = 3 * 60 * 60 * 1000;
+
+/// How many runs GitHub lists at a time, and how many such pages are read
+/// for the failure that runs testing nothing repeat.
+const PAGE: usize = 50;
+const PAGES: u32 = 4;
+
+/// How many passed runs are asked whether the workflow chooses its jobs.
+const ASKED: usize = 5;
 
 /// The most tests and PRs an issue lists.
 const LISTED: usize = 50;
@@ -86,7 +97,12 @@ pub struct Job {
 
 /// Whether every one of a run's jobs ran.
 pub fn all_ran(jobs: &[Job]) -> bool {
-    !jobs.is_empty() && jobs.iter().all(|j| j.conclusion != "skipped")
+    !jobs.is_empty() && ran(jobs) == jobs.len()
+}
+
+/// How many of a run's jobs weren't skipped.
+fn ran(jobs: &[Job]) -> usize {
+    jobs.iter().filter(|j| j.conclusion != "skipped").count()
 }
 
 /// An issue filed for an earlier break, still open.
@@ -102,15 +118,16 @@ pub struct Filed {
 pub struct Fixes {
     pub open: Vec<u64>,
     pub merged: Option<i64>,
-    /// The issue was closed as a duplicate or not planned.
-    pub set_aside: bool,
+    /// The issue is closed.
+    pub closed: bool,
 }
 
 /// What the watch asks of GitHub, apart so the tests can answer it.
 #[allow(async_fn_in_trait)]
 pub trait Main {
     /// The workflow's latest runs on `branch`.
-    async fn runs(&self, workflow: &str, branch: &str) -> Result<Vec<Run>>;
+    /// The branch's runs, `PAGE` at a time, the newest on page 1.
+    async fn runs(&self, workflow: &str, branch: &str, page: u32) -> Result<Vec<Run>>;
     async fn run(&self, id: u64) -> Result<Run>;
     async fn jobs(&self, run: u64) -> Result<Vec<Job>>;
     /// The tests a failed job's log names; none when there is no log, or
@@ -123,6 +140,7 @@ pub trait Main {
     async fn file(&self, title: &str, body: &str, label: Option<&str>) -> Result<u64>;
     async fn comment(&self, issue: u64, body: &str) -> Result<()>;
     async fn reopen(&self, issue: u64) -> Result<()>;
+    async fn close(&self, issue: u64) -> Result<()>;
     async fn fixes(&self, issue: u64, branch: &str) -> Result<Fixes>;
 }
 
@@ -140,11 +158,35 @@ pub async fn step(
     let looked = fix_landed(at, main).await;
     second_try(at, main, now).await?;
     judge(at, workflow, main, now).await?;
+    let closed = close_passed(at, main).await;
     let said = report(at, label, main).await?;
-    match looked {
+    match looked.and(closed) {
         Err(e) if said.is_none() => Err(e),
         _ => Ok(said),
     }
+}
+
+/// Closes the issue of a break that a full run ended, so nobody is sent to
+/// fix tests that pass.
+async fn close_passed(at: &Repo, main: &impl Main) -> Result<()> {
+    let full = super::read(&at.common).full;
+    let (Some(issue), Some(passed)) = (full.close, full.passed) else {
+        return Ok(());
+    };
+    match main.close(issue).await {
+        Err(e) if crate::net::kind_of(&e) == Some(&crate::net::ErrorKind::NotFound) => {}
+        Err(e) => return Err(e),
+        Ok(()) => {
+            let words = format!(
+                "`{}`'s full tests pass again, on `{}`, so nothing waits on this.",
+                at.branch,
+                passed.commit.get(..9).unwrap_or(&passed.commit)
+            );
+            main.comment(issue, &words).await?;
+        }
+    }
+    super::change(&at.common, |q| q.full.close = None)?;
+    Ok(())
 }
 
 /// The PRs closing the break's issue looked at: the hold goes once one of
@@ -169,7 +211,7 @@ async fn fix_landed(at: &Repo, main: &impl Main) -> Result<()> {
         fixes => fixes?,
     };
     let landed = fixes.merged.is_some_and(|m| m > broken.at);
-    if fixes.set_aside && !landed && !broken.went_on {
+    if fixes.closed && !landed && !broken.went_on {
         main.reopen(issue).await?;
         let words = format!(
             "Opened again: `{}`'s full tests still fail, and until a PR closing this issue lands or they pass, the merge queue lands nothing else. \"Go on anyway\" in Switchboard's Landing view stops waiting for it.",
@@ -200,12 +242,9 @@ async fn second_try(at: &Repo, main: &impl Main, now: i64) -> Result<()> {
     };
     let run = match main.run(again.run).await {
         Ok(run) => run,
-        // Deleted, or not to be read for as long as it may take: the next
-        // run says.
-        Err(e)
-            if crate::net::kind_of(&e) == Some(&crate::net::ErrorKind::NotFound)
-                || (again.since > 0 && now - again.since > AGAIN_MS) =>
-        {
+        // Deleted: the next run says. Any other failure is asked again, as
+        // a computer waking before its network is.
+        Err(e) if crate::net::kind_of(&e) == Some(&crate::net::ErrorKind::NotFound) => {
             super::change(&at.common, |q| q.full.again = None)?;
             return Ok(());
         }
@@ -280,56 +319,101 @@ async fn judge(at: &Repo, workflow: &str, main: &impl Main, now: i64) -> Result<
     if full.again.is_some() {
         return Ok(());
     }
-    let mut runs = main.runs(workflow, &at.branch).await?;
-    // The newest run judged, which failed, run again by hand since.
-    if full.broken.is_some()
-        && let Some(run) = runs
-            .iter()
-            .find(|r| r.id == full.last && r.ended() == Some(true))
-        && all_ran(&main.jobs(run.id).await?)
-    {
-        return passed(at, run, Vec::new());
+    // The newest run judged, which failed, run again by hand since: asked
+    // for by itself, since the runs after it may fill the list.
+    if full.broken.is_some() {
+        match main.run(full.last).await {
+            Ok(run) if run.ended() == Some(true) && all_ran(&main.jobs(run.id).await?) => {
+                return passed(at, &run, Vec::new());
+            }
+            Err(e) if crate::net::kind_of(&e) != Some(&crate::net::ErrorKind::NotFound) => {
+                return Err(e);
+            }
+            _ => {}
+        }
     }
-    // Before the ones judged go: the failure repeated may be one of them.
-    let failures: Vec<(u64, String)> = runs
-        .iter()
-        .filter(|r| r.event != "push" && r.ended() == Some(false))
-        .map(|r| (r.id, r.commit.clone()))
-        .collect();
-    runs.retain(|r| {
-        r.id > full.last
-            && !full.light.contains(&r.id)
-            && r.created >= full.since
-            && r.ended().is_some()
-    });
-    runs.sort_by_key(|r| std::cmp::Reverse(r.id));
-    for run in runs {
-        let jobs = main.jobs(run.id).await?;
-        let ok = run.ended() == Some(true);
-        let repeats = failures
-            .iter()
-            .any(|(id, commit)| *id < run.id && *commit == run.commit);
-        let failed_in_full = !ok && run.event != "push" && !repeats;
-        if !(all_ran(&jobs) || failed_in_full) {
-            super::change(&at.common, |q| q.full.light.push(run.id))?;
-            continue;
+    for page in 1..=PAGES {
+        let mut runs = main.runs(workflow, &at.branch, page).await?;
+        let is_last_page = runs.len() < PAGE;
+        runs.retain(|r| {
+            r.id > full.last
+                && !full.light.contains(&r.id)
+                && r.created >= full.since
+                && r.ended().is_some()
+        });
+        runs.sort_by_key(|r| std::cmp::Reverse(r.id));
+        let mut repeats = false;
+        for (i, run) in runs.iter().enumerate() {
+            let jobs = main.jobs(run.id).await?;
+            let ok = run.ended() == Some(true);
+            let tested_nothing = !ok && ran(&jobs) == 1 && jobs.len() > 1 && {
+                full.chooses || chooses(at, main, &runs).await?
+            };
+            let failed_in_full = !ok && run.event != "push" && !tested_nothing;
+            if !(all_ran(&jobs) || failed_in_full) {
+                repeats |= tested_nothing;
+                super::change(&at.common, |q| {
+                    q.full.light.push(run.id);
+                    q.full.chooses |= ok;
+                })?;
+                continue;
+            }
+            if ok {
+                return passed(at, run, Vec::new());
+            }
+            return failed(at, main, run, &jobs, &runs[i + 1..], now).await;
         }
-        if ok {
-            return passed(at, &run, Vec::new());
+        // The failure those runs repeat may be further back.
+        if !repeats || is_last_page {
+            break;
         }
-        let names = names_of(at, main, &jobs).await?;
-        let known = full.holds().is_some() || gone_on_past(full.broken.as_ref(), &names);
-        judged(at, run.id)?;
-        if known {
-            return Ok(());
-        }
-        // Someone ran it again already.
-        if run.attempt > 1 {
-            return broke(at, &run, names, now);
-        }
-        return try_again(at, main, &run, names, now).await;
     }
     Ok(())
+}
+
+/// Whether the workflow chooses which jobs a run has, as one that passed
+/// with some skipped shows.
+async fn chooses(at: &Repo, main: &impl Main, runs: &[Run]) -> Result<bool> {
+    let passes = runs.iter().filter(|r| r.ended() == Some(true));
+    for run in passes.take(ASKED) {
+        if !all_ran(&main.jobs(run.id).await?) {
+            super::change(&at.common, |q| q.full.chooses = true)?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// A full run failed, `older` being the runs before it not judged yet: its
+/// failed jobs run again, unless the failure is known.
+async fn failed(
+    at: &Repo,
+    main: &impl Main,
+    run: &Run,
+    jobs: &[Job],
+    older: &[Run],
+    now: i64,
+) -> Result<()> {
+    let names = names_of(at, main, jobs).await?;
+    // One that passed since the last look ended any break before it, and is
+    // what this failure is measured from.
+    for pass in older.iter().filter(|r| r.ended() == Some(true)) {
+        if all_ran(&main.jobs(pass.id).await?) {
+            passed(at, pass, Vec::new())?;
+            break;
+        }
+    }
+    let full = super::read(&at.common).full;
+    let known = full.holds().is_some() || gone_on_past(full.broken.as_ref(), &names);
+    judged(at, run.id)?;
+    if known {
+        return Ok(());
+    }
+    // Someone ran it again already.
+    if run.attempt > 1 {
+        return broke(at, run, names, now);
+    }
+    try_again(at, main, run, names, now).await
 }
 
 /// Full run `run` judged, the light ones before it no longer worth keeping.
@@ -355,6 +439,10 @@ fn passed(at: &Repo, run: &Run, flaky: Vec<String>) -> Result<()> {
     }
     super::change(&at.common, |q| {
         q.full.again = None;
+        // An open PR for the issue closes it as it lands.
+        if let Some(broken) = q.full.broken.as_ref().filter(|b| b.fixes.is_empty()) {
+            q.full.close = broken.issue.or(q.full.close);
+        }
         mended(q);
         q.full.passed = Some(Passed {
             run: run.id,
@@ -401,6 +489,10 @@ async fn report(at: &Repo, label: Option<&str>, main: &impl Main) -> Result<Opti
             !std::mem::replace(&mut b.told, true)
         })
     })?;
+    if filed.is_ok() && full.close.is_some() {
+        // Used again for this break.
+        super::change(&at.common, |q| q.full.close = None)?;
+    }
     let words = format!(
         "{}'s full tests failed twice: {}. Its merge queue is held and autopilot paused until {}.",
         at.branch,
@@ -611,9 +703,7 @@ fn fixes_of(answer: &Value, repo: &str, branch: &str) -> Fixes {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let issue = |key: &str| text(answer, &format!("/repository/issue/{key}"));
-    fixes.set_aside = issue("state") == "CLOSED"
-        && matches!(issue("stateReason").as_str(), "DUPLICATE" | "NOT_PLANNED");
+    fixes.closed = text(answer, "/repository/issue/state") == "CLOSED";
     for pr in nodes {
         let ours = text(&pr, "/repository/nameWithOwner").eq_ignore_ascii_case(repo)
             && text(&pr, "/baseRefName") == branch;
@@ -632,7 +722,6 @@ fn fixes_of(answer: &Value, repo: &str, branch: &str) -> Fixes {
 const FIXES: &str = "query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { issue(number: $number) {
     state
-    stateReason(enableDuplicate: true)
     closedByPullRequestsReferences(first: 50, includeClosedPrs: true) {
       nodes { number state mergedAt baseRefName repository { nameWithOwner } }
     }
@@ -655,9 +744,9 @@ impl GitHub {
 }
 
 impl Main for GitHub {
-    async fn runs(&self, workflow: &str, branch: &str) -> Result<Vec<Run>> {
+    async fn runs(&self, workflow: &str, branch: &str, page: u32) -> Result<Vec<Run>> {
         let path = format!(
-            "repos/{}/actions/workflows/{workflow}/runs?branch={}&per_page=50",
+            "repos/{}/actions/workflows/{workflow}/runs?branch={}&per_page={PAGE}&page={page}",
             self.repo,
             crate::views::search::encode(branch)
         );
@@ -774,6 +863,13 @@ impl Main for GitHub {
         let path = format!("repos/{}/issues/{issue}", self.repo);
         let open = json!({ "state": "open", "state_reason": "reopened" });
         github::rest("PATCH", &path, Some(&open), SOURCE).await?;
+        Ok(())
+    }
+
+    async fn close(&self, issue: u64) -> Result<()> {
+        let path = format!("repos/{}/issues/{issue}", self.repo);
+        let done = json!({ "state": "closed", "state_reason": "completed" });
+        github::rest("PATCH", &path, Some(&done), SOURCE).await?;
         Ok(())
     }
 

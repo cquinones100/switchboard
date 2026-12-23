@@ -31,8 +31,13 @@ pub struct Full {
     /// The runs newer than it that weren't full (a job skipped), so each
     /// is asked about once.
     pub light: Vec<u64>,
+    /// The workflow chooses which jobs a run has: one passed with some
+    /// skipped.
+    pub chooses: bool,
     /// The failed run whose failed jobs run once more.
     pub again: Option<Again>,
+    /// The issue of a break a full run ended, still to be closed.
+    pub close: Option<u64>,
     pub broken: Option<Broken>,
     /// How many times in a row a failed job's log couldn't be read.
     pub unread: u32,
