@@ -146,10 +146,10 @@ body { position: fixed; inset: 0; height: auto; }
 
 /* Pressed: a button, an icon button or an option shrinks and darkens at
    once, and springs back as it is let go. */
-.icon, .option, .big, .menu-option, .shot, .more {
+.icon, .option, .big, .menu-option, .shot, .more, .key {
   transition: transform var(--quick) var(--ease), opacity var(--quick) var(--ease);
 }
-.icon:active:not(:disabled), .option:active:not(:disabled), .big:active, .menu-option:active, .shot:active, .more:active {
+.icon:active:not(:disabled), .option:active:not(:disabled), .big:active, .menu-option:active, .shot:active, .more:active, .key:active {
   transform: scale(var(--pressed));
   filter: brightness(.85);
   transition-duration: var(--press);
@@ -926,10 +926,10 @@ body.refused p { color: var(--dim); }
 }
 .term-keys input::placeholder { color: var(--faint); }
 .keys { display: flex; gap: var(--s1); padding: var(--s2) var(--s2) 0; }
-.keys .kept, .keys .more { display: flex; gap: var(--s1); }
+.keys .kept, .keys .scrolling { display: flex; gap: var(--s1); }
 .keys .kept { flex: none; }
-.keys .more { flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.keys .more::-webkit-scrollbar { display: none; }
+.keys .scrolling { flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.keys .scrolling::-webkit-scrollbar { display: none; }
 .key {
   flex: none;
   min-width: var(--tap);

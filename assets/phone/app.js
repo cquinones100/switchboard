@@ -2998,7 +2998,7 @@ function openScreen(n) {
     "div",
     { class: "keys" },
     el("div", { class: "kept" }, key("Esc", "Escape", "Escape"), ctrl, key("↑", "Up", "Up"), key("↓", "Down", "Down")),
-    el("div", { class: "more" }, key("Tab", "Tab"), key("⇧Tab", "BTab", "Shift-Tab"), key("←", "Left", "Left"), key("→", "Right", "Right"), key("Enter", "Enter")),
+    el("div", { class: "scrolling" }, key("Tab", "Tab"), key("⇧Tab", "BTab", "Shift-Tab"), key("←", "Left", "Left"), key("→", "Right", "Right"), key("Enter", "Enter")),
   );
   const field = el("input", {
     type: "text",
@@ -3049,6 +3049,9 @@ function openScreen(n) {
 
 function closeScreen() {
   if (!screenShown) return;
+  // What is in its field stays the tab's, for the next opening.
+  const left = screenShown.field.value;
+  if (left) tabPresses(screenShown.n).lost.push(left);
   clearTimeout(screenShown.timer);
   screenShown.box.remove();
   screenShown = null;
