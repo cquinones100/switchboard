@@ -2678,6 +2678,7 @@ pub(crate) mod tests {
             next: "Third".into(),
             paused: false,
             away: false,
+            held: None,
             ready_only: false,
             skipped: 1,
             spend_limit: 20.0,

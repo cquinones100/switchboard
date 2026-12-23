@@ -51,6 +51,9 @@ pub struct RepoLanding {
     /// Switchboard's merge queue of PRs onto the default branch
     /// (src/merge_queue).
     pub prs: crate::merge_queue::Queue,
+    /// The workflow of its full tests, while they are watched
+    /// (`repos::watched_tests_of`).
+    pub full_tests: Option<String>,
     /// The tab each of its PRs was queued from (`tab_of`).
     pub pr_tabs: HashMap<u64, TabId>,
     /// What each of its queued PRs' landings recorded of itself, by
@@ -136,11 +139,12 @@ fn repo_landing(root: &Path, common: &Path) -> RepoLanding {
                 .strip_prefix("ref: refs/remotes/origin/")
                 .map(str::to_string)
         });
-    let method = crate::repos::lands_by_key(
-        &repo
-            .clone()
-            .unwrap_or_else(|| common.to_string_lossy().into_owned()),
-    );
+    let key = repo
+        .clone()
+        .unwrap_or_else(|| common.to_string_lossy().into_owned());
+    let set = crate::repos::entry_of(&crate::repos::read_safely(), &key);
+    let method = crate::repos::lands_of(&set);
+    let full_tests = crate::repos::watched_tests_of(&set);
     let prs = crate::merge_queue::read(common);
     let pr_records = prs
         .prs
@@ -159,6 +163,7 @@ fn repo_landing(root: &Path, common: &Path) -> RepoLanding {
         branch,
         method,
         prs,
+        full_tests,
         pr_tabs: HashMap::new(),
         pr_records,
     }
@@ -207,7 +212,9 @@ fn tab_of(
 /// Each repository the tabs are in (by the first of a tab's directories in
 /// a git repository) with what lands there, each queued PR filed under the
 /// tab that queued it (`tab_of`). Each repository's files are read once.
-pub fn landing_of(tabs: &[TabPlace]) -> Read {
+/// The one at `pilot`, autopilot's, is among them with no tab in it too
+/// while its full tests are watched, since their failure holds autopilot.
+pub fn landing_of(tabs: &[TabPlace], pilot: Option<&Path>) -> Read {
     let mut repos: Vec<RepoLanding> = Vec::new();
     let mut roots = HashMap::new();
     let mut linked = HashMap::new();
@@ -222,6 +229,13 @@ pub fn landing_of(tabs: &[TabPlace]) -> Read {
             repos.push(repo_landing(&root, &common));
         }
         roots.insert(tab.id, root);
+    }
+    if let Some((root, common)) = pilot.and_then(git_of)
+        && !repos.iter().any(|r| r.common == common)
+    {
+        // Not watched any more, what was known of them is still to clear.
+        let watched = |r: &RepoLanding| r.full_tests.is_some() || !r.prs.full.is_empty();
+        repos.extend(Some(repo_landing(&root, &common)).filter(watched));
     }
     for r in &mut repos {
         r.pr_tabs = r
@@ -294,11 +308,14 @@ fn way_words(way: Way, branch: &str) -> String {
 /// section for its merge queue, `queued` giving
 /// a repository's merge queue rows (`queues::queue_items`) by its
 /// `owner/name`. Two clones of one repository show its merge queue once,
-/// with the first.
+/// with the first. A repository whose default branch's full tests failed
+/// has its section too, and, while the view is in front (`keep`), one whose
+/// full tests are watched, to say when they last passed.
 pub fn view_items(
     repos: &[RepoLanding],
     queued: &dyn Fn(&str) -> Vec<Item>,
     tabs: &[ViewTab],
+    keep: bool,
 ) -> Vec<Item> {
     let mut items = Vec::new();
     let mut shown: Vec<String> = Vec::new();
@@ -325,7 +342,10 @@ pub fn view_items(
         }
         let github_queue = !queue.is_empty();
         items.extend(queue);
-        let ours = r.prs.busy() || r.prs.held.is_some();
+        let ours = r.prs.busy()
+            || r.prs.held.is_some()
+            || r.prs.full.broken.is_some()
+            || (keep && r.full_tests.is_some());
         if ours {
             items.extend(our_queue_items(r, tabs));
         }
@@ -389,7 +409,79 @@ pub fn view_items(
     items
 }
 
-/// The section of Switchboard's merge queue (src/merge_queue): the PRs in
+/// What a section's heading says of the default branch's full tests:
+/// failed, or how long ago they passed, with what passed only on its
+/// second try; empty while they aren't known.
+fn full_words(full: &crate::merge_queue::full::Full) -> String {
+    use crate::merge_queue::full::named;
+    use crate::ui::when::{Said, ago};
+    if full.broken.is_some() {
+        return " · full tests failed".into();
+    }
+    if let Some(again) = &full.again {
+        return format!(" · full tests: running {} again", named(&again.names));
+    }
+    let Some(passed) = &full.passed else {
+        return String::new();
+    };
+    let at = ago(Some(passed.at / 1000), util::now_secs(), Said::Ago);
+    match passed.flaky.as_slice() {
+        [] => format!(" · full tests passed {at}"),
+        flaky => format!(
+            " · full tests passed {at}, {} on the second try",
+            named(flaky)
+        ),
+    }
+}
+
+/// The row of a default branch whose full tests failed: what failed, and
+/// what is being done about it.
+fn broken_item(r: &RepoLanding, broken: &crate::merge_queue::full::Broken) -> Item {
+    let branch = r.branch.as_deref().unwrap_or("the default branch");
+    let fixes: Vec<String> = broken.fixes.iter().map(|n| format!("#{n}")).collect();
+    let fix = match (broken.issue, fixes.as_slice()) {
+        (None, _) => "its issue isn't filed yet".to_string(),
+        (Some(issue), []) => format!("#{issue} to fix it"),
+        (Some(issue), fixes) => format!("#{issue}, fixed by {}", fixes.join(", ")),
+    };
+    let held = if broken.went_on {
+        "you went on anyway"
+    } else {
+        "nothing else lands until then"
+    };
+    let issue_url = r
+        .repo
+        .as_ref()
+        .zip(broken.issue)
+        .map(|(repo, n)| format!("https://github.com/{repo}/issues/{n}"));
+    Item::new(
+        format!("full:{}", r.common.display()),
+        format!(
+            "✕ {branch}'s full tests failed: {}",
+            crate::merge_queue::full::named(&broken.names)
+        ),
+    )
+    .detail(format!("{fix} · {held}"))
+    .state(if broken.went_on {
+        State::Idle
+    } else {
+        State::Attention
+    })
+    .data(serde_json::json!({
+        "broken": {
+            "common": r.common,
+            "repo": r.name,
+            "branch": branch,
+            "url": broken.url,
+            "issueUrl": issue_url,
+            "held": !broken.went_on,
+        },
+        "search": format!("{} {}", r.name, broken.names.join(" ")),
+    }))
+}
+
+/// The section of Switchboard's merge queue (src/merge_queue): what is
+/// known of the default branch's full tests, then the PRs in
 /// the train under test first, then those in the train ahead, then those
 /// waiting, in order.
 fn our_queue_items(r: &RepoLanding, tabs: &[ViewTab]) -> Vec<Item> {
@@ -421,8 +513,9 @@ fn our_queue_items(r: &RepoLanding, tabs: &[ViewTab]) -> Vec<Item> {
         Way::SwitchboardQueue,
         r.branch.as_deref().unwrap_or("the default branch"),
         q.prs.len(),
-        &right,
+        &(right + &full_words(&q.full)),
     )];
+    items.extend(q.full.broken.as_ref().map(|b| broken_item(r, b)));
     let mut ordered: Vec<&crate::merge_queue::Queued> =
         q.prs.iter().filter(|p| q.in_train(p.number)).collect();
     ordered.extend(q.prs.iter().filter(|p| q.in_ahead(p.number)));
@@ -442,6 +535,7 @@ fn our_queue_items(r: &RepoLanding, tabs: &[ViewTab]) -> Vec<Item> {
         let step = match (train.filter(|_| q.in_train(p.number)), ahead) {
             (Some(t), _) => match &t.rerun {
                 Some(rerun) => format!("running {} again on {}", rerun.names.join(", "), t.branch),
+                None if t.full.is_some() => format!("full tests running on {}", t.branch),
                 None => format!("testing on {}", t.branch),
             },
             (None, Some(a)) if q.in_ahead(p.number) => {
@@ -453,6 +547,9 @@ fn our_queue_items(r: &RepoLanding, tabs: &[ViewTab]) -> Vec<Item> {
                     a.branch,
                     under.join(", ")
                 )
+            }
+            _ if q.full.holds().is_some_and(|b| !b.fixes.contains(&p.number)) => {
+                "waiting for the full tests to be fixed".into()
             }
             _ => "waiting".into(),
         };
@@ -575,12 +672,13 @@ mod tests {
             branch: Some("main".into()),
             method: crate::repos::Way::parse(method),
             prs: Default::default(),
+            full_tests: None,
             pr_tabs: HashMap::new(),
             pr_records: HashMap::new(),
         };
         let tabs: Vec<ViewTab> = Vec::new();
         let queued = |_: &str| vec![Item::new("https://pr/1", "1. #1 a PR")];
-        let items = view_items(&[repo("github-queue")], &queued, &tabs);
+        let items = view_items(&[repo("github-queue")], &queued, &tabs, false);
         let heading = items.iter().find(|i| i.id.ends_with(":queue")).unwrap();
         assert_eq!(
             heading.title,
@@ -597,6 +695,56 @@ mod tests {
     fn a_train_goes_by_its_number_or_its_hash_s_first_four() {
         assert_eq!(train_name("ci/train-3"), "train 3");
         assert_eq!(train_name("ci/train-1a2b3c4d5e6f"), "train 1a2b");
+    }
+
+    #[test]
+    fn failed_full_tests_are_a_row_and_a_pass_is_said_while_the_view_is_in_front() {
+        use crate::merge_queue::{Queue, full};
+        let repo = |full: full::Full| RepoLanding {
+            common: PathBuf::from("/r/.git"),
+            repo: Some("me/r".into()),
+            name: "me/r".into(),
+            branch: Some("main".into()),
+            method: Some(Way::SwitchboardQueue),
+            prs: Queue {
+                full,
+                ..Queue::default()
+            },
+            full_tests: Some("full.yml".into()),
+            pr_tabs: HashMap::new(),
+            pr_records: HashMap::new(),
+        };
+        let items = |full: full::Full, keep| view_items(&[repo(full)], &|_| Vec::new(), &[], keep);
+        let passed = full::Full {
+            passed: Some(full::Passed {
+                at: util::now_ms() - 2 * 3_600_000,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(items(passed.clone(), false).is_empty(), "nothing lands");
+        let shown = items(passed, true);
+        assert_eq!(shown.len(), 1);
+        let right = shown[0].data["right"].as_str().unwrap();
+        assert!(right.contains("full tests passed 2h ago"), "{right}");
+        let mut broken = full::Broken {
+            names: vec!["phone::stops".into()],
+            issue: Some(31),
+            fixes: vec![40],
+            ..Default::default()
+        };
+        let of = |b: &full::Broken| full::Full {
+            broken: Some(b.clone()),
+            ..Default::default()
+        };
+        let shown = items(of(&broken), false);
+        assert_eq!(shown[1].title, "✕ main's full tests failed: stops");
+        assert!(shown[1].detail.starts_with("#31, fixed by #40"));
+        assert_eq!(shown[1].state, State::Attention);
+        assert_eq!(shown[1].data["broken"]["held"], true);
+        broken.went_on = true;
+        let shown = items(of(&broken), false);
+        assert_eq!(shown[1].data["broken"]["held"], false);
     }
 
     #[test]
@@ -626,6 +774,7 @@ mod tests {
                 }),
                 ..Queue::default()
             },
+            full_tests: None,
             pr_tabs: HashMap::from([(6, TabId(2))]),
             pr_records: HashMap::new(),
         };
@@ -637,7 +786,7 @@ mod tests {
             landed: None,
             working: false,
         }];
-        let items = view_items(&[repo], &|_| Vec::new(), &tabs);
+        let items = view_items(&[repo], &|_| Vec::new(), &tabs, false);
         let titles: Vec<&str> = items.iter().map(|i| i.title.as_str()).collect();
         assert_eq!(
             titles,
@@ -692,10 +841,11 @@ mod tests {
                 ahead: Some(train("ci/train-def", &[8])),
                 ..Queue::default()
             },
+            full_tests: None,
             pr_tabs: HashMap::new(),
             pr_records: HashMap::new(),
         };
-        let items = view_items(&[repo], &|_| Vec::new(), &[]);
+        let items = view_items(&[repo], &|_| Vec::new(), &[], false);
         let titles: Vec<&str> = items[1..].iter().map(|i| i.title.as_str()).collect();
         assert_eq!(
             titles,
@@ -743,10 +893,11 @@ mod tests {
                 }),
                 ..Queue::default()
             },
+            full_tests: None,
             pr_tabs: HashMap::new(),
             pr_records: HashMap::new(),
         };
-        let items = view_items(&[repo], &|_| Vec::new(), &[]);
+        let items = view_items(&[repo], &|_| Vec::new(), &[], false);
         assert_eq!(
             items[1].detail,
             "running Tests (macOS arm64, 1 of 2) again on ci/train-abc · no tab"

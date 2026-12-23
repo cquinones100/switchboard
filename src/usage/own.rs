@@ -324,7 +324,7 @@ pub const OWN_FILES: &[OwnFile] = &[
         category: "Your files",
         rows: &[whole(
             "Repositories",
-            "Each repository's own settings by its origin's owner/name: the one way its work lands (lands, set in Settings' Repositories), where its work is kept, and the apply list of what a landed change needs to take effect",
+            "Each repository's own settings by its origin's owner/name: the one way its work lands (lands, set in Settings' Repositories), where its work is kept, the workflow of its full tests (fullTests, whose failure on the default branch holds the merge queue and autopilot), and the apply list of what a landed change needs to take effect",
         )],
     },
     OwnFile {
@@ -826,6 +826,21 @@ pub fn landing_rows(
                 json!(label.unwrap_or_default()),
             ));
         }
+        if set == Some(Way::SwitchboardQueue) {
+            let tests = crate::repos::full_tests_of(&crate::repos::entry_of(&data, repo));
+            items.push(row(
+                "fullTests",
+                "  Full tests".into(),
+                tests.clone().unwrap_or_else(|| "not set".into()),
+                match tests.as_deref() {
+                    Some(file) => format!(
+                        "{file} failing twice on the default branch holds the merge queue and autopilot until its fix lands"
+                    ),
+                    None => "The workflow that runs the full tests on the default branch; not set, nothing watches them".to_string(),
+                },
+                json!(tests.unwrap_or_default()),
+            ));
+        }
         if set == Some(Way::Service) {
             let full = crate::repos::entry_of(&data, repo);
             for (field, title, about) in [
@@ -1068,6 +1083,11 @@ mod tests {
             rows.iter()
                 .all(|r| r.group.as_deref() == Some(REPOSITORIES))
         );
+        let queue =
+            json!({ "acme/queue": { "lands": "switchboard-queue", "fullTests": "full.yml" } });
+        let rows = landing_rows(&repos[..1], Ok(queue.as_object().unwrap().clone()), &setup);
+        assert_eq!(rows[2].data["repo_setting"]["field"], "fullTests");
+        assert_eq!(rows[2].data["value"], "full.yml");
         let broken = landing_rows(&repos[..1], Err("bad".into()), &setup);
         assert_eq!(broken[0].data["value"], "unreadable");
         assert_eq!(broken.len(), 1);

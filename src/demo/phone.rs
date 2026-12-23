@@ -1355,6 +1355,7 @@ pub fn autopilot_run(now_ms: i64, paused: bool) -> Value {
         "paused": paused,
         "pausedAt": paused.then_some(now_ms / 1000),
         "away": false,
+        "held": null,
         "limited": false,
         "weekly": null,
         "said": "",

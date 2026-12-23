@@ -55,13 +55,23 @@
 //! ahead taken out, ends the train ahead: its run cancelled, its branch
 //! deleted, its PRs back in line (a split's behind the splits there are).
 //! There is one train ahead at most.
+//!
+//! While the default branch's full tests have failed (`Queue::full`, found
+//! by `watch`), only the PRs closing the issue filed for it go in a train,
+//! one alone and none ahead: any other train ends, its PRs back in line.
+//! The queue starts the full tests' workflow by hand on that train's branch
+//! once it is pushed, and that run alone decides it (its push's own checks
+//! may be the quick ones, or canceled by it), so the fix is tested whole
+//! on the default branch as it is, and again when that moves. A run that
+//! skipped a job isn't full, and holds the queue rather than land the fix
+//! untested.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Result, anyhow};
 
-use super::{Queue, Rerun, TRAIN_MAX, Tested, Train};
+use super::{FullRun, Queue, Rerun, TRAIN_MAX, Tested, Train};
 use crate::cmd::wait_ci::Seen;
 use crate::util;
 use crate::worktree::git;
@@ -118,6 +128,11 @@ pub trait Forge {
     async fn cancel(&self, commit: &str) -> Result<()>;
     /// A link to a GitHub Actions run, for what is said of a red train.
     fn run_url(&self, run: &str) -> String;
+    /// Starts a workflow by hand on a branch.
+    async fn start_full(&self, workflow: &str, branch: &str) -> Result<()>;
+    /// The workflow's run started by hand on a train's commit, and whether
+    /// it ran every job.
+    async fn full_run(&self, workflow: &str, branch: &str, commit: &str) -> Result<(Seen, bool)>;
 }
 
 /// GitHub's own answers, through src/integrations.
@@ -228,6 +243,50 @@ impl Forge for GitHub {
     fn run_url(&self, run: &str) -> String {
         format!("https://github.com/{}/actions/runs/{run}", self.repo)
     }
+
+    async fn start_full(&self, workflow: &str, branch: &str) -> Result<()> {
+        use crate::integrations::github;
+        let path = format!(
+            "repos/{}/actions/workflows/{workflow}/dispatches",
+            self.repo
+        );
+        let body = serde_json::json!({ "ref": branch });
+        github::rest("POST", &path, Some(&body), SOURCE).await?;
+        Ok(())
+    }
+
+    async fn full_run(&self, workflow: &str, branch: &str, commit: &str) -> Result<(Seen, bool)> {
+        use super::watch::{self, Main};
+        let runs = self.runs(workflow, branch, 1).await?;
+        let started = runs
+            .into_iter()
+            .filter(|r| r.event == "workflow_dispatch" && r.commit == commit)
+            .max_by_key(|r| r.id);
+        let Some(run) = started else {
+            return Ok((Seen::Nothing, false));
+        };
+        if run.status != "completed" {
+            return Ok((Seen::Running, false));
+        }
+        let jobs = self.jobs(run.id).await?;
+        let all_ran = watch::all_ran(&jobs);
+        if run.conclusion == "success" {
+            return Ok((Seen::Passed, all_ran));
+        }
+        let failed: Vec<&watch::Job> = jobs
+            .iter()
+            .filter(|j| !matches!(j.conclusion.as_str(), "success" | "skipped" | "neutral"))
+            .collect();
+        let seen = Seen::Failed {
+            run: run.id.to_string(),
+            names: match failed.as_slice() {
+                [] => vec!["the full tests".into()],
+                failed => failed.iter().map(|j| j.name.clone()).collect(),
+            },
+            job: failed.first().map(|j| j.id.to_string()),
+        };
+        Ok((seen, all_ran))
+    }
 }
 
 /// Why a merge didn't go through.
@@ -278,6 +337,8 @@ pub fn merge_error(e: anyhow::Error) -> MergeError {
 pub struct Repo {
     pub common: PathBuf,
     pub branch: String,
+    /// The workflow of its full tests, repos.json's `fullTests`.
+    pub full_tests: Option<String>,
 }
 
 /// What a step tells a PR's tab: the worktree and pane that queued it, and
@@ -294,22 +355,52 @@ pub struct Told {
 /// the PRs' tabs.
 pub async fn step(at: &Repo, forge: &impl Forge, now: i64) -> Result<Vec<Told>> {
     super::change(&at.common, |q| q.failed = None)?;
+    let mut tell = Vec::new();
+    stand_down(at, forge, &mut tell).await?;
     let queue = super::read(&at.common);
-    let mut tell = match &queue.train {
-        Some(train) => ride(at, forge, &queue, train, now).await?,
-        None if queue.held.is_some() || queue.prs.is_empty() => Vec::new(),
-        None => {
-            let mut tell = Vec::new();
-            start(at, forge, &queue, None, now, &mut tell).await?;
-            tell
-        }
-    };
+    match &queue.train {
+        Some(train) => tell.extend(ride(at, forge, &queue, train, now).await?),
+        None if queue.held.is_some() || queue.prs.is_empty() => {}
+        None => start(at, forge, &queue, None, now, &mut tell).await?,
+    }
     // What the train under test did is told even when the train ahead
     // fails after it, its failure kept for the Landing view.
     if let Err(e) = ahead_step(at, forge, now, &mut tell).await {
         super::change(&at.common, |q| q.failed = Some(e.to_string()))?;
     }
     Ok(tell)
+}
+
+/// Ends the trains of the wrong kind, their PRs back in line: while the
+/// default branch's full tests are broken, all but one of its fix, and once
+/// they aren't, that one, which goes on as any other PR does.
+async fn stand_down(at: &Repo, forge: &impl Forge, tell: &mut Vec<Told>) -> Result<()> {
+    let queue = super::read(&at.common);
+    let broken = queue.full.holds().is_some();
+    if let Some(ahead) = queue.ahead.as_ref().filter(|_| broken) {
+        end_ahead(at, forge, &queue, ahead, tell).await?;
+    }
+    let of_the_fix = |t: &Train| t.full.is_some();
+    let Some(train) = queue.train.as_ref().filter(|t| of_the_fix(t) != broken) else {
+        return Ok(());
+    };
+    let _ = forge.cancel(&train.commit).await;
+    delete(&at.common, &train.branch);
+    super::change(&at.common, |q| q.train = None)?;
+    for tested in &train.prs {
+        if queue.queued(tested.number).is_some() {
+            let words = if broken {
+                format!(
+                    "back in line: {}'s full tests failed, so only their fix lands",
+                    at.branch
+                )
+            } else {
+                format!("back in line: nothing waits on {}'s full tests", at.branch)
+            };
+            tell.push(told(&queue, tested.number, words));
+        }
+    }
+    Ok(())
 }
 
 /// The train ahead's part of a step: ended when it no longer stands,
@@ -326,7 +417,9 @@ async fn ahead_step(at: &Repo, forge: &impl Forge, now: i64, tell: &mut Vec<Told
         }
     }
     let queue = super::read(&at.common);
-    if let (Some(train), None, None) = (&queue.train, &queue.ahead, &queue.held) {
+    if let (Some(train), None, None, None) =
+        (&queue.train, &queue.ahead, &queue.held, queue.full.holds())
+    {
         start(at, forge, &queue, Some(train), now, tell).await?;
     }
     Ok(())
@@ -404,12 +497,21 @@ async fn start(
     // Pushed to as it goes, so what was told survives an error after it.
     tell: &mut Vec<Told>,
 ) -> Result<()> {
-    let split = queue.splits.first().cloned();
-    let group: Vec<u64> = match &split {
-        Some(split) => split.clone(),
+    let broken = queue.full.holds();
+    let split = queue.splits.first().filter(|_| broken.is_none()).cloned();
+    let group: Vec<u64> = match (&split, broken) {
+        (Some(split), _) => split.clone(),
         // Every PR in order, so one that isn't ready doesn't hold a place.
-        None => queue.prs.iter().map(|p| p.number).collect(),
+        (None, None) => queue.prs.iter().map(|p| p.number).collect(),
+        // Nothing lands on a broken default branch but its fix, and that
+        // only where the full tests can be run on it.
+        (None, Some(_)) if at.full_tests.is_none() => Vec::new(),
+        (None, Some(broken)) => {
+            let numbers = queue.prs.iter().map(|p| p.number);
+            numbers.filter(|n| broken.fixes.contains(n)).collect()
+        }
     };
+    let most = if broken.is_some() { 1 } else { TRAIN_MAX };
     let group: Vec<u64> = group.into_iter().filter(|n| !queue.testing(*n)).collect();
     if group.is_empty() {
         return Ok(());
@@ -428,7 +530,7 @@ async fn start(
     let required = forge.required(&at.branch).await?;
     let mut ready: Vec<(u64, String)> = Vec::new();
     for number in group {
-        if ready.len() >= TRAIN_MAX {
+        if ready.len() >= most {
             break;
         }
         // One PR GitHub can't answer for passes over that PR alone, and one
@@ -591,7 +693,8 @@ async fn start(
         super::change(&at.common, |q| {
             q.push_failures += 1;
             if q.push_failures >= super::TRIES {
-                q.held = Some(format!("couldn't push {branch}: {e}"));
+                let why = format!("couldn't push {branch}: {e}");
+                super::full::stop(q, why, broken.is_some());
                 q.push_failures = 0;
             }
         })?;
@@ -614,6 +717,10 @@ async fn start(
         prs,
         since: now,
         split: split.is_some(),
+        full: broken.and(at.full_tests.clone()).map(|workflow| FullRun {
+            workflow,
+            asked: false,
+        }),
         ..Train::default()
     };
     super::change(&at.common, |q| {
@@ -637,6 +744,35 @@ fn numbered(numbers: &[u64]) -> String {
         .join(", ")
 }
 
+/// What the full tests started on the fix's train say, starting them
+/// first; whether they ran every job.
+async fn full_seen(
+    at: &Repo,
+    forge: &impl Forge,
+    train: &Train,
+    full: &FullRun,
+    now: i64,
+) -> Result<(Seen, bool)> {
+    if full.asked {
+        return forge
+            .full_run(&full.workflow, &train.branch, &train.commit)
+            .await;
+    }
+    if let Err(e) = forge.start_full(&full.workflow, &train.branch).await {
+        // Tried again on the next step, until `GRACE` holds the queue.
+        return match now - train.since > GRACE {
+            true => Ok((Seen::Nothing, false)),
+            false => Err(anyhow!("couldn't start {}: {e}", full.workflow)),
+        };
+    }
+    super::change(&at.common, |q| {
+        if let Some(full) = q.train.as_mut().and_then(|t| t.full.as_mut()) {
+            full.asked = true;
+        }
+    })?;
+    Ok((Seen::Running, false))
+}
+
 async fn ride(
     at: &Repo,
     forge: &impl Forge,
@@ -649,8 +785,8 @@ async fn ride(
         delete(&at.common, &train.branch);
         super::change(&at.common, |q| {
             q.train = None;
-            if held.is_some() {
-                q.held = held;
+            if let Some(why) = held {
+                super::full::stop(q, why, train.full.is_some());
             }
         })?;
         Ok(())
@@ -662,8 +798,23 @@ async fn ride(
         end(None)?;
         return Ok(tell);
     }
-    let required = forge.required(&at.branch).await?;
-    let mut seen = forge.checks(&train.commit, required.as_deref()).await?;
+    let mut seen = match &train.full {
+        Some(full) => {
+            let (seen, all_ran) = full_seen(at, forge, train, full, now).await?;
+            if seen == Seen::Passed && !all_ran {
+                end(Some(format!(
+                    "{} skipped jobs on {}, so the fix wasn't tested whole: does it run them all when started by hand?",
+                    full.workflow, train.branch
+                )))?;
+                return Ok(tell);
+            }
+            seen
+        }
+        None => {
+            let required = forge.required(&at.branch).await?;
+            forge.checks(&train.commit, required.as_deref()).await?
+        }
+    };
     // A failure while the run run again hasn't ended is the first
     // attempt's, still showing until GitHub makes the rerun's check runs
     // (the job that failed, known without asking, or another that failed
@@ -690,8 +841,23 @@ async fn ride(
             })?;
         }
         Seen::Nothing if now - train.since > GRACE => {
+            let (what, why) = match &train.full {
+                Some(full) => (
+                    full.workflow.as_str(),
+                    "does it have a workflow_dispatch trigger?",
+                ),
+                None => (
+                    "no CI",
+                    "does the repository's CI run on a push to ci/train-*?",
+                ),
+            };
+            let never = if train.full.is_some() {
+                "never ran"
+            } else {
+                "ran"
+            };
             end(Some(format!(
-                "no CI ran on {} in {} minutes: does the repository's CI run on a push to ci/train-*?",
+                "{what} {never} on {} in {} minutes: {why}",
                 train.branch,
                 GRACE / 60_000
             )))?;

@@ -517,31 +517,8 @@ pub fn asks_upgrade(args: &[String]) -> bool {
     matches!(args, [upgrade] if upgrade == "upgrade")
 }
 
-/// What `switchboard upgrade --latest` sends the server: a command of
-/// its own, so a server from before it answers that it has no such
-/// command, rather than taking it for a plain `upgrade` and restarting
-/// on the binary on disk with nothing built.
-pub const LATEST_COMMAND: &str = "upgrade-latest";
-
-/// The arguments the binary sends the server for `args`:
-/// `upgrade --latest` as `LATEST_COMMAND`, anything else as it is.
-pub fn on_the_wire(args: Vec<String>) -> Vec<String> {
-    match args.as_slice() {
-        [upgrade, latest] if upgrade == "upgrade" && latest == "--latest" => {
-            vec![LATEST_COMMAND.to_string()]
-        }
-        _ => args,
-    }
-}
-
-/// Whether a command asks for M-p's build first (`switchboard upgrade
-/// --latest`, sent as `LATEST_COMMAND`).
-pub fn asks_latest(args: &[String]) -> bool {
-    args.first().is_some_and(|a| a == LATEST_COMMAND)
-}
-
-/// What `switchboard upgrade --latest` says outside Switchboard's clone.
-pub const LATEST_ONLY_IN_CLONE: &str = "switchboard upgrade --latest is for developing Switchboard: it builds Switchboard's own clone, and this build wasn't made from one.";
+mod ask;
+pub use ask::{ANYWAY, LATEST_COMMAND, LATEST_ONLY_IN_CLONE, asks_latest, on_the_wire};
 
 impl Server {
     /// An upgrade asked for, by `switchboard upgrade` (answered on `asker`)
@@ -583,26 +560,6 @@ impl Server {
             let checked = check(&binary);
             let _ = tx.send(Event::to::<Upgrade>(UpgradeEvent::Checked(checked)));
         });
-    }
-
-    /// M-p's "Restart Switchboard on the latest main": builds the
-    /// checkout first, off the server's task (src/mux/latest.rs), then
-    /// restarts as `switchboard upgrade` does, only when the binary on disk
-    /// is a new one.
-    pub fn latest_asked(&mut self, client: ClientId) {
-        self.latest_build(Some(client), None);
-    }
-
-    /// `switchboard upgrade --latest`: M-p's restart, for a command that
-    /// waits on it, only where M-p offers it (a build made from
-    /// Switchboard's clone). It is answered with the line the new build
-    /// says once it has taken over, or here with why nothing restarted.
-    pub fn latest_command(&mut self, asker: oneshot::Sender<Answer>) {
-        if !crate::dev::build_is_from_clone() {
-            let _ = asker.send(Answer::Reply(Reply::fail(LATEST_ONLY_IN_CLONE.to_string())));
-            return;
-        }
-        self.latest_build(None, Some(asker));
     }
 
     fn latest_build(&mut self, client: Option<ClientId>, asker: Option<oneshot::Sender<Answer>>) {
@@ -1811,6 +1768,10 @@ mod tests {
         assert!(asks_upgrade(&args(&["upgrade"])));
         assert!(!asks_upgrade(&args(&["upgrade", "--help"])));
         assert!(asks_latest(&on_the_wire(args(&["upgrade", "--latest"]))));
+        assert_eq!(
+            on_the_wire(args(&["upgrade", "--latest", "--anyway"])),
+            args(&[LATEST_COMMAND, ANYWAY])
+        );
         assert_eq!(on_the_wire(args(&["upgrade"])), args(&["upgrade"]));
         assert!(!asks_upgrade(&args(&[LATEST_COMMAND])));
         assert!(!asks_upgrade(&on_the_wire(args(&[

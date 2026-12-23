@@ -4036,7 +4036,7 @@ const TONE_OF_COLUMN = {
 
 // Autopilot's run as a card over its items (board 200), from what
 // `autopilot-board` answers (src/phone/views.rs's autopilot_json): on,
-// paused or at its limit as a chip, its tabs at once, its spend against its
+// paused, held for failed full tests or at its limit as a chip, its tabs at once, its spend against its
 // limit as a meter, when it should be done, and Pause, or Resume lit, which
 // asks first; at its limit, red with no button; off, saying so with nothing
 // to start it, which stays the computer's.
@@ -4047,7 +4047,7 @@ function autopilotCard(view) {
   }
   const weekly = !!run.weekly;
   const limited = run.limited || weekly;
-  const status = limited ? ["limited", "r"] : run.paused ? ["paused", "y"] : run.away ? ["away", "y"] : ["on", "g"];
+  const status = limited ? ["limited", "r"] : run.paused ? ["paused", "y"] : run.away ? ["away", "y"] : run.held ? ["held", "y"] : ["on", "g"];
   const card = el("div", { class: "pilot" + (limited ? " limited" : "") });
   const spend = run.limit > 0 ? el("span", { class: "pilot-spend" + (limited ? " r" : "") }, dollars(run.spent).replace(/\.00$/, "") + " of " + dollars(run.limit).replace(/\.00$/, "")) : el("span", {});
   card.append(el("div", { class: "top" }, el("span", { class: "chip " + status[1] }, status[0]), el("span", { class: "chip" }, run.slots + " at once"), spend));
@@ -4060,6 +4060,7 @@ function autopilotCard(view) {
   if (run.limited) words.push("At its limit: takes nothing new today");
   else if (weekly) words.push("At its weekly limit: takes nothing new this week");
   else if (run.paused) words.push(run.pausedAt ? "Paused since " + new Date(run.pausedAt * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "Paused");
+  if (run.held) words.push(run.held.charAt(0).toUpperCase() + run.held.slice(1));
   if (run.eta && !limited) words.push(run.eta.charAt(0).toUpperCase() + run.eta.slice(1));
   if (!words.length && run.said) words.push(run.said);
   if (words.length) card.append(el("div", { class: "line" }, words.join(" · ")));

@@ -125,7 +125,7 @@ fn blame(parts: &[Part]) -> Blame {
 /// other than the failed step's exit code, a second step failing, or a
 /// cargo test binary that crashed, exiting otherwise than with 101),
 /// whose failure the tests don't account for.
-fn failing_tests(log: &str) -> Option<BTreeSet<String>> {
+pub(crate) fn failing_tests(log: &str) -> Option<BTreeSet<String>> {
     static CARGO: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?m)^test ([^\n]+?)(?: - should panic)? \.\.\. FAILED\s*$").unwrap()
     });

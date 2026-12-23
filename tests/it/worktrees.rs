@@ -3281,6 +3281,16 @@ fn wt_starts_only_work_from_the_source_autopilot_takes_this_repositorys_work_fro
         stderr(&refused)
     );
     w.ok(&clone, &item);
+    // The issue filed for main's failed full tests is taken by hand.
+    std::fs::write(
+        clone.join(".git/pr.queue"),
+        json!({ "full": { "broken": { "issue": 12 } } }).to_string(),
+    )
+    .unwrap();
+    w.ok(
+        &clone,
+        &["worktree-from-ticket", "--no-claude", "--issue", "12"],
+    );
 }
 
 /// `switchboard tickets` reads repos.json alone, with no default: unset,

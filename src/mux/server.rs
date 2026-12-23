@@ -1369,7 +1369,7 @@ impl Server {
             } => {
                 // Answered once the build it restarts on has taken over.
                 if super::upgrade::asks_latest(&args) {
-                    self.latest_command(reply);
+                    self.latest_command(reply, &args);
                     return;
                 }
                 if super::upgrade::asks_upgrade(&args) {

@@ -260,6 +260,17 @@ fn autopilot_left(
     }
 }
 
+/// The failed full tests of the repository at `repo`'s default branch,
+/// while they hold autopilot (src/merge_queue/full.rs): a small file read.
+fn broken_in(repo: &Path) -> Option<super::pilot::Broken> {
+    let full = crate::merge_queue::read(&repo.join(".git")).full;
+    let issue = full.holds()?.issue;
+    let name = crate::sources::repo::origin_of(repo);
+    Some(super::pilot::Broken {
+        issue: issue.zip(name).map(|(n, name)| format!("{name}#{n}")),
+    })
+}
+
 /// When a file last changed, in ms; `None` when it isn't there.
 fn modified_ms(path: &Path) -> Option<i64> {
     let at = std::fs::metadata(path).ok()?.modified().ok()?;
@@ -1468,6 +1479,7 @@ impl Autopilot {
         // opens nothing for now.
         let held_off = summary.paused
             || summary.away
+            || summary.held.is_some()
             || (summary.spend_limit > 0.0 && summary.spent >= summary.spend_limit)
             || (summary.weekly_limit > 0
                 && summary
@@ -1491,8 +1503,9 @@ impl Autopilot {
     }
 
     /// `autopilot-board`: autopilot's progress, as JSON, from what the view is built from: whether
-    /// it is on, paused (by you, and since when), away or past its spend
-    /// limit, what it last said, its note's title, the spend and limit,
+    /// it is on, paused (by you, and since when), away, held for the
+    /// default branch's failed full tests (why, null otherwise) or past its
+    /// spend limit, what it last said, its note's title, the spend and limit,
     /// when the ready items should be done, how many items stand in each of
     /// the board's columns, and its tabs in flight (working, waiting on you
     /// or landing), each with its tab and column (never its item, a note's words), and how
@@ -1560,6 +1573,7 @@ impl Autopilot {
             "paused": summary.paused,
             "pausedAt": (summary.paused && mode.paused_at > 0).then_some(mode.paused_at),
             "away": summary.away,
+            "held": summary.held,
             "limited": limited,
             "weekly": weekly,
             "said": mode.said,
@@ -1637,6 +1651,7 @@ impl Autopilot {
             .and_then(|v| v.as_str().and_then(super::pilot::close_after));
         self.pilot.source = mode.source();
         self.pilot.label = mode.issue_label().unwrap_or_default();
+        self.pilot.broken = (on && mode.on).then(|| broken_in(&mode.repo)).flatten();
         let check = self.pilot.check(
             &mode,
             on,
@@ -2701,6 +2716,10 @@ impl Autopilot {
     fn autopilot_open(&mut self, ctx: &mut dyn Ctx, mode: &Mode, item: Item) {
         if !settings::is_on(Key::AUTOPILOT) || !mode.on || mode.paused || Self::autopilot_away(ctx)
         {
+            return;
+        }
+        // The full tests failed since the look began.
+        if broken_in(&mode.repo).is_some_and(|b| !b.is_fix(&item.text)) {
             return;
         }
         let Some(client) = ctx.latest_client() else {

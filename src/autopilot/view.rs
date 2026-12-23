@@ -411,6 +411,7 @@ fn why_paused(s: &Summary, said: &str) -> Vec<String> {
     } else if s.away {
         out.push("paused while you're away".into());
     }
+    out.extend(s.held.clone());
     if !said.is_empty() {
         out.push(said.to_string());
     }
@@ -930,6 +931,7 @@ mod tests {
             next: String::new(),
             paused: false,
             away: false,
+            held: None,
             ready_only: false,
             skipped: 1,
             spend_limit: 0.0,
@@ -985,6 +987,7 @@ mod tests {
             next: String::new(),
             paused: true,
             away: false,
+            held: None,
             ready_only: false,
             skipped: 1,
             spend_limit: 0.0,
@@ -1106,6 +1109,7 @@ mod tests {
             next: String::new(),
             paused: false,
             away: false,
+            held: None,
             ready_only: false,
             skipped: 0,
             spend_limit: 0.0,
@@ -1288,6 +1292,7 @@ mod tests {
             next: String::new(),
             paused: false,
             away: false,
+            held: None,
             ready_only: false,
             skipped: 0,
             spend_limit: 0.0,
@@ -1336,6 +1341,7 @@ mod tests {
             next: String::new(),
             paused: false,
             away: true,
+            held: None,
             ready_only: true,
             skipped: 0,
             spend_limit: 20.0,
@@ -1434,6 +1440,7 @@ mod tests {
             next: String::new(),
             paused: false,
             away: false,
+            held: None,
             ready_only: false,
             skipped: 0,
             spend_limit: 0.0,

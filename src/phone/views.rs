@@ -76,7 +76,7 @@ pub fn kind_of(act: &Do, label: &str, pane_of: &dyn Fn(TabId) -> Option<String>)
         | Do::Autopilot(Act::Skip(_) | Act::Unskip(_)) => Some(Kind::Run(None)),
         // Asked in mission control; one whose question can't be put has
         // nothing to run.
-        Do::PrLeave { .. } | Do::Autopilot(Act::Priority(..)) => {
+        Do::PrLeave { .. } | Do::GoOnAnyway { .. } | Do::Autopilot(Act::Priority(..)) => {
             choices::question(act).map(|q| Kind::Run(Some(q)))
         }
         // Work started in a tab, which the phone asks about first.
@@ -245,8 +245,8 @@ pub fn groups(view: &View) -> Vec<Group<'_>> {
 }
 
 /// An item's mark and tone as mission control colors it: CI's runs by
-/// where they stand, Landing's in its own tone and what landed passed,
-/// else by its state.
+/// where they stand, Landing's in its own tone and what landed passed, its
+/// row of failed full tests failed, gone on past or not, else by its state.
 pub fn mark(view: &ViewId, item: &Item) -> (&'static str, &'static str) {
     if *view == crate::mission::ci_view::ID {
         return match views::ci_state(item) {
@@ -257,6 +257,7 @@ pub fn mark(view: &ViewId, item: &Item) -> (&'static str, &'static str) {
     }
     match item.state {
         State::Attention => ("●", "needs"),
+        _ if item.data.get("broken").is_some() => ("✕", "failed"),
         State::Active if *view == crate::mission::landing_view::ID => ("▲", "landing"),
         State::Idle if *view == crate::mission::landing_view::ID => ("✓", "passed"),
         State::Active => ("●", "working"),
@@ -736,5 +737,14 @@ mod tests {
         let u = usage_json(&loading, 1_000, &none);
         assert_eq!(u["line"], "Loading…");
         assert_eq!(u["usage"], Value::Null);
+    }
+
+    #[test]
+    fn failed_full_tests_never_read_as_passed() {
+        let landing = crate::mission::landing_view::ID;
+        let row = Item::new("full", "✕ main's full tests failed").state(State::Idle);
+        let gone_on_past = row.clone().data(json!({ "broken": { "held": false } }));
+        assert_eq!(mark(&landing, &row).1, "passed");
+        assert_eq!(mark(&landing, &gone_on_past), ("✕", "failed"));
     }
 }

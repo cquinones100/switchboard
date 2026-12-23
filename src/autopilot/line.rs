@@ -39,6 +39,8 @@ pub struct Summary {
     pub next: String,
     pub paused: bool,
     pub away: bool,
+    /// Why it opens only the fix, while the full tests are broken.
+    pub held: Option<String>,
     pub ready_only: bool,
     /// How many of the note's items are skipped.
     pub skipped: usize,
@@ -71,6 +73,8 @@ impl Summary {
             "paused".to_string()
         } else if self.away {
             "paused while you're away".to_string()
+        } else if let Some(held) = &self.held {
+            held.clone()
         } else {
             format!(
                 "{} of {} working · {} of {} open",
@@ -467,6 +471,7 @@ mod tests {
             next: "Next thing".into(),
             paused: false,
             away: false,
+            held: None,
             ready_only: false,
             skipped: 1,
             spend_limit: 0.0,

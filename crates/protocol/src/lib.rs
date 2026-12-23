@@ -52,7 +52,7 @@ pub use server::ServerMessage;
 /// The protocol's version. Both sides speak exactly the same one, so any
 /// change to a message bumps it and no field needs a default, but for what
 /// says the version itself (`Speaks`).
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// The version a `Hello` or `ServerMessage::Version` names, which is read
 /// this way first: the rest of a `Hello` of another version may not read at

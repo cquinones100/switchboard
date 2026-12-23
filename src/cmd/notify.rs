@@ -15,7 +15,9 @@
 //! (`oncall`) to count as not reaching you. `land-lock`'s landing notice takes the Slack
 //! step alone (`to_slack`), since Notifications has the landing already.
 //!
-//! No setting of its own: it runs only when a skill or the person runs it.
+//! No setting of its own: it runs only when a skill or the person runs it,
+//! or when a repository's full tests fail (src/merge_queue/serve.rs), which
+//! are watched only where repos.json names them.
 
 use std::process::ExitCode;
 
