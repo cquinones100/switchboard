@@ -447,20 +447,9 @@ fn routes(preview: Arc<Preview>) -> Router {
             preview.clone(),
             loopback_host_only,
         ))
-        .layer(middleware::from_fn(whole_request))
+        .layer(middleware::from_fn(super::web::whole_request))
         .layer(middleware::from_fn(headers))
         .with_state(preview)
-}
-
-/// Each request read whole before it is answered: a route that takes no body
-/// (`stop`) would otherwise answer and close the connection with the body
-/// still on its way, which resets it, and the browser can lose the answer.
-async fn whole_request(req: Request, next: Next) -> Response {
-    let (parts, body) = req.into_parts();
-    match axum::body::to_bytes(body, images::MAX_BYTES).await {
-        Ok(body) => next.run(Request::from_parts(parts, body.into())).await,
-        Err(_) => (StatusCode::PAYLOAD_TOO_LARGE, "Too large").into_response(),
-    }
 }
 
 /// Whether a request's Host names this preview on the loopback address,
