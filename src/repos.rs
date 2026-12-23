@@ -490,9 +490,8 @@ pub fn service_of(entry: &Map<String, Value>) -> Option<Service> {
 
 /// Sets one landing key, or `tickets` or `issueLabel`, of a repository's
 /// entry, keeping the rest of it; `lands` and `tickets` `unset`, and an
-/// empty `issueLabel`, `serviceLabel`, `serviceComment` or `serviceCheck`,
-/// take the key out,
-/// and an entry left empty goes. Never over a file that can't be read as a
+/// empty `issueLabel`, `fullTests`, `serviceLabel`, `serviceComment` or
+/// `serviceCheck`, take the key out, and an entry left empty goes. Never over a file that can't be read as a
 /// JSON object, the version before kept as `repos.json.bak`.
 pub fn set_repo(repo: &str, key: &str, value: Value) -> Result<(), String> {
     set_repo_in(&file(), repo, key, value)

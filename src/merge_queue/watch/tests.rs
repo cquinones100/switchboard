@@ -499,6 +499,23 @@ fn a_second_try_passing_with_a_job_skipped_is_no_full_pass() {
 }
 
 #[test]
+fn every_failure_gone_on_past_stays_so_until_a_full_run_passes() {
+    let w = World::new("twice");
+    w.breaks(2);
+    merge_queue::change(&w.repo.common, full::go_on).unwrap();
+    w.fake.failing.borrow_mut()[0] = "notes::saves".into();
+    assert!(w.breaks(3).is_some(), "another failure holds");
+    merge_queue::change(&w.repo.common, full::go_on).unwrap();
+    w.fake.failing.borrow_mut()[0] = "phone::stops".into();
+    w.run(4, 1, "failure");
+    assert_eq!(w.look(), None);
+    assert!(w.full().again.is_none() && w.full().holds().is_none());
+    w.run(5, 1, "success");
+    w.look();
+    assert!(w.breaks(6).is_some(), "a pass ends what was gone on past");
+}
+
+#[test]
 fn a_repeat_is_known_though_the_first_look_began_at_the_failure() {
     let w = World::new("began");
     w.run(1, 1, "success");

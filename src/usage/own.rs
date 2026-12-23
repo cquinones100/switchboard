@@ -324,7 +324,7 @@ pub const OWN_FILES: &[OwnFile] = &[
         category: "Your files",
         rows: &[whole(
             "Repositories",
-            "Each repository's own settings by its origin's owner/name: the one way its work lands (lands, set in Settings' Repositories), where its work is kept, and the apply list of what a landed change needs to take effect",
+            "Each repository's own settings by its origin's owner/name: the one way its work lands (lands, set in Settings' Repositories), where its work is kept, the workflow of its full tests (fullTests, whose failure on the default branch holds the merge queue and autopilot), and the apply list of what a landed change needs to take effect",
         )],
     },
     OwnFile {

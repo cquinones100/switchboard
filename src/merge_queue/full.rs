@@ -92,6 +92,9 @@ pub struct Broken {
     pub told: bool,
     /// You chose to go on: nothing is held for these failures.
     pub went_on: bool,
+    /// What you went on past before this break, since no full run has
+    /// passed in between.
+    pub past: Vec<String>,
     /// Why the fix's own train stopped the whole queue (`Queue::held`), if
     /// it did, so that goes with this hold.
     pub stopped: Option<String>,

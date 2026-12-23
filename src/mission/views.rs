@@ -182,7 +182,8 @@ impl ViewId {
     /// Whether mission control shows it with the settings as they are: its
     /// own setting on (`usage::habits::VIEWS`), and the service it needs;
     /// a view with no setting there always shows.
-    /// Landing shows only while something lands, but opening it keeps it.
+    /// Landing shows only while something lands or a default branch's full
+    /// tests have failed, but opening it keeps it.
     pub fn shows(&self) -> bool {
         self.shows_with(settings::is_on)
     }

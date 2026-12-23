@@ -157,10 +157,11 @@ pub async fn step(
     // ends the break too.
     let looked = fix_landed(at, main).await;
     second_try(at, main, now).await?;
-    judge(at, workflow, main, now).await?;
+    let judged = judge(at, workflow, main, now).await;
     let closed = close_passed(at, main).await;
+    // A break is said and filed whatever else failed.
     let said = report(at, label, main).await?;
-    match looked.and(closed) {
+    match looked.and(judged).and(closed) {
         Err(e) if said.is_none() => Err(e),
         _ => Ok(said),
     }
@@ -289,10 +290,20 @@ async fn second_try(at: &Repo, main: &impl Main, now: i64) -> Result<()> {
     }
 }
 
-/// Whether you went on past a break whose failures these all are.
+/// Whether you went on past every one of these failures since a full run
+/// last passed.
 fn gone_on_past(broken: Option<&Broken>, names: &[String]) -> bool {
-    let known = |b: &Broken| !names.is_empty() && names.iter().all(|n| b.names.contains(n));
-    broken.is_some_and(|b| b.went_on && known(b))
+    let past = broken.map(past).unwrap_or_default();
+    !names.is_empty() && names.iter().all(|n| past.contains(n))
+}
+
+/// The failures gone on past, this break's own among them once it was.
+fn past(broken: &Broken) -> Vec<String> {
+    let mut past = broken.past.clone();
+    if broken.went_on {
+        past.extend(broken.names.iter().cloned());
+    }
+    past
 }
 
 /// Runs a failed run's failed jobs again, or, once GitHub has refused
@@ -519,6 +530,7 @@ fn broke(
     super::change(&at.common, |q| {
         q.full.again = None;
         q.full.broken = Some(Broken {
+            past: q.full.broken.as_ref().map(past).unwrap_or_default(),
             run: run.id,
             attempt: run.attempt,
             commit: run.commit.clone(),
