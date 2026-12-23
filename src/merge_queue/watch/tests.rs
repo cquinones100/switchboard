@@ -482,6 +482,38 @@ fn a_run_failing_only_because_its_commit_failed_before_says_nothing() {
 }
 
 #[test]
+fn a_second_try_passing_with_a_job_skipped_is_no_full_pass() {
+    let w = World::new("subset");
+    w.breaks(2);
+    merge_queue::change(&w.repo.common, full::go_on).unwrap();
+    w.fake.failing.borrow_mut()[0] = "notes::saves".into();
+    w.run(3, 1, "failure");
+    w.fake.light.borrow_mut().push(3);
+    w.look();
+    assert_eq!(w.full().again.unwrap().run, 3);
+    w.run(3, 2, "success");
+    w.look();
+    let full = w.full();
+    assert!(full.broken.is_some_and(|b| b.went_on) && full.again.is_none());
+    assert!(full.passed.is_none() && w.fake.closed.borrow().is_empty());
+}
+
+#[test]
+fn a_repeat_is_known_though_the_first_look_began_at_the_failure() {
+    let w = World::new("began");
+    w.run(1, 1, "success");
+    w.fake.light.borrow_mut().push(1);
+    w.breaks(2);
+    merge_queue::change(&w.repo.common, full::go_on).unwrap();
+    w.fake.failing.borrow_mut()[0] = "Choose the jobs".into();
+    w.run(3, 1, "failure");
+    w.fake.light.borrow_mut().push(3);
+    assert_eq!(w.look(), None);
+    assert!(w.full().again.is_none(), "it tested nothing");
+    assert_eq!(w.full().last, 2);
+}
+
+#[test]
 fn a_failure_behind_pages_of_runs_repeating_it_is_found_and_ends_by_hand() {
     let w = World::new("pages");
     w.run(1, 1, "success");

@@ -266,7 +266,12 @@ async fn second_try(at: &Repo, main: &impl Main, now: i64) -> Result<()> {
         };
     }
     match run.ended() {
-        Some(true) => passed(at, &run, again.names),
+        Some(true) if all_ran(&main.jobs(run.id).await?) => passed(at, &run, again.names),
+        // Only some of its jobs were chosen: it says nothing of the rest.
+        Some(true) => {
+            super::change(&at.common, |q| q.full.again = None)?;
+            Ok(())
+        }
         Some(false) => {
             let names = names_of(at, main, &main.jobs(run.id).await?).await?;
             if gone_on_past(full.broken.as_ref(), &names) {
@@ -374,6 +379,14 @@ async fn newest(
         let mut runs = main.runs(workflow, &at.branch, page).await?;
         // Not by a page's length, since a fork's runs are left out of it.
         let nothing_older = runs.is_empty() || runs.iter().any(|r| r.id <= full.last);
+        // Those judged already too: they may be all that shows it.
+        let mut passes: Vec<Run> = runs
+            .iter()
+            .filter(|r| r.ended() == Some(true))
+            .cloned()
+            .collect();
+        passes.sort_by_key(|r| std::cmp::Reverse(r.id));
+        passes.truncate(ASKED);
         runs.retain(|r| {
             r.id > full.last
                 && !full.light.contains(&r.id)
@@ -386,7 +399,7 @@ async fn newest(
             let jobs = main.jobs(run.id).await?;
             let ok = run.ended() == Some(true);
             let only_chose = !ok && ran(&jobs) == 1 && jobs.len() > 1 && {
-                full.chooses || chooses(at, main, &runs).await?
+                full.chooses || chooses(at, main, &passes).await?
             };
             if only_chose {
                 repeats = true;
@@ -415,9 +428,8 @@ async fn newest(
 
 /// Whether the workflow chooses which jobs a run has, as one that passed
 /// with some skipped shows.
-async fn chooses(at: &Repo, main: &impl Main, runs: &[Run]) -> Result<bool> {
-    let passes = runs.iter().filter(|r| r.ended() == Some(true));
-    for run in passes.take(ASKED) {
+async fn chooses(at: &Repo, main: &impl Main, passes: &[Run]) -> Result<bool> {
+    for run in passes {
         if !all_ran(&main.jobs(run.id).await?) {
             super::change(&at.common, |q| q.full.chooses = true)?;
             return Ok(true);
