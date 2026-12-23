@@ -6161,13 +6161,17 @@ ctx.fetch = (path, opts) => {
   const screen = { cols: 10, rows: 2, cursor: [2, 1], lines: [[["hi", "#ff0000", null, 1]], [["ab", null, null, 0]]] };
   return Promise.resolve({ ok: true, status: 200, json: async () => (path.endsWith("/screen") ? screen : {}) });
 };
-const tab = { pane: "%5", index: 2, name: "phone", state: "waiting", wait: "a form", prompt: null, turn: { prompt: "go" } };
+const tab = { pane: "%5", index: 2, name: "phone", state: "waiting", wait: "a form", prompt: null, unread: true, turn: { prompt: "go" } };
 vm.runInContext(`state.me = { paired: true, computer: "mac" }; listen(); state.open = "5";`, ctx);
 const update = (screen) => source.onmessage({ data: JSON.stringify({ live: true, tabs: [tab], screen }) });
 const button = (label) => document.body.all().concat(app.all()).find((x) => x.tagName === "button" && x.textContent === label);
 const tick = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
 const out = [];
 (async () => {
+  // Waiting with nothing unread on its screen (a permission approved, its
+  // command running): no card.
+  source.onmessage({ data: JSON.stringify({ live: true, tabs: [{ ...tab, unread: false }], screen: true }) });
+  out.push("read card=" + !!app.querySelector(".card"));
   update(true);
   out.push("card=" + app.querySelector(".card").textContent);
   app.querySelector(".head button.tab-menu").click();
@@ -6211,6 +6215,7 @@ const out = [];
     assert_eq!(
         lines,
         [
+            "read card=false",
             "card=● Waiting on youClaude shows something the phone can't read hereShow the screen",
             "menu=true",
             "open=true reads=1",

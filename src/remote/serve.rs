@@ -213,6 +213,14 @@ impl Remote {
             || ctx.agents().get(pane).is_some_and(|a| a.asked.is_some())
     }
 
+    /// Whether a Claude pane shows something asked that the phone can't
+    /// read: Claude Code's footer under a prompt, or a dialog, with no
+    /// prompt read off its screen, so the phone offers its screen.
+    pub(crate) fn unread(&self, ctx: &dyn Ctx, pane: PaneId) -> bool {
+        self.prompt_of(ctx, pane).is_none()
+            && (self.unread_prompt(ctx, pane) || self.dialog(ctx, pane).is_some())
+    }
+
     /// The dialog a Claude pane shows before its session starts.
     fn dialog(&self, ctx: &dyn Ctx, pane: PaneId) -> Option<Dialog> {
         screen::dialog_in(&ctx.pane(pane)?.pane.text(0))
@@ -447,14 +455,19 @@ impl Remote {
     }
 
     /// Why a pane's screen and keys are refused: Settings' `phone_screen`
-    /// off, or a pane not running Claude, asked each time, so a key that
-    /// ended Claude leaves no shell to type in.
+    /// off, or a pane not running Claude, read from the pane's program on
+    /// each ask rather than the sidebar's last read, so a key that ended
+    /// Claude a moment ago leaves no shell to type in.
     fn screen_refused(&self, ctx: &dyn Ctx, pane: PaneId) -> Result<(), String> {
         if !settings::is_on(settings::Key::PHONE_SCREEN) {
             return Err("a tab's screen on the phone is off in Settings".into());
         }
-        self.claude_pane(ctx, pane)
-            .map_err(|_| "its Claude isn't running in the pane any more".to_string())
+        let gone = "its Claude isn't running in the pane any more".to_string();
+        self.claude_pane(ctx, pane).map_err(|_| gone.clone())?;
+        if !ctx.runs_claude(pane) {
+            return Err(gone);
+        }
+        Ok(())
     }
 
     /// `claude-screen`: a Claude pane's screen as it is drawn at the

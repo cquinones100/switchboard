@@ -527,6 +527,9 @@ impl Phone {
                     "doing": t.doing.as_ref().map(doing_json),
                     "prompt": prompt,
                     "stoppable": ctx.remote_stoppable(pane).is_ok(),
+                    // Waiting on something on its screen the phone can't
+                    // read, for which the channel offers the screen.
+                    "unread": waiting && prompt.is_none() && ctx.remote_unread(pane),
                     "tab_views": Self::tab_rows(ctx, t.id),
                 });
                 if let Some(tab) = tab.as_object_mut() {

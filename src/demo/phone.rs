@@ -776,6 +776,8 @@ pub fn tabs(now_ms: i64) -> Vec<Value> {
                 })),
                 "doing": doing_of(t.pane, now_ms),
                 "prompt": t.prompt.map(|p| p()),
+                // The form only its screen shows (`form_screen`).
+                "unread": t.pane == FORM,
                 "tab_views": tab_rows(t.pane),
             })
         })
@@ -1522,7 +1524,7 @@ mod tests {
         assert!(tabs.iter().any(|t| t["prompt"]["multi"] == true));
         assert!(
             tabs.iter()
-                .any(|t| t["state"] == "waiting" && t["prompt"].is_null()),
+                .any(|t| t["state"] == "waiting" && t["prompt"].is_null() && t["unread"] == true),
             "one waits on what the app can't read"
         );
         let form = form_screen(1, "hi");

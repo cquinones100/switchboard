@@ -313,6 +313,7 @@ impl Data {
             tab["since"] = json!(crate::util::now_ms() / 1000);
             if state != "waiting" {
                 tab["prompt"] = Value::Null;
+                tab["unread"] = json!(false);
             }
         }
         self.sort();

@@ -236,7 +236,8 @@ function busy() {
   const tab = current();
   const prompt = tab && tab.prompt;
   const partlyAnswered = !!prompt && !!prompt.multi && prompt.options.some((o) => o.checked);
-  return drafting || partlyAnswered || !!state.menu || sending > 0 || toasts > 0 || !!unwinding || isTouched();
+  // The screen view open, its keys and what is typed there going with a reload.
+  return drafting || partlyAnswered || !!state.menu || !!screenShown || sending > 0 || toasts > 0 || !!unwinding || isTouched();
 }
 
 function reloadWhenFree() {
@@ -444,6 +445,7 @@ if (typeof setInterval === "function") {
 // ── Pairing (board 168) and refusals (board 169) ──
 
 function refused(title, words) {
+  closeScreen();
   app.replaceChildren(
     el("div", { class: "screen" }, el("div", { class: "center" }, el("h1", {}, title), el("p", {}, words))),
   );
@@ -1770,8 +1772,9 @@ async function openTab(n) {
   // Gone to a tab, by the user or as one opened from the phone is listed:
   // nothing to go to after.
   state.opening = null;
-  // A diagram shown whole was the tab's before.
+  // A diagram shown whole, and the screen, were the tab's before.
   if (wholeShown) wholeShown.remove();
+  closeScreen();
   state.tabsOpened++;
   if (state.menu) closeMenu();
   // A view open over it (a push tapped meanwhile) closes first, its step in
@@ -2541,7 +2544,7 @@ async function upload(n, file) {
 function card(tab) {
   const p = tab.prompt;
   if (!p) {
-    if (tab.state === "waiting" && state.screen) {
+    if (tab.unread && state.screen) {
       return el(
         "div",
         { class: "card" },
@@ -2941,7 +2944,7 @@ function composer() {
 
 const SCREEN_MS = 500; // how often the open screen is read again
 const SCREEN_ZOOM_MOST = 4;
-let screenShown = null; // { n, box, pan, term, error, ctrl, ctrlLit, field, timer, reading, again, zoom, data, pinch }
+let screenShown = null; // { n, box, pan, term, error, ctrl, ctrlLit, field, timer, reading, again, pressing, dropped, said, zoom, data, pinch }
 
 // "Show the screen", a button of the channel's, while Settings offers it.
 function screenButton(tab) {
@@ -3000,7 +3003,10 @@ function openScreen(n) {
     const text = field.value;
     if (!text) return;
     field.value = "";
-    sendKeys({ text });
+    // Given back to the field when it doesn't land.
+    sendKeys({ text }, () => {
+      if (!field.value) field.value = text;
+    });
   };
   typeIt.addEventListener("click", typeNow);
   field.addEventListener("keydown", (e) => {
@@ -3024,7 +3030,7 @@ function openScreen(n) {
     el("span", { class: "chip" }, "screen"),
   );
   const box = el("div", { class: "screen term-screen" }, head, pan, error, el("div", { class: "term-keys" }, keys, el("div", { class: "composer" }, field, typeIt)));
-  screenShown = { n, box, pan, term, error, ctrl, ctrlLit: false, field, timer: null, reading: false, again: false, zoom: 1, data: null, pinch: null };
+  screenShown = { n, box, pan, term, error, ctrl, ctrlLit: false, field, timer: null, reading: false, again: false, pressing: Promise.resolve(), dropped: 0, said: "", zoom: 1, data: null, pinch: null };
   pinchable(pan);
   document.body.append(box);
   readScreen();
@@ -3035,6 +3041,8 @@ function closeScreen() {
   clearTimeout(screenShown.timer);
   screenShown.box.remove();
   screenShown = null;
+  // A reload held while it was open comes now.
+  setTimeout(reloadIfFree, 0);
 }
 
 function lightCtrl(on) {
@@ -3052,21 +3060,38 @@ function pressKey(name) {
   sendKeys({ keys: [lit ? "C-" + name : name] });
 }
 
-async function sendKeys(body) {
+// Keys and text go in the order they were pressed, one request at a time: a
+// press waits for the one before, and once one fails the ones still waiting
+// are dropped, so Enter never lands without the ↓ before it. What failed is
+// said until the next press.
+function sendKeys(body, failed) {
   const shownNow = screenShown;
   if (!shownNow) return;
-  try {
-    await api("/api/tabs/" + shownNow.n + "/keys", body);
-    if (screenShown === shownNow) readScreen();
-  } catch (e) {
-    if (screenShown === shownNow) screenSays(String(e.message || e));
-  }
+  shownNow.said = "";
+  const send = async () => {
+    if (screenShown !== shownNow || shownNow.dropped !== dropped) return;
+    try {
+      await api("/api/tabs/" + shownNow.n + "/keys", body);
+      if (screenShown === shownNow) readScreen();
+    } catch (e) {
+      shownNow.dropped++;
+      if (failed) failed();
+      if (screenShown !== shownNow) return;
+      shownNow.said = String(e.message || e);
+      screenSays("");
+    }
+  };
+  const dropped = shownNow.dropped;
+  shownNow.pressing = shownNow.pressing.then(send);
 }
 
+// What the view says: a press's failure, kept until the next press, else
+// why the screen can't be read.
 function screenSays(words) {
   if (!screenShown) return;
-  screenShown.error.textContent = words;
-  screenShown.error.hidden = !words;
+  const said = screenShown.said || words;
+  screenShown.error.textContent = said;
+  screenShown.error.hidden = !said;
 }
 
 // The screen read now, and again in a moment while the view is open: one
@@ -3205,6 +3230,7 @@ function pinchable(pan) {
 }
 
 function toDrawer() {
+  closeScreen();
   // As openTab does, a view open over it closes first.
   const overAView = history.state && history.state.view;
   if (overAView) return closePanel(() => toDrawer());
@@ -4232,7 +4258,7 @@ function edgeSwipe() {
   edgeFollowed = true;
   document.addEventListener("touchstart", (e) => {
     edge = null;
-    if (!state.views || panelLayer || state.menu || state.full || e.touches.length !== 1) return;
+    if (!state.views || panelLayer || state.menu || state.full || screenShown || e.touches.length !== 1) return;
     if (e.target && e.target.closest && e.target.closest("textarea, .tray, .full")) return;
     const t = e.touches[0];
     if (t.clientX < window.innerWidth - EDGE) return;

@@ -337,6 +337,11 @@ impl Ctx for Server {
             .stoppable(self, pane)
     }
 
+    fn remote_unread(&self, pane: PaneId) -> bool {
+        self.part::<crate::remote::serve::Remote>()
+            .unread(self, pane)
+    }
+
     fn routines_running(&self) -> usize {
         #[cfg(feature = "routines")]
         return self
