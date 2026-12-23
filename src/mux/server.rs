@@ -117,9 +117,9 @@ pub enum Event {
         session: Option<String>,
         cols: u16,
         rows: u16,
-        /// What the terminal says it is (its `TERM`, `TERM_PROGRAM` and
-        /// `COLORTERM`, and `WindowsTerminal` in Windows Terminal,
-        /// `client::attaching_as`).
+        /// What the terminal says it is (its `TERM`, `TERM_PROGRAM`,
+        /// `COLORTERM` and version, and `WindowsTerminal` in Windows
+        /// Terminal, `client::attaching_as`).
         term: String,
         /// Where the terminal's `switchboard` ran: a session made for it
         /// starts there.
@@ -449,9 +449,9 @@ pub struct Client {
     pub cols: u16,
     pub rows: u16,
     /// What its terminal says it is, as it attached (`TERM`,
-    /// `TERM_PROGRAM` and `COLORTERM`, and `WindowsTerminal` in Windows
-    /// Terminal, `client::attaching_as`), by which src/mux/graphics.rs
-    /// decides how anything terminal-dependent is drawn for it.
+    /// `TERM_PROGRAM`, `COLORTERM` and version, and `WindowsTerminal` in
+    /// Windows Terminal, `client::attaching_as`), by which
+    /// src/mux/graphics.rs decides how it is drawn for.
     pub term: String,
     parser: Parser,
     pub(crate) prefix: bool,
@@ -3374,6 +3374,10 @@ impl Server {
             // whether it draws sixel (src/mux/graphics.rs).
             if let Some(sixel) = super::terminal::draws_sixel(&parsed.raw) {
                 self.terminal_answered(id, sixel);
+                return;
+            }
+            if let Some(version) = super::graphics::version_answer(&parsed.raw) {
+                self.terminal_version(id, version);
                 return;
             }
             let colour = self.terminal_reply(&parsed.raw);

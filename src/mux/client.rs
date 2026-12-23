@@ -375,11 +375,12 @@ pub const IN_PANE: &str = "SWITCHBOARD_IN_PANE";
 /// `TERM=xterm-256color` names itself only in the second, its `COLORTERM`,
 /// which says whether it draws truecolor, and `WindowsTerminal` where
 /// `WT_SESSION` is set, since Windows Terminal says nothing of itself in
-/// the others, and `local` where none of `SSH_CONNECTION`, `SSH_TTY`,
-/// `SWITCHBOARD_PANE`, `IN_PANE`, `TMUX` and `STY` is, whose terminal can
-/// read this computer's shared memory, which one over SSH, in a pane or
-/// another multiplexer, or a client too old to say, can't (`var` reads a
-/// variable).
+/// the others, its program's version where `TERM_PROGRAM_VERSION` says one
+/// (`graphics::version_word`, `ghostty=1.4.0`), and `local` where none of
+/// `SSH_CONNECTION`, `SSH_TTY`, `SWITCHBOARD_PANE`, `IN_PANE`, `TMUX` and
+/// `STY` is, whose terminal can read this computer's shared memory, which
+/// one over SSH, in a pane or another multiplexer, or a client too old to
+/// say, can't (`var` reads a variable).
 pub fn attaching_as(var: impl Fn(&str) -> Option<String>) -> String {
     let get = |name: &str| var(name).unwrap_or_default();
     let windows_terminal = if get("WT_SESSION").is_empty() {
@@ -401,12 +402,14 @@ pub fn attaching_as(var: impl Fn(&str) -> Option<String>) -> String {
     .iter()
     .all(|v| get(v).is_empty());
     let local = if local { super::graphics::LOCAL } else { "" };
+    let version = super::graphics::version_word(&get("TERM_PROGRAM"), &get("TERM_PROGRAM_VERSION"));
     format!(
-        "{} {} {} {} {}",
+        "{} {} {} {} {} {}",
         get("TERM"),
         get("TERM_PROGRAM"),
         get("COLORTERM"),
         windows_terminal,
+        version.unwrap_or_default(),
         local
     )
     .split_whitespace()
@@ -711,6 +714,16 @@ mod tests {
                 ("COLORTERM", "truecolor"),
             ])),
             "xterm-256color ghostty truecolor local"
+        );
+        assert_eq!(
+            attaching_as(vars(&[
+                ("TERM", "xterm-ghostty"),
+                ("TERM_PROGRAM", "ghostty"),
+                ("TERM_PROGRAM_VERSION", "1.4.0"),
+                ("COLORTERM", "truecolor"),
+            ])),
+            "xterm-ghostty ghostty truecolor ghostty=1.4.0 local",
+            "its version by the program that says it"
         );
         assert_eq!(
             attaching_as(vars(&[("TERM", "xterm-256color"), ("WT_SESSION", "")])),

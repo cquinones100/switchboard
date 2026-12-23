@@ -15,30 +15,31 @@
 //! rectangles' pixels; one with most of it changed, or of another size,
 //! goes on whole. The server (`Server::frame_arrived`) sends it on to each
 //! terminal that gets kitty's pictures, by the way it takes them
-//! (`graphics::frames_way`): to kitty, the changed rectangles as frame
-//! updates (`a=f`) onto the image the terminal holds, where it holds the
-//! frame before; otherwise the whole frame, as an update too where it holds
-//! the id at that size (so the cells showing it never go empty) and as a
-//! new image elsewhere; to Ghostty, which before 1.4 takes no frame
-//! updates, each frame whole as a new image, to the one of the view's two
-//! images its cells don't show (`SWAP`) on this computer, and in place of
-//! the image they show over SSH, or with a terminal over SSH showing them
-//! too (`graphics::cells_switch`); a whole frame's pixels in a
-//! shared-memory object the server makes for a terminal on this computer
-//! that reads one (`t=s`, Ghostty and kitty, `graphics::shared_memory`, by
-//! its client's word that it is local), inline and compressed otherwise;
-//! and as Chrome's JPEG whole to `switchboard headless`. A terminal that gets sixel has each
-//! frame kept for the server to draw as sixel (src/mux/sixel), and one that
-//! gets neither is sent nothing, nor is one showing another session. Each
-//! terminal's commands are made off the server's task, on a thread of
-//! their own that takes each frame's in turn, so they reach a terminal in
-//! order; the frame is answered once they are sent on, so the view
-//! switches its cells to an image only once it is on its way to the
-//! terminals, ahead of the cells, and sends its next frame only then. A
-//! terminal whose connection is far behind (`Backlog`: one over SSH that
-//! can't take frames as fast as they come) is passed over and sent the
-//! newest frames whole once it has caught up, so frames never pile up for
-//! it.
+//! (`graphics::frames_way`): to kitty, and to Ghostty from 1.4 on, by the
+//! version its client or the terminal itself says, the changed rectangles
+//! as frame updates (`a=f`) onto the image the terminal holds, where it
+//! holds the frame before; otherwise the whole frame, as an update too
+//! where it holds the id at that size (so the cells showing it never go
+//! empty) and as a new image elsewhere; to an older Ghostty, which takes no
+//! frame updates, or one whose version isn't known, each frame whole as a
+//! new image, to the one of the view's two images its cells don't show
+//! (`SWAP`) on this computer, and in place of the image they show over SSH,
+//! or with a terminal over SSH showing them too (`graphics::cells_switch`);
+//! a whole frame's pixels in a shared-memory object the server makes for a
+//! terminal on this computer that reads one (`t=s`, Ghostty and kitty,
+//! `graphics::shared_memory`, by its client's word that it is local),
+//! inline and compressed otherwise; and as Chrome's JPEG whole to
+//! `switchboard headless`. A terminal that gets sixel has each frame kept
+//! for the server to draw as sixel (src/mux/sixel), and one that gets
+//! neither is sent nothing, nor is one showing another session. Each
+//! terminal's commands are made off the server's task, on a thread of their
+//! own that takes each frame's in turn, so they reach a terminal in order;
+//! the frame is answered once they are sent on, so the view switches its
+//! cells to an image only once it is on its way to the terminals, ahead of
+//! the cells, and sends its next frame only then. A terminal whose
+//! connection is far behind (`Backlog`: one over SSH that can't take frames
+//! as fast as they come) is passed over and sent the newest frames whole
+//! once it has caught up, so frames never pile up for it.
 //!
 //! Each terminal's last frame of each image is kept (`Frames::held`), so a
 //! terminal attaching later, coming to the pane's session, or one that
