@@ -1048,9 +1048,8 @@ pub fn run() -> ExitCode {
     if resting {
         frames.rest(true);
         viewer.head.said = None;
-    } else if let Err(e) = page.start(address, viewer.size()) {
-        drop(screen);
-        return say_and_wait(&e);
+    } else {
+        page.start(address, viewer.size());
     }
     crate::notes::app::mark_pane("@allow_passthrough", true);
     if let Some(fd) = hangup {
@@ -1148,7 +1147,7 @@ pub fn run() -> ExitCode {
                 if !page.open {
                     frames.rest(false);
                     led = true;
-                    page.start_again(tabs.clone(), viewer.size());
+                    page.start(tabs.clone(), viewer.size());
                 }
                 Act::Same
             }
@@ -1183,7 +1182,7 @@ pub fn run() -> ExitCode {
                 led = true;
                 if awake && !page.open {
                     frames.rest(false);
-                    page.start_again(to, viewer.size());
+                    page.start(to, viewer.size());
                 } else {
                     page.ask(Ask::Navigate(to));
                 }
@@ -1297,7 +1296,7 @@ pub fn run() -> ExitCode {
             if awake {
                 viewer.head.said = None;
                 frames.rest(false);
-                page.start_again(viewer.head.address.clone(), viewer.size());
+                page.start(viewer.head.address.clone(), viewer.size());
             }
         }
         if let Act::Ask(a) | Act::RedrawAsk(a) | Act::RepaintAsk(a) = &act
@@ -1401,16 +1400,10 @@ impl Chrome {
         let _ = self.asks.send(ask);
     }
 
-    /// Starts Chrome, or finds it running, and opens the page.
-    fn start(&mut self, address: String, size: Size) -> Result<(), String> {
-        let launched = launch(size)?;
-        self.run(move || Ok(launched), address, size);
-        Ok(())
-    }
-
-    /// `start` after `close`, on the page's thread, once the last page has
-    /// closed; why it couldn't be is said in the header.
-    fn start_again(&mut self, address: String, size: Size) {
+    /// Starts Chrome, or finds it running, and opens the page, on the page's
+    /// thread, once the last page has closed; why it couldn't be is said in
+    /// the header, the view still hearing the server.
+    fn start(&mut self, address: String, size: Size) {
         let before = self.task.take();
         let start = move || {
             if let Some(before) = before {

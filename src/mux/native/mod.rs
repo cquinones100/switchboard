@@ -46,7 +46,8 @@
 //! terminal does, nothing shows Chrome's frames, so the browser view is told
 //! to close it, and to start it again once a terminal has the tab in front
 //! (`Server::rest_browser_views`). In between (neither has it in front) it
-//! stays as it is, so moving between tabs doesn't start and stop it.
+//! stays as it is, so moving between tabs doesn't start and stop it, one
+//! only starting closed while native clients alone are attached.
 //!
 //! Notifications, their answers and the tabs waiting on you are `notices`'s.
 //!
@@ -904,6 +905,21 @@ impl Server {
             }
         }
         let tabs: HashMap<PaneId, TabId> = self.panes.iter().map(|(p, s)| (*p, s.tab)).collect();
+        // One starting in a tab nobody has in front rests while the app
+        // alone shows its session.
+        let for_app = |tab: &TabId| {
+            let session = self.session_of_tab(*tab).map(|s| &s.name);
+            let mut on = self
+                .clients
+                .values()
+                .filter(|c| Some(&c.session) == session);
+            on.clone().next().is_some() && on.all(|c| c.native.is_some())
+        };
+        let starting = self.part::<NativeClients>().views.iter();
+        let starting: HashSet<PaneId> = starting
+            .filter(|(pane, view)| !view.told && tabs.get(pane).is_some_and(for_app))
+            .map(|(pane, _)| *pane)
+            .collect();
         let at: HashMap<PaneId, String> = self
             .part::<NativeClients>()
             .views
@@ -916,7 +932,8 @@ impl Server {
                 return false;
             };
             // One whose tab nobody has in front stays as it is.
-            let rests = fronts.get(tab).map_or(view.resting, |terminal| !terminal);
+            let behind = view.resting || starting.contains(pane);
+            let rests = fronts.get(tab).map_or(behind, |terminal| !terminal);
             if view.told && view.resting == rests {
                 return !view.tx.is_closed();
             }

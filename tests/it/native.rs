@@ -1118,10 +1118,38 @@ mod page {
             std::thread::sleep(Duration::from_millis(700) * common::patience());
             native.settle();
             assert!(shown(&native).is_some_and(|p| p.pane == view), "closed");
-            // A terminal in its place is told what it lacks.
+            // A terminal in its place is told what it lacks, and leaves it
+            // up for the app again.
             let mut terminal = server.attach_as("xterm-ghostty", 220, 40);
-            terminal.wait_text("needs Google Chrome");
+            if images {
+                terminal.wait_text("needs Google Chrome");
+            }
+            terminal.detach();
+            server.ok(&["send-keys", "-t", &view.to_string(), "M-z"]);
+            std::thread::sleep(Duration::from_millis(700) * common::patience());
+            native.settle();
+            assert!(shown(&native).is_some_and(|p| p.pane == view), "closed");
         }
+    }
+
+    #[test]
+    fn a_page_opened_in_a_tab_behind_starts_no_chrome_for_the_app() {
+        let server =
+            TestServer::start_with_settings(r#"{"browser_view": true, "lone_pane_width": "100"}"#);
+        let calls = stand_in_chrome(&server);
+        let mut native = NativeClient::attach(&server, 220, 40);
+        native.wait_text("$");
+        let tab = native.screen.tab.unwrap();
+        let pane = first_pane(&server)["id"].as_str().unwrap().to_string();
+        server.ok(&["new-tab"]);
+        native.wait("another tab", |c| c.screen.tab.is_some_and(|t| t != tab));
+        let (code, out, err) = server.typed_in(&pane, &["browse-open", "https://example.com/"]);
+        assert_eq!(code, 0, "{out}{err}");
+        std::thread::sleep(Duration::from_millis(1500) * common::patience());
+        server.ok(&["select-tab", "-t", &tab.to_string()]);
+        native.wait("the page", |c| shown(c).is_some());
+        native.settle();
+        assert_eq!(*calls.lock().unwrap(), []);
     }
 
     #[test]
