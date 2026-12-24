@@ -116,8 +116,14 @@ public enum MarkdownBlock: Equatable {
     }
 
     private static func withoutComments(_ text: String) -> String {
-        text.replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "(?s)<!--.*?-->", with: "", options: .regularExpression)
+        var (left, kept) = (Substring(text.replacingOccurrences(of: "\r\n", with: "\n")), "")
+        while let start = left.range(of: "<!--"),
+            let end = left[start.upperBound...].range(of: "-->")
+        {
+            kept += left[..<start.lowerBound]
+            left = left[end.upperBound...]
+        }
+        return kept + left
     }
 
     private static func heading(_ line: String) -> MarkdownBlock? {
@@ -139,31 +145,133 @@ public enum MarkdownBlock: Equatable {
     /// A line's words, with the pictures in it, Markdown's or the `<img>`
     /// GitHub writes for one pasted, and its other HTML taken apart.
     private static func pieces(_ text: String) -> [Piece] {
-        let special =
-            #/(?<code>`+[^`]+`+)|\[!\[(?<badge>[^\]]*)\]\([^)]*\)\]\((?<to>[^)\s]+)[^)]*\)|!\[(?<alt>[^\]]*)\]\((?<source>[^)\s]+)[^)]*\)|<img\s(?<image>[^>]*)>|<a\s[^>]*?href="(?<href>[^"]+)"[^>]*>(?<words>[^<]+)<\/a>|(?<break><br\s*\/?>)|<\/?(?:a|b|strong|i|em|p|div|span|center|picture|source|details|summary|sub|sup|kbd)(?:\s[^>]*)?>/#
-            .ignoresCase()
-        var (pieces, at): ([Piece], String.Index) = ([], text.startIndex)
-        for found in text.matches(of: special) {
-            pieces.append(.text(String(text[at..<found.range.lowerBound])))
-            at = found.range.upperBound
-            let it = found.output
-            if it.code != nil {
-                pieces.append(.text(String(it.0)))
-            } else if let badge = it.badge, let to = it.to {
-                pieces.append(.link(said(String(badge)), to: String(to)))
-            } else if let alt = it.alt, let source = it.source {
-                pieces.append(.picture(link: String(source), alt: String(alt)))
-            } else if let image = it.image {
-                let source = image.firstMatch(of: #/\bsrc="([^"]+)"/#)?.output.1 ?? ""
-                let alt = image.firstMatch(of: #/\balt="([^"]*)"/#)?.output.1 ?? ""
-                pieces.append(.picture(link: plain(source), alt: plain(alt)))
-            } else if let href = it.href, let words = it.words {
-                pieces.append(.link(plain(words), to: plain(href)))
-            } else {
-                pieces.append(it.break == nil ? .tag : .text("\n"))
+        if !text.unicodeScalars.contains(where: { "`[!<".unicodeScalars.contains($0) }) { return [.text(text)] }
+        let line = Line(text)
+        var (pieces, from, at): ([Piece], Int, Int) = ([], 0, 0)
+        while at < line.all.count {
+            guard let (piece, end) = line.piece(at: at) else {
+                at += 1
+                continue
+            }
+            if from < at { pieces.append(.text(line.words(from..<at))) }
+            pieces.append(piece)
+            (from, at) = (end, end)
+        }
+        return pieces + [.text(line.words(from..<line.all.count))]
+    }
+
+    /// A text read in one pass, whatever is in it: anyone may write a comment
+    /// that opens thousands of tags or links and closes none, so where each
+    /// closing mark comes next is worked out once rather than looked for from
+    /// each opening one.
+    private struct Line {
+        let all: [Unicode.Scalar]
+        /// Where each closing mark is next, from each place, `all.count` for
+        /// nowhere.
+        private let next: [Unicode.Scalar: [Int]]
+
+        private static let tags: Set = [
+            "a", "b", "strong", "i", "em", "p", "div", "span", "center", "picture", "source", "details",
+            "summary", "sub", "sup", "kbd",
+        ]
+
+        init(_ text: String) {
+            let all = Array(text.unicodeScalars)
+            self.all = all
+            next = Dictionary(uniqueKeysWithValues: ("`])><" as String).unicodeScalars.map { mark in
+                var places = Array(repeating: all.count, count: all.count + 1)
+                for at in all.indices.reversed() { places[at] = all[at] == mark ? at : places[at + 1] }
+                return (mark, places)
+            })
+        }
+
+        func words(_ range: Range<Int>) -> String {
+            var words = String.UnicodeScalarView()
+            words.append(contentsOf: all[range])
+            return String(words)
+        }
+
+        private func closing(_ mark: Unicode.Scalar, from: Int) -> Int? {
+            guard let at = next[mark]?[min(from, all.count)], at < all.count else { return nil }
+            return at
+        }
+
+        private func has(_ words: String, at: Int) -> Bool {
+            let its = words.unicodeScalars
+            guard at + its.count <= all.count else { return false }
+            return zip(its, all[at...]).allSatisfy { $0 == $1 || $0.properties.lowercaseMapping == $1.properties.lowercaseMapping }
+        }
+
+        private func isSpace(_ at: Int) -> Bool { at < all.count && all[at].properties.isWhitespace }
+
+        /// The piece that starts here, and where it ends.
+        func piece(at: Int) -> (Piece, Int)? {
+            switch all[at] {
+            case "`": code(at)
+            case "[": badge(at)
+            case "!": picture(at)
+            case "<": tag(at)
+            default: nil
             }
         }
-        return pieces + [.text(String(text[at...]))]
+
+        private func code(_ at: Int) -> (Piece, Int)? {
+            // One run of them is read once, from its first.
+            if at > 0, all[at - 1] == "`" { return nil }
+            var inside = at
+            while inside < all.count, all[inside] == "`" { inside += 1 }
+            guard var end = closing("`", from: inside) else { return nil }
+            while end < all.count, all[end] == "`" { end += 1 }
+            return (.text(words(at..<end)), end)
+        }
+
+        /// What is between a `(` here and its `)`, but for a title after it.
+        private func target(_ at: Int) -> (String, end: Int)? {
+            guard has("(", at: at), let end = closing(")", from: at) else { return nil }
+            let link = all[(at + 1)..<end].prefix { !$0.properties.isWhitespace }
+            return link.isEmpty ? nil : (words(link.indices), end + 1)
+        }
+
+        private func picture(_ at: Int) -> (Piece, Int)? {
+            guard has("![", at: at), let alt = closing("]", from: at), let (link, end) = target(alt + 1)
+            else { return nil }
+            return (.picture(link: link, alt: words((at + 2)..<alt)), end)
+        }
+
+        private func badge(_ at: Int) -> (Piece, Int)? {
+            guard has("[![", at: at), let alt = closing("]", from: at), has("](", at: alt),
+                let image = closing(")", from: alt), has(")]", at: image), let (link, end) = target(image + 2)
+            else { return nil }
+            return (.link(said(words((at + 3)..<alt)), to: link), end)
+        }
+
+        private func tag(_ at: Int) -> (Piece, Int)? {
+            let start = has("</", at: at) ? at + 2 : at + 1
+            // No name of one is longer.
+            let name = words(start..<min(start + 8, all.count)).prefix { $0.isASCII && $0.isLetter }.lowercased()
+            let inside = start + name.count
+            guard let end = closing(">", from: inside) else { return nil }
+            let isClosing = start == at + 2
+            if name == "br", !isClosing {
+                var last = inside
+                while isSpace(last) { last += 1 }
+                if all[last] == "/" { last += 1 }
+                return last == end ? (.text("\n"), end + 1) : nil
+            }
+            guard inside == end || isSpace(inside) else { return nil }
+            if name == "img", !isClosing, inside < end {
+                let image = words(inside..<end)
+                let source = image.firstMatch(of: #/\bsrc="([^"]+)"/#.ignoresCase())?.output.1 ?? ""
+                let alt = image.firstMatch(of: #/\balt="([^"]*)"/#.ignoresCase())?.output.1 ?? ""
+                return (.picture(link: plain(source), alt: plain(alt)), end + 1)
+            }
+            if name == "a", !isClosing, let after = closing("<", from: end), after > end + 1, has("</a>", at: after),
+                let link = words(inside..<end).firstMatch(of: #/href="([^"]+)"/#.ignoresCase())?.output.1
+            {
+                return (.link(plain(Substring(words((end + 1)..<after))), to: plain(link)), after + 4)
+            }
+            return Self.tags.contains(name) ? (.tag, end + 1) : nil
+        }
     }
 
     private static func plain(_ html: Substring) -> String {

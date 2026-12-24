@@ -175,6 +175,7 @@ final class WorkViewTests: XCTestCase {
             > ![c](https://x.test/c.png)
 
             <p>\(image) ![](https://x.test/d.png)</p>
+            one<br />two<BR>three
             [![build](https://x.test/e.svg)](https://x.test/ci) <a href="https://x.test/f">docs</a>
 
             | Before | \(image) |
@@ -187,9 +188,25 @@ final class WorkViewTests: XCTestCase {
                 .item(depth: 0, mark: "•", "See \(link) and `<img src=\"x\">`"),
                 .quote("[Image: c →](<https://x.test/c.png>)"),
                 .picture("https://x.test/b", "Image: new [1] →"), .picture("https://x.test/d.png", "Image →"),
-                .paragraph("[Image: build →](<https://x.test/ci>) [docs](<https://x.test/f>)"),
+                .paragraph("one\ntwo\nthree\n[Image: build →](<https://x.test/ci>) [docs](<https://x.test/f>)"),
                 .table([["Before", link]]),
             ])
+    }
+
+    /// Anyone may write a comment, so none may hold the app up: each is one
+    /// GitHub takes, of marks that open and never close.
+    func testATextOfMarksLeftOpenIsReadAtOnce() {
+        let of = { (mark: String) in String(repeating: mark, count: 65_000 / mark.count) }
+        let hard = [
+            "<a ", "<a href=\"", "<img ", "<br ", "![", "[![", "![](", "`", "``a ", "<!--", "<p", "> ", "> a\n", "- a\n",
+            "|a\n", "* ",
+        ].map(of) + [of("<a ") + ">", of("<img ") + ">", of("<br x") + ">", of("![") + "](x)", "--> " + of("<!--")]
+        for text in hard {
+            let began = Date()
+            _ = MarkdownBlock.parse(text)
+            // Far more than it takes, and far less than looking again from each would.
+            XCTAssertLessThan(Date().timeIntervalSince(began), 5, String(text.prefix(8)))
+        }
     }
 
     func testTheKeysThatMoveScroll() {
