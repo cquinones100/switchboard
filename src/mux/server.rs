@@ -29,6 +29,7 @@ use super::compose::{self, Frame, Screen};
 use super::input::{self, Input, Key, KeyCode, Mods, Mouse, MouseButton, MouseKind, Parser};
 use super::keys::{Action, Bindings};
 use super::layout::Layout;
+use super::native::wire::Place as Shows;
 use super::native::{Handed, Native};
 use super::pane::{Pane, PaneSpawn, PaneView};
 use super::proto::{self, ClientMsg, ServerMsg};
@@ -136,6 +137,9 @@ pub enum Event {
     Input(ClientId, Vec<u8>),
     /// What a native client did (src/mux/native).
     Native(ClientId, super::native::wire::FromNative),
+    /// What something a native client did goes on to
+    /// (src/mux/native/guise.rs).
+    As(ClientId, Box<Event>),
     Resize(ClientId, u16, u16),
     /// A terminal's window as it attached or resized: its cell in pixels and
     /// its screen's scale, each where it said it (src/mux/terminal.rs).
@@ -534,11 +538,17 @@ impl Client {
 
 pub struct Server {
     pub(crate) tx: mpsc::UnboundedSender<Event>,
+    /// The native client whose front stands in for its session's now
+    /// (src/mux/native/guise.rs).
+    pub(super) guise: Option<super::native::Guise>,
     /// While a new tab opens a view beside its pane (src/tabs/beside.rs):
     /// a pane focused then becomes its tab's active one without bringing
     /// the tab to the front or taking the keys from the sidebar.
     /// Any other pane split into or opened in a tab is the tab changed by hand.
     pub(crate) opening_beside: bool,
+    /// Whether that view opens by itself, asked for by nobody, which the
+    /// macOS app then shows too (`pane_opened`).
+    pub(crate) opening_its_own: bool,
     /// The tabs whose autopilot plan is being looked for (`find_tab_plan`),
     /// which a new tab waits for before choosing a note to open beside it.
     pub(crate) plans_looked_for: std::collections::HashSet<TabId>,
@@ -1295,6 +1305,7 @@ impl Server {
     ) -> Server {
         Server {
             tx,
+            guise: None,
             pane_tx,
             sessions: Vec::new(),
             tabs: HashMap::new(),
@@ -1303,6 +1314,7 @@ impl Server {
             bindings: Bindings::default(),
             agents: crate::agent::Agents::default(),
             opening_beside: false,
+            opening_its_own: false,
             plans_looked_for: Default::default(),
             closed_pins: Default::default(),
             next_tab: 1,
@@ -1315,6 +1327,10 @@ impl Server {
     }
 
     pub fn handle(&mut self, event: Event) {
+        let event = match event {
+            Event::As(id, event) => return self.in_guise(id, |s| s.handle(*event)),
+            event => event,
+        };
         // A client's keys count for mission control as `dispatch` says;
         // a spinner's turn, or a Slack GIF's step, changes only its frame.
         let spin = |e: &Box<dyn std::any::Any + Send>| {
@@ -1358,21 +1374,13 @@ impl Server {
                 native,
             } => {
                 self.attach(
-                    id,
-                    session,
-                    cols,
-                    rows,
-                    term,
-                    cwd,
-                    tx,
-                    hold,
-                    backlog,
-                    native.map(|n| *n),
+                    id, session, cols, rows, term, cwd, tx, hold, backlog, native,
                 );
                 self.frames_owed(id);
             }
             Event::Input(id, bytes) => self.input(id, &bytes),
             Event::Native(id, sent) => self.native_input(id, sent),
+            Event::As(..) => {}
             Event::Resize(id, cols, rows) => self.resize_client(id, cols, rows),
             Event::Window(id, window) => self.client_window(id, window),
             Event::Frame(arrived, sent) => self.frame_arrived(*arrived, sent),
@@ -1435,7 +1443,13 @@ impl Server {
                     });
                     return;
                 }
-                let answer = self.command(&args, &cwd, pane.as_deref(), stdin.as_deref(), by_hand);
+                let command = |s: &mut Server| {
+                    s.command(&args, &cwd, pane.as_deref(), stdin.as_deref(), by_hand)
+                };
+                let answer = match self.commands_client(pane.as_deref()) {
+                    Some(id) => self.in_guise(id, command),
+                    None => command(self),
+                };
                 let _ = reply.send(Answer::Reply(answer));
             }
             Event::TabDigits(id) => {
@@ -2056,6 +2070,8 @@ impl Server {
             .session_of_tab(tab_id)
             .map(Session::main_area)
             .unwrap_or(Rect::new(0, 0, 80, 24));
+        // One the app shows may be behind a tool in the layout.
+        let at = self.in_front_of(target).unwrap_or(target);
         let pane = self.spawn_pane(
             tab_id,
             cwd,
@@ -2065,11 +2081,12 @@ impl Server {
         )?;
         let tab = self.tabs.get_mut(&tab_id).expect("a pane's tab is there");
         tab.zoomed = false;
-        tab.layout.split(target, pane, side, percent);
+        tab.layout.split(at, pane, side, percent);
         if !self.opening_beside {
             self.beside_done(tab_id);
         }
         if !background {
+            self.pane_opened(tab_id, pane, Shows::split(target, side, percent));
             self.focus_pane(pane);
         }
         self.relayout(tab_id);
@@ -2254,6 +2271,7 @@ impl Server {
             self.notify(move |this: &mut crate::autopilot::Autopilot, _| this.tab_closing(&opts));
         }
         self.tabs.remove(&tab);
+        self.fronts_forget(tab);
         if self
             .part::<Notices>()
             .list
@@ -2291,10 +2309,17 @@ impl Server {
         }
         let name = s.name.clone();
         if let Some(tab) = came_to {
-            self.tab_focus(tab, true);
-            self.frames_owed_in(&name);
+            self.tab_came(&name, tab);
         }
         self.dirty_session(&name);
+    }
+
+    /// A tab came to the front of a session as the one there closed.
+    pub(super) fn tab_came(&mut self, session: &str, tab: TabId) {
+        self.relayout(tab);
+        self.tab_focus(tab, true);
+        self.frames_owed_in(session);
+        self.dirty_session(session);
     }
 
     /// A session has no tabs left: its clients move to another session, or
@@ -2518,6 +2543,9 @@ impl Server {
     /// forward through the tabs visited, which moves along the session's
     /// trail rather than adding to it.
     fn select_tab_as(&mut self, session: &str, tab: TabId, stepping: bool) {
+        if self.goes_to_tab(session, tab, stepping) {
+            return;
+        }
         let Some(s) = self.session_mut(session) else {
             return;
         };
@@ -2566,7 +2594,7 @@ impl Server {
     pub(crate) fn focus_tab_on(&mut self, pane: PaneId) {
         // A pane parked behind a tool in its place isn't drawn: the focus
         // goes to the tool, as it was left.
-        let pane = if self.parked(pane) {
+        let pane = if self.parked(pane) && !self.is_beside_in_the_app(pane) {
             match self.in_front_of(pane) {
                 Some(tool) => tool,
                 None => return,
@@ -2577,6 +2605,9 @@ impl Server {
         let Some(tab_id) = self.panes.get(&pane).map(|s| s.tab) else {
             return;
         };
+        if self.goes_to_pane(tab_id, pane) {
+            return;
+        }
         if !self.opening_beside {
             self.sidebar_leave_tab(tab_id);
         }
@@ -2614,6 +2645,9 @@ impl Server {
     /// `M-Left` and `C-w h` do, and what the diff and Notes ask at their
     /// edges (`switchboard select-pane -L`).
     pub fn select_pane_toward(&mut self, pane: PaneId, dir: super::Direction) {
+        if self.moves_toward(dir) {
+            return;
+        }
         let Some(tab_id) = self.panes.get(&pane).map(|s| s.tab) else {
             return;
         };
@@ -2644,7 +2678,10 @@ impl Server {
             return;
         };
         let active = t.active;
-        self.send_focus(active, focused);
+        // In the guise it is the client's to hear of (`front_is`).
+        if !self.is_in_guise() {
+            self.send_focus(active, focused);
+        }
         if focused {
             self.beside_shown(tab);
         }
@@ -2660,6 +2697,9 @@ impl Server {
 
     /// Lays a tab's panes out for its session's size, resizing each pane.
     pub fn relayout(&mut self, tab_id: TabId) {
+        if self.lays_out_later(tab_id) {
+            return;
+        }
         let Some(tab) = self.tabs.get(&tab_id) else {
             return;
         };
@@ -2699,9 +2739,9 @@ impl Server {
         tx: mpsc::UnboundedSender<ServerMsg>,
         hold: mpsc::UnboundedSender<Hold>,
         backlog: Arc<super::frames::Backlog>,
-        native: Option<Handed>,
+        native: Option<Box<Handed>>,
     ) {
-        let Ok(native) = Native::greet(native, &tx) else {
+        let Ok(native) = Native::greet(native.map(|n| *n), &tx) else {
             return;
         };
         let name = session.unwrap_or_else(|| {
@@ -2752,7 +2792,10 @@ impl Server {
         self.clients.insert(id, client);
         self.terminal_colors_sync();
         self.size_session_to(id);
-        if let Some(tab) = self.session(&name).map(|s| s.current) {
+        // A native client says what it has in front itself.
+        let shown = self.session(&name).map(|s| s.current);
+        if let Some(tab) = shown.filter(|_| !self.is_native(id)) {
+            self.relayout(tab);
             self.agent_focus(tab);
             self.beside_shown(tab);
         }
@@ -2922,8 +2965,9 @@ impl Server {
     }
 
     /// Sizes a client's session to it, as its most recently active client.
+    /// A native client's size is its boxes' alone.
     fn size_session_to(&mut self, id: ClientId) {
-        let Some(c) = self.clients.get(&id) else {
+        let Some(c) = self.clients.get(&id).filter(|c| c.native.is_none()) else {
             return;
         };
         let (name, cols, rows) = (c.session.clone(), c.cols, c.rows);
@@ -2957,6 +3001,10 @@ impl Server {
             return;
         }
         let left = std::mem::replace(&mut c.session, session.to_string());
+        if c.native.is_some() {
+            c.dirty = true;
+            return;
+        }
         // Its mission control's view is the session's it comes to now, so
         // its next draw puts its own on that session's trail.
         c.trail_view = self
@@ -2981,7 +3029,7 @@ impl Server {
         let latest = self
             .clients
             .values()
-            .filter(|c| c.session == session)
+            .filter(|c| c.session == session && c.native.is_none())
             .max_by_key(|c| c.activity)
             .map(|c| c.id);
         if let Some(id) = latest {
@@ -2990,9 +3038,12 @@ impl Server {
         // Left with mission control open and no other terminal showing a
         // view, the session is back on its tab, so back reopens the view.
         let a_view_shows = self.clients.values().any(|c| {
-            let mission = c.overlays.mission();
-            let shown = mission.and_then(crate::mission::Mission::trail_view);
-            c.session == session && (shown.is_some() || c.own_place().is_some())
+            c.session == session
+                && c.native.is_none()
+                && c.overlays
+                    .mission()
+                    .and_then(crate::mission::Mission::trail_view)
+                    .is_some()
         });
         if !a_view_shows {
             self.trail_view_is(session, None, false);
@@ -3014,14 +3065,17 @@ impl Server {
     }
 
     pub fn dirty_tab(&mut self, tab: TabId) {
-        let Some(name) = self
-            .session_of_tab(tab)
-            .filter(|s| s.current == tab)
-            .map(|s| s.name.clone())
-        else {
-            return;
-        };
-        self.dirty_session(&name);
+        let shows: Vec<ClientId> = self
+            .clients
+            .values()
+            .filter(|c| !c.dirty && self.front_tab(c) == Some(tab))
+            .map(|c| c.id)
+            .collect();
+        for id in shows {
+            if let Some(c) = self.clients.get_mut(&id) {
+                c.dirty = true;
+            }
+        }
     }
 
     /// Puts text on the clipboard: through the clients' terminals (OSC 52),
@@ -3053,8 +3107,8 @@ impl Server {
                 return false;
             };
             c.overlays.lets_through()
-                && !self.sidebar_focused(&c.session)
-                && self.current_pane(id) == Some(pane)
+                && !self.sidebar_has_keys(id)
+                && self.typed_pane(id) == Some(pane)
         });
         let live = self
             .panes
@@ -3097,7 +3151,11 @@ impl Server {
                 break;
             }
         }
-        self.frontends_terminal_used();
+        if self.is_native(id) {
+            self.frontends_app_used();
+        } else {
+            self.frontends_terminal_used();
+        }
     }
 
     /// M-1 to M-9: the tab at once, or, while an open tab's number is
@@ -3215,9 +3273,7 @@ impl Server {
                 return coordinator.pane;
             }
         }
-        let pane = self
-            .current_pane(id)
-            .filter(|_| !self.app_view_has_keys(id));
+        let pane = self.typed_pane(id).filter(|_| !self.app_view_has_keys(id));
         pane.filter(|p| {
             self.part::<Sidebar>()
                 .panes
@@ -3241,11 +3297,16 @@ impl Server {
         let _ = slot.pane.write(&bytes);
     }
 
-    /// The current pane of a client's session.
+    /// The pane a client's commands are for: its session's current one, or a
+    /// native client's own (`typed_pane` is the one its keys reach).
     pub fn current_pane(&self, id: ClientId) -> Option<PaneId> {
         let c = self.clients.get(&id)?;
+        if let Some(on) = self.own_front(c) {
+            return on.pane.filter(|p| self.panes.contains_key(p));
+        }
         let s = self.session(&c.session)?;
-        Some(self.tabs.get(&s.current)?.active)
+        let its_own = self.pane_gone_to(id, s.current);
+        its_own.or_else(|| Some(self.tabs.get(&s.current)?.active))
     }
 
     /// The directories of a tab's panes as `pane_dir` has them, its Claude's
@@ -3492,7 +3553,7 @@ impl Server {
                 if self.sidebar_paste(id, &text) || self.app_view_has_keys(id) {
                     return;
                 }
-                if let Some(pane) = self.current_pane(id) {
+                if let Some(pane) = self.typed_pane(id) {
                     self.leave_copy(pane);
                     if let Some(slot) = self.panes.get_mut(&pane) {
                         let bytes = input::encode_paste(&text, &slot.pane.modes());
@@ -3512,7 +3573,7 @@ impl Server {
                 self.window_focus(id, parsed.input == Input::FocusIn);
             }
             Input::Unknown => {
-                if let Some(slot) = self.current_pane(id).and_then(|p| self.panes.get_mut(&p))
+                if let Some(slot) = self.typed_pane(id).and_then(|p| self.panes.get_mut(&p))
                     && input::passes_unknown(&parsed.raw, &slot.pane.modes())
                 {
                     let _ = slot.pane.write(&parsed.raw);
@@ -3553,6 +3614,7 @@ impl Server {
         // in a pane it is the pane's program's.
         let menu_key_for_a_pane = |s: &Self, action: &Action| {
             *action == Action::ContextMenu
+                && !s.names_no_pane(id)
                 && !s
                     .clients
                     .get(&id)
@@ -3621,12 +3683,16 @@ impl Server {
         if self.sidebar_key(id, key, raw) {
             return;
         }
-        let Some(pane) = self.current_pane(id) else {
+        let Some(pane) = self.typed_pane(id) else {
             return;
         };
         // The Notifications window's list takes its pane's keys (src/sidebar).
         if self.notices_key(id, pane, key) {
             return;
+        }
+        // A terminal's copy mode: the app has one of its own.
+        if self.is_native(id) {
+            self.leave_copy(pane);
         }
         if self.panes.get(&pane).is_some_and(|s| s.copy.is_some()) {
             self.copy_key(id, pane, key);
@@ -3647,6 +3713,9 @@ impl Server {
     }
 
     pub fn act(&mut self, id: ClientId, action: Action) {
+        if self.app_does(id, &action) {
+            return;
+        }
         let Some(session) = self.clients.get(&id).map(|c| c.session.clone()) else {
             return;
         };
@@ -3765,7 +3834,7 @@ impl Server {
             }
             Action::CloseHere => {
                 if let Some(p) = pane {
-                    self.close_here(id, p);
+                    self.close_here_then(id, p, |_| {});
                 }
             }
             Action::CloseTab => self.close_tab(id, current_tab),
@@ -4106,6 +4175,12 @@ impl Server {
         let c = self.clients.get(&id)?;
         let s = self.session(&c.session)?;
         let tab = self.tabs.get(&s.current)?;
+        // A native client places what goes over a pane itself.
+        if c.native.is_some() {
+            let slot = self.panes.get(&pane).filter(|slot| slot.tab == tab.id)?;
+            let (cols, rows) = slot.pane.size();
+            return Some(Rect::new(0, 0, cols, rows));
+        }
         let area = s.area_for(tab);
         let rects = if tab.zoomed {
             vec![(tab.active, area)]
@@ -4697,6 +4772,9 @@ impl Server {
     /// Draws a client, in the canvas's colors when its terminal draws
     /// truecolor (crates/ui/src/theme.rs's `drawing_for`).
     fn draw(&mut self, id: ClientId) {
+        if self.is_native(id) {
+            return self.in_guise(id, |s| s.draw_native(id));
+        }
         let truecolor = self.clients.get(&id).is_some_and(Client::truecolor);
         crate::status::theme::drawing_for(truecolor, || self.draw_now(id));
         // The pointer follows what was just drawn under a mouse that stayed
@@ -4726,8 +4804,6 @@ impl Server {
             Some(s) => self.compose(&mut frame, s, c),
             None => Default::default(),
         };
-        // The panes alone, for what covers them to a native client.
-        let under = c.native.is_some().then(|| frame.buf.clone());
         // The coordinator over the tab, under any box (src/coordinator).
         #[cfg(feature = "coordinator")]
         self.part::<crate::coordinator::Coordinator>()
@@ -4748,7 +4824,7 @@ impl Server {
         let pictures = super::sixel::Sixel::pictures_drawn(self, &frame, &panes, way, ends);
         let beside = self.boxes_beside(&session);
         let c = self.clients.get_mut(&id).expect("checked above");
-        frame.cover_links(|frame| super::native::boxes::draw_over(c, frame, beside));
+        frame.cover_links(|frame| c.overlays.draw(frame, beside));
         c.header_keys = header_keys;
         c.dirty = false;
         // Pictures as sixel where their placeholders still show (the
@@ -4757,20 +4833,16 @@ impl Server {
         if let Some(drawn) = &pictures {
             self.with(|s: &mut super::sixel::Sixel, ctx| s.fix_ends(ctx, &mut frame, drawn, ends));
         }
-        if let Some(under) = under {
-            self.draw_native(id, frame, &under, &panes, pictures);
-        } else {
-            let drawn = pictures.filter(|_| way == graphics::Protocol::Sixel);
-            self.with(|s: &mut super::sixel::Sixel, ctx| s.place_pictures(ctx, &mut frame, drawn));
-            // A terminal that draws no pictures gets their cells blank, never
-            // as the placeholder's box (src/mux/graphics.rs).
-            if graphics::pictures_blank(&term) {
-                super::sixel::place::blank(&mut frame.buf);
-            }
-            let c = self.clients.get_mut(&id).expect("checked above");
-            let bytes = c.screen.render(&frame);
-            let _ = c.tx.send(ServerMsg::Output(bytes));
+        let drawn = pictures.filter(|_| way == graphics::Protocol::Sixel);
+        self.with(|s: &mut super::sixel::Sixel, ctx| s.place_pictures(ctx, &mut frame, drawn));
+        // A terminal that draws no pictures gets their cells blank, never
+        // as the placeholder's box (src/mux/graphics.rs).
+        if graphics::pictures_blank(&term) {
+            super::sixel::place::blank(&mut frame.buf);
         }
+        let c = self.clients.get_mut(&id).expect("checked above");
+        let bytes = c.screen.render(&frame);
+        let _ = c.tx.send(ServerMsg::Output(bytes));
         self.sidebar_drawn(id, &session, side);
         self.sync_motion(id);
     }
@@ -4820,8 +4892,7 @@ impl Server {
                 let Some(slot) = self.panes.get(pid) else {
                     continue;
                 };
-                let active =
-                    *pid == tab.active && !side_focused && !c.view_beside_has_keys(s.current);
+                let active = *pid == tab.active && !side_focused;
                 let focused = active && c.overlays.lets_through();
                 // The Notifications window's pane is drawn over with its
                 // list (src/sidebar/notices.rs).
@@ -4911,8 +4982,7 @@ impl Server {
                 compose::draw_spare(&mut frame.buf, spread, area, &theme);
                 // A box about the tab hides them, since it opens in these
                 // columns as a pane.
-                let boxed = c.overlays.main().iter().any(|l| l.about.is_some())
-                    || c.has_view_beside(s.current);
+                let boxed = c.overlays.main().iter().any(|l| l.about.is_some());
                 // So do pictures shown there (`switchboard look`).
                 let boxed = boxed
                     || c.overlays.main().iter().any(|l| {
@@ -4969,10 +5039,6 @@ impl Server {
             (header.history_open, header.viewing) = self
                 .part::<crate::history::Histories>()
                 .shown(self, c.id, s.current);
-            let view = self.tabs.get(&s.current);
-            if let Some(view) = view.and_then(|t| c.view_shown(s.current, t.active)) {
-                header.shown = view;
-            }
             // With the sidebar hidden, its buttons at the header's left end.
             if !self.sidebar_shown(&s.name) {
                 header.nav = Some(self.header_nav(s));

@@ -444,9 +444,20 @@ impl Server {
     /// (tmux's `window_active` and `session_attached`).
     pub(crate) fn tab_in_front(&self, tab: TabId) -> bool {
         self.frontend_looks_at(tab)
-            || self.session_of_tab(tab).is_some_and(|s| {
-                s.current == tab && self.clients.values().any(|c| c.session == s.name)
-            })
+            || self
+                .clients
+                .values()
+                .any(|c| c.native.is_none() && self.front_tab(c) == Some(tab))
+    }
+
+    /// Whether a client shows a tab, whoever looks at it: the app keeps its
+    /// own on the screen while another app has the focus.
+    pub(crate) fn tab_on_screen(&self, tab: TabId) -> bool {
+        self.tab_in_front(tab)
+            || self
+                .clients
+                .values()
+                .any(|c| self.front_tab(c) == Some(tab))
     }
 
     /// A tab's panes, a Claude parked behind the diff or lazygit included:
@@ -864,6 +875,15 @@ impl Server {
             .unwrap_or_default()
             .into_iter()
             .find(|p| self.runs_claude(*p));
+        // Or one the app shows beside the tool in its place.
+        let claude = claude.or_else(|| {
+            let mut there = self
+                .panes
+                .iter()
+                .filter(|(_, s)| s.tab == tab)
+                .map(|(p, _)| *p);
+            there.find(|p| self.is_beside_in_the_app(*p) && self.runs_claude(*p))
+        });
         // Read before a diff standing in Claude's place is closed.
         let handed = self.diff_reference(tab, claude);
         match claude {

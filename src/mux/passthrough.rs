@@ -26,7 +26,7 @@
 //! they reach the pane only while it is marked `@notes_cmd_keys`, as they
 //! came, and are dropped anywhere else, so no other program reads them as
 //! Ctrl keys. The macOS app, told whether the pane takes them
-//! (`native::wire::Screen::easy`), sends the same keys.
+//! (`native::wire::Look::easy`), sends the same keys.
 
 use std::collections::BTreeMap;
 
@@ -198,11 +198,14 @@ impl Server {
 
     /// The client's current pane, when it takes the Cmd keys now.
     pub(super) fn cmd_keys_pane(&self, client: ClientId) -> Option<PaneId> {
-        let session = &self.clients.get(&client)?.session;
-        let pane = self.current_pane(client)?;
-        let slot = self.panes.get(&pane)?;
-        let takes_them = slot.copy.is_none() && takes_cmd_keys(&slot.opts);
-        (takes_them && !self.sidebar_focused(session)).then_some(pane)
+        let pane = self.typed_pane(client)?;
+        (self.takes_cmd_keys(pane) && !self.sidebar_has_keys(client)).then_some(pane)
+    }
+
+    /// Whether a pane takes the Cmd keys now.
+    pub(super) fn takes_cmd_keys(&self, pane: PaneId) -> bool {
+        let slot = self.panes.get(&pane);
+        slot.is_some_and(|slot| slot.copy.is_none() && takes_cmd_keys(&slot.opts))
     }
 }
 

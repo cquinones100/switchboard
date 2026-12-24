@@ -8,7 +8,7 @@ use std::time::Instant;
 use ratatui::layout::Rect;
 use serde_json::{Value, json};
 
-use super::{Coordinator, LEAST_COLUMNS, Shown, TAB, Wake};
+use super::{APP_HEADER, Coordinator, LEAST_COLUMNS, Shown, TAB, Wake};
 use crate::agent::screen;
 use crate::agent::{Hook, State};
 use crate::facts::{Facts, PrState};
@@ -539,6 +539,11 @@ impl Coordinator {
         let c = ctx.clients().get(&client)?;
         let s = ctx.session(&c.session)?;
         let tab = ctx.tab(s.current)?;
+        // The app puts it beside its panes, under the tab's header.
+        if c.native.is_some() {
+            let cols = (c.cols / 5 * 2).max(LEAST_COLUMNS).min(c.cols);
+            return Some(Rect::new(0, 0, cols, c.rows.saturating_sub(APP_HEADER)));
+        }
         let (spread, area) = (s.spread_for(tab), s.area_for(tab));
         let spare = crate::mux::beside::spare_of(spread, area).filter(|r| r.width >= LEAST_COLUMNS);
         Some(spare.unwrap_or_else(|| {
@@ -588,6 +593,7 @@ impl Coordinator {
             && let Some(area) = ctx
                 .clients()
                 .get(&client)
+                .filter(|c| c.native.is_none())
                 .and_then(|c| ctx.session(&c.session))
                 .and_then(|s| Some(s.area_for(ctx.tab(s.current)?)))
         {

@@ -36,16 +36,19 @@ public enum Viewed: Decodable, Equatable {
     }
 }
 
-/// Where the server puts it.
-public struct ViewArea: Decodable, Equatable {
-    public let x: Int
-    public let y: Int
-    public let cols: Int
-    public let rows: Int
-    /// Whether something is drawn over some of it.
-    public let covered: Bool
-    /// Whether what is typed goes to it.
-    public let focused: Bool
+/// One the server opens by a pane (`native::wire::AppView`), and where the app
+/// has it from then on.
+public struct AppView: Decodable, Equatable {
+    public let shown: Viewed
+    public let over: Int
+    /// Whether it goes over the pane, else in half of the pane's room.
+    public var covers: Bool
+    /// Whether it has the keys while the pane is the one in front.
+    public var keys: Bool
+
+    public init(_ shown: Viewed, over: Int, covers: Bool, keys: Bool) {
+        (self.shown, self.over, self.covers, self.keys) = (shown, over, covers, keys)
+    }
 }
 
 /// The app's own view of a tab's PR or ticket: what it shows, and what its

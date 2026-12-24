@@ -231,7 +231,6 @@ impl Server {
             then,
             about,
             came,
-            near,
             ..Layer::new(overlay)
         });
         self.overlays_changed(client);
@@ -1000,6 +999,16 @@ impl Server {
         if c.has_view_beside(tab) {
             return Spare::Gone(NO_SIDE_PANEL);
         }
+        if c.native.is_some() {
+            // Beside a pane of its own arranging, wherever there is room.
+            return match self.front_tab(c) == Some(tab) {
+                true => Spare::At {
+                    room: Rect::new(0, 0, c.cols, c.rows),
+                    pane: Rect::default(),
+                },
+                false => Spare::Hidden,
+            };
+        }
         // A zoomed pane covers the side panel the tab has once zoomed out.
         let (spread, pane) = s.unzoomed_areas(t);
         let holds =
@@ -1069,11 +1078,7 @@ impl Server {
         let coordinator_has_keys = self.part::<crate::coordinator::Coordinator>().focused(id);
         #[cfg(not(feature = "coordinator"))]
         let coordinator_has_keys = false;
-        let keys_elsewhere = coordinator_has_keys
-            || self
-                .clients
-                .get(&id)
-                .is_some_and(|c| self.sidebar_focused(&c.session));
+        let keys_elsewhere = coordinator_has_keys || self.sidebar_has_keys(id);
         let Some(c) = self.clients.get_mut(&id) else {
             return;
         };
@@ -1453,7 +1458,7 @@ impl Server {
         if self.sidebar_focused(&session) || has_mission {
             return None;
         }
-        let here = self.current_pane(client)?;
+        let here = self.typed_pane(client)?;
         let tab = self.panes.get(&here)?.tab;
         if self.with(|p: &mut crate::notes::serve::Notes, ctx| p.in_tab(ctx, tab)) == Some(here) {
             return Some((palette::Front::Notes, crate::notes::serve::socket_of(here)));
@@ -1676,13 +1681,8 @@ impl Server {
     }
 
     /// M-w on a tab's sidebar row, or in its Claude pane: the tab, asked as
-    /// the prefix's `&` asks, or at once with confirm_close off.
-    pub fn close_tab_from_key(&mut self, client: ClientId, tab: TabId) {
-        self.close_tab_from_key_then(client, tab, |_| {});
-    }
-
-    /// As `close_tab_from_key`, running `closed` once the tab has
-    /// closed.
+    /// the prefix's `&` asks, or at once with confirm_close off,
+    /// `closed` run once it has closed.
     pub fn close_tab_from_key_then(
         &mut self,
         client: ClientId,
@@ -1701,10 +1701,15 @@ impl Server {
     /// its prompt (confirm.sh's question), unless the confirm_close setting
     /// is off; in the tab's Claude pane, or in a tab whose one pane it is,
     /// it closes the tab instead, since a lone pane closed alone would only
-    /// get a fresh shell in its place. The pane
-    /// is the one M-w was pressed in, whatever has the focus by the time it
-    /// is answered.
-    pub fn close_here(&mut self, client: ClientId, pane: PaneId) {
+    /// get a fresh shell in its place. The pane is the one M-w was pressed in,
+    /// whatever has the focus by the time it is answered; `closed` is run
+    /// once it has closed.
+    pub fn close_here_then(
+        &mut self,
+        client: ClientId,
+        pane: PaneId,
+        closed: impl FnOnce(&mut Server) + Send + 'static,
+    ) {
         let Some(tab) = self.panes.get(&pane).map(|s| s.tab) else {
             return;
         };
@@ -1714,19 +1719,25 @@ impl Server {
             .is_some_and(|t| t.layout.panes() == [pane])
             && !self.closes_as_before(pane);
         if self.tab_claude_pane(tab) == Some(pane) || is_tabs_one_pane {
-            self.close_tab_from_key(client, tab);
+            self.close_tab_from_key_then(client, tab, closed);
             return;
         }
-        self.close_pane_keeping(client, pane, true);
+        self.close_pane_keeping(client, pane, true, closed);
     }
 
     /// The prefix's `x` and the palette's "Close the pane": the pane alone,
     /// asked about as M-w asks, its tab closing with its last pane.
     pub fn close_pane(&mut self, client: ClientId, pane: PaneId) {
-        self.close_pane_keeping(client, pane, false);
+        self.close_pane_keeping(client, pane, false, |_| {});
     }
 
-    fn close_pane_keeping(&mut self, client: ClientId, pane: PaneId, keep_tab: bool) {
+    fn close_pane_keeping(
+        &mut self,
+        client: ClientId,
+        pane: PaneId,
+        keep_tab: bool,
+        closed: impl FnOnce(&mut Server) + Send + 'static,
+    ) {
         // Notes beside a pane goes back to its own tab instead (notes-open.sh
         // away, src/notes/serve.rs).
         if self.with(|p: &mut crate::notes::serve::Notes, ctx| p.close(ctx, pane)) {
@@ -1735,27 +1746,24 @@ impl Server {
         let running = self.running(pane);
         if running.is_none() || !setting_on(settings::Key::CONFIRM_CLOSE) {
             self.close_only_pane(pane, keep_tab);
-            return;
+            return closed(self);
         }
         let list: Vec<String> = running.into_iter().filter(|r| !r.is_empty()).collect();
-        self.ask(
-            client,
-            Confirm::new("Close pane?").list(list),
-            move |server, _, yes| {
-                if yes {
-                    server.close_only_pane(pane, keep_tab);
-                }
-            },
-        );
+        let question = Confirm::new("Close pane?").list(list);
+        self.ask(client, question, move |server, _, yes| {
+            if yes {
+                server.close_only_pane(pane, keep_tab);
+                closed(server);
+            }
+        });
     }
 
     /// Ends a pane M-w closed and takes it out, leaving its tab: the tab's
     /// last pane (beside Notes, or left last while M-w's question waited)
     /// gets a shell in its place rather than closing the tab, which M-w
-    /// closes from its Claude pane, its one pane or its sidebar row. A tool
-    /// in a pane's place gives the place back, and Notes' own tab closes
-    /// with its last pane, as before. With `keep_tab` off, the last pane closes its
-    /// tab.
+    /// closes from its Claude pane, its one pane or its sidebar row. A tool in
+    /// a pane's place gives it back, and Notes' own tab closes with its last
+    /// pane, as any does with `keep_tab` off.
     pub(crate) fn close_only_pane(&mut self, pane: PaneId, keep_tab: bool) {
         let Some(slot) = self.panes.get(&pane) else {
             return;
@@ -1875,7 +1883,7 @@ impl Server {
     /// for `/usr/local/bin/claude --resume`), from its first argument as
     /// the kernel has it, never from a command line cut short; `None` as
     /// for `running`.
-    fn running_name(&self, pane: PaneId) -> Option<String> {
+    pub(crate) fn running_name(&self, pane: PaneId) -> Option<String> {
         self.running(pane)?;
         let slot = self.panes.get(&pane)?;
         let args = slot

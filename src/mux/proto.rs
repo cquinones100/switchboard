@@ -495,12 +495,16 @@ mod tests {
                 quick_look: true,
                 own_views: true,
             },
-            ClientMsg::Native(FromNative::Key(
-                crate::mux::input::Key::parse("C-M-a").unwrap(),
-            )),
-            ClientMsg::Native(FromNative::Scroll {
-                pane: crate::mux::PaneId(3),
-                rows: -4,
+            ClientMsg::Native(FromNative::Key {
+                on: Some(crate::mux::native::wire::On {
+                    tab: crate::mux::TabId(2),
+                    pane: Some(crate::mux::PaneId(3)),
+                }),
+                key: crate::mux::input::Key::parse("C-M-a").unwrap(),
+            }),
+            ClientMsg::Native(FromNative::Run {
+                on: None,
+                name: "zoom".into(),
             }),
             ClientMsg::Attach {
                 session: None,

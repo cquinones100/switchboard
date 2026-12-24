@@ -760,6 +760,19 @@ impl Server {
         id: wire::PictureId,
     ) -> Result<Option<Reply>, String> {
         use crate::remote::images;
+        if audience == Audience::Full
+            && let Some(of_pane) = self.pane_picture(&id.0)
+        {
+            let png = of_pane?;
+            self.frontend_reads(to, request, move || {
+                Ok(Reply::Picture {
+                    media: "image/png".into(),
+                    data: util::base64(&png()?),
+                    picture: id,
+                })
+            });
+            return Ok(None);
+        }
         // Beside those, a phone reads only the pictures sent to a Claude.
         let may_be_shown = audience == Audience::Full || self.is_sent_shown(audience, &id.0);
         self.frontend_reads(to, request, move || {

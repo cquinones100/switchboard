@@ -150,9 +150,9 @@ macro_rules! forward {
 
 impl Ctx for Server {
     fn side_panel_spare(&self, tab_id: TabId) -> bool {
-        Server::spare_beside(self, tab_id).is_some()
+        self.has_room_beside(tab_id)
             && !self.looks_beside(tab_id)
-            && !self.app_view_beside(tab_id)
+            && !(self.app_makes_room(tab_id) && self.app_view_beside(tab_id))
     }
 
     fn parts(&self) -> &Parts {
@@ -602,6 +602,7 @@ impl Ctx for Server {
         fn sidebar_all_tabs() -> Vec<crate::sidebar::TabModel>;
         fn latest_client() -> Option<ClientId>;
         fn own_view_in_front(client: ClientId) -> Option<&str>;
+        fn is_off_the_app(pane: PaneId) -> bool;
         fn pane_dir(pane: PaneId) -> Option<PathBuf>;
         fn view_dir(tab: TabId, pane: PaneId) -> crate::mux::pane_dir::ViewDir;
         fn tab_dirs(tab: TabId) -> Vec<PathBuf>;
@@ -617,6 +618,7 @@ impl Ctx for Server {
         fn pane_own_dir_as_said(pane: PaneId) -> Option<PathBuf>;
         fn tab_panes(tab: TabId) -> Vec<PaneId>;
         fn current_pane(id: ClientId) -> Option<PaneId>;
+        fn typed_pane(id: ClientId) -> Option<PaneId>;
         fn runs_claude(pane: PaneId) -> bool;
         fn tab_own_name(tab: TabId) -> Option<&str>;
         fn pane_colors() -> crate::mux::terminal::Colors;
@@ -649,6 +651,8 @@ impl Ctx for Server {
         fn session_of_tab(tab: TabId) -> Option<&Session>;
         fn away_now() -> bool;
         fn tab_in_front(tab: TabId) -> bool;
+        fn tab_on_screen(tab: TabId) -> bool;
+        fn app_makes_room(tab_id: TabId) -> bool;
         fn mission_in_front(client: ClientId) -> bool;
     }
 
@@ -678,6 +682,7 @@ impl Ctx for Server {
         fn agent_seen(tab: TabId);
         fn native_later(event: crate::mux::native::notices::Later);
         fn native_view_drawn(drawn: crate::mux::native::views::Drawn);
+        fn frontends_pictures_named();
         fn ui_event(event: crate::ui::UiEvent);
         fn upgrade_event(event: crate::mux::upgrade::UpgradeEvent);
         fn spawn_pane(
@@ -701,6 +706,8 @@ impl Ctx for Server {
         fn close_overlays(client: ClientId, kind: &str);
         fn unpark_beside(parked: PaneId) -> bool;
         fn focus_pane(pane: PaneId);
+        fn comes_to_the_app(pane: PaneId) -> bool;
+        fn shows_again(client: ClientId, pane: PaneId) -> bool;
         fn leave_copy(pane: PaneId);
         fn mission_go(client: ClientId, tab: TabId);
         fn new_tab(
@@ -755,6 +762,7 @@ impl Ctx for Server {
         fn unsay(client: ClientId);
         fn views_follow(answered: Option<&str>);
         fn mission_go_to_match(client: ClientId, tab: TabId, pane: PaneId, text: &str);
+        fn page_again(pane: PaneId);
         fn beside_check(tab: TabId);
         fn open_palette_with(
             client: ClientId,

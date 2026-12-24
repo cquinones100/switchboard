@@ -52,14 +52,14 @@
     "key": "sidebar",
     "category": "Sidebar",
     "label": "Sidebar",
-    "description": "The sidebar on the left of every window; M-S in a tab, or M-p's \"Turn the sidebar on or off\", hides or shows it in every tab",
+    "description": "The sidebar on the left of every terminal's window; M-S in a tab, or M-p's \"Turn the sidebar on or off\", hides or shows it in every tab. The macOS app hides or shows its own list of tabs with the same key, whatever this is set to",
     "default": true
   },
   {
     "key": "sidebar_reminders",
     "category": "Sidebar",
     "label": "Reminders in the sidebar",
-    "description": "Tabs waiting on a reminder sit under Reminders in the sidebar. Off, they are left out of the sidebar, the top line counts them (⏰ 3) and a click there opens mission control's Reminders view; a tab comes back under Needs you when its reminder comes due",
+    "description": "Tabs waiting on a reminder sit under Reminders in the sidebar. Off, they are left out of the sidebar, the top line counts them (⏰ 3) and a click there opens mission control's Reminders view; a tab comes back under Needs you when its reminder comes due. The macOS app's list has every tab whatever this is set to",
     "default": true
   },
   {
@@ -116,14 +116,14 @@
     "key": "health_light",
     "category": "Sidebar",
     "label": "Health light",
-    "description": "A red ● on the sidebar's top line (with the sidebar hidden, at the right end of the tab header) naming what quietly stopped: saves that failed or went unanswered for five minutes, a lookup waiting on its answer for five minutes (its view not updating), a Claude connector not connected in the last two hours, and GitHub's hour's limit under 20%; a click on it, its Tab stop or M-p's \"What stopped\" lists each and where to look. Off, nothing is checked or shown",
+    "description": "A red ● on the sidebar's top line (with the sidebar hidden, at the right end of the tab header; in the macOS app by the buttons over its list of tabs, or in its header with that hidden) naming what quietly stopped: saves that failed or went unanswered for five minutes, a lookup waiting on its answer for five minutes (its view not updating), a Claude connector not connected in the last two hours, and GitHub's hour's limit under 20%; a click on it, its Tab stop or M-p's \"What stopped\" lists each and where to look. Off, nothing is checked or shown",
     "default": true
   },
   {
     "key": "sidebar_notifications",
     "category": "Sidebar",
     "label": "Notifications",
-    "description": "The Notifications block at the bottom of the sidebar: new Slack messages and your Linear inbox, which a click opens in the Notifications window",
+    "description": "The Notifications block at the bottom of the sidebar: new Slack messages and your Linear inbox, which a click opens in the Notifications window. The macOS app's list of tabs has no such block",
     "default": true
   },
   {
@@ -632,7 +632,7 @@
     "key": "tab_header_bottom",
     "category": "Tabs and header",
     "label": "Repeat the tab's header at the bottom",
-    "description": "Every tab with a header draws the same header again under its panes, its keys, History, ⌘ Commands and buttons taking the same clicks, so a program whose actions sit at the bottom, as Claude Code's prompt does, has the tab's state and keys beside it; it takes four more rows from every tab's panes. Notes' own tab, which has no header while the sidebar shows, and a zoomed pane have none there either. Off, the header is only at the top and the panes reach the bottom of the screen",
+    "description": "Every tab with a header draws the same header again under its panes, its keys, History, ⌘ Commands and buttons taking the same clicks, so a program whose actions sit at the bottom, as Claude Code's prompt does, has the tab's state and keys beside it; it takes four more rows from every tab's panes. Notes' own tab, which has no header while the sidebar shows, and a zoomed pane have none there either. Off, the header is only at the top and the panes reach the bottom of the screen. The macOS app, whose header is its own, has it at the top alone",
     "default": false
   },
   {
@@ -674,7 +674,7 @@
     "key": "lone_pane_width",
     "category": "Tabs and header",
     "label": "Widest a lone pane gets",
-    "description": "A tab with one pane is drawn at most this wide (a pane zoomed with M-= covers the whole screen), against the sidebar, its program given that width and the columns at its right the sidebar's sunken surface with a rule at the pane's right edge; panes stacked one above another (M-J) keep that width; with a split side by side the panes share the whole width and may be wider. Mission control always fills the width. Besides the widths listed, Columns… takes any number from 80 typed in, as `switchboard setting lone_pane_width <n>` does. A drag of the rule at a lone pane's right edge, or the pane resize keys (C-M-S-h and C-M-S-l), gives that tab alone a width of its own, kept through restarts and cleared with M-p's or the tab's menu's \"Use the default width\", leaving this setting, which every other tab takes, as it is. Off, as it is unless you choose a width, a lone pane fills the width",
+    "description": "A tab with one pane is drawn at most this wide (a pane zoomed with M-= covers the whole screen), against the sidebar, its program given that width and the columns at its right the sidebar's sunken surface with a rule at the pane's right edge; panes stacked one above another (M-J) keep that width; with a split side by side the panes share the whole width and may be wider. Mission control always fills the width. Besides the widths listed, Columns… takes any number from 80 typed in, as `switchboard setting lone_pane_width <n>` does. A drag of the rule at a lone pane's right edge, or the pane resize keys (C-M-S-h and C-M-S-l), gives that tab alone a width of its own, kept through restarts and cleared with M-p's or the tab's menu's \"Use the default width\", leaving this setting, which every other tab takes, as it is. Off, as it is unless you choose a width, a lone pane fills the width, as it always does in the macOS app, whose panes are arranged by the app itself",
     "choices": [
       {
         "value": "off",
@@ -801,7 +801,7 @@
     "key": "tab_colors",
     "category": "Tabs and header",
     "label": "Tab colors",
-    "description": "The colors tabs wear, in the sidebar, the header and Claude's statusline. soft and vivid give each tab the hue farthest from the open tabs' as it opens, a deeper shade of it when it is close to one, kept while it is open and through restarts, so tabs, and the Usage view's spend chart, tell apart: soft as pastels, as the UX 2.0 canvas draws them, vivid as the stronger colors from before. The project choices give a tab its directory's color instead, the same for every tab of one checkout. gray makes every tab gray, the statusline keeping the soft colors",
+    "description": "The colors tabs wear, in a terminal's sidebar and header and in Claude's statusline; the macOS app's list of tabs and header give them none. soft and vivid give each tab the hue farthest from the open tabs' as it opens, a deeper shade of it when it is close to one, kept while it is open and through restarts, so tabs, and the Usage view's spend chart, tell apart: soft as pastels, as the UX 2.0 canvas draws them, vivid as the stronger colors from before. The project choices give a tab its directory's color instead, the same for every tab of one checkout. gray makes every tab gray, the statusline keeping the soft colors",
     "choices": [
       {
         "value": "soft",

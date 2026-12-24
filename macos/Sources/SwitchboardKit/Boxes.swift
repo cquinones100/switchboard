@@ -15,8 +15,6 @@ public struct Boxes: Decodable, Equatable {
 public struct Box: Decodable, Equatable, Identifiable {
     public let id: UInt64
     public let window: WindowName
-    /// The cell clicked to open it, column then row.
-    public let near: [Int]?
     /// The tab it is about.
     public let about: String?
     public let what: What
@@ -159,9 +157,21 @@ public struct CellsBox: Decodable, Equatable {
     public let lines: [Row]
     public let cursor: Cursor?
     public let pictures: [Placed]
+    /// Its place among the panes; in the window's middle, over them all, with
+    /// none.
+    public let seat: Seat?
 }
 
-/// What `switchboard look` shows beside a tab's pane, over these cells.
+/// The place of a box that leaves the panes around it to be used.
+public struct Seat: Decodable, Equatable {
+    /// The pane it is over; beside them all with none.
+    public let pane: Core.PaneId?
+    public let hasKeys: Bool
+
+    private enum CodingKeys: String, CodingKey { case pane, hasKeys = "has_keys" }
+}
+
+/// What `switchboard look` shows beside a tab's pane.
 public struct Looks: Decodable, Equatable {
     public struct Item: Decodable, Equatable {
         public let title: String
@@ -170,17 +180,15 @@ public struct Looks: Decodable, Equatable {
         public let width: Int
         public let height: Int
     }
-    public let x: Int
-    public let y: Int
-    public let cols: Int
-    public let rows: Int
+    /// The pane they are for.
+    public let pane: Int
+    /// Whether they go over that pane rather than beside it.
+    public let over: Bool
     public let title: String
     public let tab: String
     public let items: [Item]
     public let chosen: Int?
     public let first: Int
-    /// Where boxes drawn as cells are over them: column, row, columns, rows.
-    public let under: [[Int]]
 
     /// What the panel's bar says after its title.
     public var subtitle: String {

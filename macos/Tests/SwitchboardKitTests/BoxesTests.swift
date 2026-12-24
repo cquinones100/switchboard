@@ -17,23 +17,22 @@ final class BoxesTests: XCTestCase {
         let message = try decode(
             """
             {"Native":{"Boxes":{"front":"Mission","shown":[
-              {"id":1,"window":"Main","near":[3,4],"about":"2 home","what":{"Described":{"Question":
+              {"id":1,"window":"Main","about":"2 home","what":{"Described":{"Question":
                 {"text":"Close pane?","list":["sleep"],"chosen":"Yes"}}}},
-              {"id":2,"window":"Main","near":null,"about":null,"what":{"Looks":{"x":80,"y":0,
-                "cols":40,"rows":30,"title":"Before and after","tab":"planning","items":[
+              {"id":2,"window":"Main","about":null,"what":{"Looks":{"pane":7,"over":false,
+                "title":"Before and after","tab":"planning","items":[
                 {"title":"a.png","key":7,"pdf":false,"width":10,"height":20},
                 {"title":"b.pdf","key":8,"pdf":true,"width":10,"height":20}],
-                "chosen":null,"first":0,"under":[[70,5,20,6]]}}},
-              {"id":3,"window":"Mission","near":null,"about":null,"what":{"Later":{}}}]}}}
+                "chosen":null,"first":0}}},
+              {"id":3,"window":"Mission","about":null,"what":{"Later":{}}}]}}}
             """)
         guard case .boxes(let boxes) = message else { return XCTFail("\(message)") }
         XCTAssertEqual(boxes.front, .mission)
-        XCTAssertEqual(boxes.shown[0].near, [3, 4])
         guard case .question(let question) = boxes.shown[0].what,
             case .looks(let looks) = boxes.shown[1].what
         else { return XCTFail("\(boxes)") }
         XCTAssertEqual(question.chosen, .yes)
-        XCTAssertEqual(looks.under, [[70, 5, 20, 6]])
+        XCTAssertEqual(looks.pane, 7)
         XCTAssertEqual(looks.subtitle, "1 picture · 1 PDF · planning")
         XCTAssertEqual(boxes.shown[2].what, .other)
     }
@@ -62,11 +61,6 @@ final class BoxesTests: XCTestCase {
             #"{"Native":{"Mission":{"Fits":{"last":9,"rows":12}}}}"#)
         XCTAssertEqual(try sent(.mission(.filter)), #"{"Native":{"Mission":"Filter"}}"#)
         XCTAssertEqual(try sent(.front(.main)), #"{"Native":{"Front":"Main"}}"#)
-        XCTAssertEqual(try sent(.pane(3)), #"{"Native":{"Pane":3}}"#)
-        XCTAssertEqual(try sent(.shut(tab: 2)), #"{"Native":{"Shut":2}}"#)
-        XCTAssertEqual(
-            try sent(.page(tab: 1, address: "https://a.b/")),
-            #"{"Native":{"Page":{"address":"https://a.b/","tab":1}}}"#)
     }
 
     func testOnlyPagesOfTheWebAndOfThisComputerLoad() {

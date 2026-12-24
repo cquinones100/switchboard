@@ -1547,8 +1547,16 @@ mod tests {
                     views: Vec::new(),
                     version: 1,
                     pictures: vec![(u64::MAX, 64)],
-                    scrolled: vec![PaneId(4)],
-                    pages: Vec::new(),
+                    on: Some(crate::mux::native::wire::On {
+                        tab: TabId(3),
+                        pane: Some(PaneId(4)),
+                    }),
+                    last: Some(TabId(2)),
+                    trail: Default::default(),
+                    panes: vec![crate::mux::native::wire::On {
+                        tab: TabId(1),
+                        pane: Some(PaneId(2)),
+                    }],
                     notices: true,
                     behind: true,
                     quick_look: true,

@@ -222,11 +222,13 @@ final class WorkViewTests: XCTestCase {
     func testWhatTheServerAndTheAppSayOfAViewIsReadAndWritten() throws {
         let read = { (json: String) in try Frames.decode(tag: 2, payload: Data(json.utf8)) }
         XCTAssertEqual(
-            try read(#"{"Native":{"View":{"tab":3,"shown":{"Pr":{"pr":"a/b#1","several":true,"own":false}}}}}"#),
-            .view(tab: 3, .pr("a/b#1", several: true, own: false)))
+            try read(#"{"Native":{"View":{"tab":3,"view":{"shown":{"Pr":{"pr":"a/b#1","several":true,"own":false}},"over":7,"covers":false,"keys":true}}}}"#),
+            .view(tab: 3, AppView(.pr("a/b#1", several: true, own: false), over: 7, covers: false, keys: true)))
         XCTAssertEqual(
-            try read(#"{"Native":{"View":{"tab":3,"shown":{"Ticket":"ABC-1"}}}}"#), .view(tab: 3, .ticket("ABC-1")))
-        XCTAssertEqual(try read(#"{"Native":{"View":{"tab":3,"shown":null}}}"#), .view(tab: 3, nil))
+            try read(#"{"Native":{"View":{"tab":3,"view":{"shown":{"Ticket":"ABC-1"},"over":7,"covers":true,"keys":true}}}}"#),
+            .view(tab: 3, AppView(.ticket("ABC-1"), over: 7, covers: true, keys: true)))
+        XCTAssertEqual(try read(#"{"Native":{"ViewLeft":{"tab":3}}}"#), .viewLeft(tab: 3))
+        XCTAssertEqual(try read(#"{"Native":{"View":{"tab":3,"view":null}}}"#), .view(tab: 3, nil))
         XCTAssertEqual(
             try read(#"{"Native":{"ViewRun":{"tab":3,"offer":"open"}}}"#), .viewRun(tab: 3, offer: "open"))
         XCTAssertEqual(
@@ -234,7 +236,8 @@ final class WorkViewTests: XCTestCase {
         XCTAssertEqual(
             try read(#"{"Native":{"ViewPicture":{"tab":3,"of":"pie","key":null}}}"#), .viewPicture(tab: 3, of: "pie", key: nil))
         for (said, json) in [
-            (ToServer.ViewSaid.closed, #""Closed""#), (.clicked, #""Clicked""#),
+            (ToServer.ViewSaid.closed, #""Closed""#), 
+            (.stands(covers: false, keys: true), #"{"Stands":{"covers":false,"keys":true}}"#),
             (.offers(["open"]), #"{"Offers":["open"]}"#),
             (.pictures(diagrams: ["pie"], links: []), #"{"Pictures":{"diagrams":["pie"],"links":[]}}"#),
         ] {

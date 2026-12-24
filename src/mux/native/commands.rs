@@ -94,12 +94,8 @@ impl Server {
     fn native_in_front(&mut self, id: ClientId) -> InFront {
         let view = self.app_view_answer(id);
         InFront {
-            tab: self
-                .clients
-                .get(&id)
-                .and_then(|c| self.session(&c.session))
-                .map(|s| s.current),
-            pane: self.current_pane(id),
+            tab: self.clients.get(&id).and_then(|c| self.front_tab(c)),
+            pane: self.typed_pane(id),
             // Its own view is over the app, or has the keys instead.
             app: match view {
                 Some(_) => None,
@@ -179,7 +175,7 @@ impl Server {
             n.menu.sent = Some(list.clone());
             let _ = c.tx.send(ServerMsg::Native(ToNative::Commands(list)));
         }
-        if let Some((front, pane)) = front.filter(|_| !is_views).zip(self.current_pane(id)) {
+        if let Some((front, pane)) = front.filter(|_| !is_views).zip(self.typed_pane(id)) {
             self.frontend_app_offers(pane, &front);
         }
     }
@@ -263,6 +259,13 @@ fn has_macs_key(action: &Action) -> bool {
     }
 }
 
+/// What `default-width` does in the app.
+const EVENS: &str = "Even out this tab's panes";
+const EVENS_DETAIL: &str = "Gives the panes on the screen as much room as each other, as a double click on the edge between two does. While the list of tabs has the keys, the list takes its usual width instead.";
+
+/// What `toggle-sidebar` does in the app, which has a list of its own.
+const LISTS_DETAIL: &str = "Hides the app's list of tabs, or shows it. Settings' sidebar setting is for a terminal's sidebar alone.";
+
 /// The commands as the menu bar lists them, the front app's first.
 fn listed(commands: &palette::Commands, pressed: &Pressed) -> Vec<Command> {
     let menu = |tags: &str| {
@@ -292,14 +295,20 @@ fn listed(commands: &palette::Commands, pressed: &Pressed) -> Vec<Command> {
     let entries = commands.entries.iter().map(|e| {
         let Shortcut { key, written } = pressed.shortcut(&e.keys);
         let core = sides::core_actions(&e.action).iter();
+        // The app's panes fill its window, so it has no lone pane's width.
+        let evens = e.action.name() == crate::extras::commands::DEFAULT_WIDTH;
         Command {
             name: e.action.name(),
-            words: e.words.clone(),
+            words: if evens { EVENS.into() } else { e.words.clone() },
             menu: menu(&e.tags),
             key,
             written,
             hidden: e.hidden,
-            detail: e.action.detail(),
+            detail: match e.action {
+                _ if evens => EVENS_DETAIL.into(),
+                Action::ToggleSidebar => LISTS_DETAIL.into(),
+                _ => e.action.detail(),
+            },
             tags: all(&e.tags),
             actions: core.map(|a| a.to_string()).collect(),
             own: sides::side(&e.action) == Some(Side::Frontend),

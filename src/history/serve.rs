@@ -403,7 +403,12 @@ impl Histories {
         let session = ctx.session(&c.session);
         let place = session
             .filter(|s| s.current == tab)
-            .and_then(|s| ctx.tab(tab).map(|t| s.area_for(t)));
+            .and_then(|s| ctx.tab(tab).map(|t| s.area_for(t)))
+            // In a box of its own in the app, not over its panes.
+            .map(|area| match c.native {
+                Some(_) => ratatui::layout::Rect::new(0, 0, c.cols, c.rows),
+                None => area,
+            });
         let (Some(area), Some(record), Some(slot)) = (place, self.get(pane), ctx.pane(pane)) else {
             ctx.close_overlays(id, "history");
             return;

@@ -8,7 +8,7 @@ public struct KeyTable: Decodable, Equatable {
     public enum Meta: String, Decodable {
         case option, cmd
 
-        var flag: NSEvent.ModifierFlags { self == .option ? .option : .command }
+        public var flag: NSEvent.ModifierFlags { self == .option ? .option : .command }
     }
 
     public let meta: Meta
@@ -25,6 +25,10 @@ public struct KeyTable: Decodable, Equatable {
     /// is the workspace's too, whatever it is.
     public let plain: Set<Key>
     public let starts: Set<Key>
+    /// The keys bound with no prefix, and so not for the program in the pane.
+    let alone: Set<Key>
+    /// What goes to each tab, the first's first.
+    public let tabs: [Shortcut]
 
     /// The keys something is run by, as they are pressed.
     public struct Shortcut: Decodable, Equatable {
@@ -35,7 +39,7 @@ public struct KeyTable: Decodable, Equatable {
         public let written: String
     }
 
-    private enum Name: String, CodingKey { case meta, kept, bound, edges, palette, plain, starts }
+    private enum Name: String, CodingKey { case meta, kept, bound, edges, palette, plain, starts, alone, tabs }
 
     private struct Edge: Decodable {
         let key: Key
@@ -46,15 +50,29 @@ public struct KeyTable: Decodable, Equatable {
         let table = try decoder.container(keyedBy: Name.self)
         meta = try table.decode(Meta.self, forKey: .meta)
         palette = try table.decode(Shortcut.self, forKey: .palette)
+        alone = Set(try table.decode([Key].self, forKey: .alone).map(\.normalized))
+        tabs = try table.decode([Shortcut].self, forKey: .tabs)
         kept = Set(try table.decode([Key].self, forKey: .kept))
         let edges = try table.decode([Edge].self, forKey: .edges)
         self.edges = Dictionary(edges.map { ($0.key, $0.columns) }) { first, _ in first }
-        // None from a server a version behind, whose hello is yet to come.
-        plain = Set(try table.decodeIfPresent([Key].self, forKey: .plain) ?? [])
-        starts = Set(try table.decodeIfPresent([Key].self, forKey: .starts) ?? [])
+        plain = Set(try table.decode([Key].self, forKey: .plain))
+        starts = Set(try table.decode([Key].self, forKey: .starts).map(\.normalized))
         let pairs = try table.decode([[Key]].self, forKey: .bound).filter { $0.count == 2 }
         bound = Dictionary(pairs.map { ($0[0], $0[1]) }) { first, _ in first }
     }
+
+    /// Whether a key to be sent takes the next with it.
+    public func leads(_ key: Key) -> Bool { starts.contains(key.normalized) }
+
+    /// The tab a key to be sent goes to, by its number.
+    public func tab(_ key: Key) -> Int? {
+        let sent = tabs.map { its in its.key.map { bound[$0.normalized] ?? $0.normalized } }
+        return sent.firstIndex(of: key.normalized).map { $0 + 1 }
+    }
+
+    /// Whether a key to be sent is bound, and so not for the program in the
+    /// pane.
+    public func isBound(_ key: Key) -> Bool { alone.contains(key.normalized) }
 
     /// Whether a key pressed is the palette's.
     public func opensPalette(_ press: KeyMap.Press) -> Bool {

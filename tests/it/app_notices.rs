@@ -11,6 +11,7 @@
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use switchboard::mux::TabId;
 use switchboard::mux::input::{Key, KeyCode, Mods};
 use switchboard::mux::native::wire::{Ask, FromNative, Notice, Window};
 
@@ -258,7 +259,7 @@ fn the_app_is_told_the_tabs_waiting_and_which_were_looked_at() {
     // Chosen, the second comes to the front, and is seen with the keys.
     let tab = app.waiting.as_ref().unwrap().tabs[1].tab;
     app.send(FromNative::Open(tab));
-    app.wait("the second in front", |a| a.screen.tab == Some(tab));
+    app.wait("the second in front", |a| a.tab == Some(tab));
     app.send(FromNative::Focus(true));
     app.wait("the second seen", |a| seen(a) == [(1, false), (2, true)]);
     // Another request there while nobody looks counts again.
@@ -440,8 +441,13 @@ fn a_wait_under_mission_control_is_seen_once_it_closes() {
     let pane = claude(&server, 0);
     app.send(FromNative::Focus(true));
     let space = Key::new(KeyCode::Char(' '), Mods::ALT);
-    app.send(FromNative::Key(space));
-    app.wait("mission control", |a| a.mission.is_some());
+    app.send(FromNative::Key {
+        on: app.on(),
+        key: space,
+    });
+    app.wait("mission control in front", |a| {
+        a.mission.is_some() && a.boxes.front == Window::Mission
+    });
     let seen = |a: &NativeClient| {
         let tabs = a.waiting.as_ref().map(|w| &w.tabs)?;
         tabs.first().map(|t| t.seen)
@@ -452,7 +458,10 @@ fn a_wait_under_mission_control_is_seen_once_it_closes() {
     std::thread::sleep(switchboard::agent::SEEN_DELAY * 2);
     app.settle();
     assert_eq!(seen(&app), Some(false));
-    app.send(FromNative::Key(space));
+    app.send(FromNative::Key {
+        on: app.on(),
+        key: space,
+    });
     app.wait("seen", |a| seen(a) == Some(true));
 }
 
@@ -463,7 +472,7 @@ fn a_wait_behind_a_view_the_app_draws_is_seen_once_it_closes() {
     app.wait_text("$");
     let pane = claude(&server, 0);
     app.send(FromNative::Focus(true));
-    app.send(FromNative::Key(Key::new(KeyCode::Char(' '), Mods::ALT)));
+    app.key("M-Space");
     app.wait("mission control", |a| a.opened.len() == 1);
     let seen = |a: &NativeClient| {
         let tabs = a.waiting.as_ref().map(|w| &w.tabs)?;
@@ -485,7 +494,10 @@ fn a_wait_beside_mission_controls_window_is_seen_from_the_workspaces() {
     let mut app = app(&server);
     let pane = claude(&server, 0);
     app.send(FromNative::Focus(true));
-    app.send(FromNative::Key(Key::new(KeyCode::Char(' '), Mods::ALT)));
+    app.send(FromNative::Key {
+        on: app.on(),
+        key: Key::new(KeyCode::Char(' '), Mods::ALT),
+    });
     app.wait("mission control", |a| a.mission.is_some());
     app.send(FromNative::Front(Window::Main));
     let request = json!({"tool_name": "Bash", "tool_use_id": "one"});
@@ -515,4 +527,37 @@ fn a_form_that_cant_be_read_after_an_answer_still_waits() {
     let waits = |a: &NativeClient| a.waiting.as_ref().map(|w| w.tabs.len());
     app.wait("no tab waiting", |a| waits(a) == Some(0));
     app.wait("waiting again", |a| waits(a) == Some(1));
+}
+
+#[test]
+fn a_tab_the_app_shows_is_seen_and_the_terminals_other_one_isnt() {
+    let server = start(&[]);
+    let mut app = app(&server);
+    let first = claude(&server, 0);
+    server.ok(&["new-tab", "-d", "-n", "second"]);
+    let second = claude(&server, 1);
+    // The terminal shows the first tab, from behind other windows.
+    let mut terminal = server.attach(120, 30);
+    terminal.wait_text("$");
+    terminal.send(b"\x1b[O");
+    let other = server.list()["sessions"][0]["tabs"][1]["id"].clone();
+    let other = TabId(other.as_str().unwrap()[1..].parse().unwrap());
+    app.go(other);
+    app.send(FromNative::Focus(true));
+    app.settle();
+    for pane in [&first, &second] {
+        let request = json!({"tool_name": "Bash"});
+        hook(&server, pane, "PermissionRequest", request);
+    }
+    let seen = |a: &NativeClient| -> Vec<(usize, bool)> {
+        let tabs = a.waiting.iter().flat_map(|w| &w.tabs);
+        tabs.map(|t| (t.number, t.seen)).collect()
+    };
+    app.wait("the app's seen alone", |a| {
+        seen(a) == [(1, false), (2, true)]
+    });
+    // Gone to, the other is seen too.
+    let one = TabId(1);
+    app.go(one);
+    app.wait("both seen", |a| seen(a) == [(1, true), (2, true)]);
 }

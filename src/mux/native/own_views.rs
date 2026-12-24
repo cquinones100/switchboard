@@ -25,16 +25,12 @@ use crate::mission::views::{self, View};
 use crate::mission::{NoticeLook, Opening, ViewId, history};
 use crate::mux::input::Key;
 use crate::mux::keys::Action;
-use crate::mux::proto::ServerMsg;
 use crate::mux::server::{Client, ClientId, Server};
 use crate::mux::trail::Left;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct OwnViews {
     draws: bool,
-    /// Its window is open, in front or behind the workspace's.
-    #[serde(default)]
-    open: bool,
     /// What it has in front.
     viewing: Option<Viewing>,
     /// That view as a place of its session's: its slug, and how it stands.
@@ -66,12 +62,6 @@ impl Server {
     fn own_views(&mut self, id: ClientId) -> Option<&mut OwnViews> {
         let native = self.clients.get_mut(&id)?.native.as_mut()?;
         Some(&mut native.own_views).filter(|v| v.draws)
-    }
-
-    fn tell_native(&self, id: ClientId, told: ToNative) {
-        if let Some(c) = self.clients.get(&id) {
-            let _ = c.tx.send(ServerMsg::Native(told));
-        }
     }
 
     /// Has a client that draws the views itself open its window on the one
@@ -118,7 +108,6 @@ impl Server {
         };
         own.place = None;
         self.left_own_views(id, &was, None);
-        self.own_views_closed(id);
         self.tell_native(id, ToNative::CloseViews {});
         true
     }
@@ -131,27 +120,6 @@ impl Server {
             .filter(draws)
             .max_by_key(|c| c.activity)
             .map(|c| c.id)
-    }
-
-    /// Whether a client that draws its own views has its window open, in
-    /// front or behind the workspace's, which the ⊞ there shows.
-    pub(crate) fn own_views_open(&self, id: ClientId) -> bool {
-        let native = self.clients.get(&id).and_then(|c| c.native.as_ref());
-        native.is_some_and(|n| n.own_views.open)
-    }
-
-    fn own_views_are(&mut self, id: ClientId, open: bool) {
-        let Some(own) = self.own_views(id).filter(|own| own.open != open) else {
-            return;
-        };
-        own.open = open;
-        if let Some(c) = self.clients.get_mut(&id) {
-            c.dirty = true;
-        }
-    }
-
-    pub(super) fn own_views_closed(&mut self, id: ClientId) {
-        self.own_views_are(id, false);
     }
 
     /// The view a client that draws its own has in front, none on the
@@ -273,10 +241,9 @@ impl Server {
             return;
         };
         c.trail_view = Some(view.clone());
-        let session = c.session.clone();
-        if let Some(s) = self.session_mut(&session) {
-            s.trail.set_view(Some(view.clone()));
-            s.trail.keep_left(&view, Some(left));
+        if let Some(n) = c.native.as_mut() {
+            n.own.trail.set_view(Some(view.clone()));
+            n.own.trail.keep_left(&view, Some(left));
         }
     }
 
@@ -303,9 +270,6 @@ impl Server {
             return;
         }
         let was = std::mem::replace(&mut own.viewing, now.clone());
-        if now.is_some() {
-            self.own_views_are(id, true);
-        }
         // The menu bar's commands are of what is in front.
         if now.is_some() != was.is_some()
             && let Some(c) = self.clients.get_mut(&id)

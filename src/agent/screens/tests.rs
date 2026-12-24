@@ -86,6 +86,7 @@ fn every_recorded_screen_is_read_as_a_prompt() {
         for name in names {
             let found = read(version, name.trim_end_matches(".txt"));
             assert!(found.options.len() >= 2, "{version} {name}");
+            assert!(!found.cut, "{version} {name}");
             assert!(
                 !found.question.contains("Ask"),
                 "{version} {name}: {}",
@@ -421,6 +422,26 @@ fn enter_follows_words_only_where_they_are_taken() {
         assert!(holds(&unread, "no"), "{footer}");
     }
     assert!(!holds("❯ \n", "how we looking"));
+}
+
+#[test]
+fn a_command_whose_top_is_out_of_what_was_read_is_said_to_be_cut() {
+    let lines: Vec<String> = (1..=40).map(|n| format!("   echo line {n}")).collect();
+    let foot = " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel · Tab to amend\n";
+    let whole = format!(
+        "{}\n Bash command\n\n{}\n\n{foot}",
+        "─".repeat(60),
+        lines.join("\n")
+    );
+    let found = options_in(&whole).unwrap();
+    assert!(!found.cut && found.question.contains("echo line 1\n"));
+    let cut = format!("{}\n\n{foot}", lines[20..].join("\n"));
+    let found = options_in(&cut).unwrap();
+    assert!(found.cut && found.question.contains("echo line 40"));
+    for last in ["2. foo", "---", "☐ later"] {
+        let cut = format!("{}\n   {last}\n   EOF\n\n{foot}", lines[20..].join("\n"));
+        assert!(options_in(&cut).is_none_or(|p| p.cut), "{last}");
+    }
 }
 
 #[test]

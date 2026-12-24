@@ -121,6 +121,9 @@ pub enum Cursor {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Prompt {
     pub question: String,
+    /// Whether more may stand over `question` than was read of it, the rule
+    /// drawn over the prompt being out of what was read.
+    pub cut: bool,
     pub options: Vec<PromptOption>,
     pub multi: bool,
     /// Whether its options have a preview drawn in a box beside them, where
@@ -739,6 +742,8 @@ pub fn options_in(text: &str) -> Option<Prompt> {
     };
     Some(Prompt {
         question: above.join(if named || top.is_some() { "\n" } else { " " }),
+        // Any line over it may be one of its own, a rule in a command say.
+        cut: top.is_none(),
         options: options
             .into_iter()
             .zip(under)
@@ -872,6 +877,7 @@ fn elicitation_in(lines: &[&str]) -> Option<Prompt> {
     };
     Some(Prompt {
         question: format!("{}\n{}", lines[title].trim(), question.join(" ")),
+        cut: false,
         options: vec![option(1, "Accept"), option(2, "Decline")],
         multi: false,
         preview: false,
@@ -1251,6 +1257,7 @@ impl Dialog {
     pub fn as_prompt(&self) -> Prompt {
         Prompt {
             question: self.question.clone(),
+            cut: false,
             options: self.options.clone(),
             multi: false,
             preview: false,

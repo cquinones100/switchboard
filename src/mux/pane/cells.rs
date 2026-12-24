@@ -156,4 +156,13 @@ impl Pane {
         self.link_lines(area, area, top, rows, &mut links);
         (buf, links)
     }
+
+    /// Whether the line at `row`, counted as `lines` does, goes on in the
+    /// next, too long for the width.
+    pub fn wraps(&self, row: usize) -> bool {
+        let grid = self.term.grid();
+        let line = Line(row as i32 - grid.history_size() as i32);
+        let last = Column(self.term.columns() - 1);
+        line <= self.term.bottommost_line() && grid[line][last].flags.contains(Flags::WRAPLINE)
+    }
 }

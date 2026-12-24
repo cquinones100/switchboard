@@ -18,19 +18,57 @@ public struct Cells: Equatable {
 
     public init() {}
 
-    /// Takes a screen's changes; gives the rows they redraw.
-    public mutating func take(_ screen: Screen) -> IndexSet {
-        if screen.whole || screen.cols != cols || screen.rows != rows.count {
-            self = Cells(cols: screen.cols, rows: screen.rows, first: 0, changed: screen.changed)
-            return IndexSet(integersIn: 0..<screen.rows)
+    /// A box shown as cells.
+    public init(_ box: CellsBox) {
+        (cols, rows) = (box.cols, Self.blank(box.cols, box.rows))
+        for row in box.lines where rows.indices.contains(row.y) {
+            for run in row.runs {
+                Self.put(run.cells, at: run.x, in: &rows[row.y]) {
+                    Cell(text: $0, fg: run.fg, bg: run.bg, attributes: run.attributes, link: run.link)
+                }
+            }
         }
-        put(screen.changed, first: 0)
-        return IndexSet(screen.changed.map(\.y).filter { rows.indices.contains($0) })
     }
 
-    /// The rows a pane's history gives, the first of them `history.first`.
-    public init(_ history: History, cols: Int) {
-        self.init(cols: cols, rows: history.given, first: history.first, changed: history.rows)
+    /// A pane's screen, whole.
+    init(cols: Int, rows: Int, _ lines: [Core.Row]) {
+        (self.cols, self.rows) = (cols, Self.blank(cols, rows))
+        _ = take(lines)
+    }
+
+    /// Takes the rows of a pane's screen that changed; gives which they are.
+    mutating func take(_ lines: [Core.Row]) -> IndexSet {
+        var changed = IndexSet()
+        for line in lines where rows.indices.contains(line.row) {
+            rows[line.row] = Self.row(line, cols: cols)
+            changed.insert(line.row)
+        }
+        return changed
+    }
+
+    /// A row of a pane's, its screen's or its history's.
+    static func row(_ line: Core.Row, cols: Int) -> [Cell] {
+        var row = [Cell](repeating: .blank, count: cols)
+        for run in line.runs {
+            let attributes = run.styles.reduce(into: Attributes()) { $0.formUnion($1.attributes) }
+            let (fg, bg) = (run.foreground.cell, run.background.cell)
+            put(run.cells, at: run.col, in: &row) {
+                Cell(text: $0, fg: fg, bg: bg, attributes: attributes, link: run.link)
+            }
+        }
+        return row
+    }
+
+    private static func blank(_ cols: Int, _ rows: Int) -> [[Cell]] {
+        Array(repeating: Array(repeating: .blank, count: cols), count: rows)
+    }
+
+    private static func put(
+        _ texts: [String], at col: Int, in row: inout [Cell], as cell: (String) -> Cell
+    ) {
+        for (offset, text) in texts.enumerated() where row.indices.contains(col + offset) {
+            row[col + offset] = cell(text)
+        }
     }
 
     /// The cursor a box's own field draws at the end of what is typed
@@ -46,73 +84,34 @@ public struct Cells: Equatable {
         return nil
     }
 
-    /// A box shown as cells.
-    public init(_ box: CellsBox) {
-        self.init(cols: box.cols, rows: box.rows, first: 0, changed: box.lines)
-    }
-
-    private init(cols: Int, rows: Int, first: Int, changed: [Row]) {
-        self.cols = cols
-        self.rows = Array(repeating: Array(repeating: .blank, count: cols), count: rows)
-        put(changed, first: first)
-    }
-
-    private mutating func put(_ changed: [Row], first: Int) {
-        for row in changed where rows.indices.contains(row.y - first) {
-            for run in row.runs {
-                for (offset, text) in run.cells.enumerated() where run.x + offset < cols {
-                    rows[row.y - first][run.x + offset] = Cell(
-                        text: text, fg: run.fg, bg: run.bg, attributes: run.attributes,
-                        link: run.link)
-                }
-            }
-        }
-    }
-
     public subscript(col: Int, row: Int) -> Cell? {
         guard rows.indices.contains(row), rows[row].indices.contains(col) else { return nil }
         return rows[row][col]
     }
+}
 
-    /// The link at a place: the one the cell was given, else a web address
-    /// written there in a pane, followed over the rows it wraps onto.
-    public func link(atCol col: Int, row: Int, in area: PaneArea?) -> String? {
-        if let link = self[col, row]?.link { return link }
-        guard let area else { return nil }
-        let left = area.x, right = area.x + area.cols - 1
-        let isWritten = { (col: Int, row: Int) in (self[col, row] ?? .blank).text != " " }
-        let wraps = { (row: Int) in isWritten(right, row) && isWritten(left, row + 1) }
-        var top = row, bottom = row
-        while top > area.y, wraps(top - 1) { top -= 1 }
-        while bottom < area.y + area.rows - 1, wraps(bottom) { bottom += 1 }
-        var text = "", place = 0
-        for y in top...bottom {
-            for x in left...right {
-                if (x, y) == (col, row) { place = text.utf16.count }
-                text += self[x, y]?.text ?? " "
-            }
+extension Core.Color {
+    var cell: CellColor {
+        switch self {
+        case .standard: .standard
+        case .index(let index): .index(index)
+        case .rgb(let parts): parts.count == 3 ? .rgb(parts[0], parts[1], parts[2]) : .standard
         }
-        let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
-        let all = NSRange(location: 0, length: text.utf16.count)
-        let found = detector?.matches(in: text, range: all).first { $0.range.contains(place) }
-        guard let found, let range = Range(found.range, in: text) else { return nil }
-        let address = text[range]
-        // Not a file's name that reads as a site's, such as main.rs.
-        return address.contains("://") ? String(address) : nil
     }
+}
 
-    /// The background the server gives a pane without the keys where its
-    /// program set none; `nil` for the pane with them, which keeps the app's
-    /// own. A pane's history comes without it.
-    public func tint(of area: PaneArea) -> CellColor? {
-        var counts: [CellColor: Int] = [:]
-        for row in area.y..<area.y + area.rows {
-            for col in area.x..<area.x + area.cols {
-                guard let cell = self[col, row] else { continue }
-                if cell.bg == .standard { return nil }
-                counts[cell.bg, default: 0] += 1
-            }
+extension Core.Style {
+    fileprivate var attributes: Attributes {
+        switch self {
+        case .bold: .bold
+        case .dim: .dim
+        case .italic: .italic
+        case .underlined: .underlined
+        // The app blinks nothing but the cursor.
+        case .blinking: []
+        case .reversed: .reversed
+        case .hidden: .hidden
+        case .crossedOut: .crossedOut
         }
-        return counts.max { $0.value < $1.value }?.key
     }
 }

@@ -174,7 +174,14 @@ impl Server {
 
     /// Whether a session's sidebar has the focus.
     pub fn sidebar_focused(&self, session: &str) -> bool {
-        self.part::<Sidebar>().focused(session)
+        !self.is_in_guise() && self.part::<Sidebar>().focused(session)
+    }
+
+    /// Whether a client's keys go to its session's sidebar, which a native
+    /// client has none of.
+    pub(crate) fn sidebar_has_keys(&self, id: crate::mux::server::ClientId) -> bool {
+        let session = self.clients.get(&id).filter(|c| c.native.is_none());
+        session.is_some_and(|c| self.sidebar_focused(&c.session))
     }
 
     /// The columns the sidebar takes in a session `cols` wide, its line
@@ -253,7 +260,7 @@ impl Server {
         let Some(session) = self.clients.get(&client).map(|c| c.session.clone()) else {
             return false;
         };
-        if !self.part::<Sidebar>().focused(&session)
+        if !self.sidebar_focused(&session)
             || !self.sidebar_shown(&session)
             || self.mission_in_front(client)
         {
@@ -1533,7 +1540,7 @@ impl Server {
         );
         render::Buttons {
             trail,
-            mission_open: self.mission_open(client) || self.own_views_open(client),
+            mission_open: self.mission_open(client),
             needs: model::needs_you(&all, r).len(),
         }
     }
@@ -1593,7 +1600,8 @@ impl Server {
     /// Focus into a session's sidebar, its cursor on `cursor` or the tab you
     /// are in, the tabs held where they are while you browse them.
     pub fn sidebar_enter(&mut self, session: &str, cursor: Option<Owner>) {
-        if !self.sidebar_shown(session) {
+        // The app's list of tabs is its own.
+        if self.is_in_guise() || !self.sidebar_shown(session) {
             return;
         }
         let Some(here) = self.session(session).map(|s| s.current) else {
@@ -1633,6 +1641,9 @@ impl Server {
 
     /// Focus back out of a session's sidebar, to the tab in front's pane.
     pub fn sidebar_leave(&mut self, session: &str) {
+        if self.is_in_guise() {
+            return;
+        }
         let Some(side) = self.part_mut::<Sidebar>().sides.get_mut(session) else {
             return;
         };
@@ -1754,7 +1765,7 @@ impl Server {
             }
             _ => {}
         }
-        if !self.part::<Sidebar>().focused(&session) {
+        if !self.sidebar_focused(&session) {
             return (false, false);
         }
         if *action == Action::ContextMenu && !self.mission_in_front(client) {
@@ -1877,7 +1888,7 @@ impl Server {
         let Some(session) = self.clients.get(&client).map(|c| c.session.clone()) else {
             return false;
         };
-        if !self.part::<Sidebar>().focused(&session) {
+        if !self.sidebar_focused(&session) {
             return false;
         }
         if !self.sidebar_shown(&session) {
@@ -1894,7 +1905,7 @@ impl Server {
         let Some(session) = self.clients.get(&client).map(|c| c.session.clone()) else {
             return false;
         };
-        if !self.part::<Sidebar>().focused(&session) {
+        if !self.sidebar_focused(&session) {
             return false;
         }
         let side = self.part_mut::<Sidebar>().side(&session);
@@ -1967,8 +1978,7 @@ impl Server {
             return;
         };
         self.part_mut::<Sidebar>().side(session).cursor = Some(Owner::Tab(land));
-        if self.part::<Sidebar>().focused(session)
-            && self.session(session).is_some_and(|s| s.current != land)
+        if self.sidebar_focused(session) && self.session(session).is_some_and(|s| s.current != land)
         {
             self.select_tab(session, land);
         }
@@ -2794,7 +2804,7 @@ impl Server {
             self.part_mut::<Sidebar>().side(session).cursor,
             Some(Owner::Notice { .. })
         );
-        if fold && on_notice && self.part::<Sidebar>().focused(session) {
+        if fold && on_notice && self.sidebar_focused(session) {
             // Onto the last stop as j and k bring it, its tab to the front.
             let stops = self.sidebar_stops(session).len();
             if stops > 0 {
@@ -3086,6 +3096,11 @@ impl Server {
             self.say(Some(client), "No notifications");
             return;
         };
+        // The app's list of tabs is its own, with no notifications in it yet.
+        if self.is_native(client) {
+            let view = crate::mission::Opening::View("notifications".into());
+            return self.open_mission(client, view);
+        }
         if self.sidebar_shown(&session) {
             self.part_mut::<Sidebar>().side(&session).filter = None;
             self.sidebar_enter(&session, Some(first.owner.clone()));
@@ -3166,12 +3181,13 @@ impl Server {
         };
         let all = self.sidebar_walked_tabs();
         let stops = self.sidebar_needs_stops(&all);
+        let is_native = self.is_native(client);
         let side = self
             .part_mut::<Sidebar>()
             .sides
             .get(&session)
             .filter(|s| s.focused);
-        let from_sidebar = side.is_some();
+        let from_sidebar = side.is_some() && !is_native;
         let on_notices = side
             .and_then(|s| s.cursor.as_ref())
             .is_some_and(|c| matches!(c, Owner::Notice { .. }));
@@ -3225,7 +3241,7 @@ impl Server {
             .iter()
             .map(|t| t.id)
             .collect();
-        let from_sidebar = self.part_mut::<Sidebar>().focused(&session);
+        let from_sidebar = self.sidebar_focused(&session);
         match super::walk::next_idle(&idle, here) {
             Next::Nothing => self.say(Some(client), "No idle tabs."),
             Next::OnlyHere => self.say(Some(client), "This is the only idle tab."),

@@ -113,8 +113,10 @@ impl Server {
         }
         self.native_front(client, super::wire::Window::Main);
         self.leave_mission(client, move |server, client| {
-            server.mission_close(client);
-            server.with(|notes: &mut Notes, ctx| notes.open_note(ctx, client, &note));
+            server.in_guise(client, |server| {
+                server.mission_close(client);
+                server.with(|notes: &mut Notes, ctx| notes.open_note(ctx, client, &note));
+            });
         });
         Ok(Reply::ok(""))
     }
@@ -126,7 +128,9 @@ impl Server {
         let tab = self.target_tab(&args, None)?;
         let client = self.app_or_latest("switch-client")?;
         self.native_front(client, super::wire::Window::Main);
-        self.leave_mission(client, move |server, client| server.mission_go(client, tab));
+        self.leave_mission(client, move |server, client| {
+            server.in_guise(client, |server| server.mission_go(client, tab));
+        });
         Ok(Reply::ok(""))
     }
 

@@ -183,6 +183,26 @@ fn with_the_sidebar_hidden_the_tab_header_names_what_stopped() {
     client.wait_for("the header's health light gone", |s| !s[0].contains('●'));
 }
 
+/// The macOS app is told what stopped, to name in its list of tabs.
+#[test]
+fn the_app_is_told_what_stopped() {
+    let server = start(json!({}));
+    let mut native = crate::native::NativeClient::attach(&server, 160, 30);
+    native.wait_text("$");
+    fathom(&server, false);
+    let names = |c: &crate::native::NativeClient| c.look.as_ref().map(|l| l.stopped.clone());
+    native.wait("Fathom named", |c| {
+        names(c).is_some_and(|n| n == ["Fathom not connected"])
+    });
+    native.run("health");
+    native.wait("the box of it", |c| {
+        let mut shown = c.boxes.shown.iter();
+        shown.any(|s| format!("{:?}", s.what).contains("● Fathom not connected"))
+    });
+    fathom(&server, true);
+    native.wait("nothing named", |c| names(c).is_some_and(|n| n.is_empty()));
+}
+
 #[test]
 fn with_the_health_light_off_nothing_is_named() {
     let server = start(json!({ "health_light": false }));

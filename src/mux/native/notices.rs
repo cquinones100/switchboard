@@ -35,7 +35,7 @@ use super::wire::{Answer, Ask, Notice, ToNative, Waiting, WaitingTab};
 use super::{NativeClients, NativeEvent};
 use crate::agent::{SEEN_DELAY, State, WaitKind, screen};
 use crate::mux::proto::ServerMsg;
-use crate::mux::server::{Client, ClientId, Event, Reply, Server};
+use crate::mux::server::{ClientId, Event, Reply, Server};
 use crate::mux::{PaneId, TabId};
 use crate::remote::protocol::How;
 use crate::remote::serve::{Remote, Replied};
@@ -194,7 +194,7 @@ impl Server {
     /// A native client's window took the keys, or lost them; a terminal's
     /// too, as it reports it.
     pub(in crate::mux) fn window_focus(&mut self, id: ClientId, has: bool) {
-        if let Some(pane) = self.current_pane(id) {
+        if let Some(pane) = self.typed_pane(id) {
             self.send_focus(pane, has);
         }
         let Some(c) = self.clients.get_mut(&id) else {
@@ -215,19 +215,12 @@ impl Server {
         if self.frontend_looks_at(tab) {
             return true;
         }
-        let terminals = &self.part::<NativeClients>().behind;
-        let is_behind = |c: &Client| match &c.native {
-            Some(n) => n.behind,
-            None => terminals.contains(&c.id),
-        };
-        self.session_of_tab(tab).is_some_and(|s| {
-            s.current == tab
-                && self.clients.values().any(|c| {
-                    c.session == s.name
-                        && !is_behind(c)
-                        && !self.mission_in_front(c.id)
-                        && self.own_view_in_front(c.id).is_none()
-                })
+        let behind = &self.part::<NativeClients>().behind;
+        self.clients.values().any(|c| {
+            c.native.is_none()
+                && self.front_tab(c) == Some(tab)
+                && !behind.contains(&c.id)
+                && !self.mission_in_front(c.id)
         })
     }
 

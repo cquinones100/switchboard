@@ -80,7 +80,7 @@ impl Server {
             .or(here);
         // Onto another tab than the one in front, it comes to the front, as
         // j and k bring one, so the cursor and the pane agree.
-        let focused = self.part_mut::<Sidebar>().focused(session);
+        let focused = self.sidebar_focused(session);
         let current = self.session(session).map(|s| s.current);
         self.part_mut::<Sidebar>().side(session).cursor = back.clone();
         if focused

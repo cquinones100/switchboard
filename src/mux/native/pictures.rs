@@ -1,15 +1,17 @@
-//! The pictures a frame shows, for a native client (src/mux/native/mod.rs):
-//! each by where it shows and a key made of what it is, and its pixels sent
-//! once for the key. They are found as for a terminal that gets sixel, by
-//! the placeholder cells still showing once everything is drawn
-//! (`sixel::place`), so a picture is placed, scrolled, cut and covered as
-//! they are, but what is sent is the picture whole, which the client scales
-//! and cuts itself.
+//! The pictures the macOS app shows: those in a box it is sent as cells, on
+//! its native connection (src/mux/native/mod.rs), and those in a pane, on
+//! the pane's screen in the core protocol (src/mux/frontends/grid.rs). Each
+//! is given by where it shows and a key made of what it is, and its pixels
+//! once for the key, sent for a box's and asked for of a pane's. They are
+//! found as for a terminal that gets sixel, by the placeholder cells still
+//! showing once everything is drawn (`sixel::place`), so a picture is placed,
+//! scrolled and cut as they are, but what is sent is the picture whole, which
+//! the client scales and cuts itself.
 //!
 //! A pane's picture is what its program gave (`sixel::Sixel` keeps it): its
 //! file or data is first named, off the server's task (`Named`: the file's
 //! path, time and length, or the data's hash, and its size in pixels), then
-//! decoded off it only for a client that hasn't the key. One given again
+//! decoded off it only as it is asked for. One given again
 //! (Notes gives its pictures again as it gets the focus) is thus never sent
 //! again, and is placed by its file's last name until it is named anew, so
 //! it doesn't blink. One of the server's own images is rastered for its
@@ -28,9 +30,13 @@ use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use image::{ImageFormat, ImageReader, RgbaImage};
+use ratatui::buffer::Buffer;
+use switchboard_protocol::PictureId;
+use switchboard_protocol::grid::Placed as OnGrid;
 
 use super::wire::{Data, Placed, ToNative};
 use super::{NativeClients, NativeEvent};
+use crate::mux::PaneId;
 use crate::mux::compose::Frame;
 use crate::mux::part::Ctx;
 use crate::mux::proto::ServerMsg;
@@ -244,6 +250,16 @@ fn make(make: &Make) -> Option<RgbaImage> {
     Some(image::imageops::resize(&image, side(w), side(h), filter))
 }
 
+fn path_of(given: &Given) -> Option<&PathBuf> {
+    match given {
+        Given::Path(path) => Some(path),
+        Given::Data(_) => None,
+    }
+}
+
+/// What a frontend asks for a pane's picture by, which says it is one.
+const OF_A_PANE: &str = "pane:";
+
 impl Pictures {
     pub fn event(&mut self, event: PicturesEvent) {
         match event {
@@ -282,35 +298,27 @@ impl Pictures {
         }
     }
 
-    /// A pane's picture, once it is named, or as its file last was.
-    fn of_pane(&mut self, ctx: &dyn Ctx, image: Image, cell: (u16, u16)) -> Option<Shown> {
+    /// Has a pane's picture named, once.
+    fn name_later(&mut self, ctx: &dyn Ctx, image: &Image) {
         let serial = image.serial;
-        let path = match &image.given {
-            Given::Path(path) => Some(path.clone()),
-            Given::Data(_) => None,
-        };
-        let named = match self.named.get(&serial) {
+        if self.named.contains_key(&serial) || !self.naming.insert(serial) {
+            return;
+        }
+        let path = path_of(&image.given).cloned();
+        let given = image.given.clone();
+        off_task(ctx, move || PicturesEvent::Named {
+            serial,
+            path,
+            named: name(&given),
+        });
+    }
+
+    /// A pane's picture as it was named, or as its file last was.
+    fn named(&self, image: &Image) -> Option<Named> {
+        match self.named.get(&image.serial) {
             Some(named) => *named,
-            None => {
-                let before = path.as_ref().and_then(|p| self.files.get(p)).copied();
-                if self.naming.insert(serial) {
-                    let given = image.given.clone();
-                    off_task(ctx, move || PicturesEvent::Named {
-                        serial,
-                        path,
-                        named: name(&given),
-                    });
-                }
-                before
-            }
-        }?;
-        let cell = (cell.0.into(), cell.1.into());
-        Some(Shown {
-            key: named.key,
-            of: encode::cells_of((image.cols, image.rows), named.size, cell),
-            make: Make::Read(image.given),
-            at_once: false,
-        })
+            None => self.files.get(path_of(&image.given)?).copied(),
+        }
     }
 
     /// Sends a client a picture's pixels unless it holds them, once they
@@ -361,15 +369,9 @@ fn off_task(ctx: &dyn Ctx, work: impl FnOnce() -> PicturesEvent + Send + 'static
 }
 
 impl Server {
-    /// The pictures a native client's frame shows, their cells blanked and
-    /// their pixels on their way to it, the panes' (`drawn`) and the
-    /// server's own.
-    pub(super) fn native_pictures(
-        &mut self,
-        id: ClientId,
-        frame: &mut Frame,
-        drawn: &Drawn,
-    ) -> Vec<Placed> {
+    /// The server's own images a native client's box shows, their cells
+    /// blanked and their pixels on their way to it.
+    pub(super) fn native_pictures(&mut self, id: ClientId, frame: &mut Frame) -> Vec<Placed> {
         let mut own: HashMap<u32, crate::ui::images::Placed> = HashMap::new();
         for image in std::mem::take(&mut frame.images) {
             if image.spot == Spot::Placeholders {
@@ -379,32 +381,22 @@ impl Server {
         let ids = own.keys().copied().collect();
         // To the last row: nothing here scrolls the screen.
         let bottom = frame.buf.area.bottom();
-        let pieces = place::find(&mut frame.buf, drawn, &ids, bottom);
-        let given: Vec<(Piece, Option<Image>)> = pieces
-            .into_iter()
-            .map(|piece| (piece, self.given_by_pane(&piece)))
-            .collect();
+        let pieces = place::find(&mut frame.buf, &Drawn::default(), &ids, bottom);
         let cell = self.terminal.cell.unwrap_or(crate::mux::pane::CELL);
         self.with(|this: &mut NativeClients, ctx| {
             let pictures = &mut this.pictures;
             let mut placed = Vec::new();
-            for (piece, image) in given {
-                let shown = match (piece.pane, image) {
-                    (Some(_), Some(image)) => pictures.of_pane(ctx, image, cell),
-                    (Some(_), None) => None,
-                    (None, _) => own.get(&piece.id).map(|i| {
-                        let (w, h) = (u32::from(i.cols), u32::from(i.rows));
-                        let pixels = w * u32::from(cell.0) * h * u32::from(cell.1);
-                        Shown {
-                            key: key_of(("own", i.key, i.cols, i.rows, cell)),
-                            of: (w, h),
-                            make: Make::Raster(i.draw.clone()),
-                            at_once: !i.photo && pixels <= AT_ONCE_PIXELS,
-                        }
-                    }),
-                };
-                let Some(shown) = shown else {
+            for piece in pieces {
+                let Some(i) = own.get(&piece.id) else {
                     continue;
+                };
+                let (w, h) = (u32::from(i.cols), u32::from(i.rows));
+                let pixels = w * u32::from(cell.0) * h * u32::from(cell.1);
+                let shown = Shown {
+                    key: key_of(("own", i.key, i.cols, i.rows, cell)),
+                    of: (w, h),
+                    make: Make::Raster(i.draw.clone()),
+                    at_once: !i.photo && pixels <= AT_ONCE_PIXELS,
                 };
                 pictures.send(ctx, id, &shown);
                 placed.push(Placed {
@@ -415,7 +407,7 @@ impl Server {
                     rows: piece.area.height,
                     from: (piece.col, piece.row),
                     of: shown.of,
-                    stretched: piece.pane.is_none(),
+                    stretched: true,
                 });
             }
             placed
@@ -473,20 +465,97 @@ impl Server {
         key
     }
 
-    /// What a pane gave for a piece of a picture; nothing for the browser
-    /// view's, whose frames no native client is sent.
-    fn given_by_pane(&self, piece: &Piece) -> Option<Image> {
-        let pane = piece.pane?;
+    /// The pictures a pane's program gave; none of the browser view's, whose
+    /// page a frontend shows itself.
+    fn given_by_pane(&self, pane: PaneId) -> impl Iterator<Item = (u32, &Image)> {
         #[cfg(feature = "browser")]
-        if crate::browser::serve::is_view(self, pane) {
-            return None;
+        let is_page = crate::browser::serve::is_view(self, pane);
+        #[cfg(not(feature = "browser"))]
+        let is_page = false;
+        let images = self.part::<Sixel>().images.get(&pane);
+        let images = images.filter(|_| !is_page).into_iter();
+        images
+            .flat_map(|images| images.all())
+            .filter(|(_, i)| i.placed)
+    }
+
+    /// Has the pictures of a pane named, off the server's task, for its
+    /// screen to place (`pane_pictures`), which is drawn again once they are.
+    pub(in crate::mux) fn name_pane_pictures(&mut self, pane: PaneId) {
+        let images = self.given_by_pane(pane).map(|(_, i)| i.clone());
+        let images: Vec<Image> = images.collect();
+        if !images.is_empty() {
+            self.with(|this: &mut NativeClients, ctx| {
+                for image in &images {
+                    this.pictures.name_later(ctx, image);
+                }
+            });
         }
-        self.part::<Sixel>()
-            .images
-            .get(&pane)?
-            .get(piece.id)
-            .filter(|i| i.placed)
-            .cloned()
+    }
+
+    /// The pictures a pane's screen shows, for a frontend, their cells in
+    /// `screen` blanked.
+    pub(in crate::mux) fn pane_pictures(&self, pane: PaneId, screen: &mut Buffer) -> Vec<OnGrid> {
+        let area = screen.area;
+        let allowed = self
+            .panes
+            .get(&pane)
+            .is_some_and(|slot| crate::mux::passthrough::graphics_allowed(&slot.opts));
+        let panes = if allowed {
+            vec![(pane, area)]
+        } else {
+            Vec::new()
+        };
+        let drawn = Drawn::of(screen, panes);
+        let pieces = place::find(screen, &drawn, &HashSet::new(), area.bottom());
+        if pieces.is_empty() {
+            return Vec::new();
+        }
+        let given: HashMap<u32, &Image> = self.given_by_pane(pane).collect();
+        let cell = self.terminal.cell.unwrap_or(crate::mux::pane::CELL);
+        let cell = (cell.0.into(), cell.1.into());
+        let pictures = &self.part::<NativeClients>().pictures;
+        let placed = |piece: Piece| {
+            let image = given.get(&piece.id)?;
+            let named = pictures.named(image)?;
+            let of = encode::cells_of((image.cols, image.rows), named.size, cell);
+            Some(OnGrid {
+                picture: PictureId(format!("{OF_A_PANE}{:016x}", named.key)),
+                col: piece.area.x,
+                row: piece.area.y,
+                cols: piece.area.width,
+                rows: piece.area.height,
+                from_col: piece.col,
+                from_row: piece.row,
+                of_cols: of.0,
+                of_rows: of.1,
+                stretched: false,
+            })
+        };
+        pieces.into_iter().filter_map(placed).collect()
+    }
+
+    /// What makes a pane's picture a PNG, by the id its screen named it by:
+    /// nothing for another kind of id, an error for one no pane shows now.
+    pub(in crate::mux) fn pane_picture(
+        &self,
+        id: &str,
+    ) -> Option<Result<impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static, String>> {
+        let key = u64::from_str_radix(id.strip_prefix(OF_A_PANE)?, 16).ok();
+        let pictures = &self.part::<NativeClients>().pictures;
+        let mut images = self.panes.keys().flat_map(|pane| self.given_by_pane(*pane));
+        let is_it = |i: &Image| key.is_some() && pictures.named(i).map(|n| n.key) == key;
+        let given = images.find(|(_, i)| is_it(i)).map(|(_, i)| i.given.clone());
+        let made = given.ok_or("That picture is gone.".to_string());
+        Some(made.map(|given| {
+            move || {
+                let pixels = make(&Make::Read(given)).ok_or("That picture couldn't be read.")?;
+                let mut png = Cursor::new(Vec::new());
+                let written = pixels.write_to(&mut png, ImageFormat::Png);
+                written.map_err(|e| e.to_string())?;
+                Ok(png.into_inner())
+            }
+        }))
     }
 }
 

@@ -101,6 +101,17 @@ impl Server {
     /// `shape-item <note> <text>` (M-Enter in "Add an item": a tab whose
     /// Claude runs `/shape --notes`).
     pub fn cmd_press(&mut self, args: &[String], caller: Option<PaneId>) -> Reply {
+        let opens_beside_the_caller =
+            args.first().map(String::as_str) == Some(crate::code::serve::CODE_AT);
+        match self.press_client(caller) {
+            Some(client) if !opens_beside_the_caller => {
+                self.in_guise(client, |s| s.press_named(args, caller))
+            }
+            _ => self.press_named(args, caller),
+        }
+    }
+
+    fn press_named(&mut self, args: &[String], caller: Option<PaneId>) -> Reply {
         let Some((name, rest)) = args.split_first() else {
             return Reply::fail("press: which action?");
         };

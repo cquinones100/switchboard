@@ -213,6 +213,9 @@ extension Core {
         public let options: [PromptOption]
         public let on: PromptPlace?
         public let several: Bool
+        /// Whether part of it is seen only in its pane: an option's preview,
+        /// or the start of a question too long to be read whole.
+        public let moreInPane: Bool
         public let words: Int?
         public let steps: [Step]
         public let showing: Int?
@@ -593,6 +596,7 @@ extension Core {
         public let cursor: Cursor?
         public let pictures: [Placed]
         public let takesMouse: Bool
+        public let wheelAsArrows: Bool
         public let history: Int
     }
 
@@ -602,12 +606,14 @@ extension Core {
         public let cursor: Cursor?
         public let pictures: [Placed]
         public let takesMouse: Bool
+        public let wheelAsArrows: Bool
         public let history: Int
     }
 
     public struct Row: Codable, Equatable {
         public let row: Int
         public let runs: [Cells]
+        public let wraps: Bool
     }
 
     /// Cells side by side that look alike (`grid::Run`).

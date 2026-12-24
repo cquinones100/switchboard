@@ -1,6 +1,6 @@
 //! What a new tab opens beside its pane:
 //! with its lone pane narrow enough to leave room beside it, as the views
-//! beside a narrow pane need (`Server::spare_beside`), the first it has of
+//! beside a narrow pane need (`Server::opens_with_room`), the first it has of
 //! its PR (the PR view, as M-v opens it), its ticket (the ticket view, as
 //! M-i opens it; both in the browser view while M-v and M-i open them
 //! there, `Views::views_in_browser`) and what M-e opens for it (its plan or note, in the tab's own Notes), the focus left in its pane. New with the lone pane's cap, with no
@@ -110,6 +110,16 @@ impl Server {
         }
     }
 
+    /// A pane gone into in the app, which the tab's own active pane says
+    /// nothing of: the view opened beside is yours to close from then on.
+    pub(crate) fn beside_gone_into(&mut self, tab: TabId, pane: PaneId) {
+        let state = self.tabs.get(&tab).and_then(|t| t.opts.get(OPTION));
+        let state = state.and_then(|v| State::parse(v));
+        if matches!(state, Some(State::Opened(_, view)) if view == pane) {
+            self.beside_done(tab);
+        }
+    }
+
     /// A tab left as you set it: nothing more opens beside its pane.
     pub(crate) fn beside_done(&mut self, tab: TabId) {
         if let Some(t) = self.tabs.get_mut(&tab) {
@@ -156,8 +166,10 @@ impl Server {
             .and_then(|p| self.panes.get(&p))
             .is_some_and(|s| s.opts.contains_key(crate::diff::in_place::IN_PLACE));
         let choosing = left_as_set && !opened_by_hand && !in_place;
+        // Nor does a tab of Notes, or of another view, get one beside it.
+        let choosing = choosing && !pane.is_some_and(|p| self.runs_view(p));
         // A tab with no room as it opens is left as it is, not opened later.
-        let room = matches!(state, Some(State::Opened(..))) || self.spare_beside(tab).is_some();
+        let room = matches!(state, Some(State::Opened(..))) || self.opens_with_room(tab);
         let (Some(pane), true, true) = (pane, choosing, room) else {
             self.beside_done(tab);
             return;
@@ -223,6 +235,10 @@ impl Server {
         if page.is_some() && !Ctx::tab_in_front(self, tab) {
             return;
         }
+        // What is open stays when there is no longer room to open another.
+        if !self.opens_with_room(tab) {
+            return;
+        }
         if let Some(State::Opened(old, view)) = state {
             if old == Kind::Note {
                 self.set_tab_opt(tab, "@notes_beside", None);
@@ -230,13 +246,9 @@ impl Server {
             self.kill_pane(view);
             self.set_tab_opt(tab, OPTION, Some(&State::Nothing.value()));
         }
-        if self.spare_beside(tab).is_none() {
-            self.beside_done(tab);
-            return;
-        }
         // The view opens, and the keys stay with the tab's own pane,
         // Claude's or the shell's, without bringing the tab to the front.
-        self.opening_beside = true;
+        (self.opening_beside, self.opening_its_own) = (true, true);
         let in_browser = page.and_then(|url| {
             self.with(|_: &mut crate::views::Views, ctx| page_beside(ctx, tab, pane, &url))
         });
@@ -258,7 +270,7 @@ impl Server {
             }),
         };
         self.focus_pane(pane);
-        self.opening_beside = false;
+        (self.opening_beside, self.opening_its_own) = (false, false);
         if let Some(view) = view {
             self.set_tab_opt(tab, OPTION, Some(&State::Opened(kind, view).value()));
             let shown = note.filter(|_| kind == Kind::Note);

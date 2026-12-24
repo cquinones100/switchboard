@@ -1,377 +1,599 @@
 import AppKit
+import SwiftUI
 import SwitchboardKit
 
-/// The workspace as the server composed it, drawn natively: its cells in
-/// your font, its pictures as images at the display's scale, a pane's
-/// history at any pixel; and what you type and point at, sent as it is.
-/// What is shown and what a key does is the server's to say.
-final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
-    var send: (ToServer) -> Void = { _ in }
-    /// Opens a link from a pane.
-    var openLink: (URL, Int?) -> Void = { _, _ in }
-    /// Types what was dropped on a pane into it.
-    var drop: (Dropped, Int) -> Void = { _, _ in }
+/// The workspace's window (boards 242 to 245): the tabs, the header of the
+/// one in front, and that tab's panes as the app has them arranged, each
+/// drawn from its own screen. It keeps the keys for all of them, so what is
+/// typed goes to the server with the tab and the pane it is for, but for what
+/// only this window has: the list of tabs, a prompt's card and copy mode.
+final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, PaneHost {
+    /// What the app does for it.
+    struct Outside {
+        var send: (ToServer) -> Void = { _ in }
+        /// Opens a link from a pane.
+        var openLink: (URL, Core.PaneId?) -> Void = { _, _ in }
+        /// Types what was dropped on a pane into it.
+        var drop: (Dropped, Core.PaneId) -> Void = { _, _ in }
+        var openPalette: () -> Void = {}
+        /// Opens the menu of what can be done to the tab in front.
+        var openMenu: (NSView) -> Void = { _ in }
+        /// What the window has in front changed.
+        var looks: (Actions.InFront) -> Void = { _ in }
+        /// The server first knows what the window has in front.
+        var told: () -> Void = {}
+    }
+
+    var outside = Outside()
+    /// The core protocol's connection, whose parts it shows.
+    var client: CoreClient? { didSet { if client !== oldValue { (Array(panes.values) + away.values).forEach { $0.grid.forgetReading() } } } }
+    var commands: [Command] = [] { didSet { if commands != oldValue { drawAround() } } }
 
     private(set) var painter: CellPainter
-    private var cells = Cells()
-    private var screen: Screen?
     let pictures: Pictures
-    /// Each tab's page, and the view of it, kept as the tab goes behind.
-    private var pages: [Int: Page] = [:]
-    private var pageViews: [Int: PageView] = [:]
-    /// The pane of the page that had the keys when last looked.
-    private var pageWithKeys: Int?
-    /// The panes at a place between two rows, over the screen's cells.
-    private var scrolled: [Int: ScrolledPaneView] = [:]
-    /// The panes the server has scrolled back.
-    private var scrolledBack: Set<Int> = []
+    /// Where what is copied goes.
+    let pasteboard: NSPasteboard
+    private var desk: Desk
+    private var kept: Desk.Kept
+    private var list = TabList()
+    private var panes: [Core.PaneId: PaneView] = [:]
+    /// Each pane's page, kept as its tab goes behind.
+    private var pages: [Core.PaneId: PageView] = [:]
+    /// Each pane's, with what is typed in it kept as its tab goes behind.
+    private var cards: [Core.PaneId: PromptCard] = [:]
+    /// The ones that just went: a Claude drawing its screen again, as it does
+    /// at another size, shows none for a moment.
+    private var gone: [Core.PaneId: (card: PromptCard, at: Date)] = [:]
+    private var dividers: [DividerView] = []
+    /// The panes off the window, as they were scrolled and selected in.
+    private var away: [Core.PaneId: PaneView] = [:]
+    /// The prefix, or `C-w`, was pressed, and the next key is the
+    /// workspace's too.
+    private var isLed = false
+    /// What was typed of a tab's number that could go on.
+    private var tabDigits: (digits: String, until: Date)?
+    /// The key being typed is one of the two, which nothing in the window
+    /// takes.
+    private var isTheServers = false
+    /// Words to go to once their pane is on the screen.
+    private var sought: (pane: Core.PaneId, words: String)?
+    /// The connection the pages' addresses were last said over.
+    private weak var pagesTold: CoreClient?
+    /// The panes that take easy mode's keys.
+    private var easy: Set<Core.PaneId> = []
+    /// What the health light names.
+    private var stopped: [String] = []
+
+    private let listView = NSHostingView(rootView: AnyView(EmptyView()))
+    private let header = NSHostingView(rootView: AnyView(EmptyView()))
+    private let listEdge = DividerView()
+
     private var looks: (id: UInt64, held: Looks)?
     private var looksView: KeyView?
     private let pdfScroller = PDFScroller()
+    /// The boxes with a place among the panes: the coordinator, a picture
+    /// over the pane of its note.
+    private var seated: [(id: UInt64, seat: Seat, view: CellsView)] = []
     private var boxes: BoxPresenter?
     /// The app's own views of the tabs' PRs and tickets.
     private(set) lazy var work = WorkViews(
         over: self, typing: typing, pictures: pictures,
-        openLink: { [weak self] in self?.openLink($0, nil) })
-    /// The next key is the workspace's, after one that waits for another.
-    private var isKeyAwaited = false
+        openLink: { [weak self] in self?.outside.openLink($0, nil) })
     private var monitor: Any?
 
     /// How the keys are pressed, once the server has said.
     private var keys: KeyTable?
-    /// Where the cursor is, or last was.
-    private(set) var lastCursor = (x: 0, y: 0)
+    /// Whether `M-` is held alone, and the buttons show their keys.
+    private(set) var isMetaHeld = false
+    private var metaWait: DispatchWorkItem?
 
     private var sentSize: GridSize?
-    private var pointer = NSCursor.iBeam
-    private var isCursorOn = true
-    private var blinking: Timer?
+    private var sentOn: On?
+    private var sentFocus: Bool?
+    /// What had the keys when last looked, for a page to be given them once.
+    private var pageWithKeys: Core.PaneId?
 
-    /// The pane the trackpad's gesture began over, kept to its end.
-    private var gesturePane: Int?
-    /// What was scrolled and is short of a notch, in points.
-    private var wheel = CGSize.zero
-    private var lastMove: Mouse?
-    /// The buttons whose press was sent, so what follows one that wasn't (on
-    /// the title bar, or opening a link) isn't either.
-    private var held: Set<Mouse.Button> = []
+    private static let deskKey = "desk", widthKey = "tabsWidth", hiddenKey = "tabsHidden"
+    private static let usualWidth = 268.0
+    private static let widths = 180.0...480.0
+    private let defaults: UserDefaults
 
-    init(pictures: Pictures) {
-        self.pictures = pictures
+    init(
+        pictures: Pictures, defaults: UserDefaults = .standard, pasteboard: NSPasteboard = .general
+    ) {
+        (self.pictures, self.defaults, self.pasteboard) = (pictures, defaults, pasteboard)
+        kept = defaults.data(forKey: Self.deskKey)
+            .flatMap { try? JSONDecoder().decode(Desk.Kept.self, from: $0) } ?? Desk().kept
+        desk = Desk(kept)
         painter = CellPainter(font: FontChoice.current, scale: 2, theme: .dark)
         super.init(frame: .zero)
         typing = Typing(
-            send: { [weak self] in self?.send($0) }, keys: { [weak self] in self?.keys },
-            isEasy: { [weak self] in self?.screen?.easy == true })
+            send: { [weak self] in self?.outside.send($0) }, keys: { [weak self] in self?.keys },
+            isEasy: { [weak self] in self.map { !$0.isOnWork && $0.on?.pane.map($0.easy.contains) ?? false } ?? false },
+            on: { [weak self] in self?.on })
         wantsLayer = true
-        layerContentsRedrawPolicy = .onSetNeedsDisplay
         clipsToBounds = true
+        for view in [listView, header] {
+            view.sizingOptions = []
+            // They go under the title bar.
+            view.safeAreaRegions = []
+            addSubview(view)
+        }
+        listEdge.moved = { [weak self] in self?.widen(by: $0) }
+        listEdge.doubleClicked = { [weak self] in self?.setWidth(Self.usualWidth) }
+        addSubview(listEdge)
         boxes = BoxPresenter(
             .main, over: self, pictures: pictures, typing: typing,
-            painter: { [unowned self] in painter },
-            place: { [unowned self] in rect($0[0], $0[1], 1, 1) }, anchor: { nil })
+            painter: { [unowned self] in painter }, anchor: { nil })
         monitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.keyDown, .leftMouseDown, .rightMouseDown]
-        ) { [weak self] in
-            self?.work.sees($0)
-            return self?.pdfTakes($0) == true || self?.pageTakes($0) == true ? nil : $0
+            matching: [.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown]
+        ) { [weak self] event in
+            guard let self else { return event }
+            takeFlags(event)
+            if event.type == .flagsChanged { return event }
+            leaveSeated(event)
+            work.sees(event)
+            return pdfTakes(event) || pageTakes(event) ? nil : event
         }
         registerForDraggedTypes(Dropped.types)
-        addTrackingArea(
-            NSTrackingArea(
-                rect: .zero, options: [.mouseMoved, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
-                owner: self))
+        work.closed = { [weak self] in self?.changed() }
+        work.pressed = { [weak self] in
+            guard let self, let front = desk.front, let its = work.stands(in: front) else { return }
+            pressed(its.over)
+            work.give(keys: true, in: front)
+            changed()
+        }
     }
 
     required init?(coder: NSCoder) { nil }
 
     deinit { monitor.map(NSEvent.removeMonitor) }
 
-    /// The painter of its cells, which mission control's boxes share.
-    var cellPainter: CellPainter { painter }
-
     override var isFlipped: Bool { true }
-    override var isOpaque: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+
+    private var look: Look { Look(theme: painter.theme) }
+    private var arrangement: Arrangement? { desk.arrangement }
+    private var focused: PaneView? { arrangement?.focused.flatMap { panes[$0] } }
+
+    /// The tab in front and the pane typed in: none while the tabs have the
+    /// keys.
+    var on: On? { desk.on.map { list.chosen == nil ? $0 : On(tab: $0.tab, pane: nil) } }
+
+    /// The app's own view by the pane in front.
+    private var workHere: AppView? {
+        work.stands(in: desk.front).flatMap { $0.over == arrangement?.focused ? $0 : nil }
+    }
+    private var workBeside: AppView? { workHere.flatMap { $0.covers ? nil : $0 } }
+    /// Whether what is typed goes to it.
+    private var isOnWork: Bool { workHere?.keys == true && list.chosen == nil && withKeys == nil }
+
+    private func give(workKeys: Bool) { desk.front.map { work.give(keys: workKeys, in: $0) } }
 
     // MARK: What the server sends
 
     func take(_ message: FromServer) {
         switch message {
-        case .screen(let screen): show(screen)
-        case .history(let history): show(history)
+        case .hello:
+            sentOn = nil
+            tell()
+            work.serverIsNew()
+        case .go(let tab, let pane):
+            list.leave()
+            desk.go(to: tab, pane)
+            changed()
+        case .show(let tab, let pane, let place):
+            desk.show(pane, of: tab, place)
+            DispatchQueue.main.asyncAfter(deadline: .now() + Desk.patience + 0.1) { [weak self] in self?.changed() }
+            changed()
+        case .perform(let name): perform(name)
+        case .view(let tab, let view):
+            work.show(view, in: tab)
+            if view?.keys == true, tab == desk.front { list.leave() }
+            changed()
+        case .viewLeft(let tab):
+            work.give(keys: false, in: tab)
+            changed()
+        case .viewRun(let tab, let offer): work.run(offer, in: tab)
+        case .viewPicture(let tab, let of, let key): work.drew(of, key, in: tab)
+        case .look(let isLight, let easy, let stopped):
+            (self.easy, self.stopped) = (Set(easy), stopped)
+            let theme: Theme = isLight ? .light : .dark
+            if theme != painter.theme {
+                painter.theme = theme
+                panes.values.forEach { $0.grid.refresh() }
+            }
+            window?.appearance = NSAppearance(named: isLight ? .aqua : .darkAqua)
+            arrange()
+        case .load(let pane): pages[pane]?.goAgain()
+        case .find(let pane, let words):
+            sought = (pane, words)
+            goToSought()
         case .picture(let key, let width, let height, let pixels):
             pictures.take(key, width: width, height: height, pixels: pixels)
-            for placed in screen?.pictures ?? [] where placed.key == key {
-                setNeedsDisplay(rect(placed.x, placed.y, placed.cols, placed.rows))
-            }
-        case .forget(let keys):
-            pictures.forget(keys)
+        case .forget(let keys): pictures.forget(keys)
         case .pdf(let key, let bytes): pictures.take(key, pdf: bytes)
         case .boxes(let boxes): show(boxes)
-        case .page(let tab, let page):
-            pages[tab] = page
-            if let page { pageViews[tab]?.goAgain(to: page) }
-            if page == nil { pageViews.removeValue(forKey: tab)?.removeFromSuperview() }
-            placePage()
-        case .pointer(let name):
-            pointer = cursor(named: name)
-            if let window, window.isKeyWindow, isUnderMouse(window) { pointer.set() }
         case .clipboard(let text):
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
         case .keys(let table):
             keys = table
             KeyTable.current = table
-            pageViews.values.forEach { $0.sayKeys() }
-        case .view(let tab, let shown):
-            work.show(shown, in: tab)
-            placeWork()
-        case .viewRun(let tab, let offer): work.run(offer, in: tab)
-        case .viewPicture(let tab, let of, let key): work.drew(of, key, in: tab)
-        case .hello: work.serverIsNew()
+            pages.values.forEach { $0.sayKeys() }
+            drawAround()
         case .commands, .palette, .output, .exit, .mission, .openView, .closeViews, .notice, .waiting, .preview, .spotlight,
             .tabsChanged, .other:
             break
         }
     }
 
-    /// Forgets all a server sent, before attaching to one again.
+    /// The tabs, the panes or what they ask changed.
+    func changed() {
+        if let client, client.isReady { desk.hold(client.inOrder, client.panes) }
+        if desk.kept != kept {
+            kept = desk.kept
+            defaults.set(try? JSONEncoder().encode(kept), forKey: Self.deskKey)
+        }
+        // A client connecting again has yet to be told of any tab.
+        if let client, client.isReady { list.hold(client.inOrder, front: desk.front) }
+        tell()
+        // The ones a zoomed pane hides too, so they are there as they are back.
+        client?.follow(arrangement?.panes ?? [])
+        arrange()
+        if let client, client.isReady, client !== pagesTold {
+            pagesTold = client
+            pages.values.forEach { $0.sayAgain() }
+        }
+    }
+
+    /// Whether the server knows what is in front, and so takes what is chosen
+    /// for the app's rather than the terminals'.
+    var isTold: Bool { sentOn != nil }
+
+    /// The pictures in every pane there is.
+    var placedPictures: Set<Core.PictureId> {
+        let grids = (Array(panes.values) + away.values).compactMap(\.grid.text?.grid)
+        return Set(grids.flatMap(\.pictures).map(\.picture))
+    }
+
+    /// Says what is in front, before anything is typed there.
+    private func tell() {
+        guard let on, on != sentOn, client?.isReady == true else { return }
+        let isFirst = !isTold
+        sentOn = on
+        outside.send(.here(on))
+        if isFirst { outside.told() }
+    }
+
+    /// To a tab or a pane of it, out from under a view of the app's own.
+    func go(to tab: Core.TabId, _ pane: Core.PaneId?) {
+        pane.map(work.reveal)
+        take(.go(tab: tab, pane: pane))
+    }
+
+    /// Some rows of a pane's screen changed.
+    func drew(_ pane: Core.PaneId, _ rows: IndexSet) {
+        guard let view = panes[pane], let grid = client?.grid(of: pane) else { return }
+        view.grid.take(grid, rows)
+        goToSought()
+        if !composed.isEmpty { inputContext?.invalidateCharacterCoordinates() }
+    }
+
+    private func goToSought() {
+        guard let its = sought, let grid = panes[its.pane]?.grid, grid.text != nil else { return }
+        sought = nil
+        grid.find(its.words)
+    }
+
+    /// Forgets all a server sent, before attaching to one again; how the
+    /// panes are arranged is the app's.
     func clear() {
-        (cells, screen, pages) = (Cells(), nil, [:])
-        (scrolledBack, lastMove, sentSize) = ([], nil, nil)
-        keys = nil
-        forgetComposed()
-        (sentFocus, pageWithKeys) = (nil, nil)
-        pictures.clear()
-        for view in pageViews.values { view.removeFromSuperview() }
-        pageViews = [:]
+        (client, commands, keys, easy, stopped) = (nil, [], nil, [], [])
+        (sentSize, sentOn, sentFocus, pageWithKeys) = (nil, nil, nil, nil)
+        (panes.values.map { $0 as NSView } + pages.values.map { $0 as NSView } + dividers).forEach { $0.removeFromSuperview() }
+        (panes, away, pages, cards, gone, dividers) = ([:], [:], [:], [:], [:], [])
+        list = TabList()
         work.clear()
-        isKeyAwaited = false
+        desk = Desk(kept)
+        forgetComposed()
+        pictures.clear()
         show(nil)
-        for pane in scrolled.keys { endScroll(pane) }
-        placePage()
     }
 
-    private func show(_ now: Screen) {
-        let before = screen
-        screen = now
-        let rows = cells.take(now)
-        let theme: Theme = now.light == true ? .light : .dark
-        let isAnotherFrame =
-            theme != painter.theme || before?.cols != now.cols || before?.rows != now.rows
-            || before?.panes.map(\.x) != now.panes.map(\.x)
-        if theme != painter.theme {
-            painter.theme = theme
-            placeLooks()
-            window?.appearance = NSAppearance(named: theme.isLight ? .aqua : .darkAqua)
-        }
-        if let cursor = now.cursor {
-            if !composed.isEmpty, lastCursor != (cursor.x, cursor.y) { needsDisplay = true }
-            lastCursor = (cursor.x, cursor.y)
-        }
-        let title = now.title ?? ""
-        window?.title = title.isEmpty ? "Switchboard" : title
-        if isAnotherFrame { needsDisplay = true }
-        for row in rows { setNeedsDisplay(rect(0, row, now.cols, 1)) }
-        if rows.contains(0) { setNeedsDisplay(NSRect(x: 0, y: 0, width: bounds.width, height: bar)) }
-        if before?.cursor != now.cursor {
-            isCursorOn = true
-            redrawCursor(before?.cursor)
-            redrawCursor(now.cursor)
-            startBlinking()
-        }
-        if before?.pictures != now.pictures {
-            for placed in (before?.pictures ?? []) + now.pictures {
-                setNeedsDisplay(rect(placed.x, placed.y, placed.cols, placed.rows))
+    // MARK: What only this window does
+
+    /// Changes how the tab in front is arranged.
+    private func arrange(_ change: (inout Arrangement) -> Void) {
+        desk.arrange(change)
+        changed()
+    }
+
+    private func perform(_ name: String) {
+        let parts = name.split(separator: "-").map(String.init)
+        let side = { (word: String) -> Arrangement.Side? in
+            switch word {
+            case "left": .left
+            case "right": .right
+            case "up": .up
+            case "down": .down
+            default: nil
             }
         }
-        for (pane, view) in scrolled {
-            guard now.panes.contains(view.area) else {
-                endScroll(pane)
-                continue
+        if name.hasPrefix("select-pane-"), let side = side(parts[2]) { return go(side) }
+        if parts.first == "resize", parts.count == 3, let side = side(parts[1]), let cells = Int(parts[2]) {
+            return resize(side, cells)
+        }
+        // What the panes do takes the keys back from the list.
+        if ["next-pane", "last-pane", "zoom", "copy-mode", "tool-beside", "tool-alone"].contains(name) { list.leave() }
+        switch name {
+        case "close-here", "toggle-pin", "copy-reply":
+            // With no row, the tab in front's pane isn't listed yet.
+            guard let row = list.on ?? (name == "close-here" ? nil : desk.on) else { return Beep.play() }
+            outside.send(.listed(name, on: row))
+        case "focus-sidebar" where list.chosen != nil:
+            list.leave()
+            changed()
+        case "next-pane":
+            if workBeside?.keys == false { give(workKeys: true) } else {
+                desk.arrange { $0.focusNext() }
+                if workBeside != nil { give(workKeys: false) }
             }
-            view.tint = cells.tint(of: view.area)
+            changed()
+        case "last-pane":
+            if let beside = workBeside, arrangement?.panes.count == 1 { give(workKeys: !beside.keys) }
+            arrange { $0.focusLast() }
+        case "copy-mode" where isOnWork: Beep.play()
+        case "zoom": arrange { $0.zoom() }
+        case "copy-mode":
+            changed()
+            focused?.grid.startCopyMode()
+        case "focus-sidebar", "sidebar-select":
+            isListHidden = false
+            list.takeKeys(at: desk.front)
+            changed()
+        case "toggle-sidebar":
+            isListHidden.toggle()
+            if isListHidden { list.leave() }
+            changed()
+        case "sidebar-default-width": setWidth(Self.usualWidth)
+        case "default-width": list.chosen == nil ? arrange { $0.evenOut() } : setWidth(Self.usualWidth)
+        case "tool-beside": arrange { $0.putBeside(true) }
+        case "tool-alone": arrange { $0.putBeside(false) }
+        // The list shows every tab.
+        default: Beep.play()
         }
-        placePage()
-        placeWork()
     }
 
-    private func show(_ history: History) {
-        if history.top < history.live {
-            scrolledBack.insert(history.pane)
-        } else {
-            scrolledBack.remove(history.pane)
+    /// To the pane on a side, coming round past an edge, the list being the
+    /// one left of them all.
+    private func go(_ side: Arrangement.Side) {
+        if list.chosen != nil {
+            if side == .right {
+                list.leave()
+                desk.arrange { [room] in $0.enterFromLeft(in: room) }
+                if workBeside != nil { give(workKeys: false) }
+            }
+        } else if let beside = workBeside, side == (beside.keys ? .left : .right) {
+            give(workKeys: !beside.keys)
+        } else if let pane = arrangement?.neighbor(side, in: room) {
+            desk.arrange { $0.focus(pane) }
+            // Its pane is on its left.
+            if workBeside != nil { give(workKeys: side == .left) }
+        } else if side == .left || side == .right, !isListHidden, arrangement?.isZoomed != true {
+            list.takeKeys(at: desk.front)
+        } else if let pane = arrangement?.wrapped(side, in: room) {
+            desk.arrange { $0.focus(pane) }
+            if workBeside != nil { give(workKeys: side == .left) }
+        } else if let beside = workBeside, side == .left || side == .right {
+            give(workKeys: !beside.keys)
         }
-        guard let view = scrolled[history.pane] else { return }
-        view.take(history)
-        if view.scroll.isLive { endScroll(history.pane) }
+        changed()
     }
 
-    private func endScroll(_ pane: Int) {
-        scrolled.removeValue(forKey: pane)?.removeFromSuperview()
-    }
-
-    // MARK: The boxes and the side panel
-
-    private func show(_ now: Boxes?) {
-        let found = now?.shown.lazy.compactMap { box -> (id: UInt64, held: Looks)? in
-            guard case .looks(let held) = box.what else { return nil }
-            return (box.id, held)
-        }.first
-        looks = found
-        placeLooks()
-        boxes?.show(now)
-    }
-
-    private func placeLooks() {
-        guard let looks else {
-            looksView?.removeFromSuperview()
-            looksView = nil
+    private func resize(_ side: Arrangement.Side, _ cells: Int) {
+        let metrics = painter.metrics
+        if list.chosen != nil {
+            let by = CGFloat(cells) * metrics.width
+            if side == .left { widen(by: -by) }
+            if side == .right { widen(by: by) }
             return
         }
-        let view = looksView ?? KeyView(typing: typing, takesKeys: false)
-        if looksView == nil {
-            view.fills()
-            // Under the boxes.
-            addSubview(view, positioned: .below, relativeTo: nil)
-            looksView = view
-        }
-        let shown = LooksView(
-            looks: looks.held, pictures: pictures, scroller: pdfScroller,
-            openLink: { [weak self] in self?.openLink($0, nil) },
-            act: { [weak self] in self?.send(.act(box: looks.id, $0)) })
-        let frame = rect(looks.held.x, looks.held.y, looks.held.cols, looks.held.rows)
-        view.holes = looks.held.under.filter { $0.count == 4 }.map {
-            rect($0[0], $0[1], $0[2], $0[3]).offsetBy(dx: -frame.minX, dy: -frame.minY)
-        }
-        view.show(shown.mask(Holed(holes: view.holes)), look: Look(theme: painter.theme))
-        view.frame = frame
+        let isAcross = side == .left || side == .right
+        let points = CGFloat(cells) * (isAcross ? metrics.width : metrics.height)
+        arrange { [room] in $0.resize(side, by: points, in: room) }
     }
 
-    /// Where the app's own view of a PR or a ticket is drawn.
-    private var workArea: NSRect? {
-        screen?.view.flatMap { $0.covered ? nil : rect($0.x, $0.y, $0.cols, $0.rows) }
-    }
-
-    /// Whether the mouse is on it, whose empty parts pass on what they are
-    /// given, which is never the pane's under it.
-    private func isOnWork(_ event: NSEvent) -> Bool {
-        workArea?.contains(convert(event.locationInWindow, from: nil)) == true
-    }
-
-    private func placeWork() {
-        let area = screen?.view
-        if let workArea {
-            // One scrolled back is drawn over everything.
-            for (pane, view) in scrolled where view.frame.intersects(workArea) { endScroll(pane) }
+    private func does(_ what: TabList.Does) {
+        switch what {
+        case .notIts, .moved: break
+        case .leave: list.leave()
+        case .go(let tab, let pane):
+            list.leave()
+            pane.map(work.reveal)
+            desk.go(to: tab, pane)
+        case .takeOff(let pane): desk.arrange { $0.takeOff(pane) }
+        case .menu(let tab): openMenu(of: tab)
         }
-        work.place(
-            workArea, in: screen?.tab,
-            hasKeys: area?.focused == true, look: Look(theme: painter.theme))
+        changed()
     }
 
-    private func placePage() {
-        let page = screen?.tab.flatMap { tab in pages[tab].map { (tab, $0) } }
-        let area = page.flatMap { page in
-            screen?.panes.first { $0.pane == page.1.pane && !$0.covered && $0.rows > 1 }
-        }
-        for (tab, view) in pageViews where tab != page?.0 || area == nil { view.isHidden = true }
-        guard let (tab, shown) = page, let area else { return keepKeys(nil, nil) }
-        let place = rect(area.x, area.y, area.cols, area.rows)
-        if let view = screen?.view, place.intersects(rect(view.x, view.y, view.cols, view.rows)) {
-            // The tab's PR or ticket is in its place.
-            pageViews[tab]?.isHidden = true
-            return keepKeys(nil, pageViews[tab])
-        }
-        let view = pageViews[tab] ?? open(shown, in: tab)
-        view.frame = place
-        view.show(shown, background: painter.theme.background)
-        view.isHidden = false
-        keepKeys(area.focused == true ? shown.pane : nil, view)
+    // MARK: Its places
+
+    private var isListHidden: Bool {
+        get { defaults.bool(forKey: Self.hiddenKey) }
+        set { defaults.set(newValue, forKey: Self.hiddenKey) }
     }
 
-    private func open(_ page: Page, in tab: Int) -> PageView {
+    private var listWidth: CGFloat {
+        if isListHidden { return 0 }
+        let kept = defaults.double(forKey: Self.widthKey)
+        return min(kept == 0 ? Self.usualWidth : kept, max(0, bounds.width - 240))
+    }
+
+    private func widen(by points: CGFloat) { setWidth(listWidth + points) }
+
+    private func setWidth(_ width: CGFloat) {
+        let held = min(max(width, Self.widths.lowerBound), Self.widths.upperBound)
+        defaults.set(held, forKey: Self.widthKey)
+        arrange()
+    }
+
+    /// Where the panes go.
+    private var room: CGRect {
+        let gap = Arrangement.gap
+        let (left, top) = (listWidth + gap, TabHeader.height + gap)
+        let whole = CGRect(
+            x: left, y: top, width: max(0, bounds.width - left - gap), height: max(0, bounds.height - top - gap))
+        guard let beside = seated.first(where: { $0.seat.pane == nil }) else { return whole }
+        let width = whole.width - beside.view.wanted.width - gap
+        // Over them where little would be left of them.
+        return width < Self.leastBeside ? whole : CGRect(origin: whole.origin, size: CGSize(width: width, height: whole.height))
+    }
+
+    private static let leastBeside = 320.0
+
+    /// Puts every view in its place and draws what is around the panes'
+    /// screens.
+    private func arrange() {
+        layer?.backgroundColor = NSColor(look.desk).cgColor
+        var (places, gaps) = arrangement?.places(in: room) ?? ([:], [])
+        // The pictures shown beside a pane take half of its room.
+        var looksPlace: CGRect?
+        if let looks, let beside = places[looks.held.pane] != nil ? looks.held.pane : arrangement?.focused,
+            let whole = places[beside]
+        {
+            if looks.held.over {
+                looksPlace = whole
+            } else {
+                let half = ((whole.width - Arrangement.gap) / 2).rounded()
+                (places[beside], looksPlace) = (
+                    CGRect(x: whole.minX, y: whole.minY, width: half, height: whole.height),
+                    CGRect(x: whole.maxX - half, y: whole.minY, width: half, height: whole.height)
+                )
+            }
+        }
+        let front = desk.front, workPlace = front.flatMap { work.room(in: $0, &places) }
+        place(places)
+        while dividers.count > gaps.count { dividers.removeLast().removeFromSuperview() }
+        while dividers.count < gaps.count {
+            let (view, at) = (DividerView(), dividers.count)
+            view.moved = { [weak self] points in
+                guard let self, let divider = arrangement?.places(in: room).dividers.dropFirst(at).first else { return }
+                arrange { $0.move(divider, by: points) }
+            }
+            view.doubleClicked = { [weak self] in self?.arrange { $0.evenOut() } }
+            dividers.append(view)
+            addSubview(view, positioned: .below, relativeTo: listView)
+        }
+        for (view, gap) in zip(dividers, gaps) { (view.frame, view.isAcross) = (gap.rect, gap.isAcross) }
+        goToSought()
+        placeLooks(looksPlace)
+        // A pane it covers goes on out of sight.
+        for (pane, view) in panes { view.isHidden = workPlace != nil && places[pane] == workPlace }
+        work.place(workPlace, in: front, hasKeys: isOnWork, look: look)
+        work.sayStands()
+        placeSeated(places)
+        drawAround()
+        keepKeys()
+        sayLooks()
+    }
+
+    private func place(_ places: [Core.PaneId: CGRect]) {
+        for (pane, view) in panes where places[pane] == nil {
+            view.show(nil)
+            view.removeFromSuperview()
+            view.grid.isFocused = false
+            (panes[pane], away[pane]) = (nil, view)
+        }
+        let known = client?.isReady == true ? client?.panes : nil
+        if let known { away = away.filter { known[$0.key] != nil } }
+        for pane in pages.keys where known != nil && known?[pane]?.page == nil {
+            panes[pane]?.show(nil)
+            pages[pane] = nil
+        }
+        for (pane, frame) in places {
+            let view = panes[pane] ?? away.removeValue(forKey: pane) ?? PaneView(pane: pane, host: self)
+            if panes[pane] == nil {
+                panes[pane] = view
+                addSubview(view, positioned: .below, relativeTo: listView)
+                if let grid = client?.grid(of: pane) { view.grid.take(grid, IndexSet()) }
+                view.grid.refresh()
+            }
+            view.frame = frame
+            if let address = known?[pane]?.page {
+                let page = pages[pane] ?? page(in: pane)
+                page.show(address)
+                view.show(page)
+            }
+            if client?.isReady == true { take(prompt: client?.prompt(in: pane), in: pane) }
+            view.layoutSubtreeIfNeeded()
+        }
+        // Not on the screen, one keeps what is typed in it all the same. A
+        // client connecting again has yet to be told of any.
+        guard client?.isReady == true else { return }
+        for pane in Set(cards.keys).union(gone.keys) where places[pane] == nil {
+            take(prompt: client?.prompt(in: pane), in: pane)
+        }
+    }
+
+    private func take(prompt: Core.Prompt?, in pane: Core.PaneId) {
+        // One with previews beside its options, or longer than was read, is
+        // answered in the pane, which alone has all of it.
+        guard let prompt, !prompt.moreInPane else {
+            if let card = cards.removeValue(forKey: pane) { gone[pane] = (card, .now) }
+            gone = gone.filter { $0.value.at.timeIntervalSinceNow > -2 }
+            return
+        }
+        let wentJustNow = gone.removeValue(forKey: pane).flatMap { $0.at.timeIntervalSinceNow > -2 ? $0.card : nil }
+        var card = cards[pane] ?? wentJustNow ?? PromptCard(prompt)
+        card.take(prompt)
+        cards[pane] = card
+        goOn(in: pane)
+    }
+
+    private func page(in pane: Core.PaneId) -> PageView {
         let view = PageView(
-            pane: page.pane,
-            moved: { [weak self] address in
-                guard let self else { return }
-                pages[tab] = pages[tab].map { Page(pane: $0.pane, address: address) }
-                send(.page(tab: tab, address: address))
-            },
-            typed: { [weak self] in self?.send(.go(tab: tab, typed: $0)) },
-            openLink: { [weak self] in self?.openLink($0, $1) },
-            close: { [weak self] in self?.send(.shut(tab: tab)) })
-        pageViews[tab] = view
-        addSubview(view, positioned: .below, relativeTo: nil)
+            pane: pane,
+            moved: { [weak self] in self?.client?.went(to: $0, in: pane) },
+            typed: { [weak self] in self?.client?.run("go-to-page", on: .pane(pane), given: ["address": [$0]]) },
+            openLink: { [weak self] in self?.outside.openLink($0, $1) },
+            close: { [weak self] in self?.end(pane) })
+        pages[pane] = view
         return view
     }
 
-    /// Gives the page the keys as the server gives them its pane, and takes
-    /// them back as it takes them away.
-    private func keepKeys(_ pane: Int?, _ view: PageView?) {
-        // A page closed with the keys leaves them to no view.
-        if pane == nil, window?.firstResponder === window { window?.makeFirstResponder(self) }
-        let isHeldByHidden = pageViews.values.contains { $0.isHidden && $0.hasKeys }
-        if pane == pageWithKeys, !isHeldByHidden { return }
-        pageWithKeys = pane
-        if pane != nil, let view {
-            if !view.hasKeys { view.takeKeys() }
-        } else if isHeldByHidden || view?.hasKeys == true {
-            window?.makeFirstResponder(self)
-        }
-    }
+    private func end(_ pane: Core.PaneId) { client?.run("end-pane", on: .pane(pane)) }
 
-    /// PDFKit takes the mouse over its pages, and the keys after a click: a
-    /// press there chooses the PDF as one on a picture does, a right one
-    /// opens its menu, and the keys stay the server's.
-    private func pdfTakes(_ event: NSEvent) -> Bool {
-        guard let window, event.window === window, let looks, let looksView else { return false }
-        if event.type == .keyDown {
-            let held = window.firstResponder as? NSView
-            if held?.isDescendant(of: looksView) == true, typing.press(of: event) != .mac {
-                window.makeFirstResponder(self)
+    /// Tells the server which panes are on the screen, and their sizes.
+    private func sayLooks() {
+        // Until its first grid comes a pane has the room its frame gives it.
+        let onScreen = (arrangement?.shown ?? []).compactMap { pane in
+            panes[pane].map { view in
+                let size = view.grid.size
+                return Core.OnScreen(pane: pane, cols: size.cols, rows: size.rows)
             }
-            return false
         }
-        guard let hit = window.contentView?.hitTest(event.locationInWindow),
-            let at = pdfScroller.place(of: hit)
-        else { return false }
-        let isMenu = event.type == .rightMouseDown || event.modifierFlags.contains(.control)
-        if isMenu || at != looks.held.chosen { send(.act(box: looks.id, isMenu ? .take(at) : .go(at))) }
-        return isMenu
+        outside.looks(Actions.InFront(tab: on?.tab, pane: isOnWork ? nil : on?.pane, panes: onScreen))
     }
 
-    /// What a page is typed or clicked that isn't the page's: the workspace's
-    /// `M-` keys, and the view's own. A click gives its pane
-    /// the focus on its way.
-    private func pageTakes(_ event: NSEvent) -> Bool {
-        guard let window, event.window === window, let tab = screen?.tab,
-            let view = pageViews[tab], !view.isHidden
-        else { return false }
-        guard event.type == .keyDown else {
-            let hit = window.contentView?.hitTest(event.locationInWindow)
-            if hit?.isDescendant(of: view) == true, pageWithKeys != view.pane {
-                send(.pane(view.pane))
-            }
-            return false
-        }
-        guard view.hasKeys, case .key(let key) = typing.press(of: event) else { return false }
-        if view.press(key) { return true }
-        guard keys?.takesFromPage(key) == true else { return false }
-        typing.send(.key(key))
-        return true
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        layOut()
     }
 
-    // MARK: Its size
-
-    /// The title bar's height, the workspace starting under it.
-    private var bar: CGFloat {
-        guard let window else { return 0 }
-        return max(0, bounds.height - window.contentLayoutRect.height)
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        layOut()
     }
 
-    /// The grid a window this size holds.
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        layOut()
+    }
+
+    /// The grid the whole window holds, by which the server sizes a box it
+    /// draws in cells.
     func grid(in window: NSWindow) -> GridSize {
         if painter.metrics.scale != window.backingScaleFactor { setPainter(window.backingScaleFactor) }
         return painter.metrics.grid(in: window.contentLayoutRect.size)
@@ -381,40 +603,21 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
         painter = CellPainter(font: FontChoice.current, scale: scale, theme: painter.theme)
     }
 
-    private func resize() {
+    private func layOut() {
         guard let window else { return }
         let size = grid(in: window)
         if size != sentSize {
             sentSize = size
-            for pane in scrolled.keys { endScroll(pane) }
-            send(.resize(size))
+            outside.send(.resize(size))
         }
-        placePage()
-        placeWork()
-        placeLooks()
+        arrange()
+        panes.values.forEach { $0.grid.refresh() }
         boxes?.layOut()
-        needsDisplay = true
-    }
-
-    override func setFrameSize(_ size: NSSize) {
-        super.setFrameSize(size)
-        resize()
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        resize()
-    }
-
-    override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        resize()
     }
 
     private func refont() {
         setPainter(painter.metrics.scale)
-        for pane in scrolled.keys { endScroll(pane) }
-        resize()
+        layOut()
     }
 
     func changeFont(_ sender: NSFontManager?) {
@@ -441,105 +644,411 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
         refont()
     }
 
-    // MARK: Drawing
+    // MARK: Around the panes' screens
 
-    /// The rectangle some cells fill.
-    func rect(_ x: Int, _ y: Int, _ cols: Int, _ rows: Int) -> NSRect {
-        let metrics = painter.metrics
-        return NSRect(
-            x: CGFloat(x) * metrics.width, y: bar + CGFloat(y) * metrics.height,
-            width: CGFloat(cols) * metrics.width, height: CGFloat(rows) * metrics.height)
+    private func key(_ command: String) -> String {
+        commands.first { $0.name == command }?.pressed(keys) ?? ""
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let context = NSGraphicsContext.current?.cgContext else { return }
-        drawAround(context)
-        for (y, row) in cells.rows.enumerated() where needsToDraw(rect(0, y, cells.cols, 1)) {
-            painter.draw(withCursor(row, y), at: rect(0, y, 1, 1).origin, in: context)
-        }
-        for placed in screen?.pictures ?? []
-        where needsToDraw(rect(placed.x, placed.y, placed.cols, placed.rows)) {
-            pictures.draw(placed, in: context, rect: rect)
-        }
-        drawThinCursor(context)
-        drawComposed()
+    /// A key shown on its button only while `M-` is held.
+    private func heldKey(_ command: String) -> String { isMetaHeld ? key(command) : "" }
+
+    private func name(of pane: Core.PaneId) -> String {
+        guard let its = client?.panes[pane] else { return "" }
+        return its.runsClaude ? "Claude" : its.page != nil ? "Page" : its.program.isEmpty ? "Terminal" : its.program
     }
 
-    /// The title bar and what the grid leaves of the window, the color of
-    /// what they are beside: the sidebar's as wide as it is, then the app's.
-    private func drawAround(_ context: CGContext) {
-        let background = painter.theme.background
-        context.setFillColor(background.cgColor)
-        context.fill(bounds)
-        guard let first = screen?.panes.map(\.x).min(), first > 1, let corner = cells[0, 0] else {
+    private func drawAround() {
+        let width = listWidth
+        listView.isHidden = isListHidden
+        listEdge.isHidden = isListHidden
+        listView.frame = NSRect(x: 0, y: 0, width: width, height: bounds.height)
+        listEdge.frame = NSRect(x: width - 3, y: 0, width: 6, height: bounds.height)
+        header.frame = NSRect(x: width, y: 0, width: max(0, bounds.width - width), height: TabHeader.height)
+        let tabs = client?.inOrder ?? []
+        let front = tabs.first { $0.id == desk.front }
+        window?.title = front?.name ?? "Switchboard"
+        let look = look
+        listView.rootView = AnyView(
+            TabListView(
+                list: list, tabs: tabs, front: desk.front,
+                panes: Dictionary((front?.panes ?? []).map { ($0, name(of: $0)) }) { _, last in last },
+                shown: arrangement?.shown ?? [],
+                keys: Dictionary(tabs.map { ($0.number, tabKey($0.number)) }) { _, last in last },
+                notificationsKey: heldKey("notifications"), newTabKey: heldKey("new-claude-tab"),
+                missionKey: heldKey("mission-control"), stopped: stopped,
+                openHealth: { [weak self] in self?.run("health") },
+                does: { [weak self] in self?.does($0) },
+                openNotifications: { [weak self] in self?.run("notifications") },
+                newTab: { [weak self] in self?.run("new-claude-tab") },
+                openMission: { [weak self] in self?.run("mission-control") },
+                menu: { [weak self] in self?.openMenu(of: $0) }
+            ).environment(\.look, look))
+        header.rootView = AnyView(headerView(front).environment(\.look, look))
+        let (focused, shown) = (on?.pane, arrangement?.shown ?? [])
+        let areKeysBeside = withKeys.map { $0.seat.pane == nil } ?? isOnWork
+        for (pane, view) in panes {
+            view.show(caption(pane, shown), look: look, isFocused: pane == focused && !areKeysBeside)
+            draw(card: pane, in: view)
+        }
+    }
+
+    /// The menu of a tab, as the sidebar's right click opens it.
+    private func openMenu(of tab: Core.TabId) { outside.send(.menu(tab: tab)) }
+
+    private func tabKey(_ number: Int) -> String {
+        guard let keys, keys.tabs.indices.contains(number - 1) else { return "" }
+        return keys.tabs[number - 1].written
+    }
+
+    private func headerView(_ tab: Core.Tab?) -> TabHeader {
+        let own = isOnWork ? workHere?.shown.command : nil
+        let its = own == nil ? arrangement?.focused.flatMap { client?.panes[$0] } : nil
+        let segment = { [self] (title: String, command: String, isLit: Bool) in
+            TabHeader.Segment(
+                title: title, command: command, isLit: isLit,
+                isOffered: commands.first { $0.name == command }?.hidden != true, key: heldKey(command))
+        }
+        let runs = { (program: String) in its?.runsClaude == false && its?.program == program }
+        let pr = tab?.pr.flatMap { client?.pr($0) }, ticket = tab?.ticket.flatMap { client?.ticket($0) }
+        let links = [
+            tab?.pr.map { id in
+                TabHeader.Link(
+                    words: "PR \(id.split(separator: "#").last ?? "")", url: pr.flatMap { WebLink.url($0.url) })
+            },
+            tab?.ticket.map { TabHeader.Link(words: $0, url: ticket?.url.flatMap(WebLink.url)) },
+        ].compactMap { $0 }
+        return TabHeader(
+            name: tab?.name ?? "",
+            place: [tab?.repository, tab?.branch].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "),
+            links: links,
+            segments: [
+                segment("Claude", "focus-claude", its?.runsClaude == true),
+                segment("Diff", "diff", runs("diff") || runs("uncommitted diff")),
+                segment("PR", "pr-view", runs("PR view") || own == "pr-view"),
+                segment("Ticket", "ticket-view", runs("ticket view") || own == "ticket-view"),
+                segment("Note", "notes-beside", runs("Notes")),
+                segment("History", "history", false),
+            ],
+            listKey: heldKey("toggle-sidebar"),
+            paletteKey: isMetaHeld ? keys?.palette.written ?? "" : "",
+            leading: isListHidden ? 72 : 0,
+            stopped: isListHidden ? stopped : [],
+            run: { [weak self] in self?.run($0) },
+            openLink: { [weak self] in self?.outside.openLink($0, nil) },
+            menu: { [weak self] in self?.outside.openMenu($0) },
+            toggleList: { [weak self] in self?.perform("toggle-sidebar") },
+            openPalette: { [weak self] in self?.outside.openPalette() })
+    }
+
+    private func caption(_ pane: Core.PaneId, _ shown: [Core.PaneId]) -> PaneCaption {
+        var goKey = ""
+        if isMetaHeld, pane != on?.pane {
+            let sides: [(Arrangement.Side, String)] = [(.left, "left"), (.right, "right"), (.up, "up"), (.down, "down")]
+            let side = sides.first { arrangement?.neighbor($0.0, in: room) == pane }
+            goKey = side.map { key("select-pane-\($0.1)") } ?? ""
+        }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let directory = client?.panes[pane]?.directory ?? ""
+        return PaneCaption(
+            name: name(of: pane),
+            detail: directory.hasPrefix(home) ? "~" + directory.dropFirst(home.count) : directory,
+            isZoomed: arrangement?.isZoomed == true, isBeside: shown.count > 1, goKey: goKey,
+            zoomKey: pane == on?.pane ? heldKey("zoom") : "",
+            press: { [weak self] in self?.pressed(pane) },
+            zoom: { [weak self] in
+                self?.arrange {
+                    $0.focus(pane)
+                    $0.zoom()
+                }
+            },
+            takeOff: { [weak self] in self?.arrange { $0.takeOff(pane) } },
+            menu: { [weak self] view in
+                self?.menu(for: pane).popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.maxY + 4), in: view)
+            })
+    }
+
+    private func run(_ command: String) { outside.send(.run(command, on: on)) }
+
+    /// Shows the keys of the buttons once `M-` is held a moment by itself.
+    func takeFlags(_ event: NSEvent) {
+        let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let isHeld = event.type == .flagsChanged && held == keys?.meta.flag && event.windowNumber == window?.windowNumber
+        metaWait?.cancel()
+        metaWait = nil
+        if isHeld {
+            let wait = DispatchWorkItem { [weak self] in
+                self?.isMetaHeld = true
+                self?.drawAround()
+            }
+            metaWait = wait
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: wait)
+        } else if isMetaHeld {
+            isMetaHeld = false
+            drawAround()
+        }
+    }
+
+    // MARK: What a Claude asks
+
+    private func draw(card pane: Core.PaneId, in view: PaneView) {
+        let hasKeys = pane == on?.pane && withKeys == nil && !isOnWork
+        let make = {
+            let view = KeyView(typing: self.typing, takesKeys: false)
+            view.pages = true
+            return view
+        }
+        view.ask(cards[pane], make: make) { [weak self] holder, card in
+            let (width, room) = (view.bounds.width, max(60, view.bounds.height - PaneView.caption))
+            holder.show(
+                AskCard(
+                    card: card, room: CGSize(width: width, height: room), hasKeys: hasKeys,
+                    choose: { self?.choose($0, in: pane) },
+                    step: { self?.do(card.step($0), in: pane) },
+                    cancel: { self?.press(Key(.named("Esc"), Mods()), in: pane) }),
+                look: self?.look ?? Look(theme: .dark))
+        }
+    }
+
+    private func choose(_ at: Int, in pane: Core.PaneId) {
+        pressed(pane)
+        if let does = cards[pane]?.choose(at) { `do`(does, in: pane) }
+    }
+
+    @discardableResult private func press(_ key: Key, in pane: Core.PaneId) -> Bool {
+        guard let does = cards[pane]?.press(key), does != .notIts else { return false }
+        `do`(does, in: pane)
+        return true
+    }
+
+    /// Does what the card left for once its words were taken.
+    private func goOn(in pane: Core.PaneId) {
+        if let does = cards[pane]?.next(), does != .nothing { `do`(does, in: pane) }
+    }
+
+    private func `do`(_ does: PromptCard.Does, in pane: Core.PaneId) {
+        if case .run(let action, let given) = does, let prompt = cards[pane]?.prompt.id {
+            let came = { [weak self] (outcome: Core.Outcome) in
+                guard let self else { return false }
+                if case .refused = outcome { cards[pane]?.came(false) } else { cards[pane]?.came(true) }
+                goOn(in: pane)
+                if let view = panes[pane] { draw(card: pane, in: view) }
+                return false
+            }
+            if let client {
+                client.run(action, on: .prompt(prompt), given: given, came: came)
+            } else {
+                _ = came(.refused(why: ""))
+                Beep.play()
+            }
+        }
+        if let view = panes[pane] { draw(card: pane, in: view) }
+    }
+
+    /// The card typed into, when its row takes words.
+    private var cardTypedInto: KeyView? {
+        guard let pane = on?.pane, cards[pane]?.isTyping == true, focused?.grid.copyMode == nil, withKeys == nil, !isOnWork else { return nil }
+        return panes[pane]?.cardView
+    }
+
+    // MARK: The boxes and the pictures beside a pane
+
+    private func show(_ now: Boxes?) {
+        looks = now?.shown.lazy.compactMap { box -> (id: UInt64, held: Looks)? in
+            guard case .looks(let held) = box.what else { return nil }
+            return (box.id, held)
+        }.first
+        let had = withKeys?.id
+        seat(now?.shown ?? [])
+        // It took them from the list too.
+        if let taking = seated.last(where: \.seat.hasKeys), taking.seat.pane == nil, taking.id != had { list.leave() }
+        changed()
+        boxes?.show(now)
+    }
+
+    /// The box with a place among the panes that has the keys.
+    private var withKeys: (id: UInt64, seat: Seat, view: CellsView)? {
+        list.chosen == nil ? seated.last { $0.seat.hasKeys } : nil
+    }
+
+    private func seat(_ shown: [Box]) {
+        let before = seated
+        seated = shown.compactMap { box in
+            guard box.window == .main, case .cells(let cells) = box.what, let seat = cells.seat else { return nil }
+            let view = before.first { $0.id == box.id }?.view
+                ?? CellsView(cells, painter: painter, pictures: pictures) { [weak self] in
+                    self?.outside.send(.over(box: box.id, $0))
+                }
+            view.show(cells)
+            return (box.id, seat, view)
+        }
+        for old in before where !seated.contains(where: { $0.id == old.id }) { old.view.removeFromSuperview() }
+    }
+
+    private func placeSeated(_ places: [Core.PaneId: CGRect]) {
+        let (gap, top) = (Arrangement.gap, TabHeader.height + Arrangement.gap)
+        for (_, seat, view) in seated {
+            view.painter = painter
+            let wanted = view.wanted
+            var place = CGRect(
+                x: bounds.width - gap - wanted.width, y: top, width: wanted.width,
+                height: min(wanted.height, max(0, bounds.height - top - gap)))
+            if let pane = seat.pane {
+                guard places[pane] != nil, let grid = panes[pane]?.grid else {
+                    view.removeFromSuperview()
+                    continue
+                }
+                let whole = convert(grid.bounds, from: grid)
+                place = CGRect(
+                    x: whole.minX, y: whole.minY, width: min(wanted.width, whole.width),
+                    height: min(wanted.height, whole.height))
+            }
+            // Over the panes, under the boxes.
+            if view.superview == nil { addSubview(view, positioned: .below, relativeTo: listView) }
+            view.frame = place
+        }
+    }
+
+    /// A press anywhere else gives the keys back from what is beside the
+    /// panes.
+    private func leaveSeated(_ event: NSEvent) {
+        guard [.leftMouseDown, .rightMouseDown].contains(event.type), let window, event.window === window,
+            boxes?.isBlocking != true, let its = withKeys, its.seat.pane == nil,
+            !its.view.frame.contains(convert(event.locationInWindow, from: nil))
+        else { return }
+        outside.send(.act(box: its.id, .close))
+    }
+
+    private func placeLooks(_ place: CGRect?) {
+        guard let looks, let place else {
+            looksView?.removeFromSuperview()
+            looksView = nil
             return
         }
-        // The line at the sidebar's edge is no part of it.
-        let sidebar = rect(0, 0, first - 1, 1).width
-        context.setFillColor(painter.theme.rgb(corner.bg, standard: background).cgColor)
-        context.fill(CGRect(x: 0, y: 0, width: sidebar, height: bounds.height))
+        let view = looksView ?? KeyView(typing: typing, takesKeys: false)
+        if looksView == nil {
+            view.fills()
+            view.wantsLayer = true
+            view.layer?.cornerRadius = 10
+            view.layer?.masksToBounds = true
+            // Over the panes, under the boxes.
+            addSubview(view, positioned: .below, relativeTo: listView)
+            looksView = view
+        }
+        view.frame = place
+        view.show(
+            LooksView(
+                looks: looks.held, pictures: pictures, scroller: pdfScroller,
+                openLink: { [weak self] in self?.outside.openLink($0, nil) },
+                act: { [weak self] in self?.outside.send(.act(box: looks.id, $0)) }),
+            look: look)
     }
 
-    private var cursor: Cursor? { screen?.cursor }
-    private var hasKeys: Bool {
-        window?.isKeyWindow == true || boxes?.owns(NSApp.keyWindow) == true
+    /// PDFKit takes the mouse over its pages, and the keys after a click: a
+    /// press there chooses the PDF as one on a picture does, a right one
+    /// opens its menu, and the keys stay the server's.
+    private func pdfTakes(_ event: NSEvent) -> Bool {
+        guard let window, event.window === window, let looks, let looksView else { return false }
+        if event.type == .keyDown {
+            let held = window.firstResponder as? NSView
+            if held?.isDescendant(of: looksView) == true, typing.press(of: event) != .mac {
+                window.makeFirstResponder(self)
+            }
+            return false
+        }
+        guard let hit = window.contentView?.hitTest(event.locationInWindow),
+            let at = pdfScroller.place(of: hit)
+        else { return false }
+        let isMenu = event.type == .rightMouseDown || event.modifierFlags.contains(.control)
+        if isMenu || at != looks.held.chosen { outside.send(.act(box: looks.id, isMenu ? .take(at) : .go(at))) }
+        return isMenu
     }
 
-    private func isBlock(_ cursor: Cursor) -> Bool {
-        cursor.shape == .block || cursor.shape == .standard
-    }
+    // MARK: The pages
 
-    /// A row with a block cursor in it, the character under it in the
-    /// cell's background.
-    private func withCursor(_ row: [Cell], _ y: Int) -> [Cell] {
-        guard let cursor, cursor.y == y, isBlock(cursor), hasKeys, isCursorOn,
-            row.indices.contains(cursor.x)
-        else { return row }
-        var row = row
-        row[cursor.x].attributes.subtract([.reversed, .dim])
-        row[cursor.x].fg = .rgb(
-            painter.theme.background.red, painter.theme.background.green,
-            painter.theme.background.blue)
-        row[cursor.x].bg = .rgb(
-            painter.theme.text.red, painter.theme.text.green, painter.theme.text.blue)
-        return row
-    }
-
-    private func drawThinCursor(_ context: CGContext) {
-        guard let cursor, isCursorOn || !hasKeys else { return }
-        let cell = rect(cursor.x, cursor.y, 1, 1)
-        guard needsToDraw(cell) else { return }
-        context.setFillColor(painter.theme.text.cgColor)
-        let thin = max(1, painter.metrics.snapped(cell.width / 8))
-        if !hasKeys {
-            // An outline while another window has the keys.
-            context.setStrokeColor(painter.theme.text.cgColor)
-            context.stroke(cell.insetBy(dx: 0.5, dy: 0.5), width: 1)
-        } else if cursor.shape == .bar {
-            context.fill(CGRect(x: cell.minX, y: cell.minY, width: thin, height: cell.height))
-        } else if cursor.shape == .underline {
-            context.fill(CGRect(x: cell.minX, y: cell.maxY - thin, width: cell.width, height: thin))
+    /// Gives a page the keys as its pane gets them, and takes them back as
+    /// another does.
+    private func keepKeys() {
+        let page = withKeys == nil && !isOnWork ? on?.pane.flatMap { pane in panes[pane]?.page.map { (pane, $0) } } : nil
+        // A page closed with the keys leaves them to no view.
+        if page == nil, window?.firstResponder === window { window?.makeFirstResponder(self) }
+        let isHeldByAnother = pages.contains { $0.key != page?.0 && $0.value.hasKeys }
+        if page?.0 == pageWithKeys, !isHeldByAnother { return }
+        pageWithKeys = page?.0
+        if let page {
+            if !page.1.hasKeys { page.1.takeKeys() }
+        } else if isHeldByAnother || window?.firstResponder !== self {
+            window?.makeFirstResponder(self)
         }
     }
 
-    private func redrawCursor(_ cursor: Cursor?) {
-        guard let cursor else { return }
-        // Its row, since a ligature it was in joins again.
-        setNeedsDisplay(rect(0, cursor.y, cells.cols, 1))
-    }
-
-    private func startBlinking() {
-        blinking?.invalidate()
-        blinking = nil
-        guard cursor?.blinks == true, hasKeys else { return }
-        blinking = .scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            isCursorOn.toggle()
-            redrawCursor(cursor)
+    /// What a page is typed or clicked that isn't the page's: the workspace's
+    /// `M-` keys, and the view's own. A click gives its pane the keys on its
+    /// way.
+    private func pageTakes(_ event: NSEvent) -> Bool {
+        guard let window, event.window === window else { return false }
+        guard event.type == .keyDown else {
+            let hit = window.contentView?.hitTest(event.locationInWindow)
+            let page = panes.first { hit != nil && $0.value.page.map(hit!.isDescendant) == true }
+            if let page, on?.pane != page.key || isOnWork {
+                pageWithKeys = page.key
+                pressed(page.key)
+            }
+            return false
         }
+        guard let view = pages.values.first(where: \.hasKeys), case .key(let key) = typing.press(of: event)
+        else { return false }
+        if view.press(key) { return true }
+        guard keys?.takesFromPage(key) == true else { return false }
+        typing.send(.key(key, on: on))
+        return true
     }
 
-    private var sentFocus: Bool?
+    // MARK: The panes' screens
+
+    var hasKeys: Bool { window?.isKeyWindow == true || boxes?.owns(NSApp.keyWindow) == true }
+
+    func pressed(_ pane: Core.PaneId) {
+        commitComposed()
+        list.leave()
+        desk.arrange { $0.focus(pane) }
+        if workBeside != nil { give(workKeys: false) }
+        changed()
+    }
+
+    func openLink(_ url: URL, from pane: Core.PaneId) { outside.openLink(url, pane) }
+
+    func menu(for pane: Core.PaneId) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        func add(_ title: String, isOn: Bool = true, _ act: @escaping () -> Void) {
+            let item = ActionItem(title, act)
+            item.isEnabled = isOn
+            menu.addItem(item)
+        }
+        let on = desk.on.map { On(tab: $0.tab, pane: pane) }
+        let isBeside = (arrangement?.panes.count ?? 0) > 1
+        add("Copy", isOn: panes[pane]?.grid.hasSelection == true) { [weak self] in self?.panes[pane]?.grid.copySelection() }
+        add("Paste") { [weak self] in
+            self?.pressed(pane)
+            self?.paste(nil)
+        }
+        menu.addItem(.separator())
+        for (title, command) in [("Split to the Right", "split-right"), ("Split Below", "split-down")] {
+            add(title) { [weak self] in self?.outside.send(.run(command, on: on)) }
+        }
+        add(arrangement?.isZoomed == true ? "Show the Other Panes" : "Fill the Window", isOn: isBeside) {
+            [weak self] in
+            self?.arrange {
+                $0.focus(pane)
+                $0.zoom()
+            }
+        }
+        add("Take Off the Screen", isOn: isBeside) { [weak self] in self?.arrange { $0.takeOff(pane) } }
+        menu.addItem(.separator())
+        add("End Pane") { [weak self] in self?.end(pane) }
+        return menu
+    }
 
     /// A window of the app's took or lost the keys, which the server is told
     /// of the app as a whole.
@@ -548,71 +1057,109 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
         let isInFront = NSApp.isActive && NSApp.keyWindow != nil
         if isInFront != sentFocus {
             sentFocus = isInFront
-            send(.focus(isInFront))
+            outside.send(.focus(isInFront))
             work.isAppInFront = isInFront
         }
-        isCursorOn = true
-        redrawCursor(cursor)
-        startBlinking()
+        panes.values.forEach { $0.grid.keysChanged() }
     }
 
     // MARK: What is being composed
 
-    /// At the cursor, or where it last was while the program hides it,
-    /// moved left to fit the window.
+    func composed(in pane: Core.PaneId) -> String {
+        let isTypedThere =
+            on?.pane == pane && boxes?.composedRect == nil && cardTypedInto == nil && withKeys == nil && !isOnWork
+        return isTypedThere ? composed : ""
+    }
+
     override var composedRect: NSRect {
-        if let inBox = boxes?.composedRect ?? work.composedRect { return inBox }
-        // A box drawn in cells over the panes has a cursor of its own.
-        let isUnderBox = screen?.cursor == nil && screen?.panes.contains { $0.covered } == true
-        let cursor = (isUnderBox ? cells.fieldCursor : nil) ?? lastCursor
-        let at = rect(cursor.x, cursor.y, 1, 1)
-        let width = painter.composed(composed).size().width.rounded(.up)
-        let x = max(0, min(at.minX, bounds.width - width))
-        return NSRect(x: x, y: at.minY, width: max(width, at.width), height: at.height)
+        if let inBox = boxes?.composedRect { return inBox }
+        if let its = withKeys?.view { return convert(its.lentRect, from: its) }
+        if let card = cardTypedInto { return convert(card.lentRect, from: card) }
+        if let inWork = work.composedRect { return inWork }
+        guard let grid = focused?.grid else { return .zero }
+        return convert(grid.composedRect, from: grid)
     }
 
     override func redrawComposed() {
         boxes?.compose(composed)
-        work.compose(composed)
-        if !composed.isEmpty { setNeedsDisplay(composedRect) }
-    }
-
-    private func drawComposed() {
-        if composed.isEmpty || boxes?.composedRect != nil || work.composedRect != nil { return }
-        let rect = composedRect
-        painter.theme.background.nsColor.setFill()
-        rect.fill()
-        painter.composed(composed).draw(in: rect)
+        let typedInto = boxes?.composedRect == nil ? withKeys?.id : nil
+        for its in seated { its.view.lent = its.id == typedInto ? composed : "" }
+        for view in panes.values { view.cardView?.lent = view.cardView === cardTypedInto ? composed : "" }
+        work.compose(boxes?.composedRect == nil ? composed : "")
+        focused?.grid.needsDisplay = true
     }
 
     // MARK: The keyboard
 
-    override func willType() { settleFocused() }
-    override func takes(_ key: Key) -> Bool {
-        if scrollsPDF(key) { return true }
-        guard screen?.view?.focused == true, let keys else { return false }
-        // A digit may end a tab's number (`M-1` then `6`), which only the
-        // server knows; one that doesn't it lets go.
-        let isDigit = if case .char("0"..."9") = key.code { key.mods == Mods() && !work.isTyping } else { false }
-        let isWorkspaces = isKeyAwaited || isDigit || keys.isWorkspaces(key)
-        isKeyAwaited = !isKeyAwaited && keys.starts.contains(key.normalized)
-        if !isWorkspaces { work.press(key) }
-        return !isWorkspaces
+    /// What goes to the pane's program brings it back to its live rows; a
+    /// key of the workspace's leaves it where it is scrolled to.
+    override func willType(_ key: Key?) {
+        let wasLed = isLed
+        isLed = !wasLed && key.map { keys?.leads($0) == true } == true
+        isTheServers = isTabs(key, after: wasLed) || wasLed || isLed
+        if isTheServers || key.map({ keys?.isBound($0) == true }) == true { return }
+        guard list.chosen == nil, boxes?.isBlocking != true, withKeys == nil, !isOnWork, let grid = focused?.grid, grid.copyMode == nil
+        else { return }
+        grid.settle()
     }
 
-    override func paste(_ sender: Any?) {
-        // Which the server would take for the pane's under the view.
-        if screen?.view?.focused == true, boxes?.isBlocking != true {
-            NSPasteboard.general.string(forType: .string).map(work.paste)
-            return
+    /// Whether a key is a digit of a tab's number after its first, which the
+    /// server waits for while an open tab's could still grow
+    /// (src/mux/tab_digits.rs).
+    private func isTabs(_ key: Key?, after wasLed: Bool) -> Bool {
+        let before = tabDigits.flatMap { $0.until > .now ? $0.digits : nil }
+        tabDigits = nil
+        guard let key else { return false }
+        var digits = keys?.tab(key).map(String.init)
+        if case .char(let scalar) = key.code, key.mods == Mods(), "0"..."9" ~= scalar, before != nil || wasLed {
+            digits = (before ?? "") + String(scalar)
         }
-        super.paste(sender)
+        guard let digits else { return false }
+        let grows = client?.inOrder.contains { String($0.number).hasPrefix(digits) && String($0.number) != digits }
+        // Longer than the longest the server waits.
+        if grows == true { tabDigits = (digits, .now + 1.2) }
+        return before != nil && key.mods == Mods()
+    }
+
+    override func takes(_ key: Key) -> Bool {
+        if boxes?.isBlocking == true || withKeys != nil || isTheServers { return false }
+        if scrollsPDF(key) { return true }
+        // A chosen picture has the keys, and the `M-` ones are the server's.
+        if looks?.held.chosen != nil || key.mods.alt { return false }
+        if list.chosen != nil {
+            let what = list.press(key)
+            if what == .notIts { return false }
+            does(what)
+            return true
+        }
+        if isOnWork {
+            if keys?.isWorkspaces(key) != false { return false }
+            work.press(key)
+            return true
+        }
+        guard let view = focused else { return false }
+        return view.grid.copyModeTakes(key) || view.cardView?.takes(key) == true || press(key, in: view.pane)
+    }
+
+    override func takes(pasted text: String) -> Bool {
+        if boxes?.isBlocking == true || withKeys != nil || looks?.held.chosen != nil { return false }
+        if list.chosen != nil { return true }
+        if isOnWork {
+            work.paste(text)
+            return true
+        }
+        let line = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+        if focused?.grid.copyModeTakes(pasted: line) == true { return true }
+        guard let pane = on?.pane, cardTypedInto != nil else { return false }
+        cards[pane]?.type(line)
+        `do`(.nothing, in: pane)
+        return true
     }
 
     /// The chosen PDF's pages, which only the app has, move by its keys.
     private func scrollsPDF(_ key: Key) -> Bool {
-        guard let held = looks?.held, let chosen = held.chosen, boxes?.isBlocking == false,
-            held.items.indices.contains(chosen), held.items[chosen].pdf
+        guard let held = looks?.held, let chosen = held.chosen, held.items.indices.contains(chosen),
+            held.items[chosen].pdf
         else { return false }
         return pdfScroller.press(key, at: chosen, isAlone: held.items.count == 1)
     }
@@ -622,31 +1169,26 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
         sendKey(.key(Key(.char("x"), Mods(shift: true, alt: true, ctrl: true))))
     }
 
-    @objc func copy(_ sender: Any?) { send(.copy) }
+    @objc func copy(_ sender: Any?) { if !isOnWork { focused?.grid.copySelection() } }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(paste): NSPasteboard.general.string(forType: .string) != nil
-        case #selector(cut): screen?.easy == true
+        case #selector(cut): typing.isEasy()
+        case #selector(copy(_:)): !isOnWork && focused?.grid.hasSelection == true
         default: true
         }
     }
 
-    /// Puts the pane with the keys back on whole rows, as the server has it,
-    /// since a key may select or search in it; one beside it stays.
-    func settleFocused() {
-        for (pane, view) in scrolled where view.tint == nil { endScroll(pane) }
-    }
-
     // MARK: Drops
 
-    /// The pane a drop would be typed into: none under a box or a view of
-    /// the app's own, which would hide it.
-    private func target(of drag: NSDraggingInfo) -> Int? {
-        let point = convert(drag.draggingLocation, from: nil)
-        if boxes?.isBlocking == true || workArea?.contains(point) == true { return nil }
-        let area = pane(at: point)
-        return area.flatMap { $0.covered ? nil : $0.pane }
+    /// The pane a drop would be typed into: none under a box, which would
+    /// hide it.
+    private func target(of drag: NSDraggingInfo) -> Core.PaneId? {
+        guard boxes?.isBlocking != true else { return nil }
+        let at = convert(drag.draggingLocation, from: nil)
+        if seated.contains(where: { $0.view.superview != nil && $0.view.frame.contains(at) }) { return nil }
+        return panes.first { !$0.value.isHidden && $0.value.frame.contains(at) }?.key
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
@@ -661,167 +1203,22 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         guard let pane = target(of: sender), let dropped = Dropped(sender.draggingPasteboard)
         else { return false }
-        drop(dropped, pane)
+        outside.drop(dropped, pane)
         return true
     }
+}
 
-    // MARK: The mouse
+/// An item of a menu that does what it is given.
+final class ActionItem: NSMenuItem {
+    private let act: () -> Void
 
-    private func pane(at point: NSPoint) -> PaneArea? {
-        screen?.panes.first { rect($0.x, $0.y, $0.cols, $0.rows).contains(point) }
+    init(_ title: String, _ act: @escaping () -> Void) {
+        self.act = act
+        super.init(title: title, action: #selector(choose), keyEquivalent: "")
+        target = self
     }
 
-    private func mouse(_ kind: Mouse.Kind, _ button: Mouse.Button, _ event: NSEvent) -> Mouse {
-        let point = convert(event.locationInWindow, from: nil)
-        let metrics = painter.metrics
-        let place = { (at: CGFloat, size: CGFloat, count: Int) in
-            min(max(Int((at / size).rounded(.down)), 0), max(count - 1, 0))
-        }
-        var row = place(point.y - bar, metrics.height, cells.rows.count)
-        if let area = pane(at: point), let view = scrolled[area.pane], !view.isHidden {
-            row = area.y + view.row(at: convert(point, to: view).y)
-        }
-        return Mouse(
-            kind, button, col: place(point.x, metrics.width, cells.cols), row: row,
-            mods: KeyMap.mods(of: event.modifierFlags))
-    }
+    required init(coder: NSCoder) { fatalError("made in code alone") }
 
-    private func isOnBar(_ event: NSEvent) -> Bool {
-        convert(event.locationInWindow, from: nil).y < bar
-    }
-
-    /// What a title bar does with a press, which this view, under it, gets
-    /// instead: a drag moves the window, and a double-click does what System
-    /// Settings says.
-    private func pressBar(_ event: NSEvent) {
-        guard event.clickCount == 2 else {
-            window?.performDrag(with: event)
-            return
-        }
-        switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
-        case "None": break
-        case "Minimize": window?.performMiniaturize(nil)
-        default: window?.performZoom(nil)
-        }
-    }
-
-    private func press(_ button: Mouse.Button, _ event: NSEvent) {
-        if isOnBar(event) {
-            if button == .left { pressBar(event) }
-            return
-        }
-        if isOnWork(event) { return }
-        commitComposed()
-        let mouse = mouse(.press, button, event)
-        let area = pane(at: convert(event.locationInWindow, from: nil))
-        if event.modifierFlags.contains(.command), button == .left,
-            let url = cells.link(atCol: mouse.col, row: mouse.row, in: area).flatMap(WebLink.url)
-        {
-            openLink(url, area?.pane)
-            return
-        }
-        if let area { endScroll(area.pane) }
-        lastMove = mouse
-        held.insert(button)
-        send(.mouse(mouse))
-    }
-
-    private func release(_ button: Mouse.Button, _ event: NSEvent) {
-        guard held.remove(button) != nil else { return }
-        send(.mouse(mouse(.release, button, event)))
-    }
-
-    /// Sent once for each cell it comes to.
-    private func move(_ kind: Mouse.Kind, _ button: Mouse.Button, _ event: NSEvent) {
-        if kind == .drag ? !held.contains(button) : isOnBar(event) || isOnWork(event) { return }
-        let mouse = mouse(kind, button, event)
-        if let lastMove, (lastMove.col, lastMove.row) == (mouse.col, mouse.row) { return }
-        lastMove = mouse
-        send(.mouse(mouse))
-    }
-
-    override func mouseDown(with event: NSEvent) { press(.left, event) }
-    override func mouseUp(with event: NSEvent) { release(.left, event) }
-    override func mouseDragged(with event: NSEvent) { move(.drag, .left, event) }
-    override func rightMouseDown(with event: NSEvent) { press(.right, event) }
-    override func rightMouseUp(with event: NSEvent) { release(.right, event) }
-    override func rightMouseDragged(with event: NSEvent) { move(.drag, .right, event) }
-    override func otherMouseDown(with event: NSEvent) { press(.middle, event) }
-    override func otherMouseUp(with event: NSEvent) { release(.middle, event) }
-    override func otherMouseDragged(with event: NSEvent) { move(.drag, .middle, event) }
-    override func mouseMoved(with event: NSEvent) { move(.move, .none, event) }
-
-    override func cursorUpdate(with event: NSEvent) { pointer.set() }
-
-    private func isUnderMouse(_ window: NSWindow) -> Bool {
-        bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
-    }
-
-    /// The pointer a CSS name is.
-    private func cursor(named name: String) -> NSCursor {
-        switch name {
-        case "text": return .iBeam
-        case "pointer": return .pointingHand
-        case "ew-resize": return .resizeLeftRight
-        case "ns-resize": return .resizeUpDown
-        default: return .arrow
-        }
-    }
-
-    /// A pane the server scrolls follows the trackpad a pixel at a time; any
-    /// other place, and a mouse's wheel, goes a notch at a time, as from a
-    /// terminal.
-    override func scrollWheel(with event: NSEvent) {
-        if isOnWork(event) { return }
-        let isOneOff = event.phase.isEmpty && event.momentumPhase.isEmpty
-        if event.phase.contains(.began) || isOneOff {
-            let area = pane(at: convert(event.locationInWindow, from: nil))
-            let isSmooth = event.hasPreciseScrollingDeltas && area?.scrolls == true && area?.covered == false
-            gesturePane = isSmooth ? area?.pane : nil
-            if !isOneOff { wheel = .zero }
-        }
-        guard let pane = gesturePane else { return notches(event) }
-        let rows = event.scrollingDeltaY / painter.metrics.height
-        if let view = scrolled[pane] {
-            view.move(back: rows)
-        } else if rows > 0 || rows < 0 && scrolledBack.contains(pane) {
-            startScroll(pane)?.move(back: rows)
-        }
-    }
-
-    private func startScroll(_ pane: Int) -> ScrolledPaneView? {
-        guard let area = screen?.panes.first(where: { $0.pane == pane }), area.scrolls,
-            !area.covered
-        else { return nil }
-        let view = ScrolledPaneView(area: area, painter: painter) { [weak self] rows in
-            self?.send(.scroll(pane: pane, rows: rows))
-        }
-        view.cameToLive = { [weak self] in self?.endScroll(pane) }
-        view.tint = cells.tint(of: area)
-        view.frame = rect(area.x, area.y, area.cols, area.rows)
-        addSubview(view)
-        scrolled[pane] = view
-        return view
-    }
-
-    private func notches(_ event: NSEvent) {
-        let metrics = painter.metrics
-        let most = 10.0
-        if event.hasPreciseScrollingDeltas {
-            wheel.width += event.scrollingDeltaX / metrics.width
-            wheel.height += event.scrollingDeltaY / metrics.height
-        } else {
-            // A notch of a mouse's wheel may come as less than a line.
-            let whole = { (delta: CGFloat) in delta.rounded(.awayFromZero) }
-            wheel = CGSize(width: whole(event.scrollingDeltaX), height: whole(event.scrollingDeltaY))
-        }
-        let down = wheel.height.rounded(.towardZero), across = wheel.width.rounded(.towardZero)
-        wheel = CGSize(width: wheel.width - across, height: wheel.height - down)
-        for _ in 0..<Int(min(abs(down), most)) {
-            send(.mouse(mouse(.press, down > 0 ? .wheelUp : .wheelDown, event)))
-        }
-        for _ in 0..<Int(min(abs(across), most)) {
-            send(.mouse(mouse(.press, across > 0 ? .wheelLeft : .wheelRight, event)))
-        }
-    }
+    @objc private func choose() { act() }
 }

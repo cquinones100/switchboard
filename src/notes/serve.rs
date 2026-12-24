@@ -477,6 +477,9 @@ impl Notes {
                 }
                 return;
             }
+            if ctx.comes_to_the_app(notes) {
+                return;
+            }
             self.remember_note(ctx, tab);
             ctx.set_tab_opt(tab, "@notes_beside", None);
             ctx.kill_pane(notes);

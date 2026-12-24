@@ -9,6 +9,8 @@ struct Typing {
     var keys: () -> KeyTable? = { nil }
     /// Whether what has the keys takes easy mode's.
     var isEasy: () -> Bool = { false }
+    /// The tab and the pane they are typed in.
+    var on: () -> On? = { nil }
 
     func press(of event: NSEvent) -> KeyMap.Press {
         KeyMap.press(for: event, keys: keys(), isEasy: isEasy())
@@ -29,6 +31,8 @@ final class KeyView: TypingView, ComposingBox {
         super.init(frame: .zero)
         self.typing = typing
         hosting.sizingOptions = [.intrinsicContentSize]
+        // One in the workspace may be under its title bar.
+        if !takesKeys { hosting.safeAreaRegions = [] }
         hosting.autoresizingMask = [.width, .height]
         addSubview(hosting)
     }
@@ -70,14 +74,6 @@ final class KeyView: TypingView, ComposingBox {
     func fills() { hosting.sizingOptions = [] }
 
     var wanted: NSSize { hosting.fittingSize }
-
-    /// Where what is under it shows through, and takes the mouse.
-    var holes: [NSRect] = []
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let at = convert(point, from: superview)
-        return holes.contains { $0.contains(at) } ? nil : super.hitTest(point)
-    }
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { takesKeys }

@@ -1599,11 +1599,11 @@ impl Server {
             // Typed in since it came due, with it in front: done with.
             let now = util::now_secs();
             let typed_since = self.clients.values().any(|c| {
-                c.session == t.session && now - (c.activity.elapsed().as_secs() as i64) > at
+                self.front_tab(c) == Some(t.id)
+                    && now - (c.activity.elapsed().as_secs() as i64) > at
             });
             // A frontend shows it due on the tab, said or not.
-            let is_done =
-                (t.current && typed_since && said == Some(at)) || self.frontend_used_at(t.id, at);
+            let is_done = (typed_since && said == Some(at)) || self.frontend_used_at(t.id, at);
             if is_done {
                 self.frontend_tab_seen(t.id);
                 if let Some(x) = self.tabs.get_mut(&t.id) {
@@ -3923,6 +3923,11 @@ impl Server {
         if let Some(s) = &session {
             self.sidebar_unfold_to(s, tab);
         }
+        // The app has a pane of its own in front there.
+        if self.goes_to_another_tab(tab) {
+            self.go_to_tab(client, tab);
+            return;
+        }
         self.focus_tab_on(pane);
         if let Some(s) = session
             && self.clients.get(&client).is_some_and(|c| c.session != s)
@@ -3946,10 +3951,26 @@ impl Server {
             return;
         };
         let pattern = regex::escape(text);
-        if !slot.pane.copy_find(&pattern) {
+        let is_native = self
+            .clients
+            .get(&client)
+            .is_some_and(|c| c.native.is_some());
+        let is_there = if is_native {
+            slot.pane.has(&pattern)
+        } else {
+            slot.pane.copy_find(&pattern)
+        };
+        if !is_there {
             self.say(Some(client), "That match is no longer in the pane.");
             return;
         }
+        if self.finds_itself(client, pane, text) {
+            self.focus_pane(pane);
+            return;
+        }
+        let Some(slot) = self.panes.get_mut(&pane) else {
+            return;
+        };
         slot.copy = Some(crate::mux::server::CopyMode {
             exit_at_bottom: false,
             search: Some((pattern, false)),

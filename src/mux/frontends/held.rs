@@ -83,6 +83,11 @@ impl Kept {
         }
     }
 
+    /// Has a pane's screen worked out again though its program drew nothing.
+    pub fn draw_again(&mut self) {
+        self.version = None;
+    }
+
     /// The changes after `change`, or `None` when they aren't all kept.
     fn since(&self, change: u64) -> Option<impl Iterator<Item = (u64, &Change)>> {
         (change >= self.from).then(|| {
@@ -461,6 +466,11 @@ impl Server {
         }
         if self.is_settling(part) && self.part::<Frontends>().kept(audience, part).is_some() {
             return;
+        }
+        if let Followed::Grid { pane } = part
+            && audience == Audience::Full
+        {
+            self.name_pane_pictures(crate::mux::PaneId(pane.0));
         }
         let Some(is) = self.part_now(audience, part, now) else {
             return;

@@ -107,10 +107,10 @@ fn another_versions_hello_still_says_its_version() {
     let hello = json!({
         "type": "hello",
         "frontend": "a kind there isn't yet",
-        "version": 3,
+        "version": 4,
         "parts": [{ "type": "a part there isn't yet" }],
     });
     assert!(serde_json::from_value::<FrontendMessage>(hello.clone()).is_err());
     let speaks: Speaks = serde_json::from_value(hello).unwrap();
-    assert_eq!(speaks.version, 3);
+    assert_eq!(speaks.version, 4);
 }

@@ -128,7 +128,7 @@ impl Extras {
         if arrow
             && key.mods == Mods::ALT
             && matches!(ctx.bindings().root.get(&key), Some(Action::SelectPane(_)))
-            && Self::pane_takes_keys(ctx, client, ctx.current_pane(client), false)
+            && Self::pane_takes_keys(ctx, client, ctx.typed_pane(client), false)
         {
             return KeyFate::ToPane;
         }
@@ -149,11 +149,11 @@ impl Extras {
                 .get(&client)
                 .is_some_and(|c| ctx.sidebar_focused(&c.session))
             && !ctx
-                .current_pane(client)
+                .typed_pane(client)
                 .is_some_and(|p| Self::picture_has_keys(ctx, client, p))
             && Self::takes_resize_key(
                 ctx,
-                ctx.current_pane(client),
+                ctx.typed_pane(client),
                 &key,
                 ctx.bindings().root.get(&key),
             )

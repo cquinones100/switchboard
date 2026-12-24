@@ -21,9 +21,10 @@
 //! both a PR's tab and an issue's match, you are asked which.
 //!
 //! The tabs and panes come from the server (`switchboard list`) where tmux's
-//! `list-panes` gave them, and a jump is `select-tab` and `select-pane`, or,
-//! for a tab in another session, `switch-client`, which takes the terminal
-//! you used last there as tmux's did. A row is the tab's label, as the
+//! `list-panes` gave them, and a jump is one `switch-client` to the pane,
+//! which takes the client you used last there, to another session too, as
+//! tmux's did: a second command would no longer come from the pane in front,
+//! and so not be the macOS app's. A row is the tab's label, as the
 //! header shows it, where the tmux version ran the second status line's
 //! script for each.
 
@@ -449,10 +450,9 @@ pub fn main(args: Vec<String>) -> ExitCode {
         }
         &rows[worktree::choose_numbered("Select tab [1]: ", rows.len())]
     };
-    // A tab in another session takes your terminal along to that session.
-    if let Err(e) = socket::ask_ok(&["switch-client", "-t", &chosen.tab])
-        .and_then(|_| socket::ask_ok(&["select-pane", "-t", &chosen.pane]))
-    {
+    // A tab in another session takes your terminal along to that session. One
+    // command, since a second would no longer come from the pane in front.
+    if let Err(e) = socket::ask_ok(&["switch-client", "-t", &chosen.pane]) {
         return fail(&e.to_string());
     }
     ExitCode::SUCCESS

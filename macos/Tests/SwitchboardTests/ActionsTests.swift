@@ -89,26 +89,32 @@ final class ActionsTests: XCTestCase {
         var connection: Connection?
         var sent: [ToServer] = []
         var mission: MissionControlWindow?
+        var front = Actions.InFront()
         let actions = Actions(
             Actions.Outside(
                 send: { sent.append($0) }, openLink: { _ in }, show: { _ in },
                 window: { [stage] in stage }, welcomed: {}, end: { XCTFail("\($0)") },
-                leaveMission: { mission?.close() }, partsChanged: { mission?.hold($0) }))
+                leaveMission: { mission?.close() }, partsChanged: { mission?.hold($0) },
+                changed: { client in
+                    guard let tab = client?.inOrder.first else { return }
+                    front = Actions.InFront(tab: tab.id, pane: tab.panes.first)
+                }, drew: { _, _ in }, go: { _, _ in }))
         let kept = try XCTUnwrap(UserDefaults(suiteName: home.lastPathComponent))
         defer { kept.removePersistentDomain(forName: home.lastPathComponent) }
         let window = MissionControlWindow(
             MissionControlWindow.Outside(
-                send: { sent.append($0) }, actions: actions, keys: { nil },
+                send: { sent.append($0) }, on: { On(tab: 1, pane: nil) }, actions: actions, keys: { nil },
                 showWorkspace: {}, openLink: { _ in }),
             pictures: Pictures(), in: stage, kept: kept)
         mission = window
         connection = Connection(
             to: server, size: GridSize(cols: 90, rows: 24, xpixel: 1440, ypixel: 840), home: home,
-            receive: { if case .screen(let screen) = $0 { actions.inFront = .init(screen) } },
+            receive: { _ in },
             end: { _ in })
         actions.connect(to: server)
         let keyed = { (name: String) in Key(.named(name)) }
-        try wait("the views") { window.model.control.parts.views["settings"] != nil }
+        try wait("the views") { window.model.control.parts.views["settings"] != nil && front.pane != nil }
+        actions.inFront = front
 
         // Return on a tab, and again: what is offered first goes to it.
         window.open(Viewing(view: "tabs"))
@@ -121,7 +127,7 @@ final class ActionsTests: XCTestCase {
         let tab = try XCTUnwrap(actions.inFront.tab)
         XCTAssertEqual(window.menu?.panel.press(try key(enter)), true)
         XCTAssertNil(window.menu)
-        XCTAssertEqual(sent.suffix(3), [.viewing(nil), .closedViews, .open(tab: tab)])
+        XCTAssertEqual(sent.suffix(2), [.viewing(nil), .open(tab: tab)])
 
         // The next one that needs you is the server's to find.
         window.open(Viewing(view: "tabs"))
@@ -130,7 +136,7 @@ final class ActionsTests: XCTestCase {
         let next = window.menu?.model.menu.options?.firstIndex { $0.words == "Go to the next tab that needs you" }
         for _ in 0..<(try XCTUnwrap(next)) { _ = window.menu?.panel.press(try key(125)) }
         XCTAssertEqual(window.menu?.panel.press(try key(enter)), true)
-        XCTAssertEqual(sent.suffix(3), [.viewing(nil), .closedViews, .run("next-needs-you")])
+        XCTAssertEqual(sent.suffix(2), [.viewing(nil), .run("next-needs-you", on: On(tab: 1, pane: nil))])
 
         // The view's settings, one of them changed in a form.
         window.open(Viewing(view: "usage"))
@@ -150,22 +156,9 @@ final class ActionsTests: XCTestCase {
         XCTAssertEqual(window.menu?.panel.press(try key(enter)), true)
         XCTAssertEqual(actions.form?.model.form.action, "set")
         window.close()
-        XCTAssertEqual(sent.suffix(2), [.viewing(nil), .closedViews])
+        XCTAssertEqual(sent.last, .viewing(nil))
         actions.stop()
         connection?.close()
-    }
-
-    func testAPaneUnderTheAppsOwnViewIsNotInFrontWhileThatHasTheKeys() throws {
-        let screen = { (focused: Bool) in
-            try JSONDecoder().decode(
-                Screen.self,
-                from: Data(#"""
-                    {"cols":80,"rows":24,"whole":true,"changed":[],"pictures":[],"tab":3,"pane":7,"panes":[],
-                     "view":{"x":0,"y":0,"cols":80,"rows":24,"covered":false,"focused":\#(focused)}}
-                    """#.utf8))
-        }
-        XCTAssertEqual(Actions.InFront(try screen(true)), Actions.InFront(tab: 3))
-        XCTAssertEqual(Actions.InFront(try screen(false)), Actions.InFront(tab: 3, pane: 7))
     }
 
     func testAnActionIsFoundAskedForAndAnsweredByTheKeyboard() throws {
@@ -174,25 +167,30 @@ final class ActionsTests: XCTestCase {
         var sent: [ToServer] = []
         var isWelcome = false
         var parts = Core.Parts()
+        var front = Actions.InFront()
         let actions = Actions(
             Actions.Outside(
                 send: { sent.append($0) }, openLink: { _ in }, show: { _ in },
                 window: { [stage] in stage }, welcomed: { isWelcome = true },
                 end: { XCTFail("\($0)") }, leaveMission: { sent.append(.viewing(nil)) },
-                partsChanged: { parts = $0 }))
+                partsChanged: { parts = $0 },
+                changed: { client in
+                    guard let tab = client?.inOrder.first else { return }
+                    front = Actions.InFront(tab: tab.id, pane: tab.panes.first)
+                }, drew: { _, _ in }, go: { _, _ in }))
         connection = Connection(
             to: server, size: GridSize(cols: 90, rows: 24, xpixel: 1440, ypixel: 840), home: home,
             receive: { message in
                 switch message {
-                case .screen(let screen):
-                    actions.inFront = Actions.InFront(screen)
                 case .commands(let commands): actions.commands = commands
                 default: break
                 }
             }, end: { _ in })
         XCTAssertNotNil(connection)
         actions.connect(to: server)
-        try wait("a welcome") { isWelcome && actions.inFront.tab != nil && !actions.commands.isEmpty }
+        try wait("a welcome") { isWelcome && front.pane != nil && !actions.commands.isEmpty }
+        actions.inFront = front
+        let on = try On(tab: XCTUnwrap(front.tab), pane: front.pane)
 
         // Not allowed there: it stays up, saying why.
         actions.openPalette()
@@ -252,7 +250,7 @@ final class ActionsTests: XCTestCase {
         let row = try XCTUnwrap(palette.model.chosen)
         guard case .command(let name) = row.does else { return XCTFail("\(row)") }
         _ = palette.panel.press(try key(enter))
-        XCTAssertEqual(sent.suffix(2), [.picked(name), .run(name)])
+        XCTAssertEqual(sent.suffix(2), [.picked(name), .run(name, on: on)])
         XCTAssertTrue(parts.hasViews)
         XCTAssertEqual(parts.tabs.count, 1)
 

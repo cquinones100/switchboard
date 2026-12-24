@@ -9,7 +9,7 @@ import Foundation
 /// there may be left out here, which the crate reads as the same.
 public enum Core {
     /// The version the app speaks (`switchboard_protocol::VERSION`).
-    public static let version = 6
+    public static let version = 7
     /// The first byte of every message's frame.
     static let tag: UInt8 = 4
 
@@ -237,6 +237,10 @@ extension Core {
         public let pane: PaneId
         public let cols: Int
         public let rows: Int
+
+        public init(pane: PaneId, cols: Int, rows: Int) {
+            (self.pane, self.cols, self.rows) = (pane, cols, rows)
+        }
     }
 }
 

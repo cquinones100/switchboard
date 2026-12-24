@@ -34,8 +34,9 @@
 //!                                        at its edges
 //! select-tab -t tab
 //! switch-client [-a] -t tab              the client used last shown the
-//!                                        tab, in its session; -a, the
-//!                                        macOS app while it is attached
+//!                                        tab, or the pane, in its
+//!                                        session; -a, the macOS app while
+//!                                        it is attached
 //! kill-pane [-t pane] | kill-tab [-t tab]
 //! rename-tab [-t tab] name               "" to name it after its directory
 //! set [-t target] [-u] @option [value]   a tab's or pane's option
@@ -220,10 +221,13 @@ pub const USAGE: &[(&str, &str)] = &[
         "select-pane",
         "select-pane [-t pane] [-L|-R|-U|-D]: that pane; with a side, the pane beside it there",
     ),
-    ("select-tab", "select-tab -t tab"),
+    (
+        "select-tab",
+        "select-tab -t tab: the tab in front in its session's terminals, or in the macOS app from the pane it has the keys in",
+    ),
     (
         "switch-client",
-        "switch-client [-a] -t tab: the terminal used last shown the tab, in its session; -a, the macOS app while it is attached, over any view open there",
+        "switch-client [-a] -t tab: the client used last shown the tab, or a pane of it, in its session; -a, the macOS app while it is attached, over any view open there",
     ),
     ("kill-pane", "kill-pane [-t pane]"),
     (
@@ -600,22 +604,25 @@ impl Server {
             // the session holding the tab, and the tab made current there.
             "switch-client" if rest.iter().any(|a| a == "-a") => self.cmd_switch_app(rest),
             "switch-client" => self.target_tab(rest, caller).map(|t| {
-                if let Some(s) = self.session_of_tab(t).map(|s| s.name.clone()) {
-                    self.select_tab(&s, t);
-                    let here = caller
-                        .and_then(|p| self.panes.get(&p))
-                        .and_then(|slot| self.session_of_tab(slot.tab))
-                        .map(|s| s.name.clone());
-                    let client = self
-                        .clients
-                        .values()
-                        .filter(|c| here.as_ref().is_none_or(|h| *h == c.session))
-                        .max_by_key(|c| c.activity)
-                        .map(|c| c.id)
-                        .or_else(|| self.latest_client());
-                    if let Some(client) = client {
-                        self.switch_client(client, &s);
+                let client = self.press_client(caller);
+                // Named by a pane, that one has the keys there.
+                let named = self.switches_to(rest);
+                let switch = |s: &mut Server| {
+                    match client {
+                        Some(client) => s.go_to_tab(client, t),
+                        None => {
+                            if let Some(name) = s.session_of_tab(t).map(|s| s.name.clone()) {
+                                s.select_tab(&name, t);
+                            }
+                        }
                     }
+                    if let Ok(Target::Pane(pane)) = named {
+                        s.focus_pane(pane);
+                    }
+                };
+                match client {
+                    Some(client) => self.in_guise(client, switch),
+                    None => switch(self),
                 }
                 Reply::ok("")
             }),
@@ -971,6 +978,12 @@ impl Server {
         serde_json::Value::Null
     }
 
+    /// What `-t` names, a tab or a pane.
+    fn switches_to(&self, rest: &[String]) -> Result<Target, String> {
+        let a = Args::parse(rest, "t")?;
+        self.parse_target(a.value('t').ok_or("no -t")?)
+    }
+
     fn target_pane(&self, rest: &[String], caller: Option<PaneId>) -> Result<PaneId, String> {
         self.pane_from(&Args::parse(rest, "t")?, caller)
     }
@@ -1004,7 +1017,7 @@ impl Server {
                                 let (cols, rows) = slot.pane.size();
                                 Some(json!({
                                     "id": p.to_string(),
-                                    "active": p == tab.active,
+                                    "active": p == self.shared_pane(tab).0,
                                     "cwd": self.pane_dir(p).map(|d| d.to_string_lossy().into_owned()),
                                     "command": slot.pane.foreground_command(),
                                     "title": slot.pane.title(),
@@ -1055,8 +1068,8 @@ impl Server {
                                 .map(crate::tabs::prs::TabPr::key)
                                 .collect::<Vec<_>>(),
                             "facts": self.part::<crate::sources::Sources>().facts.get(id),
-                            "current": *id == s.current,
-                            "zoomed": tab.zoomed,
+                            "current": *id == self.shared_tab(s),
+                            "zoomed": self.shared_pane(tab).2,
                             "options": tab.opts,
                             "agent": self.tab_agent(*id).map(|a| a.name()),
                             "stage": stages.get(id),

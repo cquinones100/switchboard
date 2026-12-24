@@ -953,7 +953,7 @@ impl Views {
                 .is_some_and(|v| v == tool)
                 && ctx.runs_tool(*t)
         }) {
-            if !ctx.uncover(client, open) {
+            if !ctx.shows_again(client, open) {
                 ctx.kill_pane(open);
             }
             return;

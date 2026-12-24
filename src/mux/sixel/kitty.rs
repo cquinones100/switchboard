@@ -215,6 +215,10 @@ impl Images {
         self.images.get(&id)
     }
 
+    pub fn all(&self) -> impl Iterator<Item = (u32, &Image)> {
+        self.images.iter().map(|(id, image)| (*id, image))
+    }
+
     pub fn get_mut(&mut self, id: u32) -> Option<&mut Image> {
         self.images.get_mut(&id)
     }

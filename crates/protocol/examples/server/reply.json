@@ -42,7 +42,8 @@
               ],
               "link": "https://example.com/docs"
             }
-          ]
+          ],
+          "wraps": false
         }
       ]
     }

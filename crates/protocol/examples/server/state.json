@@ -173,6 +173,7 @@
               "number": 1
             },
             "several": true,
+            "more_in_pane": false,
             "words": 3,
             "steps": [
               {
@@ -199,6 +200,7 @@
               "type": "submit"
             },
             "several": false,
+            "more_in_pane": false,
             "words": null,
             "steps": [
               {
@@ -242,6 +244,7 @@
             ],
             "on": null,
             "several": false,
+            "more_in_pane": false,
             "words": null,
             "steps": [],
             "showing": null,
@@ -291,7 +294,8 @@
                   ],
                   "link": "https://example.com/docs"
                 }
-              ]
+              ],
+              "wraps": false
             }
           ],
           "cursor": {
@@ -315,6 +319,7 @@
             }
           ],
           "takes_mouse": false,
+          "wheel_as_arrows": false,
           "history": 1200
         }
       },

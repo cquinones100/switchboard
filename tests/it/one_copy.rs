@@ -123,14 +123,14 @@ const LONG_FILES: &[(&str, usize)] = &[
     ("src/mission/slack_board.rs", 2317),
     ("src/mux/commands.rs", 1685),
     ("src/mux/persist.rs", 1658),
-    ("src/mux/server.rs", 5163),
+    ("src/mux/server.rs", 5229),
     ("src/repos.rs", 1929),
     ("src/sidebar/claude.rs", 1737),
     ("src/sidebar/serve.rs", 3604),
     ("src/ui/images.rs", 1640),
-    ("src/ui/serve.rs", 2237),
+    ("src/ui/serve.rs", 2245),
     ("src/views/pager.rs", 2570),
-    ("src/views/serve.rs", 2438),
+    ("src/views/serve.rs", 2449),
     ("src/work/serve.rs", 2109),
 ];
 
