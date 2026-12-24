@@ -54,19 +54,21 @@ struct MissionControlView: View {
 
     @ViewBuilder private var alone: some View {
         let (control, view) = (model.control, model.control.front)
+        let listing = control.listing(of: view)
+        let reading = control.reading(beside: listing)
         if control.canFilter(view) {
-            ViewItems(control: control, view: view, act: act)
+            ViewItems(control: control, view: view, listing: listing, act: act)
         } else {
             HStack(spacing: 0) {
-                ViewItems(control: control, view: view, act: act)
-                    .frame(width: control.reading == nil ? nil : control.widths.list(view))
-                if control.reading != nil {
+                ViewItems(control: control, view: view, listing: listing, act: act)
+                    .frame(width: reading == nil ? nil : control.widths.list(view))
+                if let reading {
                     Edge(width: control.widths.list(view)) { act(.list($0)) }
                     ReadingPane(
-                        reply: model.read, scroll: control.beside, hasKeys: control.focus == .beside,
+                        reply: model.read(of: reading), scroll: control.beside, hasKeys: control.focus == .beside,
                         pictures: pictures, act: act
                     )
-                    .id(control.reading)
+                    .id(reading)
                 }
             }
         }
@@ -93,7 +95,7 @@ struct MissionControlView: View {
             }
             .padding(.horizontal, 16).padding(.top, 10)
             .contentShape(Rectangle()).onTapGesture { act(.show(view)) }
-            ViewItems(control: control, view: view, act: act)
+            ViewItems(control: control, view: view, listing: control.listing(of: view), act: act)
         }
         .opacity(isFront ? 1 : 0.7)
         .background(Color(nsColor: .windowBackgroundColor))
@@ -255,12 +257,11 @@ private struct Ring: ViewModifier {
 private struct ViewItems: View {
     let control: MissionControl
     let view: Core.ViewId
+    let listing: MissionControl.Listing
     let act: (MissionControlView.Act) -> Void
 
-    private var sections: [MissionControl.Section] { control.sections(of: view) }
-
     var body: some View {
-        let sections = sections
+        let sections = listing.sections
         let isBoard = control.isBoard(view)
         GeometryReader { room in
             ScrollViewReader { scroll in
@@ -284,7 +285,7 @@ private struct ViewItems: View {
                         minWidth: room.size.width, minHeight: room.size.height, alignment: .topLeading)
                     .background(RightClick { act(.viewMenu(view)) })
                 }
-                .onChange(of: control.chosen(in: view)?.id, initial: true) { _, now in
+                .onChange(of: listing.chosen?.id, initial: true) { _, now in
                     if let now { scroll.scrollTo(now) }
                 }
             }
@@ -331,7 +332,7 @@ private struct ViewItems: View {
     private var hasKeys: Bool { view == control.front && control.focus == .list }
 
     private func isChosen(_ row: MissionControl.Row) -> Bool {
-        view == control.front && control.chosen(in: view)?.id == row.id
+        view == control.front && listing.chosen?.id == row.id
     }
 
     private func item(_ row: MissionControl.Row) -> ItemMouse {

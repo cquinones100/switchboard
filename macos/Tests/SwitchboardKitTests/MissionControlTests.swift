@@ -242,6 +242,16 @@ final class MissionControlTests: XCTestCase {
         XCTAssertEqual(chosen(control), "First")
     }
 
+    func testAListingHasAViewsRowsAndTheChosenOne() throws {
+        var control = try control()
+        control.open(Viewing(view: "prs", item: "b"))
+        let listing = control.listing(of: "prs")
+        XCTAssertEqual(listing.sections, control.sections(of: "prs"))
+        XCTAssertEqual(listing.chosen?.id, "b")
+        XCTAssertEqual(control.reading(beside: listing), .pr("acme/web#42"))
+        XCTAssertEqual(control.reading, .pr("acme/web#42"))
+    }
+
     func testWhatIsChosenStaysAsItsViewChanges() throws {
         var control = try control()
         control.show("inbox")

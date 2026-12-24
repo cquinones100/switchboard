@@ -89,12 +89,16 @@ final class ActionsTests: XCTestCase {
         var connection: Connection?
         var sent: [ToServer] = []
         var mission: MissionControlPresenter?
+        var parts = Core.Parts()
         var front = Actions.InFront()
         let actions = Actions(
             Actions.Outside(
                 send: { sent.append($0) }, openLink: { _ in }, show: { _ in },
                 window: { [stage] in stage }, welcomed: {}, end: { XCTFail("\($0)") },
-                leaveMission: { mission?.close() }, partsChanged: { mission?.hold($0) },
+                leaveMission: { mission?.close() }, partsChanged: {
+                    parts = $0
+                    mission?.hold($0)
+                },
                 changed: { client in
                     guard let tab = client?.inOrder.first else { return }
                     front = Actions.InFront(tab: tab.id, pane: tab.panes.first)
@@ -115,7 +119,7 @@ final class ActionsTests: XCTestCase {
             end: { _ in })
         actions.connect(to: server)
         let keyed = { (name: String) in Key(.named(name)) }
-        try wait("the views") { window.model.control.parts.views["settings"] != nil && front.pane != nil }
+        try wait("the views") { parts.views["settings"] != nil && front.pane != nil }
         actions.inFront = front
 
         // Return on a tab, and again: what is offered first goes to it.

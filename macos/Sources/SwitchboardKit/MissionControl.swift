@@ -107,6 +107,12 @@ public struct MissionControl: Equatable {
         }
     }
 
+    /// A view's rows under their headings, and which of them is chosen.
+    public struct Listing: Equatable {
+        public let sections: [Section]
+        public let chosen: Row?
+    }
+
     /// A view as the list of views names it.
     public struct Named: Equatable, Identifiable {
         public let id: Core.ViewId
@@ -318,8 +324,15 @@ public struct MissionControl: Equatable {
         return .setting(String(parts[1]))
     }
 
-    public func chosen(in view: Core.ViewId) -> Row? {
-        let rows = sections(of: view).flatMap(\.rows)
+    /// What drawing a view takes, its rows built once.
+    public func listing(of view: Core.ViewId) -> Listing {
+        let sections = sections(of: view)
+        return Listing(sections: sections, chosen: chosen(of: sections.flatMap(\.rows), in: view))
+    }
+
+    public func chosen(in view: Core.ViewId) -> Row? { listing(of: view).chosen }
+
+    private func chosen(of rows: [Row], in view: Core.ViewId) -> Row? {
         guard let place = places[view] else {
             // A split source lists its parts first, which may hold older ones.
             return view == Self.notifications ? Self.newest(of: rows) : rows.first
@@ -337,7 +350,10 @@ public struct MissionControl: Equatable {
     }
 
     /// What is read beside the view in front.
-    public var reading: Core.Target? { isAlone ? chosen(in: front)?.whole : nil }
+    public var reading: Core.Target? { isAlone ? reading(beside: listing(of: front)) : nil }
+
+    /// The same, of the listing of the view in front.
+    public func reading(beside listing: Listing) -> Core.Target? { isAlone ? listing.chosen?.whole : nil }
 
     /// The view that what is typed goes to.
     public var named: Core.ViewId? {
