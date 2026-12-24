@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mission control: Slack</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.desk{--pop:rgba(50,50,56,.94);--sel:rgba(255,255,255,.13);--win:#1e1e21;--side:rgba(44,44,50,.86);--pane:#16161a;--line:rgba(255,255,255,.09);--t:rgba(255,255,255,.88);--d:rgba(255,255,255,.55);--f:rgba(255,255,255,.32);--fill:rgba(255,255,255,.08);--card:#2a2a2e;--seg:#5b5b61;--blue:#0a84ff;--orange:#ff9f0a;--green:#30d158;--purple:#bf5af2;--red:#ff453a;--code:#dcdce0;
+width:1280px;height:1242px;position:relative;overflow:hidden;background:radial-gradient(120% 90% at 20% 0%,#45507a 0%,#2b2f4b 45%,#17182a 100%);font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',Inter,system-ui,sans-serif;font-size:13px;line-height:18px;color:var(--t);-webkit-font-smoothing:antialiased}
+.desk.light{--pop:rgba(250,250,252,.95);--sel:rgba(0,0,0,.1);--win:#fff;--side:rgba(238,238,243,.9);--pane:#fbfbfc;--line:rgba(0,0,0,.1);--t:rgba(0,0,0,.86);--d:rgba(0,0,0,.54);--f:rgba(0,0,0,.34);--fill:rgba(0,0,0,.055);--card:#fff;--seg:#fff;--blue:#007aff;--orange:#c86a00;--green:#1f9d42;--purple:#8e3fc7;--red:#d70015;--code:#2b2b30;background:radial-gradient(120% 90% at 20% 0%,#cfdcf5 0%,#b8c3e4 45%,#98a3c8 100%)}
+.desk *{box-sizing:border-box}
+.index{position:absolute;top:2px;right:24px;font-size:11px;line-height:16px;color:var(--d);text-decoration:none}
+.window{position:absolute;left:24px;top:24px;width:1232px;height:820px;border-radius:12px;background:var(--win);box-shadow:0 0 0 .5px rgba(0,0,0,.5),inset 0 0 0 .5px var(--line),0 24px 60px rgba(0,0,0,.42);display:flex;overflow:hidden}
+.side{width:268px;flex:none;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column}
+.lights{height:52px;flex:none;display:flex;align-items:center;gap:8px;padding:0 14px 0 20px}
+.lights i{width:12px;height:12px;border-radius:50%}
+.icon{width:28px;height:28px;border-radius:7px;display:flex;align-items:center;justify-content:center;color:var(--d)}
+.find{margin:0 12px 6px;height:28px;border-radius:7px;background:var(--fill);display:flex;align-items:center;gap:7px;padding:0 9px;color:var(--d)}
+.find kbd{margin-left:auto}
+kbd{font:500 11px/16px -apple-system,BlinkMacSystemFont,'SF Pro Text',Inter,sans-serif;color:var(--f);white-space:nowrap}
+.list{padding:0 10px;flex:1;overflow:hidden}
+.group{display:flex;align-items:center;height:26px;margin-top:8px;padding:0 10px;font-size:11px;font-weight:600;color:var(--d)}
+.group span{margin-left:auto;font-weight:500}
+.row{display:flex;gap:9px;height:44px;align-items:center;padding:0 10px;border-radius:8px}
+.row .st{width:16px;flex:none;display:flex;justify-content:center}
+.row .w{min-width:0;flex:1}
+.row b{display:block;font-weight:500;line-height:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row small{display:block;font-size:11px;line-height:15px;color:var(--d);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.foot{height:40px;flex:none;border-top:1px solid var(--line);display:flex;align-items:center;gap:8px;padding:0 20px;font-size:11px;color:var(--d)}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.bar{height:52px;flex:none;display:flex;align-items:center;padding:0 12px 0 18px;border-bottom:1px solid var(--line);gap:12px}
+.title{width:252px;flex:none}
+.title b{display:block;font-size:14px;font-weight:600;line-height:18px}
+.title small{display:block;font-size:11px;line-height:14px;color:var(--d);white-space:nowrap}
+.pop{position:absolute;border-radius:14px;background:var(--pop);backdrop-filter:blur(40px) saturate(1.6);box-shadow:0 0 0 .5px rgba(0,0,0,.5),inset 0 0 0 .5px var(--line),0 24px 60px rgba(0,0,0,.45);overflow:hidden}
+.item{display:flex;align-items:center;gap:10px;height:32px;margin:0 8px;padding:0 10px;border-radius:7px;white-space:nowrap}
+.item kbd{margin-left:auto}.item em{font-style:normal;color:var(--d);font-size:12px}
+.item.on{background:var(--blue);color:#fff}.item.on kbd,.item.on em{color:rgba(255,255,255,.85)}
+.item.off{color:var(--f)}
+.sep{height:1px;background:var(--line);margin:6px 18px}
+.btn{height:28px;padding:0 16px;border-radius:7px;background:var(--fill);display:flex;align-items:center;gap:8px;font-weight:500}
+.btn.go{background:var(--blue);color:#fff}.btn.go kbd{color:rgba(255,255,255,.85)}
+.read{flex:1;min-height:0;display:flex;background:var(--win)}
+.col{flex:1;min-width:0;padding:20px 26px;overflow:hidden}
+.facts{width:264px;flex:none;border-left:1px solid var(--line);padding:18px 18px;overflow:hidden;font-size:12px}
+h2{margin:0;font-size:20px;line-height:26px;font-weight:700}
+.sub{color:var(--d);margin:4px 0 0}.sub b{font-weight:500;color:var(--t)}
+.state{display:flex;align-items:center;gap:8px;margin:12px 0 16px;flex-wrap:wrap}
+.chip{height:20px;padding:0 8px;border-radius:10px;display:inline-flex;align-items:center;font-size:11px;font-weight:600;background:var(--fill)}
+.green{color:var(--green)}.red{color:var(--red)}.orange{color:var(--orange)}.purple{color:var(--purple)}.dim{color:var(--d)}
+.said{border-radius:11px;background:var(--card);box-shadow:0 0 0 .5px var(--line);padding:12px 14px;margin-bottom:12px;line-height:20px}
+.said.on{box-shadow:0 0 0 2px var(--blue)}
+.by{display:flex;align-items:center;gap:7px;margin-bottom:6px;line-height:20px}.by b{font-weight:600}.by span{color:var(--d)}.by kbd{margin-left:auto}
+.face{width:20px;height:20px;flex:none;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#fff;font-style:normal}
+.a{background:#8e5bd0}.p{background:#c0567a}.y{background:#3f7fc4}.l{background:#3d8f6a}
+.at{display:block;font:11.5px/18px 'SF Mono','JetBrains Mono',monospace;background:var(--pane);border-radius:6px;padding:6px 9px;margin:2px 0 8px;color:var(--code);white-space:pre;overflow:hidden}
+.reply{border-left:2px solid var(--line);padding-left:11px;margin-top:9px}
+.said p{margin:0 0 8px}.said p:last-child{margin:0}
+.lab{display:flex;font-size:11px;font-weight:600;color:var(--d);margin:16px 0 5px}.lab:first-child{margin-top:0}.lab span{margin-left:auto;font-weight:500}
+.f{display:flex;align-items:center;gap:7px;height:24px;white-space:nowrap}.f>span:first-of-type{min-width:0;overflow:hidden;text-overflow:ellipsis}.f>.end{margin-left:auto;flex:none}
+.f .k{width:66px;flex:none;color:var(--d)}
+.m{width:12px;flex:none;text-align:center;font-weight:700}
+.row{height:30px}.row.on{background:var(--sel)}
+.split{flex:1;display:flex;min-height:0}
+.lst{flex:none;border-right:1px solid var(--line);padding:8px 12px;overflow:hidden}
+.det{flex:1;min-width:0;padding:20px 24px;overflow:hidden}
+.ring{box-shadow:0 0 0 2.5px var(--blue)!important}
+.kan{display:flex;gap:10px}.kan>div{flex:1;min-width:0}
+.kh{display:flex;font-weight:600;color:var(--d);padding:0 4px 9px;font-size:12px}.kh span{margin-left:auto;font-weight:500}
+.crd{border-radius:10px;background:var(--card);box-shadow:0 0 0 .5px var(--line),0 1px 3px rgba(0,0,0,.2);padding:10px 11px;margin-bottom:10px;font-size:12px;line-height:16px;color:var(--d)}
+.crd b{display:block;font-weight:600;color:var(--t);margin-bottom:3px}
+.top{display:flex;gap:6px;margin-bottom:3px;font-size:11px}.top>:last-child:not(:first-child){margin-left:auto}
+.prog{height:4px;border-radius:2px;background:var(--fill);margin-top:8px;overflow:hidden}.prog i{display:block;height:4px;border-radius:2px;background:var(--blue)}
+.ln{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:8px;margin-bottom:2px}
+.ln .w{flex:1;min-width:0}.ln b{display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ln small{display:block;font-size:11px;line-height:15px;color:var(--d);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ln .end{flex:none;font-size:11px;color:var(--d);text-align:right}
+.ln.ring{background:var(--sel)}
+.sym{width:18px;height:18px;flex:none;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#fff;font-style:normal}
+.app{width:28px;height:28px;flex:none;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;font-size:14px;font-weight:600;color:#fff;font-style:normal}
+table{border-collapse:separate;border-spacing:0;width:100%;table-layout:fixed}
+th{text-align:left;font-size:11px;font-weight:500;color:var(--d);height:26px;border-bottom:1px solid var(--line);padding:0 10px;white-space:nowrap}
+td{height:30px;padding:0 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12.5px}
+tr.alt td{background:rgba(255,255,255,.03)}
+tr.on td{background:var(--sel);box-shadow:inset 0 2.5px 0 var(--blue),inset 0 -2.5px 0 var(--blue)}
+tr.on td:first-child{box-shadow:inset 2.5px 2.5px 0 var(--blue),inset 0 -2.5px 0 var(--blue);border-radius:7px 0 0 7px}
+tr.on td:last-child{box-shadow:inset 0 2.5px 0 var(--blue),inset -2.5px -2.5px 0 var(--blue);border-radius:0 7px 7px 0}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.sw{width:32px;height:19px;border-radius:10px;background:var(--green);display:inline-block;position:relative;vertical-align:middle;flex:none}.sw:after{content:'';position:absolute;right:2px;top:2px;width:15px;height:15px;border-radius:50%;background:#fff}
+.sw.no{background:var(--seg)}.sw.no:after{right:auto;left:2px}
+.popup{height:22px;padding:0 6px 0 9px;border-radius:6px;background:var(--seg);display:inline-flex;align-items:center;gap:8px;font-size:12px;flex:none}.popup:after{content:'⌃⌄';font-size:8px;letter-spacing:-1px;color:var(--t)}
+.field{height:22px;border-radius:5px;background:var(--pane);box-shadow:0 0 0 1px var(--line);padding:0 8px;display:inline-flex;align-items:center;font-size:12px;color:var(--d);flex:none}
+.mono{font:11.5px/18px 'SF Mono','JetBrains Mono',ui-monospace,monospace;color:var(--code);white-space:pre;font-variant-ligatures:none}
+.mono .hot{margin:0 -16px;padding:0 16px;background:rgba(255,69,58,.18)}.mono div{min-height:18px}
+.panel{border-radius:10px;background:var(--card);box-shadow:0 0 0 .5px var(--line);padding:11px 14px;line-height:19px}
+.h{font-size:11px;font-weight:600;color:var(--d);margin:16px 0 6px;display:flex}.h span{margin-left:auto;font-weight:500}
+.blue{color:var(--blue)}.fnt{color:var(--f)}
+.g{background:#4a8f52}.b{background:#a86a2b}
+.under{position:absolute;top:866px;font-size:12px;font-weight:600;color:var(--d)}
+.under kbd{color:var(--d);margin-right:4px}
+.menu{padding:7px 0;top:892px;backdrop-filter:none}.menu .item{height:28px}
+.big{font-size:19px;line-height:25px;font-weight:700;margin:0}
+.btns{display:flex;gap:8px;margin-top:14px}
+</style>
+</helmet>
+<div class="desk {{mode}}">
+<a class="index" href="Index.dc.html">index</a>
+<div class="window">
+<div class="side" style="width:212px"><div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div><div class="list">
+<div class="group">Work</div><div class="row"><b style="flex:1">Tabs</b><span style="font-size:12px;color:var(--orange)">3</span></div><div class="row"><b style="flex:1">Landing</b><span style="font-size:12px;color:var(--d)">7</span></div><div class="row"><b style="flex:1">Autopilot</b><span style="font-size:12px;color:var(--d)">2</span></div><div class="row"><b style="flex:1">Routines</b><span style="font-size:12px;color:var(--d)">2:30</span></div><div class="row"><b style="flex:1">Reopen</b><span style="font-size:12px;color:var(--d)"></span></div>
+<div class="group">Code</div><div class="row"><b style="flex:1">PRs</b><span style="font-size:12px;color:var(--orange)">2</span></div><div class="row"><b style="flex:1">Tickets</b><span style="font-size:12px;color:var(--d)">6</span></div><div class="row"><b style="flex:1">CI</b><span style="font-size:12px;color:var(--red)">1</span></div>
+<div class="group">Day</div><div class="row"><b style="flex:1">Calendar</b><span style="font-size:12px;color:var(--d)">3:00</span></div><div class="row"><b style="flex:1">Reminders</b><span style="font-size:12px;color:var(--orange)">1</span></div><div class="row on"><b style="flex:1">Slack</b><span style="font-size:12px;color:var(--d)">2</span></div><div class="row"><b style="flex:1">Inbox</b><span style="font-size:12px;color:var(--d)">4</span></div><div class="row"><b style="flex:1">Notifications</b><span style="font-size:12px;color:var(--d)">9</span></div>
+<div class="group">System</div><div class="row"><b style="flex:1">Usage</b><span style="font-size:12px;color:var(--d)"></span></div><div class="row"><b style="flex:1">Resources</b><span style="font-size:12px;color:var(--d)"></span></div><div class="row"><b style="flex:1">Settings</b><span style="font-size:12px;color:var(--d)"></span></div><div class="row"><b style="flex:1">Keys</b><span style="font-size:12px;color:var(--d)"></span></div>
+</div>
+<div class="foot">Back to Tab 2<kbd style="margin-left:auto">⌥Space</kbd></div></div>
+<div class="main"><div class="bar"><div class="title" style="flex:1;width:auto;min-width:0"><b>Slack</b><small>2 threads with new replies · looked 2 minutes ago</small></div><div class="find" style="margin:0;width:200px"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="5" cy="5" r="3.6"></circle><path d="M8 8l3 3"></path></svg>Filter<kbd>/</kbd></div><div class="icon" style="width:auto;padding:0 8px;gap:7px">•••<kbd>M</kbd></div></div>
+<div class="split"><div class="lst" style="width:188px;padding:10px 8px"><div class="ln" style="padding:4px 10px;"><span class="dim">@</span><b style="flex:1;font-weight:700">Mentions</b><span class="chip" style="height:17px;">1</span></div><div class="ln" style="padding:4px 10px;"><span class="dim">≡</span><b style="flex:1;font-weight:700">Threads</b><span class="chip" style="height:17px;">1</span></div><div class="ln" style="padding:4px 10px;"><span class="dim">◷</span><b style="flex:1;font-weight:400">Reminders</b></div><div class="group">Channels</div><div class="ln" style="padding:4px 10px;background:var(--sel)"><b style="flex:1;font-weight:700"># web-app</b><span class="chip" style="height:17px;background:var(--blue);color:#fff">5</span></div><div class="ln" style="padding:4px 10px;"><b style="flex:1;font-weight:700"># design</b><span class="chip" style="height:17px;">1</span></div><div class="ln" style="padding:4px 10px;"><b style="flex:1;font-weight:700"># landing</b><span class="chip" style="height:17px;">1</span></div><div class="ln" style="padding:4px 10px;"><b style="flex:1;font-weight:700"># deploys</b><span class="chip" style="height:17px;">2</span></div><div class="ln" style="padding:4px 10px;"><b style="flex:1;font-weight:400"># oncall</b></div><div class="group">Direct Messages</div><div class="ln" style="padding:4px 10px;"><i class="face b" style="width:16px;height:16px;font-size:8px">B</i><b style="flex:1;font-weight:700">Ben</b><span class="chip" style="height:17px;">1</span></div><div class="ln" style="padding:4px 10px;"><i class="face p" style="width:16px;height:16px;font-size:8px">P</i><b style="flex:1;font-weight:700">Priya, Sam</b><span class="chip" style="height:17px;">2</span></div><div class="dim" style="font-size:11px;padding:12px 10px;line-height:16px">Older messages stay in Slack.</div></div>
+<div class="lst" style="width:372px;padding:10px"><div style="display:flex;padding:2px 10px 8px"><b style="font-weight:700;font-size:15px"># web-app</b><span class="dim" style="margin-left:auto;font-size:11px">Oldest first</span></div><div class="ln" style="align-items:flex-start;padding:9px 10px"><i class="face g" style="width:32px;height:32px;font-size:16px">A</i><div class="w"><div style="display:flex"><b style="font-weight:600">Alex</b><span class="end" style="margin-left:auto">2h</span></div><div style="line-height:18px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">Checkout e2e is flaky again on the slow runner</div><div style="display:flex;align-items:center;gap:4px;margin-top:4px;font-size:11px" class="dim"><i class="face b" style="width:16px;height:16px;font-size:8px">B</i><i class="face l" style="width:16px;height:16px;font-size:8px">L</i><span class="blue" style="font-weight:600;margin-left:3px">4 replies</span></div></div></div><div class="ln" style="align-items:flex-start;padding:9px 10px"><i class="face g" style="width:32px;height:32px;font-size:16px">S</i><div class="w"><div style="display:flex"><b style="font-weight:600">Sam</b><span class="end" style="margin-left:auto">40m</span></div><div style="line-height:18px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">web-app PR 2031 is on test; release notes are in the thread</div></div></div><div class="ln" style="align-items:flex-start;padding:9px 10px"><i class="face l" style="width:32px;height:32px;font-size:16px">L</i><div class="w"><div style="display:flex"><b style="font-weight:600">Lee</b><span class="end" style="margin-left:auto">12m</span></div><div style="line-height:18px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">Retry banner copy: "Try again" or "Retry"? The banner has room for either.</div><div style="display:flex;align-items:center;gap:4px;margin-top:4px;font-size:11px" class="dim"><i class="face a" style="width:16px;height:16px;font-size:8px">A</i><i class="face p" style="width:16px;height:16px;font-size:8px">P</i><i class="face y" style="width:16px;height:16px;font-size:8px">Y</i><span class="blue" style="font-weight:600;margin-left:3px">7 replies</span><span class="chip blue" style="height:16px;margin-left:4px">2 new</span></div></div></div><div class="ln ring" style="align-items:flex-start;padding:9px 10px"><i class="face a" style="width:32px;height:32px;font-size:16px">A</i><div class="w"><div style="display:flex"><b style="font-weight:600">Ana</b><span class="end" style="margin-left:auto">1m</span></div><div style="line-height:18px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">@you can you look at the RSVP menu before the 3:00 review? It closes whenever…</div><div style="display:flex;align-items:center;gap:4px;margin-top:4px;font-size:11px" class="dim"><i class="face b" style="width:16px;height:16px;font-size:8px">B</i><i class="face a" style="width:16px;height:16px;font-size:8px">A</i><i class="face p" style="width:16px;height:16px;font-size:8px">P</i><span class="blue" style="font-weight:600;margin-left:3px">3 replies</span><span class="chip blue" style="height:16px;margin-left:4px">3 new</span></div></div></div></div>
+<div style="flex:1;min-width:0;display:flex;flex-direction:column"><div style="padding:12px 18px 10px;border-bottom:1px solid var(--line)"><b style="font-weight:700;font-size:15px">Thread</b>&nbsp;<span class="dim" style="font-size:12px"># web-app · 3 replies</span></div><div style="flex:1;padding:14px 18px 0;overflow:hidden"><div style="display:flex;gap:10px;margin-bottom:13px"><i class="face a" style="width:32px;height:32px;font-size:16px">A</i><div style="min-width:0;line-height:19px;flex:1"><b style="font-weight:600">Ana</b>&nbsp;<span class="dim" style="font-size:11px">4m</span><div><span style="background:rgba(10,132,255,.28);border-radius:4px;padding:0 3px">@you</span> can you look at the RSVP menu before the 3:00 review? It closes whenever the calendar refreshes.<div style="margin-top:8px;width:250px;border-radius:9px;background:linear-gradient(135deg,#3c4a78,#26304f);padding:14px;position:relative;height:128px"><div style="border-radius:7px;background:rgba(20,22,30,.86);padding:9px 11px;font-size:11px;line-height:16px;width:150px"><b style="font-weight:600">Design review</b><br><span class="dim">Fri 3:00 PM</span><br>Going<br>Maybe</div><span style="position:absolute;right:12px;bottom:12px;width:32px;height:32px;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;text-align:center;line-height:32px;font-size:12px">▶</span></div><span class="dim" style="font-size:11px">recording.mov · 0:14</span></div></div></div><div style="display:flex;align-items:center;gap:8px;margin:0 0 12px;font-size:11px;font-weight:600;color:var(--red)">New<i style="flex:1;height:1px;background:var(--red);opacity:.5"></i></div><div style="display:flex;gap:10px;margin-bottom:13px"><i class="face b" style="width:32px;height:32px;font-size:16px">B</i><div style="min-width:0;line-height:19px;flex:1"><b style="font-weight:600">Ben</b>&nbsp;<span class="dim" style="font-size:11px">3m</span><div>I see it too: the refresh rebuilds the menu.</div></div></div><div style="display:flex;gap:10px;margin-bottom:13px"><i class="face a" style="width:32px;height:32px;font-size:16px">A</i><div style="min-width:0;line-height:19px;flex:1"><b style="font-weight:600">Ana</b>&nbsp;<span class="dim" style="font-size:11px">2m</span><div>Steps are in WEB-142, assigned to you.</div></div></div><div style="display:flex;gap:10px;margin-bottom:13px"><i class="face p" style="width:32px;height:32px;font-size:16px">P</i><div style="min-width:0;line-height:19px;flex:1"><b style="font-weight:600">Priya</b>&nbsp;<span class="dim" style="font-size:11px">1m</span><div>Could it wait until after the review?</div></div></div>
+<div class="h" style="margin-top:4px">From Your Work</div><div class="f"><i class="m dim" style="font-style:normal">○</i><span>WEB-142 Fix the RSVP menu</span><span class="end dim">No tab yet</span></div></div>
+<div style="margin:0 18px 16px;border-radius:10px;background:var(--card);box-shadow:0 0 0 1px var(--line);padding:9px 12px"><div class="fnt">Reply in Ana's thread</div><div style="display:flex;align-items:center;margin-top:8px;font-size:11px" class="dim">As you, in # web-app<div class="btn go" style="margin-left:auto;height:24px;padding:0 12px;font-size:12px;opacity:.5">Send<kbd>⌘↩</kbd></div></div></div></div></div>
+<div class="foot" style="gap:18px"><span>Actions <kbd>↩</kbd></span><span>Move <kbd>J K</kbd></span><span>Section, threads, thread <kbd>H L</kbd></span><span>Reply <kbd>⇥</kbd></span><span>The view's menu <kbd>M</kbd></span></div>
+</div>
+</div>
+<div class="under" style="left:36px"><kbd>↩</kbd>The chosen thread</div>
+<div class="pop menu" style="left:24px;width:380px"><div class="item on">Open it in Slack<kbd>↩</kbd></div><div class="item">Play its video or show its picture</div><div class="item">Reply in Ana's thread</div><div class="item">Reply in #web-app</div><div class="item">Open a tab for it</div><div class="item">Send it to a tab</div><div class="item">Paste it into a tab</div><div class="item">Ask Claude where to send this</div><div class="item">Copy its link</div><div class="item">Dismiss it, until its thread gets a reply</div><div class="item">Dismiss every message shown</div></div>
+<div class="under" style="left:440px"><kbd>M</kbd>The view's menu</div>
+<div class="pop menu" style="left:428px;width:340px"><div class="item on">Dismiss every message shown<kbd>↩</kbd></div><div class="item">Mark every message shown read in Slack</div><div class="item">Check Slack again</div><div class="item">Several views at once…</div><div class="item">This view's settings</div></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1242}}'>
+class Component extends DCLogic {
+renderVals() {
+// A LOOK OF THE MAC'S OWN, as boards 249 and 250; under the window, the menus Return and M open, whole.
+const mode = 'dark';
+return { mode };
+}
+}
+</script>
+</body>
+</html>
