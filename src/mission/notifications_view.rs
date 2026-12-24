@@ -563,7 +563,7 @@ impl Server {
     pub(crate) fn notifications_data(&mut self, look: &NoticeLook) -> Option<ViewData> {
         if Self::notice_history_on() {
             let notices = self.part::<Notices>();
-            let entries = notices.history.newest_first();
+            let entries = notices.kept();
             let folded = &self.part::<MissionState>().notice_folded;
             let items = history::grouped(
                 look.matches(
@@ -571,10 +571,6 @@ impl Server {
                         .iter()
                         // Every kind: by source, the headings take the
                         // kinds' place.
-                        .map(|e| {
-                            let list = notices.list.get(&e.source);
-                            history::as_listed(e, list.map(Vec::as_slice))
-                        })
                         .enumerate()
                         .filter(|(at, e)| *at < look.most || e.sidebar == Sidebar::Shown)
                         .map(|(_, e)| {
@@ -584,9 +580,9 @@ impl Server {
                             let mut row = if !look.shown && look.text.trim().is_empty()
                                 || !look.whole && folded.contains(group)
                             {
-                                history::folded_row_of(&e)
+                                history::folded_row_of(e)
                             } else {
-                                history::row_of(&e)
+                                history::row_of(e)
                             };
                             // One still shown whose words changed since
                             // it came ranks by the change, as the

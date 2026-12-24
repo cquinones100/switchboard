@@ -4,12 +4,13 @@
 //! it is known, and the changed days written on the tick, one write at a
 //! time, all off the server's task but the recording itself.
 
-use crate::settings::Key;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
 use super::super::history::{self, Entry, Sidebar};
 use crate::mux::part::{Ctx, Part};
 use crate::mux::server::{Event, Server};
+use crate::settings::Key;
 use crate::{settings, util};
 
 impl Server {
@@ -171,6 +172,22 @@ pub struct Notices {
 
 /// The history's changed days written.
 struct Written;
+
+impl Notices {
+    /// The kept notifications, the newest first, each as the sidebar has it
+    /// now: what the Notifications view lists and counts.
+    pub fn kept(&self) -> Vec<Cow<'_, Entry>> {
+        let mut kept = Vec::new();
+        for e in self.history.newest_first() {
+            let list = self.list.get(&e.source);
+            kept.push(crate::mission::history::as_listed(
+                e,
+                list.map(Vec::as_slice),
+            ));
+        }
+        kept
+    }
+}
 
 impl Part for Notices {
     fn name(&self) -> &'static str {

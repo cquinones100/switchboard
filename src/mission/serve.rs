@@ -1094,8 +1094,9 @@ impl Server {
                 .diagrams
                 .not_drawn(crate::status::theme::light()),
             notice_counts: Self::notice_history_on().then(|| {
+                let kept = self.part::<Notices>().kept();
                 super::history::counts(
-                    &self.part::<Notices>().history.newest_first(),
+                    &kept.iter().map(|e| &**e).collect::<Vec<_>>(),
                     util::local_now().date(),
                     &jiff::tz::TimeZone::system(),
                 )
