@@ -8,6 +8,7 @@ import XCTest
 /// real server, over a window that puts none of them on the screen.
 final class ActionsTests: XCTestCase {
     private final class Stage: NSWindow {
+        override func makeKeyAndOrderFront(_ sender: Any?) {}
         override func addChildWindow(_ child: NSWindow, ordered place: NSWindow.OrderingMode) {}
         override func beginSheet(
             _ sheet: NSWindow, completionHandler handler: ((NSApplication.ModalResponse) -> Void)? = nil
@@ -83,16 +84,89 @@ final class ActionsTests: XCTestCase {
     }
     private let (enter, escape): (UInt16, UInt16) = (36, 53)
 
+    func testMissionControlsMenusDoWhatTheServerOffers() throws {
+        let server = try startServer()
+        var connection: Connection?
+        var sent: [ToServer] = []
+        var mission: MissionControlWindow?
+        let actions = Actions(
+            Actions.Outside(
+                send: { sent.append($0) }, openLink: { _ in }, show: { _ in },
+                window: { [stage] in stage }, welcomed: {}, end: { XCTFail("\($0)") },
+                leaveMission: { mission?.close() }, partsChanged: { mission?.hold($0) }))
+        let kept = try XCTUnwrap(UserDefaults(suiteName: home.lastPathComponent))
+        defer { kept.removePersistentDomain(forName: home.lastPathComponent) }
+        let window = MissionControlWindow(
+            MissionControlWindow.Outside(
+                send: { sent.append($0) }, actions: actions, keys: { nil },
+                showWorkspace: {}, openLink: { _ in }),
+            pictures: Pictures(), in: stage, kept: kept)
+        mission = window
+        connection = Connection(
+            to: server, size: GridSize(cols: 90, rows: 24, xpixel: 1440, ypixel: 840), home: home,
+            receive: { if case .screen(let screen) = $0 { actions.inFront = .init(tab: screen.tab, pane: screen.pane) } },
+            end: { _ in })
+        actions.connect(to: server)
+        let keyed = { (name: String) in Key(.named(name)) }
+        try wait("the views") { window.model.control.parts.views["settings"] != nil }
+
+        // Return on a tab, and again: what is offered first goes to it.
+        window.open(Viewing(view: "tabs"))
+        window.press(keyed("Enter"))
+        try wait("its menu") { window.menu?.model.menu.options != nil }
+        let words = try XCTUnwrap(window.menu?.model.menu.options).map(\.words)
+        XCTAssertEqual(words.first, "Go to the tab")
+        XCTAssertTrue(words.contains("Flag the tab"), "\(words)")
+        XCTAssertFalse(words.contains("End the pane"))
+        let tab = try XCTUnwrap(actions.inFront.tab)
+        XCTAssertEqual(window.menu?.panel.press(try key(enter)), true)
+        XCTAssertNil(window.menu)
+        XCTAssertEqual(sent.suffix(3), [.viewing(nil), .closedViews, .open(tab: tab)])
+
+        // The next one that needs you is the server's to find.
+        window.open(Viewing(view: "tabs"))
+        window.press(Key(.char("m")))
+        try wait("the tabs' menu") { window.menu?.model.menu.options != nil }
+        let next = window.menu?.model.menu.options?.firstIndex { $0.words == "Go to the next tab that needs you" }
+        for _ in 0..<(try XCTUnwrap(next)) { _ = window.menu?.panel.press(try key(125)) }
+        XCTAssertEqual(window.menu?.panel.press(try key(enter)), true)
+        XCTAssertEqual(sent.suffix(3), [.viewing(nil), .closedViews, .run("next-needs-you")])
+
+        // The view's settings, one of them changed in a form.
+        window.open(Viewing(view: "usage"))
+        window.press(Key(.char("m")))
+        try wait("the view's menu") { window.menu?.model.menu.options != nil }
+        let all = try XCTUnwrap(window.menu?.model.menu.options)
+        XCTAssertEqual(all.suffix(2).map(\.words), ["Several views at once…", "This view's settings"])
+        for _ in 1..<all.count { _ = window.menu?.panel.press(try key(125)) }
+        XCTAssertEqual(window.menu?.panel.press(try key(enter)), true)
+        XCTAssertEqual(window.model.control.viewing.view, "settings")
+        XCTAssertEqual(window.model.control.viewing.filter, window.model.control.title(of: "usage"))
+        XCTAssertEqual(sent.last, .viewing(window.model.control.viewing))
+        let row = try XCTUnwrap(window.model.control.chosen(in: "settings"))
+        guard case .setting = row.target else { return XCTFail("\(row)") }
+        window.press(keyed("Enter"))
+        try wait("the setting's menu") { window.menu?.model.menu.options?.isEmpty == false }
+        XCTAssertEqual(window.menu?.panel.press(try key(enter)), true)
+        XCTAssertEqual(actions.form?.model.form.action, "set")
+        window.close()
+        XCTAssertEqual(sent.suffix(2), [.viewing(nil), .closedViews])
+        actions.stop()
+        connection?.close()
+    }
+
     func testAnActionIsFoundAskedForAndAnsweredByTheKeyboard() throws {
         let server = try startServer()
         var connection: Connection?
         var sent: [ToServer] = []
         var isWelcome = false
+        var parts = Core.Parts()
         let actions = Actions(
             Actions.Outside(
                 send: { sent.append($0) }, openLink: { _ in }, show: { _ in },
                 window: { [stage] in stage }, welcomed: { isWelcome = true },
-                end: { XCTFail("\($0)") }))
+                end: { XCTFail("\($0)") }, leaveMission: { sent.append(.viewing(nil)) },
+                partsChanged: { parts = $0 }))
         connection = Connection(
             to: server, size: GridSize(cols: 90, rows: 24, xpixel: 1440, ypixel: 840), home: home,
             receive: { message in
@@ -166,6 +240,8 @@ final class ActionsTests: XCTestCase {
         guard case .command(let name) = row.does else { return XCTFail("\(row)") }
         _ = palette.panel.press(try key(enter))
         XCTAssertEqual(sent.suffix(2), [.picked(name), .run(name)])
+        XCTAssertTrue(parts.hasViews)
+        XCTAssertEqual(parts.tabs.count, 1)
 
         // The server gone, nothing is left that only it would run.
         actions.openPalette()

@@ -591,6 +591,7 @@ impl Ctx for Server {
         fn sidebar_focused(session: &str) -> bool;
         fn sidebar_all_tabs() -> Vec<crate::sidebar::TabModel>;
         fn latest_client() -> Option<ClientId>;
+        fn own_view_in_front(client: ClientId) -> Option<&str>;
         fn pane_dir(pane: PaneId) -> Option<PathBuf>;
         fn view_dir(tab: TabId, pane: PaneId) -> crate::mux::pane_dir::ViewDir;
         fn tab_dirs(tab: TabId) -> Vec<PathBuf>;
@@ -699,6 +700,7 @@ impl Ctx for Server {
             opened: Opened,
         ) -> anyhow::Result<(TabId, PaneId)>;
         fn mission_note(client: ClientId, note: String);
+        fn own_view_shown(client: ClientId) -> Option<(crate::mission::views::View, Option<usize>)>;
         fn set_notices(source: &str, items: Vec<crate::items::Item>);
         fn set_tab_opt(tab: TabId, name: &str, value: Option<&str>);
         fn pass_graphics(tab: TabId, commands: Vec<Vec<u8>>);

@@ -23,7 +23,7 @@ final class MenuBarTests: XCTestCase {
             #"{"code":{"Char":"\#(c)"},"mods":{"shift":false,"alt":true,"ctrl":false}}"#
         }
         let pairs = bound.map { "[\(key($0)),\(key($0))]" }.joined(separator: ",")
-        let json = #"{"meta":"\#(meta)","kept":[\#(key("w"))],"bound":[\#(pairs)],"palette":{"key":\#(key("p")),"written":"⌥P"}}"#
+        let json = #"{"meta":"\#(meta)","kept":[\#(key("w"))],"bound":[\#(pairs)],"edges":[],"palette":{"key":\#(key("p")),"written":"⌥P"}}"#
         return try JSONDecoder().decode(KeyTable.self, from: Data(json.utf8))
     }
 

@@ -14,6 +14,8 @@ final class MissionWindow: NSObject, NSWindowDelegate {
     private let content: KeyView
     private var boxes: BoxPresenter?
     var resized: () -> Void = {}
+    /// It has the keys.
+    var tookKeys: () -> Void = {}
     /// It is about to go, with whatever is still over it.
     var closing: (NSWindow) -> Void = { _ in }
 
@@ -75,7 +77,10 @@ final class MissionWindow: NSObject, NSWindowDelegate {
         window.makeFirstResponder(content)
     }
 
-    func windowDidBecomeKey(_ notification: Notification) { typing.send(.front(.mission)) }
+    func windowDidBecomeKey(_ notification: Notification) {
+        tookKeys()
+        typing.send(.front(.mission))
+    }
     func windowDidResize(_ notification: Notification) {
         boxes?.layOut()
         resized()

@@ -1,0 +1,313 @@
+import XCTest
+
+@testable import SwitchboardKit
+
+/// What mission control lists and what its keys do, from parts as the server
+/// sends them.
+final class MissionControlTests: XCTestCase {
+    private func tab(_ id: Int, _ name: String, in group: String, at place: Int, more: String = "") -> String {
+        """
+        {"id":\(id),"number":\(id),"name":"\(name)","session":"main","repository":"web","group":"\(group)",
+         "place":\(place),"claude":"idle","badge":"idle","says":"Reads \(name)","seen":true,"flagged":false,
+         "directory":"/home/sam/web","panes":[\(id * 10)]\(more)}
+        """
+    }
+
+    private func item(_ id: String, _ title: String, more: String = "") -> String {
+        """
+        {"id":"\(id)","title":"\(title)","detail":"about \(id)","state":"idle","search_text":"word-\(id)","offers":[]\(more)}
+        """
+    }
+
+    private func view(
+        _ id: String, under heading: String, needs: Int = 0, groups: [(String, [String])] = [],
+        standing: String = #"{"type":"loaded"}"#, more: String = ""
+    ) -> String {
+        let groups = groups.map { #"{"title":"\#($0.0)","items":[\#($0.1.joined(separator: ","))]}"# }
+        return """
+            {"id":"\(id)","heading":"\(heading)","title":"\(id.uppercased())","line":"a line","needs_you":\(needs),
+             "state":"idle","groups":[\(groups.joined(separator: ","))],"offers":[],"standing":\(standing)\(more)}
+            """
+    }
+
+    private func parts(_ views: [String], listed: [String]) throws -> Core.Parts {
+        let tabs = [
+            tab(1, "planning", in: "working", at: 0), tab(2, "note ids", in: "needs", at: 0, more: #","pr":"acme/web#41""#),
+            tab(3, "review", in: "needs", at: 1), tab(4, "handoff", in: "working", at: 1),
+        ]
+        let groups = #"[{"key":"needs","name":"Needs you"},{"key":"working","name":"Working"}]"#
+        let pr = """
+            {"id":"acme/web#41","title":"Keep IDs","url":"","line":"","state":"open","in_merge_queue":false,
+             "review":"changes_asked","checks":{"passed":3,"failed":0,"running":0},"read":{"reading":false}}
+            """
+        let prompt = """
+            {"id":"p","pane":30,"before_session":false,"question":"Which fixture?","options":[],"several":false,
+             "steps":[],"answers":[]}
+            """
+        var parts = Core.Parts()
+        parts.listed = listed
+        for part in [
+            #"{"type":"tabs","groups":\#(groups),"tabs":[\#(tabs.joined(separator: ","))]}"#,
+            #"{"type":"prs","prs":[\#(pr)]}"#, #"{"type":"prompts","prompts":[\#(prompt)]}"#,
+            #"{"type":"settings","settings":[{"name":"slack","category":"Views","words":"Slack","detail":"","kind":"on_off","choices":[],"value":false,"scope":"everywhere"}]}"#,
+            #"{"type":"views","views":[\#(views.joined(separator: ","))]}"#,
+        ] {
+            parts.hold(try Core.decoder.decode(Core.Holds.self, from: Data(part.utf8)))
+        }
+        return parts
+    }
+
+    private func control() throws -> MissionControl {
+        let prs = view(
+            "prs", under: "Code", needs: 1,
+            groups: [
+                ("Needs you", [item("a", "PR a", more: #","pr":"acme/web#41""#)]),
+                ("Landing", [item("b", "PR b", more: #","pr":"acme/web#42""#)]),
+            ])
+        let inbox = view(
+            "inbox", under: "Day", groups: [("Today", [item("x", "Hello"), item("y", "Bye")]), ("Before", [item("z", "Old")])])
+        let failed = view("ci", under: "Code", standing: #"{"type":"needs_setup","words":"Sign in to GitHub"}"#)
+        let autopilot = view("autopilot", under: "Work")
+        let settings = view(
+            "settings", under: "System", groups: [("Views", [item("setting:slack", "Slack"), item("file", "A file")])])
+        var control = MissionControl()
+        control.hold(
+            try parts(
+                [settings, prs, inbox, failed, autopilot],
+                listed: ["autopilot", "prs", "ci", "landing", "inbox", "settings"]))
+        return control
+    }
+
+    @discardableResult
+    private func press(_ keys: String..., in control: inout MissionControl) -> MissionControl.Effect? {
+        var effect: MissionControl.Effect?
+        let named: [String: Key] = [
+            "enter": Key(.named("Enter")), "esc": Key(.named("Esc")), "tab": Key(.named("Tab")),
+            "C-w": Key(.char("w"), Mods(ctrl: true)), "C-d": Key(.char("d"), Mods(ctrl: true)),
+            "M-]": Key(.char("]"), Mods(alt: true)), "M-1": Key(.char("1"), Mods(alt: true)),
+            "M-w": Key(.char("w"), Mods(alt: true)), "S-F10": Key(.function(10), Mods(shift: true)),
+        ]
+        for key in keys {
+            effect = named[key].map { control.press($0) } ?? KeyMap.keys(typing: key).reduce(nil) { control.press($1) }
+        }
+        return effect
+    }
+
+    private func chosen(_ control: MissionControl) -> String? { control.chosen(in: control.front)?.title }
+
+    func testTheViewsAreListedUnderTheirHeadingsWithTabsFirst() throws {
+        let control = try control()
+        XCTAssertEqual(control.headings.map(\.title), ["Work", "Code", "Day", "System"])
+        XCTAssertEqual(
+            control.headings.map { $0.views.map(\.id) },
+            [["tabs", "autopilot"], ["prs", "ci"], ["inbox"], ["settings"]])
+        XCTAssertEqual(control.headings.flatMap(\.views).map(\.needsYou), [2, 0, 1, 0, 0, 0])
+        XCTAssertEqual(control.line(of: "tabs"), "4 open · 2 need you")
+        XCTAssertEqual(control.says("ci"), "Sign in to GitHub")
+        XCTAssertEqual(control.says("landing"), "Nothing to show now.")
+        XCTAssertEqual(MissionControl().says("prs"), "Loading…")
+    }
+
+    func testAViewThatCameSinceTheConnectionIsListedToo() throws {
+        var control = MissionControl()
+        let views = [view("deploys", under: "System"), view("prs", under: "Code")]
+        control.hold(try parts(views, listed: ["prs"]))
+        XCTAssertEqual(control.headings.flatMap(\.views).map(\.id), ["tabs", "prs", "deploys"])
+        control.open(Viewing(view: "deploys"))
+        XCTAssertEqual(control.front, "deploys")
+    }
+
+    func testTheTabsStandInTheirGroupsWithWhatEachAsks() throws {
+        var control = try control()
+        let sections = control.sections(of: "tabs")
+        XCTAssertEqual(sections.map(\.title), ["Needs you", "Working"])
+        XCTAssertEqual(sections[0].rows.map(\.under), [["Reads note ids", "web · PR 41 · Changes asked"], ["Asks: Which fixture?", "web"]])
+        XCTAssertEqual(chosen(control), "note ids")
+        press("j", in: &control)
+        XCTAssertEqual(chosen(control), "review")
+        press("j", in: &control)
+        XCTAssertEqual(chosen(control), "review", "a column ends")
+        press("l", in: &control)
+        XCTAssertEqual(chosen(control), "handoff")
+        press("1", in: &control)
+        XCTAssertEqual(chosen(control), "planning")
+        press("G", in: &control)
+        XCTAssertEqual(chosen(control), "handoff")
+        XCTAssertEqual(press("enter", in: &control), .itemMenu)
+        XCTAssertEqual(press("m", in: &control), .viewMenu)
+    }
+
+    func testAFilterFindsByTitleDetailAndSearchWordsButNotOnTheBoards() throws {
+        var control = try control()
+        control.show("inbox")
+        press("/", "word-y qabout", in: &control)
+        XCTAssertEqual(control.filter?.text, "word-y qabout")
+        XCTAssertTrue(control.sections(of: "inbox").isEmpty)
+        press("esc", "/", "about word-y", "enter", in: &control)
+        XCTAssertFalse(control.isFiltering)
+        XCTAssertEqual(chosen(control), "Bye")
+        XCTAssertEqual(control.viewing, Viewing(view: "inbox", item: "y", filter: "about word-y"))
+        press("esc", in: &control)
+        XCTAssertNil(control.filter)
+        XCTAssertEqual(press("esc", in: &control), .close)
+        control.show("prs")
+        press("/", in: &control)
+        XCTAssertNil(control.filter)
+        control.show("tabs")
+        press("/", "PR 41", in: &control)
+        XCTAssertEqual(control.sections(of: "tabs").flatMap(\.rows).map(\.title), ["note ids"])
+    }
+
+    func testAPrIsReadBesideItsListAndItsPaneTakesTheKeys() throws {
+        var control = try control()
+        control.show("prs")
+        XCTAssertEqual(control.reading, .pr("acme/web#41"))
+        let row = try XCTUnwrap(control.chosen(in: "prs"))
+        XCTAssertEqual([row.title, row.under[0], row.right], ["Keep IDs", "PR 41 · web", "Changes asked"])
+        control.besideFits(last: 10, rows: 6)
+        press("J", "J", "K", in: &control)
+        XCTAssertEqual(control.beside.top, 1)
+        press("C-d", in: &control)
+        XCTAssertEqual(control.beside.top, 4, "the list's half page is the longer pane's")
+        press("C-w", "l", in: &control)
+        XCTAssertEqual(control.focus, .beside)
+        press("j", "G", in: &control)
+        XCTAssertEqual(control.beside.top, 10)
+        XCTAssertEqual(chosen(control), "Keep IDs")
+        press("C-w", "h", "j", in: &control)
+        XCTAssertEqual(control.reading, .pr("acme/web#42"))
+        XCTAssertEqual(control.beside.top, 0, "another starts from its top")
+        press("C-w", "k", in: &control)
+        XCTAssertEqual(chosen(control), "Keep IDs")
+        press("C-w", "h", in: &control)
+        XCTAssertEqual(control.focus, .views)
+        press("j", in: &control)
+        XCTAssertEqual(control.front, "ci")
+    }
+
+    func testTheResizeKeysMoveTheEdgeOfWhatHasTheKeys() throws {
+        var control = try control()
+        let (left, right) = (Key(.function(6)), Key(.char("e"), Mods(alt: true)))
+        let edges = [left: -5, right: 5]
+        XCTAssertEqual(control.press(right, edges: edges), .send(right), "nothing beside the tabs")
+        control.show("prs")
+        let list = control.widths.list("prs")
+        XCTAssertNil(control.press(right, edges: edges))
+        XCTAssertEqual(control.widths.list("prs"), list + 35)
+        press("C-w", "h", in: &control)
+        let views = control.widths.views
+        XCTAssertNil(control.press(left, edges: edges))
+        XCTAssertLessThan(control.widths.views, views)
+    }
+
+    func testViewsAreGoneToByTheirKeysAndTheirNames() throws {
+        var control = try control()
+        press("]", in: &control)
+        XCTAssertEqual(control.front, "autopilot")
+        press("]", in: &control)
+        XCTAssertEqual(control.front, "tabs", "round its heading")
+        press("M-]", in: &control)
+        XCTAssertEqual(control.front, "prs")
+        press("v", "nbo", in: &control)
+        XCTAssertEqual(control.named, "inbox")
+        press("enter", in: &control)
+        XCTAssertEqual(control.front, "inbox")
+        control.open(Viewing(view: "inbox", item: "z"))
+        XCTAssertEqual(chosen(control), "Old")
+        // One with nothing in it comes once it is in front.
+        control.open(Viewing(view: "landing"))
+        XCTAssertEqual(control.front, "landing")
+        press("/", "x", in: &control)
+        control.open(Viewing(view: "landing"))
+        XCTAssertNil(control.filter)
+        XCTAssertFalse(control.isFiltering)
+        XCTAssertEqual(press("M-1", in: &control), .send(Key(.char("1"), Mods(alt: true))))
+        XCTAssertEqual(press("M-w", in: &control), .close)
+        XCTAssertEqual(press("S-F10", in: &control), .viewMenu, "nothing is chosen")
+        XCTAssertEqual(press("?", in: &control), .keys)
+    }
+
+    func testTheSectionsOfATerminalsBoardsAreGoneBetweenSideways() throws {
+        var control = MissionControl()
+        let two = [("One", [item("a", "First"), item("b", "Second")]), ("Two", [item("c", "Third")])]
+        let views = ["prs", "calendar"].map { view($0, under: "Code", groups: two) }
+        control.hold(try parts(views, listed: ["prs", "calendar"]))
+        control.show("prs")
+        press("jl", in: &control)
+        XCTAssertEqual(chosen(control), "Third")
+        press("h", in: &control)
+        XCTAssertEqual(chosen(control), "First")
+        control.show("calendar")
+        press("l", in: &control)
+        XCTAssertEqual(chosen(control), "First")
+    }
+
+    func testWhatIsChosenStaysAsItsViewChanges() throws {
+        var control = try control()
+        control.show("inbox")
+        press("j", in: &control)
+        let fewer = view("inbox", under: "Day", groups: [("Today", [item("y", "Bye"), item("w", "New")])])
+        control.hold(try parts([fewer], listed: ["inbox"]))
+        XCTAssertEqual(chosen(control), "Bye")
+        let without = view("inbox", under: "Day", groups: [("Today", [item("w", "New")])])
+        control.hold(try parts([without], listed: ["inbox"]))
+        XCTAssertEqual(chosen(control), "New")
+    }
+
+    func testASettingsRowShowsItsValueAndActsOnItsSetting() throws {
+        let rows = try control().sections(of: "settings").flatMap(\.rows)
+        XCTAssertEqual(rows.map(\.right), ["off", ""])
+        XCTAssertEqual(rows.map(\.target), [.setting("slack"), .item(view: "settings", item: "file")])
+    }
+
+    func testUsageListsWhatEachTabSpentAndAutopilotHoldsItsRun() throws {
+        let usage = view(
+            "usage", under: "System",
+            more: #","holds":{"type":"usage","limits":[{"key":"five","name":"5 hours","used":41,"state":"near"}],"spent_today":3.5,"spent_this_week":9,"tabs":[{"tab":2,"number":2,"name":"note ids","spent":3},{"number":9,"name":"gone","spent":0.5}]}"#)
+        let autopilot = view(
+            "autopilot", under: "Work",
+            more: #","holds":{"type":"autopilot","run":{"note":"Web","paused":false,"away":false,"said":"Started 2","tabs_at_once":3,"spent":1,"done_by":"","landed_today":4,"tabs":[]}}"#)
+        var control = MissionControl()
+        control.hold(try parts([usage, autopilot], listed: ["autopilot", "usage"]))
+        let rows = control.sections(of: "usage").flatMap(\.rows)
+        XCTAssertEqual(rows.map(\.right), ["$3.00", "$0.50"])
+        XCTAssertEqual(rows.map(\.target), [.tab(2), .nothing])
+        guard case .autopilot(let run?) = control.parts.views["autopilot"]?.holds else { return XCTFail("no run") }
+        XCTAssertEqual(run.landedToday, 4)
+    }
+
+    func testSeveralViewsShareTheWindow() throws {
+        var control = try control()
+        var picker = ViewsPicker(control.headings, picked: .usual)
+        XCTAssertEqual(picker.picked.views, ["inbox"], "those that are there")
+        for key in ["k", "k", " ", "K", "2"] { _ = picker.press(Key(.char(key.unicodeScalars.first!))) }
+        XCTAssertEqual(picker.picked.views, ["prs", "inbox"])
+        guard case .show(let several) = picker.press(Key(.named("Enter"))) else { return XCTFail("not shown") }
+        control.showSeveral(several)
+        XCTAssertEqual(control.front, "prs")
+        XCTAssertNil(control.reading)
+        XCTAssertEqual(control.viewing.others, ["inbox"])
+        press("tab", in: &control)
+        XCTAssertEqual(control.front, "inbox")
+        XCTAssertNil(press("esc", in: &control))
+        XCTAssertNil(control.several)
+        XCTAssertEqual(control.front, "inbox")
+        typealias Several = MissionControl.Several
+        let four = ["a", "b", "c", "d"]
+        XCTAssertEqual(Several(views: four, layout: .grid).columns, [["a", "c"], ["b", "d"]])
+        XCTAssertEqual(Several(views: four, layout: .oneTwo).columns, [["a"], ["b", "c", "d"]])
+        XCTAssertEqual(Several(views: four, layout: .side).columns.count, 4)
+    }
+
+    func testAMenuTakesItsOptionByReturnNumberOrSearch() {
+        let options = [OptionsMenu.Option("Go to the tab", .goTo(3)), OptionsMenu.Option("Several views", .several)]
+        var menu = OptionsMenu("a tab")
+        XCTAssertNil(menu.press(Key(.named("Enter"))))
+        XCTAssertEqual(menu.hold(options), .take(options[0]), "Return twice does it")
+        XCTAssertEqual(menu.press(Key(.char("2"))), .take(options[1]))
+        for key in KeyMap.keys(typing: "/sev") { XCTAssertNil(menu.press(key)) }
+        XCTAssertEqual(menu.shown, [options[1]])
+        XCTAssertNil(menu.press(Key(.named("Esc"))))
+        XCTAssertEqual(menu.press(Key(.named("Esc"))), .close)
+    }
+}

@@ -165,6 +165,20 @@ impl MissionView for InboxView {
         None
     }
 
+    /// As Enter's, with "Mark it read" too, which the app runs as the menu is
+    /// closed with nothing picked.
+    fn menu_in_the_app(&self, _s: &Server, item: &Item, mut list: Vec<Choice>) -> Vec<Choice> {
+        list.push(dismiss_here(item));
+        list
+    }
+
+    fn picked_in_the_app(&self, s: &mut Server, client: ClientId, item: &Item, act: &Do) {
+        if !matches!(act, Do::MarkRead(_)) && !choices::puts_away(act) {
+            let id = crate::sources::inbox::notification_of(item).to_string();
+            s.inbox_mark_read(client, id);
+        }
+    }
+
     /// Enter on the board: its menu, marking it read.
     fn key(&self, s: &mut Server, client: ClientId, m: &mut Mission, k: Key) -> bool {
         if k.code != KeyCode::Enter || !m.current().is_some_and(shown) {
@@ -175,6 +189,17 @@ impl MissionView for InboxView {
         };
         s.inbox_enter(client, item);
         true
+    }
+}
+
+fn dismiss_here(item: &Item) -> Choice {
+    Choice {
+        key: 'x',
+        label: "Dismiss it here: it stays unread in Linear".into(),
+        act: Do::Dismiss {
+            source: "inbox".into(),
+            item: Box::new(item.clone()),
+        },
     }
 }
 
@@ -345,14 +370,7 @@ impl Server {
             .into_iter()
             .filter(|c| !matches!(c.act, Do::MarkRead(_)))
             .collect();
-        list.push(Choice {
-            key: 'x',
-            label: "Dismiss it here: it stays unread in Linear".into(),
-            act: Do::Dismiss {
-                source: "inbox".into(),
-                item: Box::new(item.clone()),
-            },
-        });
+        list.push(dismiss_here(&item));
         let id = crate::sources::inbox::notification_of(&item).to_string();
         let options: Vec<MenuOption> = list
             .iter()

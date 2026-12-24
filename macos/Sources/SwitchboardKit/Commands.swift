@@ -16,6 +16,9 @@ public struct KeyTable: Decodable, Equatable {
     public let kept: Set<Key>
     /// Each bound key by how it is pressed.
     public let bound: [Key: Key]
+    /// The keys that move a pane's edge, and by how many of a terminal's
+    /// columns, left below none.
+    public let edges: [Key: Int]
     /// What opens the palette, which no command is.
     public let palette: Shortcut
 
@@ -28,13 +31,20 @@ public struct KeyTable: Decodable, Equatable {
         public let written: String
     }
 
-    private enum Name: String, CodingKey { case meta, kept, bound, palette }
+    private enum Name: String, CodingKey { case meta, kept, bound, edges, palette }
+
+    private struct Edge: Decodable {
+        let key: Key
+        let columns: Int
+    }
 
     public init(from decoder: Decoder) throws {
         let table = try decoder.container(keyedBy: Name.self)
         meta = try table.decode(Meta.self, forKey: .meta)
         palette = try table.decode(Shortcut.self, forKey: .palette)
         kept = Set(try table.decode([Key].self, forKey: .kept))
+        let edges = try table.decode([Edge].self, forKey: .edges)
+        self.edges = Dictionary(edges.map { ($0.key, $0.columns) }) { first, _ in first }
         let pairs = try table.decode([[Key]].self, forKey: .bound).filter { $0.count == 2 }
         bound = Dictionary(pairs.map { ($0[0], $0[1]) }) { first, _ in first }
     }

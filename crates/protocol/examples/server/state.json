@@ -505,6 +505,7 @@
         "views": [
           {
             "id": "prs",
+            "heading": "Code",
             "title": "PRs",
             "line": "1 changes asked",
             "needs_you": 1,
@@ -519,6 +520,9 @@
                     "detail": "web · changes asked",
                     "time": 1790000000000,
                     "state": "needs_you",
+                    "pr": "acme/web#41",
+                    "ticket": null,
+                    "search_text": "retry-failed-webhook",
                     "offers": [
                       {
                         "action": "open",
@@ -566,6 +570,7 @@
           },
           {
             "id": "usage",
+            "heading": "System",
             "title": "Usage",
             "line": "",
             "needs_you": 0,
@@ -623,6 +628,7 @@
           },
           {
             "id": "autopilot",
+            "heading": "Work",
             "title": "Autopilot",
             "line": "",
             "needs_you": 0,
@@ -663,6 +669,7 @@
           },
           {
             "id": "ci",
+            "heading": "Code",
             "title": "CI",
             "line": "",
             "needs_you": 0,
@@ -676,6 +683,7 @@
           },
           {
             "id": "landing",
+            "heading": "Code",
             "title": "Landing",
             "line": "",
             "needs_you": 0,
@@ -690,6 +698,7 @@
           },
           {
             "id": "slack",
+            "heading": "System",
             "title": "Slack",
             "line": "",
             "needs_you": 0,
@@ -704,6 +713,7 @@
           },
           {
             "id": "tickets",
+            "heading": "System",
             "title": "Tickets",
             "line": "",
             "needs_you": 0,

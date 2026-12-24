@@ -62,6 +62,14 @@ const NATIVE: &[(&str, Covered)] = &[
         "FromNative.Mission",
         Instead("the frontend's own chosen view and item, an action on one naming it by its id"),
     ),
+    (
+        "FromNative.Viewing",
+        Instead("the frontend's own window: which view it shows is its own to know"),
+    ),
+    (
+        "FromNative.ClosedViews",
+        Instead("the frontend's own window: whether it is open is its own to know"),
+    ),
     ("ToNative.Hello", At("ServerMessage.Version")),
     ("ToNative.Frame", At("Holds.Grid")),
     ("ToNative.History", At("Reply.History")),
@@ -93,6 +101,14 @@ const NATIVE: &[(&str, Covered)] = &[
     (
         "ToNative.Palette",
         Instead("the frontend's own palette, which its own key opens"),
+    ),
+    (
+        "ToNative.OpenView",
+        Instead("the frontend's own mission control, which its own keys open"),
+    ),
+    (
+        "ToNative.CloseViews",
+        Instead("the frontend's own mission control, which its own keys close"),
     ),
     ("ToNative.Notice", At("Change.Notification")),
     ("ToNative.Waiting", At("Tab.claude")),

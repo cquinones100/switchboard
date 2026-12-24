@@ -12,8 +12,8 @@ use switchboard_protocol::frontend::{
     Frontend, FrontendMessage, Hello, Last, Looking, OnScreen, Run, Wanted,
 };
 use switchboard_protocol::server::{Change, Reply, ServerMessage, Welcome};
-use switchboard_protocol::state::{Holds, Part};
-use switchboard_protocol::{PaneId, RequestId, TAG, TabId, VERSION};
+use switchboard_protocol::state::{Holds, Part, View};
+use switchboard_protocol::{ItemId, PaneId, RequestId, TAG, TabId, VERSION};
 
 use super::TestServer;
 
@@ -171,6 +171,30 @@ impl TestFrontend {
             given,
         }));
         self.outcome()
+    }
+
+    /// The item of a view it follows whose title or detail has these words,
+    /// once it is listed.
+    pub fn item(&mut self, view: &str, words: &str) -> ItemId {
+        let row = |views: &[View]| {
+            let view = views.iter().find(|v| v.id.0 == view)?;
+            let mut items = view.groups.iter().flat_map(|g| &g.items);
+            let has = |i: &&switchboard_protocol::state::Item| {
+                i.title.contains(words) || i.detail.contains(words)
+            };
+            Some(items.find(has)?.id.clone())
+        };
+        self.wait("an item", |m| match m {
+            ServerMessage::State { parts, .. } => parts.iter().find_map(|p| match p {
+                Holds::Views { views } => row(views),
+                _ => None,
+            }),
+            ServerMessage::Changed { to, .. } => match &**to {
+                Change::View { view } => row(std::slice::from_ref(view)),
+                _ => None,
+            },
+            _ => None,
+        })
     }
 
     pub fn outcome(&mut self) -> Outcome {

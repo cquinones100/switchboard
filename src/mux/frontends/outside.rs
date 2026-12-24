@@ -149,6 +149,10 @@ pub(crate) fn ticket_of(ticket: &Ticket, copy: Option<&Value>, read: is::Read) -
             .map(str::to_string)
     };
     let said = ticket.read(copy);
+    // A copy read says so of a ticket with no description, as null.
+    let is_read = ["description", "content", "body"]
+        .iter()
+        .any(|k| copy.is_some_and(|c| c.get(k).is_some()));
     let (line, standing) = said.state.unzip();
     is::WholeTicket {
         ticket: is::Ticket {
@@ -164,7 +168,7 @@ pub(crate) fn ticket_of(ticket: &Ticket, copy: Option<&Value>, read: is::Read) -
             }),
             read,
         },
-        text: said.body,
+        text: said.body.or_else(|| is_read.then(String::new)),
     }
 }
 

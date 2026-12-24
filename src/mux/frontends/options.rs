@@ -1,14 +1,17 @@
 //! The options of mission control's menus, an item's and a view's, as
-//! offers: mission control's own menus (`Server::item_options_away`), so
-//! every option is under the view it came from, but for one that opens a
-//! box of mission control's or needs its screen (src/remote/views.rs says
-//! which).
+//! offers. What the phone can do with one is src/remote/views.rs's to say
+//! (`kind_of`); one that opens something in the workspace, or asks there, is
+//! the macOS app's besides (`NAMES_IN_THE_APP`), run by its own client as a
+//! terminal's mission control runs it. One that changes only what mission
+//! control's own screen shows is offered to none.
 //!
 //! An option is named by what it does (`NAMES`), never by its words, with a
 //! need for what tells two of one name in a menu apart (which link, which
 //! tab), and found again by them in the menu as it stands when it is run, so
 //! one no longer offered is refused. One mission control asks about, or that
 //! starts work in a tab, comes back with its question.
+
+use std::borrow::Cow;
 
 use switchboard_protocol as wire;
 use switchboard_protocol::action::{Choice, Done, Go, Offer, Outcome, Target, names};
@@ -19,12 +22,13 @@ use super::asks::YesOrNo;
 use super::limits::Audience;
 use crate::autopilot::Act;
 use crate::mission::Ran;
-use crate::mission::choices::Do;
+use crate::mission::choices::{self, Do};
+use crate::mission::mission_view::{self, MissionView};
 use crate::mission::slack_board;
-use crate::mission::view_acts::Whole;
+use crate::mission::view_acts::{self, Whole};
 use crate::mission::views::View;
 use crate::mission::{NoticeLook, views as mission_views};
-use crate::mux::server::Server;
+use crate::mux::server::{ClientId, Server};
 use crate::mux::{PaneId, TabId};
 use crate::remote::options::{GONE, Offered, ViewOption};
 use crate::remote::views::{self, Kind};
@@ -54,18 +58,85 @@ const NAMES: [&str; 18] = [
     names::RESUME_AUTOPILOT,
 ];
 
+/// Those only a client of the server's own can finish, so offered to a
+/// frontend on the computer while the macOS app draws the views: what they
+/// open is over its workspace, and what they ask is asked as an action's
+/// question where nothing opens (`in_place`).
+const NAMES_IN_THE_APP: [&str; 54] = [
+    "reopen",
+    "resume-session",
+    "open-tab-here",
+    "forget-closed",
+    "remove-worktree",
+    "remove-worktrees",
+    "open-note",
+    "answer-invitation",
+    "mark-read",
+    "end-process",
+    "stop-command",
+    "complete-reminder",
+    "close-ticket",
+    "answer-suggestion",
+    "reply",
+    "read-beside",
+    "read-log",
+    "open-diff",
+    "open-lazygit",
+    "show-in-view",
+    "open-view",
+    "send-to-tab",
+    "paste-into-tab",
+    "ask-which-tab",
+    "new-tab-for",
+    "message-claude",
+    "answer-with",
+    "edit-file",
+    "press-key",
+    "restart",
+    "act-on-item",
+    "act-on-view",
+    "ask-plugin-again",
+    "check-slack",
+    "check-connector",
+    "mark-slack-read",
+    "shape-ticket",
+    "close-merged",
+    "open-autopilot",
+    "show-tab-title",
+    "show-another-pr",
+    "open-palette",
+    "rename-tab",
+    "default-width",
+    "choose-ticket",
+    "set-tab-status",
+    "wait-on-tab",
+    "stop-waiting-on-tab",
+    "toggle-landing",
+    "play-media",
+    "change-setting",
+    "remind-about-tab",
+    "flag-or-unflag-tab",
+    "end-tab",
+];
+
+/// The worktrees a question listed, as they are held with it.
+const LISTED: &str = "worktrees";
+
 const GO_TO_TAB: &str = "go-to-tab";
 const OPEN_LINK: &str = "open-link";
 const COPY: &str = "copy";
 
 pub(super) fn is_an_option(action: &str) -> bool {
-    NAMES.contains(&action)
+    NAMES.contains(&action) || NAMES_IN_THE_APP.contains(&action)
 }
 
 /// The options an audience may run, by name.
 pub(super) fn names_for(audience: Audience) -> Vec<String> {
     let has_views = audience == Audience::Full || settings::is_on(Key::PHONE_VIEWS);
-    let all = NAMES.iter().filter(|_| has_views);
+    let in_the_app = NAMES_IN_THE_APP
+        .iter()
+        .filter(|_| audience == Audience::Full);
+    let all = NAMES.iter().filter(|_| has_views).chain(in_the_app);
     all.map(|name| name.to_string()).collect()
 }
 
@@ -136,6 +207,81 @@ fn name_of(
     })
 }
 
+/// The same for one of `NAMES_IN_THE_APP`. What changes what mission control
+/// itself shows has none (a peek, its rows folded): the app's is its own.
+fn name_in_the_app(act: &Do) -> Option<Named> {
+    let path = |dir: &std::path::Path| dir.to_string_lossy().into_owned();
+    Some(match act {
+        Do::Reopen(_) => named("reopen"),
+        Do::ResumeSession(_) => named("resume-session"),
+        Do::OpenHere(_) => named("open-tab-here"),
+        Do::RemoveClosed(_) => named("forget-closed"),
+        Do::RemoveWorktree(_) => named("remove-worktree"),
+        Do::RemoveWorktrees(_) => named("remove-worktrees"),
+        Do::OpenTabNote(note) | Do::OpenNote(note) => apart("open-note", "note", note),
+        Do::Rsvp(_, answer) => apart("answer-invitation", "answer", answer.status()),
+        Do::MarkRead(_) => named("mark-read"),
+        Do::EndProcess { pid, .. } => apart("end-process", "process", pid),
+        Do::StopSlot { pid, .. } => apart("stop-command", "process", pid),
+        Do::SlackReminderDone { .. } => named("complete-reminder"),
+        Do::CloseTicket { .. } => named("close-ticket"),
+        Do::Habit { outcome, .. } => apart(
+            "answer-suggestion",
+            "answer",
+            format!("{outcome:?}").to_lowercase(),
+        ),
+        // In a thread, or to the conversation itself.
+        Do::SlackReply(reply) => {
+            let to = reply.thread.as_deref().unwrap_or(&reply.channel);
+            apart("reply", "to", to)
+        }
+        Do::ReadHere(url) => apart("read-beside", "link", url),
+        Do::ReadLog { job, .. } => apart("read-log", "job", job),
+        Do::ToolIn {
+            dir,
+            lazygit: false,
+        } => apart("open-diff", "place", path(dir)),
+        Do::ToolIn { dir, lazygit: true } => apart("open-lazygit", "place", path(dir)),
+        Do::Diff(tab) => apart("open-diff", "place", tab.0),
+        Do::Lazygit(tab) => apart("open-lazygit", "place", tab.0),
+        Do::ShowIn { view, .. } => apart("show-in-view", "view", view.key()),
+        Do::OpenView(view) => apart("open-view", "view", view),
+        Do::ToTab(_) => named("send-to-tab"),
+        Do::PasteToTab(_) => named("paste-into-tab"),
+        Do::AskTab(_) => named("ask-which-tab"),
+        Do::TabFor(_) => named("new-tab-for"),
+        Do::Answer(tab) => apart("message-claude", "tab", tab.0),
+        Do::AnswerWith { reply, .. } => apart("answer-with", "answer", reply),
+        Do::EditFile { file, .. } => apart("edit-file", "file", file),
+        Do::Press(_) => named("press-key"),
+        Do::Restart => named("restart"),
+        Do::CloseMerged(_) => named("close-merged"),
+        Do::Autopilot(Act::ToTabs) => named("open-autopilot"),
+        Do::TabTitle(_) => named("show-tab-title"),
+        Do::TabPrs(_) => named("show-another-pr"),
+        Do::Palette(_) => named("open-palette"),
+        Do::Rename(_) => named("rename-tab"),
+        Do::DefaultWidth(_) => named("default-width"),
+        Do::ChooseTicket(_) => named("choose-ticket"),
+        Do::TabStatus(_) => named("set-tab-status"),
+        Do::WaitOn(_) => named("wait-on-tab"),
+        Do::StopWaiting { on, .. } => apart("stop-waiting-on-tab", "tab", on),
+        Do::LandAlone(_) => named("toggle-landing"),
+        Do::SlackPlay(_) => named("play-media"),
+        // A setting of Switchboard's own is set by `names::SET`.
+        Do::Change(item) if item.data.get("setting").is_none() => named("change-setting"),
+        Do::Remind(_) => named("remind-about-tab"),
+        Do::Pin(_) => named("flag-or-unflag-tab"),
+        Do::CloseTab(_) => named("end-tab"),
+        Do::View { view, act, .. } => {
+            let own = mission_view::of(*view)?;
+            own.acts_in_the_app(act)
+                .then(|| apart("act-on-item", "act", act))?
+        }
+        _ => return None,
+    })
+}
+
 /// A menu's option as it is offered: an offer each, in the menu's order and
 /// its words, two of one name told apart by the one choice each has for a
 /// need.
@@ -180,6 +326,45 @@ fn meant(options: &[&Named], run: &Run) -> Result<usize, String> {
     }
 }
 
+/// An option of a view's own menu that the phone has too, named.
+fn view_option_named(offered: Offered, act: ViewOption) -> Option<Listed> {
+    let named = match &act {
+        ViewOption::Pause(true) => named(names::PAUSE_AUTOPILOT),
+        ViewOption::Pause(false) => named(names::RESUME_AUTOPILOT),
+        ViewOption::Whole(Whole::Refresh(_)) => named("refresh"),
+        ViewOption::Whole(Whole::Do(act)) => name_of(None, &offered.kind, act, &|_| None)?,
+        ViewOption::Whole(_) => return None,
+    };
+    let runs = Runs::View(act);
+    Some(Listed {
+        offered,
+        named,
+        runs,
+    })
+}
+
+fn in_the_apps_menu(label: String, named: Named, act: OfAView) -> Listed {
+    let kind = Kind::Run(None);
+    let offered = Offered { label, kind };
+    let runs = Runs::ViewInTheApp(act);
+    Listed {
+        offered,
+        named,
+        runs,
+    }
+}
+
+/// Whether an option the phone has too is run by the app's client as from a
+/// terminal: starting work in a tab, which the phone asks about first and
+/// opens behind, and a link of the calendar's, which opens in the browser
+/// profile your calendar has.
+fn runs_there(act: &Do) -> bool {
+    matches!(
+        act,
+        Do::StartIn { .. } | Do::TypeInto { .. } | Do::OpenCalendar(_)
+    )
+}
+
 /// An option of a menu, with its name and what it runs.
 struct Listed {
     offered: Offered,
@@ -189,7 +374,18 @@ struct Listed {
 
 enum Runs {
     Item(Box<crate::items::Item>, Do),
+    /// By the macOS app's own client.
+    InTheApp(Box<crate::items::Item>, Do),
     View(ViewOption),
+    /// By the macOS app's own client too.
+    ViewInTheApp(OfAView),
+}
+
+/// An option of a view's own menu that the phone has no use for.
+enum OfAView {
+    Whole(Whole),
+    Own(&'static dyn MissionView, &'static str),
+    AskAgain(String),
 }
 
 impl Server {
@@ -198,8 +394,10 @@ impl Server {
         if audience == Audience::Phone {
             return self.views_away().unwrap_or_default();
         }
-        let look = NoticeLook::every(views::SCREENFUL);
-        self.mission_views(false, &[crate::autopilot::mission_view::ID], &look)
+        let look = NoticeLook::every(usize::MAX);
+        let mut kept = self.own_views_staying();
+        kept.push(crate::autopilot::mission_view::ID);
+        self.mission_views(false, &kept, &look)
     }
 
     /// The pane going to a tab goes to: for the phone its Claude's, the one
@@ -219,25 +417,39 @@ impl Server {
         Box::new(move |tab| active.get(&tab).cloned())
     }
 
+    /// A view as its items' menus are over it: what acts on every one shown
+    /// is over what the app's filter leaves. The notifications' is over the
+    /// sidebar's, as in a terminal, whatever the view lists. Taken once for
+    /// all of a view's items, since it may be a copy of them.
+    pub(super) fn view_acted_on<'a>(&self, audience: Audience, view: &'a View) -> Cow<'a, View> {
+        let app = self.draws_own_views();
+        let app = app.filter(|app| audience == Audience::Full && self.is_filtered(*app, view));
+        app.map_or(Cow::Borrowed(view), |app| {
+            Cow::Owned(self.as_filtered(app, view))
+        })
+    }
+
     pub(super) fn item_offers(
         &self,
+        audience: Audience,
         view: &View,
         item: &crate::items::Item,
         goes_to: &dyn Fn(TabId) -> Option<String>,
     ) -> Vec<Offer> {
-        let options = self.item_options_named(view, item, goes_to);
+        let options = self.item_options_named(audience, view, item, goes_to);
         let options = options.iter();
         options.map(|o| offer_of(&o.offered, &o.named)).collect()
     }
 
     pub(super) fn view_offers(&self, view: &View) -> Vec<Offer> {
-        let options = self.view_options_named(view);
-        let options = options.iter();
+        let options = self.view_options_away(view).into_iter();
+        let options = options.filter_map(|(offered, act)| view_option_named(offered, act));
         options.map(|o| offer_of(&o.offered, &o.named)).collect()
     }
 
     fn item_options_named(
         &self,
+        audience: Audience,
         view: &View,
         item: &crate::items::Item,
         goes_to: &dyn Fn(TabId) -> Option<String>,
@@ -250,41 +462,192 @@ impl Server {
             let pane = pane.parse::<PaneId>().ok()?;
             Some(self.panes.get(&pane)?.tab)
         };
-        let options = self.item_options_away(view, item, goes_to).into_iter();
+        let is_app = audience == Audience::Full && self.draws_own_views().is_some();
+        let mut list = self.menu_away(view, item).0;
+        if let Some(own) = mission_view::of(view.id).filter(|_| is_app) {
+            list = own.menu_in_the_app(self, item, list);
+        }
+        let options = list.into_iter();
         options
-            .filter_map(|(offered, act)| {
+            .filter_map(|c| {
+                let item = Box::new(item.clone());
+                let away = views::kind_of(&c.act, &c.label, goes_to).and_then(|kind| {
+                    let named = name_of(Some(&item), &kind, &c.act, &tab_of)?;
+                    Some((kind, named))
+                });
+                let (kind, named, runs) = match away {
+                    Some((_, named)) if is_app && runs_there(&c.act) => {
+                        (Kind::Run(None), named, Runs::InTheApp(item, c.act))
+                    }
+                    Some((kind, named)) => (kind, named, Runs::Item(item, c.act)),
+                    None if is_app => {
+                        let named = name_in_the_app(&c.act)?;
+                        let asks = self.in_place_question(&c.act, &item.title);
+                        let kind = Kind::Run(asks.map(|(words, _)| words));
+                        (kind, named, Runs::InTheApp(item, c.act))
+                    }
+                    None => return None,
+                };
+                let label = c.label;
+                let offered = Offered { label, kind };
                 Some(Listed {
-                    named: name_of(Some(item), &offered.kind, &act, &tab_of)?,
                     offered,
-                    runs: Runs::Item(Box::new(item.clone()), act),
+                    named,
+                    runs,
                 })
             })
             .collect()
     }
 
-    fn view_options_named(&self, view: &View) -> Vec<Listed> {
+    /// Runs one of `NAMES_IN_THE_APP`: `None` for one the client's own boxes
+    /// and panes go on with.
+    fn option_in_the_app(
+        &mut self,
+        client: ClientId,
+        view: &View,
+        item: &crate::items::Item,
+        label: &str,
+        act: Do,
+    ) -> Option<Ran> {
+        let notice = self.menu_away(view, item).1;
+        let is_message = choices::is_slack_message(&view.id, item);
+        let seen = is_message.then(|| item.clone());
+        let after = self.pick_before(&act, label, seen.as_ref(), &notice);
+        let ran = match self.in_place_run(client, act) {
+            Ok(ran) => Some(ran),
+            Err(act) => {
+                self.mission_do(client, act, label);
+                None
+            }
+        };
+        self.pick_after(notice, after);
+        ran
+    }
+
+    /// What a terminal's menu of a tab holds beyond the actions on one, while
+    /// the macOS app draws the views: what its client opens or changes there.
+    fn tab_options_named(&self, tab: TabId) -> Vec<(Offered, Named, Do)> {
+        if self.draws_own_views().is_none() {
+            return Vec::new();
+        }
+        let all = self.sidebar_all_tabs();
+        let Some(tab) = all.iter().find(|t| t.id == tab) else {
+            return Vec::new();
+        };
+        let options = self.tab_choices_now(tab, &all).into_iter();
+        // Actions on the tab, or on its Claude's pane, already.
+        let options = options.filter(|c| {
+            let act = &c.act;
+            !matches!(
+                act,
+                Do::Answer(_) | Do::Remind(_) | Do::Pin(_) | Do::CloseTab(_)
+            )
+        });
+        options
+            .filter_map(|c| {
+                let named = name_in_the_app(&c.act)?;
+                let (label, kind) = (c.label, Kind::Run(None));
+                Some((Offered { label, kind }, named, c.act))
+            })
+            .collect()
+    }
+
+    pub(super) fn tab_offers(&self, tab: TabId) -> Vec<Offer> {
+        let options = self.tab_options_named(tab);
+        options
+            .iter()
+            .map(|(o, named, _)| offer_of(o, named))
+            .collect()
+    }
+
+    pub(super) fn tab_option_run(&mut self, tab: TabId, run: &Run) -> Result<Outcome, String> {
+        let mut options = self.tab_options_named(tab);
+        let at = meant(&options.iter().map(|(_, n, _)| n).collect::<Vec<_>>(), run)?;
+        let (offered, _, act) = options.swap_remove(at);
+        let client = self.draws_own_views().ok_or(GONE)?;
+        self.mission_do(client, act, &offered.label);
+        Ok(Outcome::Done(Done::default()))
+    }
+
+    /// A view's own menu: while the macOS app draws the views, what a
+    /// terminal's lists but for what mission control itself keeps (another
+    /// day, a sort), and over what the app's filter leaves, but for the
+    /// notifications', which is over every one the sidebar shows.
+    fn view_options_named(&self, audience: Audience, view: &View) -> Vec<Listed> {
         if view.id == crate::usage::usage_view::ID {
             return Vec::new();
         }
-        let options = self.view_options_away(view).into_iter();
-        options
-            .filter_map(|(offered, act)| {
-                let named = match &act {
-                    ViewOption::Pause(true) => named(names::PAUSE_AUTOPILOT),
-                    ViewOption::Pause(false) => named(names::RESUME_AUTOPILOT),
-                    ViewOption::Whole(Whole::Refresh(_)) => named("refresh"),
-                    ViewOption::Whole(Whole::Do(act)) => {
-                        name_of(None, &offered.kind, act, &|_| None)?
-                    }
-                    ViewOption::Whole(_) => return None,
-                };
-                Some(Listed {
-                    offered,
-                    named,
-                    runs: Runs::View(act),
-                })
+        let app = self.draws_own_views();
+        let Some(app) = app.filter(|_| audience == Audience::Full) else {
+            let options = self.view_options_away(view).into_iter();
+            return options
+                .filter_map(|(offered, act)| view_option_named(offered, act))
+                .collect();
+        };
+        let items = &view.data.items;
+        let shown = self.as_filtered(app, view).data.items;
+        let whole = view_acts::of(Some(&view.id), items, &shown, &self.view_facts(app));
+        let whole = whole.into_iter().filter_map(|(label, act)| {
+            let starts = matches!(&act, Whole::Do(act) if runs_there(act));
+            if let Some(kind) = views::whole_kind(&act, &label) {
+                if starts {
+                    let Whole::Do(work) = &act else { return None };
+                    let named = name_of(None, &kind, work, &|_| None)?;
+                    return Some(in_the_apps_menu(label, named, OfAView::Whole(act)));
+                }
+                return view_option_named(Offered { label, kind }, ViewOption::Whole(act));
+            }
+            let named = match &act {
+                Whole::Do(act) => name_in_the_app(act)?,
+                Whole::Refresh(_) => named("refresh"),
+                Whole::CheckSlack { down: false } => named("check-slack"),
+                Whole::CheckSlack { down: true } => named("check-connector"),
+                Whole::SlackMarkRead(_) => named("mark-slack-read"),
+                Whole::Shape { .. } => named("shape-ticket"),
+            };
+            Some(in_the_apps_menu(label, named, OfAView::Whole(act)))
+        });
+        // Those of its own that read nothing of mission control's.
+        let own = mission_view::of(view.id).into_iter().flat_map(|own| {
+            let acts = own.view_acts(self, &crate::mission::Mission::new());
+            let acts = acts.into_iter().filter(|(_, act)| own.acts_in_the_app(act));
+            acts.map(|(label, act)| {
+                let named = apart("act-on-view", "act", act);
+                in_the_apps_menu(label, named, OfAView::Own(own, act))
             })
+        });
+        let plugin = view.id.plugin_name().map(|name| {
+            let again = OfAView::AskAgain(name.to_string());
+            in_the_apps_menu("Ask it again".into(), named("ask-plugin-again"), again)
+        });
+        let pause = self.pilots_pause(view);
+        let pause = pause.and_then(|(offered, act)| view_option_named(offered, act));
+        pause
+            .into_iter()
+            .chain(whole)
+            .chain(own)
+            .chain(plugin)
             .collect()
+    }
+
+    fn view_option_in_the_app(
+        &mut self,
+        client: ClientId,
+        label: &str,
+        act: OfAView,
+    ) -> Option<Ran> {
+        match act {
+            OfAView::Whole(act) => match self.whole_run(act) {
+                Ok(ran) => return Some(ran),
+                Err(act) => self.whole_view_act(client, act, label),
+            },
+            OfAView::Own(own, act) => own.view_act(self, client, act),
+            OfAView::AskAgain(name) => {
+                self.ask_plugin_again(&name);
+                return Some(Ran::Said("Asked it again.".into()));
+            }
+        }
+        None
     }
 
     /// What can be done to a view or an item, asked for by itself.
@@ -296,8 +659,19 @@ impl Server {
         let (view, item) = self.menu_of(audience, on)?;
         let goes_to = self.goes_to(audience);
         Ok(match item {
-            Some(item) => self.item_offers(&view, &item, &goes_to),
-            None => self.view_offers(&view),
+            Some(item) => {
+                let is_app = audience == Audience::Full && self.draws_own_views().is_some();
+                if let Some(own) = mission_view::of(view.id).filter(|_| is_app) {
+                    own.item_opened(self, &item);
+                }
+                let view = self.view_acted_on(audience, &view);
+                self.item_offers(audience, &view, &item, &goes_to)
+            }
+            None => {
+                let options = self.view_options_named(audience, &view);
+                let options = options.iter();
+                options.map(|o| offer_of(&o.offered, &o.named)).collect()
+            }
         })
     }
 
@@ -321,7 +695,7 @@ impl Server {
         };
         let mut items = view.data.items.iter();
         let item = items
-            .find(|i| i.id == id.0 && !mission_views::is_header(i))
+            .find(|i| crate::mission::history::own_id(i) == id.0 && !mission_views::is_header(i))
             .cloned()
             .ok_or(GONE)?;
         Ok((view, Some(item)))
@@ -337,18 +711,28 @@ impl Server {
     ) -> Result<Option<Outcome>, String> {
         let (view, item) = self.menu_of(audience, &run.on)?;
         let mut options = match &item {
-            Some(item) => self.item_options_named(&view, item, &self.goes_to(audience)),
-            None => self.view_options_named(&view),
+            Some(item) => {
+                let view = self.view_acted_on(audience, &view);
+                self.item_options_named(audience, &view, item, &self.goes_to(audience))
+            }
+            None => self.view_options_named(audience, &view),
         };
         let at = meant(&options.iter().map(|o| &o.named).collect::<Vec<_>>(), run)?;
         let Listed { offered, runs, .. } = options.swap_remove(at);
         let done = match &offered.kind {
             Kind::Run(Some(question)) if !answered => {
-                return Ok(Some(self.frontend_asks(
-                    to,
-                    run,
-                    YesOrNo::plain(question.clone()),
-                )));
+                let mut asked = YesOrNo::plain(question.clone());
+                if let Runs::InTheApp(item, act) = &runs {
+                    let list = self.in_place_question(act, &item.title);
+                    asked.list = list.map(|(_, list)| list).unwrap_or_default();
+                }
+                let mut held = run.clone();
+                if let Runs::InTheApp(_, Do::RemoveWorktrees(dirs)) = &runs {
+                    // A yes is to the worktrees the question lists.
+                    let dirs = dirs.iter().map(|d| d.to_string_lossy().into_owned());
+                    held.given.insert(LISTED.into(), dirs.collect());
+                }
+                return Ok(Some(self.frontend_asks(to, &held, asked)));
             }
             Kind::Run(_) => None,
             Kind::Open(url) => Some(Done {
@@ -375,8 +759,40 @@ impl Server {
             view.key(),
             offered.label
         );
+        let picked = match &runs {
+            Runs::Item(item, act) | Runs::InTheApp(item, act) => Some((item.clone(), act.clone())),
+            _ => None,
+        };
+        let app = self.draws_own_views();
+        if let Some(app) = app.filter(|_| audience == Audience::Full)
+            && let Some((item, act)) = picked
+            && let Some(own) = mission_view::of(view.id)
+        {
+            own.picked_in_the_app(self, app, &item, &act);
+        }
         let ran = match runs {
             Runs::Item(item, act) => self.item_option_run(&view, &item, &offered, act)?,
+            Runs::InTheApp(item, mut act) => {
+                if let Do::RemoveWorktrees(dirs) = &mut act {
+                    let listed = run.given.get(LISTED).map_or(&[][..], |l| l);
+                    dirs.retain(|d| listed.iter().any(|l| d.as_os_str() == l.as_str()));
+                    if dirs.is_empty() {
+                        return Err(GONE.into());
+                    }
+                }
+                let client = self.draws_own_views().ok_or(GONE)?;
+                match self.option_in_the_app(client, &view, &item, &offered.label, act) {
+                    Some(ran) => ran,
+                    None => return Ok(Some(Outcome::Done(Done::default()))),
+                }
+            }
+            Runs::ViewInTheApp(act) => {
+                let client = self.draws_own_views().ok_or(GONE)?;
+                match self.view_option_in_the_app(client, &offered.label, act) {
+                    Some(ran) => ran,
+                    None => return Ok(Some(Outcome::Done(Done::default()))),
+                }
+            }
             Runs::View(act) if done.is_none() => self.view_option_run(act)?,
             Runs::View(_) => Ran::Said(String::new()),
         };
@@ -437,6 +853,22 @@ mod tests {
             assert!(is_an_option(named.name));
         }
         assert_eq!(name_of(None, &asked, &Do::Peek(TabId(1)), &no_tab), None);
+    }
+
+    #[test]
+    fn what_autopilots_notification_leads_to_is_offered_in_the_app() {
+        let leads = crate::autopilot::line::notice_choices().into_iter();
+        for (_, label, act) in leads.filter(|(_, _, act)| *act != Act::Dismiss) {
+            let named = name_in_the_app(&Do::Autopilot(act)).expect(label);
+            assert!(is_an_option(named.name), "{label}");
+        }
+    }
+
+    #[test]
+    fn a_calendars_link_is_opened_by_the_apps_client_in_its_profile() {
+        let link = "https://meet.google.com/x".to_string();
+        assert!(runs_there(&Do::OpenCalendar(link.clone())));
+        assert!(!runs_there(&Do::Open(link)));
     }
 
     #[test]

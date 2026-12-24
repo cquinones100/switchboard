@@ -13,7 +13,7 @@ final class KeyMapTests: XCTestCase {
               [\(key(#"{"Char":"d"}"#, "alt")),\(key(#"{"Char":"d"}"#, "alt"))],
               [\(key(#"{"Char":"="}"#, "alt")),\(key(#"{"Char":"="}"#, "alt"))],
               [\(key(#""BackTab""#, "alt", "ctrl")),\(key(#"{"F":10}"#, "ctrl"))]],
-             "palette":{"key":\(key(#"{"Char":"c"}"#, "alt", "ctrl")),"written":"⌃⌘C"}}
+             "edges":[],"palette":{"key":\(key(#"{"Char":"c"}"#, "alt", "ctrl")),"written":"⌃⌘C"}}
             """
         return try JSONDecoder().decode(KeyTable.self, from: Data(json.utf8))
     }

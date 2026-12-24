@@ -24,7 +24,7 @@ use crate::settings::{self, Key};
 
 /// Who a part is worked out for: the frontends that may see the same.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(super) enum Audience {
+pub(crate) enum Audience {
     /// A terminal's and the macOS app's.
     Full,
     Phone,
@@ -170,7 +170,12 @@ impl Server {
                 let own = crate::mission::mission_view::all().iter().map(|v| v.id());
                 let plugins = self.part::<crate::usage::Usage>().plugin_views();
                 let plugins = plugins.iter().map(|p| views::ViewId::plugin(&p.name));
-                own.chain(plugins).map(|id| id.key().to_string()).collect()
+                let mut all: Vec<views::ViewId> = own.chain(plugins).collect();
+                all.sort_by_key(|id| {
+                    let (group, at) = views::place_of(*id);
+                    (group as u8, at)
+                });
+                all.into_iter().map(|id| id.key().to_string()).collect()
             }
         };
         keys.into_iter().map(ViewId).collect()

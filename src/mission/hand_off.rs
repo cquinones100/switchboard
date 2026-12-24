@@ -250,7 +250,8 @@ impl Server {
         // In a window of its own, mission control stays under the picker until
         // a tab is chosen, so none opens over a pane being typed in.
         let apart = |c: &crate::mux::server::Client| c.overlays.mission_apart();
-        if !self.clients.get(&client).is_some_and(apart) {
+        let has_own = self.own_view_in_front(client).is_some();
+        if !has_own && !self.clients.get(&client).is_some_and(apart) {
             self.mission_close(client);
         }
         let tabs = self.claude_tab_rows();

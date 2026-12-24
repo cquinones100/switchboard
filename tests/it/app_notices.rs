@@ -457,6 +457,29 @@ fn a_wait_under_mission_control_is_seen_once_it_closes() {
 }
 
 #[test]
+fn a_wait_behind_a_view_the_app_draws_is_seen_once_it_closes() {
+    let server = start(&[]);
+    let mut app = NativeClient::attach_drawing_views(&server, 230, 50);
+    app.wait_text("$");
+    let pane = claude(&server, 0);
+    app.send(FromNative::Focus(true));
+    app.send(FromNative::Key(Key::new(KeyCode::Char(' '), Mods::ALT)));
+    app.wait("mission control", |a| a.opened.len() == 1);
+    let seen = |a: &NativeClient| {
+        let tabs = a.waiting.as_ref().map(|w| &w.tabs)?;
+        tabs.first().map(|t| t.seen)
+    };
+    let request = json!({"tool_name": "Bash", "tool_use_id": "one"});
+    hook(&server, &pane, "PermissionRequest", request);
+    app.wait("a wait", |a| seen(a).is_some());
+    std::thread::sleep(switchboard::agent::SEEN_DELAY * 2);
+    app.settle();
+    assert_eq!(seen(&app), Some(false));
+    app.send(FromNative::Viewing(None));
+    app.wait("seen", |a| seen(a) == Some(true));
+}
+
+#[test]
 fn a_wait_beside_mission_controls_window_is_seen_from_the_workspaces() {
     let server = start(&[]);
     let mut app = app(&server);

@@ -210,6 +210,11 @@ impl MissionView for AutopilotView {
         out
     }
 
+    fn acts_in_the_app(&self, act: &str) -> bool {
+        // Pausing it is an action of the protocol's own.
+        !matches!(act, PAUSE | RESUME)
+    }
+
     fn view_act(&self, s: &mut Server, client: ClientId, act: &str) {
         let act = match act {
             SETTINGS => return s.autopilot_menu(client),

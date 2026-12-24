@@ -17,7 +17,7 @@ pub use crate::ui::windows::Window;
 use switchboard_ui::describe::{Act, Described};
 
 /// This protocol's version, which each side names as a client attaches.
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 
 /// What a native client sends.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +90,27 @@ pub enum FromNative {
     Over { id: u64, mouse: Mouse },
     /// What the mouse did in mission control's window.
     Mission(described::Act),
+    /// What a client drawing mission control's views itself
+    /// (`Attach`'s `own_views`) has in front there, as it changes: none
+    /// once the workspace's window has the keys or its own has closed.
+    /// While it is one, a `Key` is typed there.
+    Viewing(Option<Viewing>),
+    /// That window has closed, rather than stayed open behind the
+    /// workspace's.
+    ClosedViews {},
+}
+
+/// A view of a client's own mission control, and how it stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Viewing {
+    /// By its key (`ViewId::key`), or `tabs`.
+    pub view: String,
+    /// The chosen item, by its id.
+    pub item: Option<String>,
+    /// The filter's text.
+    pub filter: Option<String>,
+    /// The views shown beside it, with several at once.
+    pub others: Vec<String>,
 }
 
 /// What the server sends a native client.
@@ -139,6 +160,11 @@ pub enum ToNative {
     /// The palette was asked for, by its key, a button or a command: the
     /// client opens its own.
     Palette {},
+    /// Mission control was asked for on a view, by a key, a command or a
+    /// step back: the client opens its own there.
+    OpenView(Viewing),
+    /// The client's own mission control is left, for a tab or by its key.
+    CloseViews {},
     /// A notification to show.
     Notice(Notice),
     /// The tabs waiting on you, each time they change.
@@ -163,8 +189,17 @@ pub struct Keys {
     /// Each bound key, as it is pressed and the key to send for it. One in
     /// neither is sent as it is.
     pub bound: Vec<(Key, Key)>,
+    /// The keys that move a pane's edge, and by how many columns, left below
+    /// none.
+    pub edges: Vec<EdgeKey>,
     /// What opens the palette, which `Command` lists no command for.
     pub palette: Shortcut,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EdgeKey {
+    pub key: Key,
+    pub columns: i32,
 }
 
 /// The keys something is run by, as they are pressed.

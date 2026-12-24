@@ -22,6 +22,7 @@ use super::limits::{Audience, PHONES_ACTIONS};
 use super::state::{prompt_named, tab_id};
 use super::views::{choices_of, value_given, value_text};
 use super::{ConnectionId, Frontends, options};
+use crate::mission::Ran;
 use crate::mux::server::Server;
 use crate::mux::sides::{Side, side};
 use crate::mux::{PaneId, TabId, keys};
@@ -68,7 +69,7 @@ fn tags_of(name: &str, on: Kind) -> &'static [&'static str] {
         (names::READ_AGAIN, _) => &["ticket", "refresh"],
         (names::REMIND | names::CLEAR_REMINDER, _) => &["tabs", "remind"],
         (names::FLAG | names::UNFLAG, _) => &["tabs", "sidebar"],
-        (names::MARK_SEEN | names::CLOSE_TAB, _) => &["tabs"],
+        (names::MARK_SEEN | names::CLOSE_TAB | names::CLOSE_MERGED_TABS, _) => &["tabs"],
         (names::NEW_CLAUDE, _) => &["tabs", "claude"],
         (names::END_PANE, _) => &["panes"],
         (names::RUN_IN_APP, _) => &["panes", "commands"],
@@ -181,6 +182,13 @@ fn own_actions() -> Vec<Action> {
                 need("words", "What to start it with", Words, true),
             ],
         ),
+        action(
+            names::CLOSE_MERGED_TABS,
+            "Close every merged tab",
+            "Their worktrees are removed too, but for one with changes not committed.",
+            Kind::Nothing,
+            vec![],
+        ),
         action(names::READ_AGAIN, "Read the PR again", "", Kind::Pr, vec![]),
         action(
             names::READ_AGAIN,
@@ -233,6 +241,9 @@ fn own_actions() -> Vec<Action> {
         ),
     ]
 }
+
+/// What a question about several tabs is held back with: the ones it lists.
+const LISTED: &str = "tabs";
 
 fn kind_of(on: &Target) -> Kind {
     match on {
@@ -371,6 +382,10 @@ impl Server {
                 .find(|s| s.key == *setting)
                 .map(|_| ())
                 .ok_or_else(|| format!("There is no setting named {setting}.")),
+            Target::Nothing if name == names::CLOSE_MERGED_TABS => {
+                let has_merged = !self.merged_tabs_in_front().is_empty();
+                has_merged.then_some(()).ok_or("No tab is merged.".into())
+            }
             _ => Ok(()),
         }
     }
@@ -458,6 +473,11 @@ impl Server {
                 asks,
             });
         }
+        if let Target::Tab { tab } = on
+            && audience == Audience::Full
+        {
+            offers.extend(self.tab_offers(TabId(tab.0)));
+        }
         if !matches!(on, Target::Nothing | Target::Tab { .. }) {
             return Ok(Some(Reply::Offers { offers }));
         }
@@ -544,7 +564,12 @@ impl Server {
             (names::SET, Target::Setting { setting }) => {
                 let mut all = settings::shown_settings().into_iter();
                 let one = all.find(|s| s.key == *setting);
-                ("value", one.as_ref().map(choices_of).unwrap_or_default())
+                let is_on_off = |s: &settings::Setting| s.choices.is_none() && s.typed.is_none();
+                let choices = match &one {
+                    Some(s) if is_on_off(s) => vec![choice("true", "On"), choice("false", "Off")],
+                    one => one.as_ref().map(choices_of).unwrap_or_default(),
+                };
+                ("value", choices)
             }
             _ => return BTreeMap::new(),
         };
@@ -579,6 +604,10 @@ impl Server {
         let name = run.action.as_str();
         let is_pilots = matches!(name, names::PAUSE_AUTOPILOT | names::RESUME_AUTOPILOT);
         if is_pilots || options::is_an_option(name) {
+            if audience == Audience::Full && matches!(run.on, Target::Tab { .. }) {
+                let tab = self.tab_named(audience, &run.on)?;
+                return self.tab_option_run(tab, run).map(Some);
+            }
             return self.option_run(to, audience, run, answered);
         }
         let mut actions = self.actions_part(audience).into_iter();
@@ -596,7 +625,17 @@ impl Server {
             return Ok(None);
         }
         if !answered && let Some(asked) = self.would_end(to, name, &run.on) {
-            return Ok(Some(self.frontend_asks(to, run, asked)));
+            let mut held = run.clone();
+            if name == names::CLOSE_MERGED_TABS {
+                // A yes is to the tabs the question lists.
+                let listed = self
+                    .merged_tabs_in_front()
+                    .iter()
+                    .map(|t| t.0.to_string())
+                    .collect();
+                held.given.insert(LISTED.into(), listed);
+            }
+            return Ok(Some(self.frontend_asks(to, &held, asked)));
         }
         let given = Given(&run.given);
         match &run.on {
@@ -615,6 +654,7 @@ impl Server {
             }
             Target::Setting { setting } => self.run_set(setting, &given),
             _ => match name {
+                names::CLOSE_MERGED_TABS => self.run_close_merged(to, run, &given),
                 names::NEW_CLAUDE => self.run_new_claude(to, audience, run, &given),
                 names::PAIR_PHONE => self
                     .frontend_pairs(given.needed("device")?)
@@ -794,6 +834,35 @@ impl Server {
         }
     }
 
+    fn run_close_merged(
+        &mut self,
+        to: ConnectionId,
+        run: &Run,
+        given: &Given,
+    ) -> Result<Option<Outcome>, String> {
+        let listed = given.all(LISTED).iter().filter_map(|t| t.parse().ok());
+        let closed = self.merged_closed(&listed.map(TabId).collect::<Vec<_>>());
+        let closed = closed.ok_or(crate::mission::NONE_LEFT)?;
+        let reply = self.frontend_finishes(to, run.request.clone(), |out| Done {
+            say: Some(out),
+            ..Done::default()
+        });
+        let tx = self.tx.clone();
+        let said = Box::pin(async move {
+            let said = closed.await;
+            // As a terminal's busy box leaves it to do (`After::Worktrees`).
+            let reread = super::Later(Box::new(|server: &mut Server| {
+                crate::mux::part::Ctx::mission_worktrees_removed(server);
+            }));
+            let _ = tx.send(crate::mux::server::Event::to::<super::Frontends>(
+                super::FrontendsEvent::Later(reread),
+            ));
+            Ok(Some(said))
+        });
+        self.answer_ran(Ran::Later(said), reply);
+        Ok(None)
+    }
+
     /// A Claude started, in one of the places listed for the phone and in
     /// any directory for the rest.
     fn run_new_claude(
@@ -842,6 +911,17 @@ impl Server {
         name: &str,
         on: &Target,
     ) -> Option<YesOrNo> {
+        if name == names::CLOSE_MERGED_TABS {
+            let merged = self.merged_tabs_in_front();
+            let (words, list) = self.close_merged_question(&merged);
+            return (!merged.is_empty()).then_some(YesOrNo {
+                words,
+                list,
+                no: "Cancel",
+                yes: "Close Them",
+                ends: true,
+            });
+        }
         let is_the_app = self.frontend_draws_natively(asking);
         if is_the_app && name == names::END_PANE && !settings::is_on(Key::CONFIRM_CLOSE) {
             return None;

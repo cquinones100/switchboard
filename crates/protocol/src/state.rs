@@ -520,6 +520,8 @@ pub struct WholeNote {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct View {
     pub id: ViewId,
+    /// What the views are listed under, those of one heading together.
+    pub heading: String,
     pub title: String,
     pub line: String,
     /// How many of its items need you.
@@ -570,7 +572,13 @@ pub struct Item {
     /// When it happened or is due.
     pub time: Option<Millis>,
     pub state: ItemState,
-    /// What can be done to it.
+    /// The PR or the ticket it is about, which `Wanted` asks for whole.
+    pub pr: Option<PrId>,
+    pub ticket: Option<TicketId>,
+    /// Words a filter finds it by beside its title and detail.
+    pub search_text: String,
+    /// What can be done to it. None for one past the newest of a long list
+    /// (the notifications), whose offers are asked for (`Wanted::Offers`).
     pub offers: Vec<Offer>,
 }
 

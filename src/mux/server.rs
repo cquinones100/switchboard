@@ -131,7 +131,7 @@ pub enum Event {
         /// How far behind its connection is (src/mux/frames.rs).
         backlog: Arc<super::frames::Backlog>,
         /// What a native client said of itself (src/mux/native).
-        native: Option<Handed>,
+        native: Option<Box<Handed>>,
     },
     Input(ClientId, Vec<u8>),
     /// What a native client did (src/mux/native).
@@ -976,6 +976,7 @@ async fn connection(stream: tokio::net::UnixStream, tx: mpsc::UnboundedSender<Ev
             cwd,
             native,
             quick_look,
+            own_views,
         } => {
             let id = ClientId(NEXT_CLIENT.fetch_add(1, Ordering::Relaxed));
             let (otx, orx) = mpsc::unbounded_channel::<ServerMsg>();
@@ -992,7 +993,7 @@ async fn connection(stream: tokio::net::UnixStream, tx: mpsc::UnboundedSender<Ev
                     tx: otx,
                     hold: htx,
                     backlog: backlog.clone(),
-                    native: native.map(|version| Handed::new(version, quick_look)),
+                    native: native.map(|v| Box::new(Handed::new(v, quick_look, own_views))),
                 })
                 .is_err()
             {
@@ -1357,7 +1358,16 @@ impl Server {
                 native,
             } => {
                 self.attach(
-                    id, session, cols, rows, term, cwd, tx, hold, backlog, native,
+                    id,
+                    session,
+                    cols,
+                    rows,
+                    term,
+                    cwd,
+                    tx,
+                    hold,
+                    backlog,
+                    native.map(|n| *n),
                 );
                 self.frames_owed(id);
             }
@@ -2375,6 +2385,7 @@ impl Server {
                 if self.mission_in_front(client) {
                     self.mission_close(client);
                 }
+                self.close_own_views(client);
                 self.select_tab_as(session, tab, true);
             }
             Place::View { view, over, left } => {
@@ -2422,19 +2433,22 @@ impl Server {
             .find_mut::<crate::mission::Mission>()
             .is_some_and(crate::mission::Mission::take_settled_walk);
         let walked = walked || settles;
+        let own = c.own_place().cloned();
         let mission = c.overlays.mission();
         if let Some(asked) = c.view_held {
             let asking = !c.overlays.lets_through();
-            let still_held = mission.is_none() && (asking || !asked);
+            let still_held = mission.is_none() && own.is_none() && (asking || !asked);
             c.view_held = still_held.then_some(asking || asked);
             if still_held {
                 return;
             }
         }
         let now = mission.and_then(crate::mission::Mission::trail_view);
+        let now = now.or_else(|| Some(own.as_ref()?.0.clone()));
         let left = mission
             .filter(|m| !m.picker)
-            .map(|m| (m.view_shown(), m.left_with()));
+            .map(|m| (m.view_shown(), m.left_with()))
+            .or_else(|| own.map(|(view, left)| (view, Some(left))));
         let session = c.session.clone();
         if c.trail_view != now {
             c.trail_view = now.clone();
@@ -2828,6 +2842,7 @@ impl Server {
             view_held: None,
         };
         self.clients.insert(id, client);
+        self.own_place_taken_up(id);
         self.terminal_colors_sync();
         self.size_session_to(id);
         Ok(())
@@ -2966,11 +2981,9 @@ impl Server {
         // Left with mission control open and no other terminal showing a
         // view, the session is back on its tab, so back reopens the view.
         let a_view_shows = self.clients.values().any(|c| {
-            c.session == session
-                && c.overlays
-                    .mission()
-                    .and_then(crate::mission::Mission::trail_view)
-                    .is_some()
+            let mission = c.overlays.mission();
+            let shown = mission.and_then(crate::mission::Mission::trail_view);
+            c.session == session && (shown.is_some() || c.own_place().is_some())
         });
         if !a_view_shows {
             self.trail_view_is(session, None, false);

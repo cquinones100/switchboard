@@ -1533,7 +1533,7 @@ impl Server {
         );
         render::Buttons {
             trail,
-            mission_open: self.mission_open(client),
+            mission_open: self.mission_open(client) || self.own_views_open(client),
             needs: model::needs_you(&all, r).len(),
         }
     }

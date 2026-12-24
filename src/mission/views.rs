@@ -252,6 +252,11 @@ fn place(id: &ViewId) -> (Group, u8) {
     super::mission_view::of(*id).map_or((Group::System, 4), |v| v.place())
 }
 
+/// What the views are listed under and by, in the bar's order.
+pub fn place_of(id: ViewId) -> (Group, u8) {
+    place(&id)
+}
+
 /// The bar's groups that have a view, each with its views in their order,
 /// as places in mission control (0 the tabs, `i` the `i`th view after).
 pub fn groups(views: &[View]) -> Vec<(Group, Vec<usize>)> {

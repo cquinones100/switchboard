@@ -13,8 +13,8 @@ use switchboard::mux::TabId;
 use switchboard::mux::input::{Key, Mouse, MouseButton, MouseKind};
 use switchboard::mux::native::VERSION;
 use switchboard::mux::native::wire::{
-    Boxes, Command, Data, FromNative, History, Keys, Meta, Mission, Notice, Page, Row, Screen,
-    ToNative, Waiting, What, Window,
+    Boxes, Color, Command, Data, FromNative, History, Keys, Meta, Mission, Notice, Page, Row,
+    Screen, ToNative, Viewing, Waiting, What, Window,
 };
 use switchboard::mux::proto::{self, ClientMsg, ServerMsg};
 use switchboard_ui::describe::Described;
@@ -41,6 +41,8 @@ pub struct NativeClient {
     commands: Vec<Command>,
     /// How many times it was told to open its palette.
     pub palettes: usize,
+    /// The colors of the ⊞ on the top line, its text's and its background's.
+    pub mission_button: Option<(Color, Color)>,
     clipboard: Vec<String>,
     exit: Option<Option<String>>,
     /// The files it was asked to show in Quick Look.
@@ -49,11 +51,20 @@ pub struct NativeClient {
     /// how many times the tabs were said to change.
     spotlight: Vec<bool>,
     tabs_changed: usize,
+    /// The views it was told to open its own window on, in order, and how
+    /// many times to close it.
+    pub opened: Vec<Viewing>,
+    pub closed: usize,
 }
 
 impl NativeClient {
     pub fn attach(server: &TestServer, cols: u16, rows: u16) -> NativeClient {
-        NativeClient::attach_speaking(server, cols, rows, VERSION, true)
+        NativeClient::attach_speaking(server, cols, rows, VERSION, true, false)
+    }
+
+    /// One that draws mission control's views itself, as the macOS app does.
+    pub fn attach_drawing_views(server: &TestServer, cols: u16, rows: u16) -> NativeClient {
+        NativeClient::attach_speaking(server, cols, rows, VERSION, true, true)
     }
 
     fn attach_speaking(
@@ -62,6 +73,7 @@ impl NativeClient {
         rows: u16,
         version: u32,
         quick_look: bool,
+        own_views: bool,
     ) -> NativeClient {
         let mut stream = UnixStream::connect(server.socket()).expect("the server answers");
         stream
@@ -76,6 +88,7 @@ impl NativeClient {
                 cwd: None,
                 native: Some(version),
                 quick_look,
+                own_views,
             }))
             .unwrap();
         let mut reader = stream.try_clone().unwrap();
@@ -105,11 +118,14 @@ impl NativeClient {
             keys: None,
             commands: Vec::new(),
             palettes: 0,
+            mission_button: None,
             clipboard: Vec::new(),
             exit: None,
             previews: Vec::new(),
             spotlight: Vec::new(),
             tabs_changed: 0,
+            opened: Vec::new(),
+            closed: 0,
         }
     }
 
@@ -138,7 +154,12 @@ impl NativeClient {
                 if s.whole {
                     self.cells = vec![blank; s.rows.into()];
                 }
-                put(&mut self.cells, &std::mem::take(&mut s.changed), 0);
+                let changed = std::mem::take(&mut s.changed);
+                let mut runs = changed.iter().flat_map(|row| &row.runs);
+                if let Some(run) = runs.find(|run| run.cells.iter().any(|c| c == "⊞")) {
+                    self.mission_button = Some((run.fg, run.bg));
+                }
+                put(&mut self.cells, &changed, 0);
                 self.screen = s;
             }
             ServerMsg::Native(ToNative::History(h)) => self.history = Some(h),
@@ -157,6 +178,8 @@ impl NativeClient {
             ServerMsg::Native(ToNative::TabsChanged {}) => self.tabs_changed += 1,
             ServerMsg::Native(ToNative::Boxes(boxes)) => self.boxes = boxes,
             ServerMsg::Native(ToNative::Mission(mission)) => self.mission = mission,
+            ServerMsg::Native(ToNative::OpenView(viewing)) => self.opened.push(viewing),
+            ServerMsg::Native(ToNative::CloseViews {}) => self.closed += 1,
             ServerMsg::Native(_) => {}
             ServerMsg::NativeData { what, bytes } => match what {
                 Data::Picture { key, width, height } => {
@@ -203,7 +226,7 @@ impl NativeClient {
 }
 
 /// A key by its notation, as the app sends one.
-fn key(notation: &str) -> FromNative {
+pub fn key(notation: &str) -> FromNative {
     FromNative::Key(Key::parse(notation).unwrap())
 }
 
@@ -507,6 +530,27 @@ fn the_app_in_fronts_commands_are_listed_while_it_is_in_front() {
 }
 
 #[test]
+fn an_app_behind_the_clients_own_view_has_no_commands_listed() {
+    let server = TestServer::start();
+    std::fs::create_dir_all(server.home.join("Notes")).unwrap();
+    let mut native = NativeClient::attach_drawing_views(&server, 200, 40);
+    native.wait_text("$");
+    let of_notes = |c: &NativeClient| c.commands.iter().any(|c| c.words == "Notes: New note");
+    server.ok(&["new-tab", "-n", "notes", "--", common::BIN, "notes"]);
+    native.wait("Notes' own commands", of_notes);
+    let viewing = |view: &str| Viewing {
+        view: view.into(),
+        item: None,
+        filter: None,
+        others: Vec::new(),
+    };
+    native.send(FromNative::Viewing(Some(viewing("tabs"))));
+    native.wait("Notes' commands gone", |c| !of_notes(c));
+    native.send(FromNative::Viewing(None));
+    native.wait("Notes' commands again", of_notes);
+}
+
+#[test]
 fn a_pane_that_takes_easy_modes_keys_is_said_and_gets_them_as_ghostty_sends_them() {
     let server = TestServer::start();
     let mut native = NativeClient::attach(&server, 100, 24);
@@ -626,7 +670,7 @@ fn a_panes_program_is_told_the_colors_a_native_client_draws_in() {
 #[test]
 fn a_native_client_of_another_version_is_told_the_servers() {
     let server = TestServer::start();
-    let mut native = NativeClient::attach_speaking(&server, 90, 24, VERSION + 1, true);
+    let mut native = NativeClient::attach_speaking(&server, 90, 24, VERSION + 1, true, false);
     native.wait("the end", |c| c.exit.is_some());
     assert_eq!(native.hellos, [VERSION]);
     let why = native.exit.clone().flatten().unwrap();
@@ -797,7 +841,7 @@ fn a_file_is_previewed_in_the_app_and_on_the_desktop_with_none_attached() {
         assert!(desktop_log(&server).contains("qlmanage.app"));
     }
     // An app from before it could show them is attached as none is.
-    let mut old = NativeClient::attach_speaking(&server, 100, 30, VERSION, false);
+    let mut old = NativeClient::attach_speaking(&server, 100, 30, VERSION, false, false);
     old.wait_text("$");
     server.ok(&["look", &clip]);
     wait_desktop(&server, "clip.mp4");

@@ -194,6 +194,7 @@ pub fn attach(session: Option<String>) -> Result<ExitCode> {
             .map(|d| d.to_string_lossy().into_owned()),
         native: None,
         quick_look: false,
+        own_views: false,
     };
     let end = run(
         stream,
@@ -1199,6 +1200,7 @@ mod tests {
             cwd: None,
             native: None,
             quick_look: false,
+            own_views: false,
         }
     }
 

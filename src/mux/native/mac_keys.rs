@@ -19,7 +19,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::wire::{Keys, Meta, Shortcut};
+use super::wire::{EdgeKey, Keys, Meta, Shortcut};
+use crate::mux::Direction;
 use crate::mux::input::{Key, KeyCode, Mods};
 use crate::mux::keys::{Action, Bindings};
 use crate::settings::{self, Key as Setting};
@@ -112,7 +113,19 @@ impl Pressed {
     pub(super) fn table(&self, bindings: &Bindings) -> Keys {
         let mut bound: Vec<(Key, Key)> = self.keys.iter().map(|(key, to)| (*to, *key)).collect();
         bound.sort_by_key(|(_, key)| key.notation());
+        let edge = |(key, action): (&Key, &Action)| {
+            let columns = match action {
+                Action::Resize(Direction::Left, by) => -i32::from(*by),
+                Action::Resize(Direction::Right, by) => i32::from(*by),
+                _ => return None,
+            };
+            let key = key.normalized();
+            Some(EdgeKey { key, columns })
+        };
+        let mut edges: Vec<EdgeKey> = bindings.root.iter().filter_map(edge).collect();
+        edges.sort_by_key(|e| e.key.notation());
         Keys {
+            edges,
             meta: self.meta,
             kept: self.meta.kept().collect(),
             bound,

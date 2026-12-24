@@ -15,10 +15,13 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::common::frontend::TestFrontend;
 use common::TestServer;
 use common::http::{Fake, Reply};
 use serde_json::{Value, json};
 use switchboard::mux::proto::ClientMsg;
+use switchboard_protocol::action::{Outcome, Target, names};
+use switchboard_protocol::frontend::Frontend;
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
@@ -346,6 +349,19 @@ fn a_tab_whose_made_pr_merged_stays_under_merged_back_on_the_default_branch() {
     assert_eq!(t["pr"], 2050, "{t}");
     assert!(t["label"].as_str().unwrap().starts_with("#2050 "), "{t}");
     assert_eq!(t["stage"]["key"], "merged", "{t}");
+    let mut mac = TestFrontend::connect(&server, Frontend::Mac, &[]);
+    let asks = mac.run(names::CLOSE_MERGED_TABS, Target::Nothing, &[]);
+    let Outcome::Asks { question } = asks else {
+        panic!("{asks:?}");
+    };
+    assert_eq!(
+        question.words,
+        "Close 1 merged tab and remove their worktrees?"
+    );
+    assert!(
+        question.ends && question.list[0].contains("#2050"),
+        "{question:?}"
+    );
 
     // Other work on a new branch takes it out of Merged and off the list.
     git(&dir, &["checkout", "-q", "-b", "web-151"]);

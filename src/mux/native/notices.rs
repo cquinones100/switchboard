@@ -222,10 +222,12 @@ impl Server {
         };
         self.session_of_tab(tab).is_some_and(|s| {
             s.current == tab
-                && self
-                    .clients
-                    .values()
-                    .any(|c| c.session == s.name && !is_behind(c) && !self.mission_in_front(c.id))
+                && self.clients.values().any(|c| {
+                    c.session == s.name
+                        && !is_behind(c)
+                        && !self.mission_in_front(c.id)
+                        && self.own_view_in_front(c.id).is_none()
+                })
         })
     }
 

@@ -673,6 +673,7 @@ impl TestClient {
                 cwd: cwd.map(|d| d.to_string_lossy().into_owned()),
                 native: None,
                 quick_look: false,
+                own_views: false,
             }))
             .unwrap();
         let mut reader = stream.try_clone().unwrap();

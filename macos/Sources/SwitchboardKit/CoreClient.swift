@@ -1,8 +1,8 @@
 import Foundation
 
 /// The app as a frontend of the core protocol, on a connection of its own
-/// beside the native one: the parts it follows (the actions, the tabs, the
-/// jobs) as they stand, and what it asks and runs, each answered once.
+/// beside the native one: the parts it follows (the actions, the jobs, and
+/// what mission control shows) as they stand, and what it asks and runs, each answered once.
 /// Everything here is the main queue's.
 public final class CoreClient {
     /// What the server tells the app to do or to show.
@@ -20,7 +20,8 @@ public final class CoreClient {
     public private(set) var welcome: Core.Welcome?
     /// The actions the connection may run.
     public private(set) var actions: [Core.Action] = []
-    private var tabs: [Core.TabId: Core.Tab] = [:]
+    /// What mission control shows.
+    public private(set) var parts = Core.Parts()
     private var jobs: [Core.Job] = []
     /// The jobs this app's own actions started, until each has ended.
     public private(set) var started: Set<Core.JobId>
@@ -56,8 +57,8 @@ public final class CoreClient {
         send(
             .hello(
                 Core.Hello(
-                    frontend: .mac, version: Core.version, parts: [.actions, .tabs, .jobs],
-                    last: nil)))
+                    frontend: .mac, version: Core.version,
+                    parts: [.actions, .tabs, .jobs, .prompts, .prs, .tickets, .views, .settings], last: nil)))
         socket.start()
         DispatchQueue.main.asyncAfter(deadline: .now() + patience) { [weak self] in
             guard let self, welcome == nil else { return }
@@ -90,9 +91,9 @@ public final class CoreClient {
 
     // MARK: What the app says
 
-    public func tab(_ id: Core.TabId) -> Core.Tab? { tabs[id] }
+    public func tab(_ id: Core.TabId) -> Core.Tab? { parts.tabs[id] }
     public func tab(of pane: Core.PaneId) -> Core.TabId? {
-        tabs.values.first { $0.panes.contains(pane) }?.id
+        parts.tabs.values.first { $0.panes.contains(pane) }?.id
     }
 
     /// The jobs under way that this app started.
@@ -105,6 +106,13 @@ public final class CoreClient {
             if case .offers(let offers) = reply { answer(offers) } else { answer([]) }
         }
         send(.ask(request: request, wanted: .offers(on: target)))
+    }
+
+    /// A PR or a ticket whole, or why it can't be had.
+    public func whole(_ wanted: Core.Wanted, _ answer: @escaping (Core.Reply) -> Void) {
+        let request = next()
+        asked[request] = answer
+        send(.ask(request: request, wanted: wanted))
     }
 
     /// Runs an action; what comes of it is `told`, unless `came`, given it
@@ -166,6 +174,7 @@ public final class CoreClient {
             finish(.otherVersion(version, speaks: Core.version))
         case .welcome(let welcome):
             self.welcome = welcome
+            parts.listed = welcome.views
             told(.changed)
         case .state(_, let parts):
             parts.forEach(hold)
@@ -197,10 +206,8 @@ public final class CoreClient {
     private func hold(_ part: Core.Holds) {
         switch part {
         case .actions(let actions): self.actions = actions
-        case .tabs(_, let tabs):
-            self.tabs = Dictionary(tabs.map { ($0.id, $0) }) { _, last in last }
         case .jobs(let jobs): self.jobs = jobs
-        default: break
+        default: parts.hold(part)
         }
     }
 
@@ -208,8 +215,6 @@ public final class CoreClient {
         switch change {
         case .whole(let part): hold(part)
         case .actions(let actions): self.actions = actions
-        case .tab(let tab): tabs[tab.id] = tab
-        case .tabGone(let tab): tabs[tab] = nil
         case .job(let job):
             if let at = jobs.firstIndex(where: { $0.id == job.id }) {
                 jobs[at] = job
@@ -219,7 +224,7 @@ public final class CoreClient {
         case .jobGone(let job):
             jobs.removeAll { $0.id == job }
             started.remove(job)
-        default: break
+        default: parts.take(change)
         }
     }
 

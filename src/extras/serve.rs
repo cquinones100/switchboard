@@ -554,7 +554,12 @@ impl Extras {
             .get(&client)
             .and_then(|c| c.overlays.find::<Mission>())
             .and_then(|m| m.current().map(|v| v.slug()));
-        if shown.as_deref() != Some(slug.as_str()) {
+        let own = ctx.own_view_in_front(client);
+        let is_shown = match own {
+            Some(own) => own != crate::mission::grid::TABS,
+            None => shown.as_deref() == Some(slug.as_str()),
+        };
+        if !is_shown {
             ctx.mission_note(
                 client,
                 format!(

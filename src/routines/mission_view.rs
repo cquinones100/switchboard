@@ -200,6 +200,10 @@ impl MissionView for RoutinesView {
         vec![("New routine…".into(), NEW)]
     }
 
+    fn acts_in_the_app(&self, _act: &str) -> bool {
+        true
+    }
+
     fn view_act(&self, s: &mut Server, client: ClientId, act: &str) {
         if act == NEW {
             s.with(|p: &mut Routines, ctx| p.new_routine(ctx, client));

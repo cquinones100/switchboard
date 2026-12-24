@@ -14,6 +14,7 @@ use super::limits::Audience;
 use super::state::{Now, pane_id, prompt_id, prompt_named, tab_id};
 use super::{Frontends, FrontendsEvent};
 use crate::items::{Item, State, Target};
+use crate::mission::board_view::PRS;
 use crate::mission::views::{self as mission_views, View};
 use crate::mux::native::wire::Notice;
 use crate::mux::part::Ctx;
@@ -22,6 +23,8 @@ use crate::mux::{PaneId, TabId};
 use crate::remote::views;
 use crate::settings::{self, Setting};
 use crate::sidebar::serve::Notices;
+use crate::tabs::prs::TabPr;
+use crate::tickets::Ticket;
 use crate::usage::charts::{self, Limit};
 use crate::usage::serve::ViewKind;
 
@@ -49,6 +52,94 @@ fn state_of(view: mission_views::ViewId, item: &Item) -> is::ItemState {
         State::Active => is::ItemState::Working,
         State::Idle => is::ItemState::Idle,
     }
+}
+
+/// Where one of your PRs stands, in the order they are listed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PrStands {
+    NeedsYou,
+    Waiting,
+    Landing,
+    Merged,
+}
+
+impl PrStands {
+    const ALL: [PrStands; 4] = [Self::NeedsYou, Self::Waiting, Self::Landing, Self::Merged];
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::NeedsYou => "Needs you",
+            Self::Waiting => "Waiting for review",
+            Self::Landing => "Landing",
+            Self::Merged => "Merged this week",
+        }
+    }
+
+    fn state(self) -> is::ItemState {
+        match self {
+            Self::NeedsYou => is::ItemState::NeedsYou,
+            Self::Waiting => is::ItemState::Working,
+            Self::Landing => is::ItemState::Landing,
+            Self::Merged => is::ItemState::Passed,
+        }
+    }
+
+    /// One in the merge queue is landing whatever its review and checks say,
+    /// and one approved only once nothing of it is yours to do.
+    fn of(item: &Item) -> PrStands {
+        let is_in = |column: &str| item.group.as_deref() == Some(column);
+        let (review, checks) = (&item.data["review"], &item.data["checks"]);
+        if is_in("Merged") {
+            Self::Merged
+        } else if is_in(crate::sources::prboard::LANDING) {
+            Self::Landing
+        } else if is_in("Draft") || review == "CHANGES_REQUESTED" || checks == "failure" {
+            Self::NeedsYou
+        } else if review == "APPROVED" {
+            Self::Landing
+        } else {
+            Self::Waiting
+        }
+    }
+}
+
+/// The PR board's items by what each waits on, rather than in its columns.
+fn pr_groups(view: &View) -> Vec<(PrStands, Vec<&Item>)> {
+    let grouped = PrStands::ALL.into_iter().map(|stands| {
+        let items = view.data.items.iter();
+        (
+            stands,
+            items.filter(|i| PrStands::of(i) == stands).collect(),
+        )
+    });
+    grouped
+        .filter(|(_, items): &(_, Vec<&Item>)| !items.is_empty())
+        .collect()
+}
+
+/// The PR board's line: how many are open, and how many of them need you.
+fn pr_line(groups: &[(PrStands, Vec<&Item>)]) -> String {
+    let count = |is_counted: &dyn Fn(PrStands) -> bool| -> usize {
+        let counted = groups.iter().filter(|(stands, _)| is_counted(*stands));
+        counted.map(|(_, items)| items.len()).sum()
+    };
+    let open = count(&|stands| stands != PrStands::Merged);
+    match count(&|stands| stands == PrStands::NeedsYou) {
+        0 => format!("{open} open"),
+        1 => format!("{open} open · 1 needs you"),
+        n => format!("{open} open · {n} need you"),
+    }
+}
+
+fn pr_about(item: &Item) -> Option<wire::PrId> {
+    let pr = &item.data["pr"];
+    let (repo, number) = (pr["repo"].as_str()?, pr["number"].as_u64()?);
+    TabPr::parse(&format!("{repo}#{number}")).map(|pr| wire::PrId(pr.key()))
+}
+
+fn ticket_about(item: &Item) -> Option<wire::TicketId> {
+    let ticket = Ticket::parse(item.data["ticket"].as_str()?)?;
+    Some(wire::TicketId(ticket.arg()))
 }
 
 fn standing_of(view: &View) -> is::Standing {
@@ -214,20 +305,43 @@ fn setting_of(setting: &Setting) -> is::Setting {
     }
 }
 
-/// A view with what can be done to it and to each of its items.
+/// A view with what can be done to it and to each of its items, given each
+/// by its place among them. The PRs are listed by what each waits on, but on
+/// the phone, whose list has mission control's own columns.
 pub(crate) fn view_of(
+    audience: Audience,
     view: &View,
     holds: Option<is::ViewHolds>,
     offers: Vec<Offer>,
-    item_offers: &dyn Fn(&Item) -> Vec<Offer>,
+    item_offers: &dyn Fn(usize, &Item) -> Vec<Offer>,
 ) -> is::View {
     let is_usage = view.id == crate::usage::usage_view::ID;
-    let groups = if is_usage {
-        Vec::new()
-    } else {
-        views::groups(view)
+    let mut line = match &holds {
+        Some(is::ViewHolds::Usage(usage)) => usage_line(usage),
+        _ if is_usage && !view.loaded => "Loading…".into(),
+        _ => views::line(view),
     };
-    let needing = Server::needing_you(view);
+    let mut needing = Server::needing_you(view);
+    let groups: Vec<(String, Option<PrStands>, Vec<&Item>)> = if is_usage {
+        Vec::new()
+    } else if view.id == PRS && audience == Audience::Full {
+        let groups = pr_groups(view);
+        if !groups.is_empty() {
+            line = pr_line(&groups);
+        }
+        let yours = groups.iter().filter(|(s, _)| *s == PrStands::NeedsYou);
+        needing = yours.flat_map(|(_, items)| items.clone()).collect();
+        let titled = groups.into_iter();
+        titled
+            .map(|(stands, items)| (stands.title().into(), Some(stands), items))
+            .collect()
+    } else {
+        let groups = views::groups(view).into_iter();
+        groups.map(|g| (g.title, None, g.items)).collect()
+    };
+    let state_in = |stands: Option<PrStands>, item: &Item| {
+        stands.map_or_else(|| state_of(view.id, item), PrStands::state)
+    };
     let limits_near = match &holds {
         Some(is::ViewHolds::Usage(usage)) => {
             let near = |l: &&is::Limit| l.state != is::LimitState::Fine;
@@ -237,35 +351,38 @@ pub(crate) fn view_of(
     };
     let needs_you = limits_near.unwrap_or(needing.len());
     let first = needing.first().copied();
-    let first = first.or_else(|| groups.first().and_then(|g| g.items.first().copied()));
+    let stands = groups.first().and_then(|(_, stands, _)| *stands);
+    let first = first.or_else(|| groups.first().and_then(|(_, _, g)| g.first().copied()));
+    let mut places = 0..;
     is::View {
         id: wire::ViewId(view.key()),
+        heading: mission_views::place_of(view.id).0.name().to_string(),
         title: mission_views::bar_title(view).to_string(),
-        line: match &holds {
-            Some(is::ViewHolds::Usage(usage)) => usage_line(usage),
-            _ if is_usage && !view.loaded => "Loading…".into(),
-            _ => views::line(view),
-        },
+        line,
         needs_you: u32::try_from(needs_you).unwrap_or(u32::MAX),
         state: match first {
             _ if is_usage && needs_you > 0 => is::ItemState::NeedsYou,
-            Some(item) if !is_usage => state_of(view.id, item),
+            Some(item) if !is_usage => state_in(stands, item),
             _ => is::ItemState::Idle,
         },
         groups: groups
             .into_iter()
-            .map(|group| is::ItemGroup {
-                title: group.title,
-                items: group
-                    .items
+            .map(|(title, stands, items)| is::ItemGroup {
+                title,
+                items: items
                     .into_iter()
                     .map(|item| is::Item {
-                        id: wire::ItemId(item.id.clone()),
+                        id: wire::ItemId(crate::mission::history::own_id(item)),
                         title: item.title.clone(),
                         detail: item.detail.clone(),
                         time: item.time,
-                        state: state_of(view.id, item),
-                        offers: item_offers(item),
+                        state: state_in(stands, item),
+                        pr: pr_about(item),
+                        ticket: ticket_about(item),
+                        search_text: item.data["search"].as_str().unwrap_or_default().into(),
+                        offers: places
+                            .next()
+                            .map_or_else(Vec::new, |at| item_offers(at, item)),
                     })
                     .collect(),
             })
@@ -291,11 +408,14 @@ impl Server {
                 p.keep_sessions_within(ctx, MINUTE);
             }
         });
+        if audience == Audience::Full {
+            self.own_views_kept();
+        }
         let shown = self.views_for(audience);
         let goes_to = self.goes_to(audience);
         let mut views: Vec<is::View> = shown
             .iter()
-            .map(|view| self.view_as_seen(view, &goes_to))
+            .map(|view| self.view_as_seen(audience, view, &goes_to))
             .collect();
         // One a new build has yet to read stays as the last build had it.
         if let Some(Holds::Views { views: was }) = self
@@ -313,7 +433,12 @@ impl Server {
         views
     }
 
-    fn view_as_seen(&mut self, view: &View, goes_to: &dyn Fn(TabId) -> Option<String>) -> is::View {
+    fn view_as_seen(
+        &mut self,
+        audience: Audience,
+        view: &View,
+        goes_to: &dyn Fn(TabId) -> Option<String>,
+    ) -> is::View {
         let holds = if view.id == crate::usage::usage_view::ID {
             usage_of(view).map(is::ViewHolds::Usage)
         } else if view.id == crate::autopilot::mission_view::ID {
@@ -324,9 +449,30 @@ impl Server {
         } else {
             None
         };
-        view_of(view, holds, self.view_offers(view), &|item| {
-            self.item_offers(view, item, goes_to)
-        })
+        let acted_on = self.view_acted_on(audience, view);
+        // Two weeks of notifications are a long list to build menus for at
+        // each change: the newest have theirs, and the app asks an older one's
+        // as it opens.
+        let is_long =
+            audience == Audience::Full && view.id == crate::mission::notifications_view::ID;
+        let most = if is_long {
+            views::SCREENFUL
+        } else {
+            usize::MAX
+        };
+        view_of(
+            audience,
+            view,
+            holds,
+            self.view_offers(view),
+            &|at, item| {
+                if at < most {
+                    self.item_offers(audience, &acted_on, item, goes_to)
+                } else {
+                    Vec::new()
+                }
+            },
+        )
     }
 
     // ── Notifications ───────────────────────────────────────────────────────
@@ -489,6 +635,72 @@ mod tests {
             .data(serde_json::json!({ "broken": { "held": false } }));
         assert_eq!(state_of(landing, &row), is::ItemState::Passed);
         assert_eq!(state_of(landing, &gone_on_past), is::ItemState::Failed);
+    }
+
+    /// A PR of the board's, in a column with a review and its checks.
+    fn board_pr(number: u64, column: &str, review: &str, checks: &str) -> Item {
+        Item::new(format!("pr-{number}"), format!("#{number} A change"))
+            .group(column)
+            .data(serde_json::json!({
+                "pr": { "number": number, "repo": "acme/web" },
+                "review": review, "checks": checks,
+            }))
+    }
+
+    #[test]
+    fn each_pr_is_listed_by_what_it_waits_on() {
+        let items = vec![
+            board_pr(1, "Draft", "", "success"),
+            board_pr(2, "In review", "REVIEW_REQUIRED", "failure"),
+            board_pr(3, "Approved", "APPROVED", "success"),
+            board_pr(4, "Approved", "APPROVED", "failure"),
+            board_pr(5, "Landing", "", "failure"),
+            board_pr(6, "Merged", "APPROVED", "success"),
+            board_pr(7, "In review", "REVIEW_REQUIRED", "pending"),
+            board_pr(8, "Changes asked", "CHANGES_REQUESTED", "success"),
+        ];
+        let view = View {
+            id: PRS,
+            title: "PRs".into(),
+            data: crate::items::ViewData {
+                items,
+                ..Default::default()
+            },
+            loaded: true,
+        };
+        let groups = pr_groups(&view);
+        let listed: Vec<(&str, Vec<&str>)> = groups
+            .iter()
+            .map(|(s, items)| (s.title(), items.iter().map(|i| i.id.as_str()).collect()))
+            .collect();
+        let expected = [
+            ("Needs you", vec!["pr-1", "pr-2", "pr-4", "pr-8"]),
+            ("Waiting for review", vec!["pr-7"]),
+            ("Landing", vec!["pr-3", "pr-5"]),
+            ("Merged this week", vec!["pr-6"]),
+        ];
+        assert_eq!(listed, expected);
+        assert_eq!(pr_line(&groups), "7 open · 4 need you");
+        // The phone's keeps mission control's columns.
+        let phones = view_of(Audience::Phone, &view, None, Vec::new(), &|_, _| Vec::new());
+        assert_eq!(phones.groups[0].title, "Draft");
+    }
+
+    #[test]
+    fn an_item_names_the_pr_or_the_ticket_it_is_about() {
+        let pr = board_pr(41, "Draft", "", "");
+        assert_eq!(pr_about(&pr), Some(wire::PrId("acme/web#41".into())));
+        assert_eq!(ticket_about(&pr), None);
+        let ticket =
+            Item::new("i", "ABC-123 A menu").data(serde_json::json!({ "ticket": "ABC-123" }));
+        assert_eq!(
+            ticket_about(&ticket),
+            Some(wire::TicketId("ABC-123".into()))
+        );
+        assert_eq!(pr_about(&ticket), None);
+        let neither =
+            Item::new("n", "A note").data(serde_json::json!({ "ticket": "", "pr": "#3" }));
+        assert_eq!((pr_about(&neither), ticket_about(&neither)), (None, None));
     }
 
     #[test]

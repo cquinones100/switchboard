@@ -272,7 +272,9 @@ impl Server {
 
     /// M-Space: mission control, or, when it is open, closed.
     pub fn toggle_mission(&mut self, client: ClientId) {
-        if self.mission_in_front(client) {
+        if self.close_own_views(client) {
+            self.leaves_own_view(client);
+        } else if self.mission_in_front(client) {
             self.leave_mission(client, |s, c| s.mission_close(c));
         } else {
             self.open_mission(client, Opening::Tabs);
@@ -298,7 +300,9 @@ impl Server {
     /// Opens mission control on a client (or brings the one open there to
     /// the view asked for).
     pub fn open_mission(&mut self, client: ClientId, how: Opening) {
-        if !self.clients.contains_key(&client) {
+        if !self.clients.contains_key(&client)
+            || self.opens_own_view(client, &how, &Default::default())
+        {
             return;
         }
         let fresh = !self.mission_open(client);
@@ -431,6 +435,14 @@ impl Server {
     /// it (`MissionView::stands_for`, a Slack message's thread row). The
     /// view's first row while it no longer lists it.
     fn show_in_view(&mut self, client: ClientId, view: &ViewId, id: &str) {
+        let how = Opening::View(view.slug());
+        let on = crate::mux::trail::Left {
+            item: Some(id.to_string()),
+            ..Default::default()
+        };
+        if self.opens_own_view(client, &how, &on) {
+            return;
+        }
         // What the view keeps of the client's choice through opening on it
         // (the Slack board, what it had viewed before).
         let own = mission_view::of(*view);
@@ -472,6 +484,9 @@ impl Server {
             .iter()
             .copied()
             .find(|own| own.id().slug() == slug);
+        if self.opens_own_view(client, &how, left) {
+            return;
+        }
         let open = self.mission_mut(client).map(|m| &*m);
         let kept = own.and_then(|own| own.before_show_in(open));
         self.open_mission(client, how);
@@ -552,12 +567,16 @@ impl Server {
         });
     }
 
-    /// Closes mission control on a client, and whatever is open over it.
+    /// Closes mission control on a client, and whatever is open over it, or
+    /// the window of one that draws it itself.
     pub fn mission_close(&mut self, client: ClientId) {
         let Some(c) = self.clients.get(&client) else {
             return;
         };
         if !c.overlays.kinds().contains(&"mission") {
+            if self.close_own_views(client) {
+                self.leaves_own_view(client);
+            }
             return;
         }
         let leaving = c.overlays.find::<Mission>().map(left).unwrap_or_default();
@@ -2500,6 +2519,31 @@ impl Server {
 
     // ── Enter ───────────────────────────────────────────────────────────────
 
+    /// A tab's menu's options, whoever draws it.
+    pub(crate) fn tab_choices_now(
+        &self,
+        tab: &crate::sidebar::model::TabModel,
+        all: &[crate::sidebar::model::TabModel],
+    ) -> Vec<Choice> {
+        let reminders = settings::is_on(settings::Key::REMINDERS);
+        let mut list = choices::tab_choices(tab, all, reminders);
+        // A tab whose lone pane was given a width of its own (a drag of its
+        // edge, the resize keys) can take the setting's again.
+        if self.own_width(tab.id).is_some()
+            && let Some(i) = list.iter().position(|c| matches!(c.act, Do::Rename(_)))
+        {
+            list.insert(
+                i + 1,
+                Choice {
+                    key: 'w',
+                    label: "Use the default width".into(),
+                    act: Do::DefaultWidth(tab.id),
+                },
+            );
+        }
+        list
+    }
+
     /// Enter on what is chosen: a tab's menu; on an item, its own menu, or
     /// what it does by itself (a heading opening, a setting changing, a
     /// plugin's item opening).
@@ -2518,7 +2562,7 @@ impl Server {
         from: TabMenuFrom,
     ) {
         let all = self.sidebar_all_tabs();
-        let mut list = choices::tab_choices(tab, &all, settings::is_on(settings::Key::REMINDERS));
+        let mut list = self.tab_choices_now(tab, &all);
         let (cols, rows) = self
             .clients
             .get(&client)
@@ -2555,20 +2599,6 @@ impl Server {
                 },
                 act: Do::CardScreen(tab.id),
             });
-        }
-        // A tab whose lone pane was given a width of its own (a drag of its
-        // edge, the resize keys) can take the setting's again.
-        if self.own_width(tab.id).is_some()
-            && let Some(i) = list.iter().position(|c| matches!(c.act, Do::Rename(_)))
-        {
-            list.insert(
-                i + 1,
-                Choice {
-                    key: 'w',
-                    label: "Use the default width".into(),
-                    act: Do::DefaultWidth(tab.id),
-                },
-            );
         }
         let at = 1.min(list.len());
         list.splice(at..at, after_go);
@@ -2863,21 +2893,13 @@ impl Server {
     /// What the view's `m` menu needs to know beyond the view
     /// (`view_acts::Facts`), from what the server holds and small files:
     /// the front pane's repository read from git's files, never by git.
-    fn view_facts(&self, client: ClientId) -> super::view_acts::Facts {
-        let rules = Rules::now();
-        // Under the sidebar's repository filter, only the filtered
-        // repository's, as the Tabs view shows them under Merged.
+    pub(crate) fn view_facts(&self, client: ClientId) -> super::view_acts::Facts {
         let session = self
             .clients
             .get(&client)
             .map(|c| c.session.clone())
             .unwrap_or_default();
-        let merged = self
-            .sidebar_all_marked(&session)
-            .iter()
-            .filter(|t| !t.elsewhere && model::closes_as_merged(t, &rules))
-            .map(|t| t.id)
-            .collect();
+        let merged = self.merged_tabs(&session);
         let dir = self
             .current_pane(client)
             .and_then(|p| self.pane_dir(p))
@@ -2901,11 +2923,18 @@ impl Server {
     }
 
     /// What was picked of a view's actions over all it shows.
-    fn whole_view_act(&mut self, client: ClientId, act: super::view_acts::Whole, label: &str) {
+    pub(crate) fn whole_view_act(
+        &mut self,
+        client: ClientId,
+        act: super::view_acts::Whole,
+        label: &str,
+    ) {
         use super::view_acts::Whole;
         match act {
             Whole::Do(act) => self.mission_do(client, act, label),
-            act @ Whole::Refresh(_) => {
+            act @ (Whole::Refresh(_)
+            | Whole::CheckSlack { down: false }
+            | Whole::SlackMarkRead(_)) => {
                 if let Ok(ran) = self.whole_run(act) {
                     self.mission_ran(client, label, ran);
                 }
@@ -2916,23 +2945,6 @@ impl Server {
                     p.connector_check_now(ctx, client, "Slack")
                 });
             }
-            Whole::CheckSlack { down: false } => {
-                self.with(|p: &mut crate::day::Day, ctx| p.slack_look_now(ctx));
-                self.mission_note(client, "Looking at Slack again.");
-            }
-            Whole::SlackMarkRead(newest) => {
-                for (channel, ts) in &newest {
-                    self.with(|p: &mut crate::day::Day, ctx| p.slack_mark_read(ctx, channel, ts));
-                }
-                let n = newest.len();
-                self.mission_note(
-                    client,
-                    format!(
-                        "Marking {n} conversation{} read in Slack.",
-                        if n == 1 { "" } else { "s" }
-                    ),
-                );
-            }
             Whole::Shape { dir, source } => {
                 self.with(|this: &mut crate::work::serve::StartWork, ctx| {
                     this.shape_from_tickets(ctx, client, dir, source)
@@ -2942,8 +2954,8 @@ impl Server {
     }
 
     /// What of a view's own menu runs with no client, as `mission_run`
-    /// does an item's: a lookup asked again, and what an item's menu could
-    /// do too.
+    /// does an item's: a lookup asked again, Slack's conversations marked
+    /// read, and what an item's menu could do too.
     /// Any other act is handed back.
     pub(crate) fn whole_run(
         &mut self,
@@ -2955,6 +2967,20 @@ impl Server {
             Whole::Refresh(view) => {
                 self.refresh_sources(Some(view));
                 Ok(Ran::Said("Asked again.".into()))
+            }
+            Whole::CheckSlack { down: false } => {
+                self.with(|p: &mut crate::day::Day, ctx| p.slack_look_now(ctx));
+                Ok(Ran::Said("Looking at Slack again.".into()))
+            }
+            Whole::SlackMarkRead(newest) => {
+                for (channel, ts) in &newest {
+                    self.with(|p: &mut crate::day::Day, ctx| p.slack_mark_read(ctx, channel, ts));
+                }
+                let n = newest.len();
+                let s = if n == 1 { "" } else { "s" };
+                Ok(Ran::Said(format!(
+                    "Marking {n} conversation{s} read in Slack."
+                )))
             }
             act => Err(act),
         }
@@ -2977,6 +3003,14 @@ impl Server {
             .collect()
     }
 
+    /// Has a plugin's view asked again at its next look.
+    pub(crate) fn ask_plugin_again(&mut self, name: &str) {
+        let usage = self.part_mut::<crate::usage::Usage>();
+        if let Some(p) = usage.plugins.iter_mut().find(|p| p.name == name) {
+            p.fetched_at = None;
+        }
+    }
+
     /// What was picked in a view's menu, done on mission control once it
     /// is back in its overlay.
     fn view_act(&mut self, client: ClientId, act: ViewAct) {
@@ -2992,14 +3026,7 @@ impl Server {
                 return;
             }
             ViewAct::AskAgain(name) => {
-                if let Some(p) = self
-                    .part_mut::<crate::usage::Usage>()
-                    .plugins
-                    .iter_mut()
-                    .find(|p| p.name == name)
-                {
-                    p.fetched_at = None;
-                }
+                self.ask_plugin_again(&name);
                 self.mission_note(client, "Asked it again.");
                 return;
             }
@@ -3394,108 +3421,15 @@ impl Server {
                 let closed = crate::ui::close_offer::Closed::Mission(name);
                 self.ask_close_tab(client, tab, closed);
             }
-            Do::StopSlot { pid, command } => {
-                let words = crate::slots::program_words(&command);
-                self.ask(
-                    client,
-                    Confirm::new(format!("Stop {words}?")),
-                    move |server, client, yes| {
-                        if !yes {
-                            return;
-                        }
-                        // Only the command still reporting the same words:
-                        // its own process while it holds the slot, the
-                        // stand-in while it waits.
-                        let Some(target) = server
-                            .part::<crate::slots::Board>()
-                            .get(pid)
-                            .filter(|u| u.command == command)
-                            .map(|u| u.child.unwrap_or(u.pid))
-                        else {
-                            server.mission_note(client, format!("{words} had already ended."));
-                            return;
-                        };
-                        // The command and everything it started (a build
-                        // script, a shell's jobs), read off the task.
-                        let label = format!("Stopping {words}");
-                        server.mission_busy(client, &label, None, async move {
-                            let stopped = tokio::task::spawn_blocking(move || {
-                                let list: Vec<(u32, u32)> = crate::mux::procinfo::all_usage()
-                                    .iter()
-                                    .map(|p| (p.pid, p.ppid))
-                                    .collect();
-                                let mut tree = crate::slots::descendants(&list, target);
-                                tree.push(target);
-                                let mut sent = 0;
-                                for pid in tree {
-                                    let Ok(p) = libc::pid_t::try_from(pid) else {
-                                        continue;
-                                    };
-                                    // SAFETY: kill only sends a signal, to the
-                                    // command the stand-in reported just now
-                                    // and the processes under it.
-                                    if unsafe { libc::kill(p, libc::SIGTERM) } == 0 {
-                                        sent += 1;
-                                    }
-                                }
-                                if sent > 0 {
-                                    format!("Stopped {words}.")
-                                } else {
-                                    format!("{words} had already ended.")
-                                }
-                            })
-                            .await;
-                            Some(stopped.unwrap_or_else(|e| format!("Couldn't stop it: {e:#}")))
-                        });
-                    },
-                );
-            }
-            Do::EndProcess { tab, pid, name } => {
-                let index = self
-                    .sidebar_all_tabs()
-                    .into_iter()
-                    .find(|t| t.id == tab)
-                    .map_or(0, |t| t.index);
-                let panes: Vec<u32> = self
-                    .panes_with_parked(tab)
-                    .iter()
-                    .filter_map(|p| self.panes.get(p)?.pane.pid())
-                    .collect();
-                let label = format!("Ending {name}");
-                self.ask(
-                    client,
-                    Confirm::new(format!("End {name} in tab {index}?")),
-                    move |server, client, yes| {
-                        if !yes {
-                            return;
-                        }
-                        server.mission_busy(client, &label, None, async move {
-                            let ended = tokio::task::spawn_blocking(move || {
-                                let list = crate::mux::procinfo::all_usage();
-                                if !crate::usage::resources::still_under(&list, &panes, pid, &name)
-                                {
-                                    return format!("{name} had already ended.");
-                                }
-                                let Ok(signaled) = libc::pid_t::try_from(pid) else {
-                                    return format!("{name} had already ended.");
-                                };
-                                // SAFETY: kill only sends a signal; the pid was
-                                // checked just now to be the process offered.
-                                if unsafe { libc::kill(signaled, libc::SIGTERM) } == 0 {
-                                    format!("Ended {name}.")
-                                } else {
-                                    format!(
-                                        "Couldn't end {name}: {}",
-                                        std::io::Error::last_os_error()
-                                    )
-                                }
-                            })
-                            .await;
-                            Some(ended.unwrap_or_else(|e| format!("Couldn't end it: {e:#}")))
-                        });
-                    },
-                );
-            }
+            act @ (Do::StopSlot { .. }
+            | Do::EndProcess { .. }
+            | Do::MarkRead(_)
+            | Do::Rsvp(..)
+            | Do::SlackReminderDone { .. }
+            | Do::RemoveClosed(_)
+            | Do::RemoveWorktree(_)
+            | Do::RemoveWorktrees(_)
+            | Do::Habit { .. }) => self.in_place(client, act, label),
             Do::CloseMerged(list) => self.close_merged(client, list),
             Do::Open(url) => {
                 // The busy box says where it is opening as soon as that is
@@ -3563,22 +3497,6 @@ impl Server {
                     }
                 });
             }
-            Do::MarkRead(id) => {
-                self.mission_busy_with(client, label, async move {
-                    match crate::sources::inbox::mark_read(&id).await {
-                        Ok(()) => (Some("Marked read.".into()), Some(After::DropInbox(id))),
-                        Err(e) => (Some(format!("Couldn't mark it read: {e:#}")), None),
-                    }
-                });
-            }
-            // The connector takes several seconds, which the busy box shows,
-            // as the daemon's menu waited on its answer.
-            Do::Rsvp(event, answer) => {
-                self.mission_busy_with(client, label, async move {
-                    let said = crate::day::calendar::rsvp(&event, answer).await;
-                    (Some(said), Some(After::Calendar))
-                });
-            }
             Do::TabFor(h) => {
                 let h = *h;
                 self.mission_close(client);
@@ -3626,27 +3544,6 @@ impl Server {
             Do::PasteToTab(h) => self.send_to_tab(client, *h, false, None),
             Do::AskTab(h) => self.ask_for_tab(client, *h),
             Do::SlackReply(reply) => self.slack_reply_box(client, *reply, ""),
-            // It changes your reminders in Slack, so it asks first.
-            Do::SlackReminderDone { id, text } => {
-                let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
-                let quoted = format!("\"{}\"", crate::ui::draw::cut(first, 60));
-                let question =
-                    Confirm::new("Mark this reminder complete in Slack?").list(vec![quoted]);
-                self.ask(client, question, move |server, client, yes| {
-                    if !yes {
-                        return;
-                    }
-                    server.mission_busy_with(client, "Marking it complete", async move {
-                        match crate::day::slack_user::complete(&id).await {
-                            Ok(()) => (
-                                Some("Marked complete in Slack.".into()),
-                                Some(After::SlackReminderDone(id)),
-                            ),
-                            Err(e) => (Some(format!("Couldn't mark it complete: {e:#}")), None),
-                        }
-                    });
-                });
-            }
             act @ Do::SlackDismiss(_) => {
                 if let Ok(ran) = self.mission_run(act) {
                     self.mission_ran(client, label, ran);
@@ -3669,48 +3566,11 @@ impl Server {
                 Ok(_) => self.mission_close(client),
                 Err(e) => self.mission_note(client, e),
             },
-            Do::RemoveClosed(key) => {
-                let name = self
-                    .clients
-                    .get(&client)
-                    .and_then(|c| c.overlays.find::<Mission>())
-                    .and_then(|m| m.chosen_item())
-                    .map(|i| i.title.clone())
-                    .unwrap_or_default();
-                self.ask(
-                    client,
-                    Confirm::new("Forget it? Its directory and session stay.").list(vec![name]),
-                    move |server, _, yes| {
-                        if yes {
-                            server.with(|p: &mut crate::usage::Usage, ctx| {
-                                p.remove_closed(ctx, &key)
-                            });
-                        }
-                    },
-                );
-            }
             Do::OpenTabNote(note) => {
                 self.mission_close(client);
                 self.with(|p: &mut crate::notes::serve::Notes, ctx| {
                     p.open_note(ctx, client, &note)
                 });
-            }
-            Do::RemoveWorktrees(dirs) => {
-                let n = dirs.len();
-                let shown: Vec<String> = dirs.iter().map(paths::tilde).collect();
-                let question = format!(
-                    "Remove {n} merged worktree{}? One with changes not committed is kept.",
-                    if n == 1 { "" } else { "s" }
-                );
-                self.ask(
-                    client,
-                    Confirm::new(question).list(shown),
-                    move |server, client, yes| {
-                        if yes {
-                            server.remove_worktrees(client, dirs);
-                        }
-                    },
-                );
             }
             Do::OpenHere(dir) => {
                 self.mission_close(client);
@@ -3721,26 +3581,6 @@ impl Server {
                     .unwrap_or_else(|_| "switchboard".into());
                 self.start_in(client, &dir, None, &format!("'{exe}' claude-here"));
             }
-            Do::RemoveWorktree(dir) => {
-                let shown = paths::tilde(&dir);
-                self.ask(
-                    client,
-                    Confirm::new("Remove this worktree? One with changes not committed is kept.")
-                        .list(vec![shown]),
-                    move |server, client, yes| {
-                        if yes {
-                            server.remove_worktrees(client, vec![dir]);
-                        }
-                    },
-                );
-            }
-            Do::Habit { id, outcome } => match self
-                .with(|p: &mut crate::usage::Usage, ctx| p.habit_outcome(ctx, &id, outcome))
-            {
-                Ok(Some(said)) => self.mission_note(client, said),
-                Ok(None) => {}
-                Err(e) => self.mission_note(client, e),
-            },
             act @ (Do::Dismiss { .. } | Do::DismissAll(_)) => {
                 if let Ok(ran) = self.mission_run(act) {
                     self.mission_ran(client, label, ran);
@@ -3773,6 +3613,12 @@ impl Server {
             }
             Do::Change(item) => {
                 let Some(mut m) = self.take_mission(client) else {
+                    // From the macOS app, which draws Settings itself.
+                    let mut m = Mission::new();
+                    self.change_item(client, &mut m, &item);
+                    if let Some(note) = m.note {
+                        self.mission_note(client, note);
+                    }
                     return;
                 };
                 self.change_item(client, &mut m, &item);
@@ -4471,136 +4317,6 @@ impl Server {
     }
 
     // ── Worktrees ───────────────────────────────────────────────────────────
-
-    /// A merged worktree removed: `git worktree remove` without force, so
-    /// one with changes not committed, or files git doesn't track, is kept
-    /// and git's reason said.
-    fn remove_worktrees(&mut self, client: ClientId, dirs: Vec<PathBuf>) {
-        self.mission_busy(
-            client,
-            "Working on it",
-            Some(After::Worktrees),
-            async move {
-                tokio::task::spawn_blocking(move || {
-                    let said: Vec<String> = dirs.iter().map(|d| remove_one_worktree(d)).collect();
-                    Some(said.join(" "))
-                })
-                .await
-                .unwrap_or(None)
-            },
-        );
-    }
-
-    /// Every merged tab closed and its worktree removed, asked first: one
-    /// with changes not committed is kept and said.
-    fn close_merged(&mut self, client: ClientId, list: Vec<TabId>) {
-        let all = self.sidebar_all_tabs();
-        let shown: Vec<String> = all
-            .iter()
-            .filter(|t| list.contains(&t.id))
-            .map(|t| format!("{} {}", t.index, t.name))
-            .collect();
-        let n = list.len();
-        let question = format!(
-            "Close {n} merged tab{} and remove their worktrees?",
-            if n == 1 { "" } else { "s" }
-        );
-        self.ask(
-            client,
-            Confirm::new(question).list(shown),
-            move |server, client, yes| {
-                if !yes {
-                    return;
-                }
-                // A tab that left Merged while the question was open (back at
-                // work, pinned, waiting on you) stays open.
-                let rules = crate::sidebar::model::Rules::now();
-                let still_merged: Vec<TabId> = server
-                    .sidebar_all_tabs()
-                    .iter()
-                    .filter(|t| {
-                        list.contains(&t.id) && crate::sidebar::model::closes_as_merged(t, &rules)
-                    })
-                    .map(|t| t.id)
-                    .collect();
-                let list = still_merged;
-                if list.is_empty() {
-                    server.say(
-                        Some(client),
-                        "No merged tab is left to close: each left Merged.",
-                    );
-                    return;
-                }
-                let n = list.len();
-                let paths: Vec<PathBuf> = list
-                    .iter()
-                    .filter_map(|t| server.tab_path(*t).map(Path::to_path_buf))
-                    .collect();
-                let (_, let_go) = server.kill_tabs_saying(&list);
-                // What the tabs left open use (a second tab M-t opened in the
-                // same worktree, still at work), which stays.
-                let open = crate::worktree_sweep::serve::Sweep::open(server);
-                server.mission_busy(
-                    client,
-                    "Working on it",
-                    Some(After::Worktrees),
-                    async move {
-                        let kept = tokio::task::spawn_blocking(move || {
-                            let mut kept = Vec::new();
-                            for path in paths {
-                                let Some((main, path)) = merged_worktree(&path) else {
-                                    continue;
-                                };
-                                if crate::worktree_sweep::is_open(&path, &open) {
-                                    continue;
-                                }
-                                let mut git = std::process::Command::new("git");
-                                git.arg("-C").arg(main).arg("worktree");
-                                if path.exists() {
-                                    git.arg("remove").arg(&path);
-                                } else {
-                                    git.arg("prune");
-                                }
-                                if util::output_of(&mut git).is_err() {
-                                    kept.push(
-                                        path.file_name()
-                                            .map(|f| f.to_string_lossy().into_owned())
-                                            .unwrap_or_default(),
-                                    );
-                                }
-                            }
-                            kept
-                        })
-                        .await
-                        .unwrap_or_default();
-                        let mut said =
-                            format!("Closed {n} merged tab{}", if n == 1 { "" } else { "s" });
-                        // The tabs it let go on before the worktrees kept,
-                        // so a narrow line cuts those first.
-                        if !let_go.is_empty() {
-                            said.push_str(&format!(".{let_go}"));
-                            if !kept.is_empty() {
-                                said.push_str(" Kept");
-                            }
-                        } else if !kept.is_empty() {
-                            said.push_str("; kept");
-                        }
-                        if !kept.is_empty() {
-                            said.push_str(&format!(
-                                " the worktree{} with uncommitted changes: {}",
-                                if kept.len() == 1 { "" } else { "s" },
-                                kept.join(", ")
-                            ));
-                        }
-                        if let_go.is_empty() || !kept.is_empty() {
-                            said.push('.');
-                        }
-                        Some(said)
-                    },
-                );
-            },
-        );
-    }
 }
 
 /// A merged tab's worktree and the directory its removal is run from,
@@ -4612,7 +4328,7 @@ impl Server {
 /// in; else, gone already, from a `.claude/worktrees` path, which is pruned.
 /// `None` for a tab in the main clone, whose git directory is the shared
 /// one, so it is never removed. Runs git, so only off the server's task.
-fn merged_worktree(path: &Path) -> Option<(PathBuf, PathBuf)> {
+pub(super) fn merged_worktree(path: &Path) -> Option<(PathBuf, PathBuf)> {
     if path.exists() {
         let out = util::output_of(std::process::Command::new("git").arg("-C").arg(path).args([
             // No --path-format=absolute, which git before 2.31 lacks: a
@@ -5178,7 +4894,7 @@ fn chosen_moved(m: &mut Mission) {
 /// A worktree removed with `git worktree remove` from its main clone,
 /// which keeps one with changes not committed or files git doesn't track;
 /// what became of it, in words.
-fn remove_one_worktree(dir: &Path) -> String {
+pub(super) fn remove_one_worktree(dir: &Path) -> String {
     let name = dir
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())

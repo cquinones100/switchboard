@@ -5,7 +5,7 @@ import Foundation
 /// from 0 at the top left.
 public enum Wire {
     /// The version of the protocol the app speaks (`native::VERSION`).
-    public static let version = 6
+    public static let version = 7
 }
 
 public struct Mods: Codable, Hashable {
@@ -139,11 +139,17 @@ public enum ToServer: Encodable, Equatable {
     /// The mouse over a box shown as cells, at one of its own.
     case over(box: UInt64, Mouse)
     case mission(MissionAct)
+    /// The view the app's own mission control has in front, `nil` once it
+    /// closes or the workspace's window has the keys.
+    case viewing(Viewing?)
+    /// The app's own mission control has closed, rather than stayed open
+    /// behind the workspace's window.
+    case closedViews
 
     private enum Outer: String, CodingKey { case Attach, Resize, Native }
     private enum Inner: String, CodingKey {
         case Key, Program, Mouse, Paste, Focus, Scroll, Run, Picked, Notices, Open, Answer, Reply
-        case Page, Go, Shut, Pane, Front, Act, Over, Mission
+        case Page, Go, Shut, Pane, Front, Act, Over, Mission, Viewing, ClosedViews
     }
 
     private struct Attach: Encodable {
@@ -157,6 +163,8 @@ public enum ToServer: Encodable, Equatable {
         let native = Wire.version
         /// The app shows the files the server asks it to (`preview`).
         let quick_look = true
+        /// The app draws mission control's views itself (`Viewing`).
+        let own_views = true
     }
 
     private struct Scroll: Encodable {
@@ -240,8 +248,25 @@ public enum ToServer: Encodable, Equatable {
         case .act(let id, let act): try inner.encode(Acted(id: id, act: act), forKey: .Act)
         case .over(let id, let mouse): try inner.encode(Over(id: id, mouse: mouse), forKey: .Over)
         case .mission(let act): try inner.encode(act, forKey: .Mission)
+        case .viewing(let now): try inner.encode(now, forKey: .Viewing)
+        case .closedViews: try inner.encode([String: String](), forKey: .ClosedViews)
         case .attach, .resize, .copy, .commands: break
         }
+    }
+}
+
+/// A view of mission control's, with the item chosen in it and its filter.
+public struct Viewing: Codable, Equatable {
+    public let view: Core.ViewId
+    public let item: String?
+    public let filter: String?
+    /// The views shown beside it, with several at once.
+    public let others: [Core.ViewId]
+
+    public init(
+        view: Core.ViewId, item: String? = nil, filter: String? = nil, others: [Core.ViewId] = []
+    ) {
+        (self.view, self.item, self.filter, self.others) = (view, item, filter, others)
     }
 }
 
@@ -274,6 +299,9 @@ public enum FromServer: Equatable {
     case boxes(Boxes)
     /// Mission control, `nil` once it has closed.
     case mission(Mission?)
+    /// Mission control was asked for: the app opens its own window on a view.
+    case openView(Viewing)
+    case closeViews
     case notice(Notice)
     case waiting(Waiting)
     /// One the app has no use for, or a later server's.

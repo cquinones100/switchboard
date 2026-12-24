@@ -198,6 +198,25 @@ pub fn occurrence_of(item: &Item) -> Option<i64> {
     item.data.pointer("/notice/at").and_then(Value::as_i64)
 }
 
+/// Between an item's id and its occurrence, in the id a frontend has it by.
+const OCCURRED: char = '\u{1f}';
+
+/// The id a frontend has a row by, no other row of its view's: a
+/// notification's says which occurrence it is.
+pub fn own_id(item: &Item) -> String {
+    match occurrence_of(item) {
+        Some(at) => format!("{}{OCCURRED}{at}", item.id),
+        None => item.id.clone(),
+    }
+}
+
+/// The item and the occurrence an `own_id` names.
+pub fn item_of(own_id: &str) -> (&str, Option<i64>) {
+    let parts = own_id.rsplit_once(OCCURRED);
+    let named = parts.and_then(|(id, at)| Some((id, at.parse().ok()?)));
+    named.map_or((own_id, None), |(id, at)| (id, Some(at)))
+}
+
 /// Whether the sidebar still shows a row's notification.
 pub fn shown(item: &Item) -> bool {
     notice_of(item).is_some_and(|(s, _)| s == Sidebar::Shown.word())
@@ -441,5 +460,16 @@ mod tests {
         let old = entry("slack", "c", NOW - 9 * DAY, Sidebar::Older);
         let c = counts(&[&a, &b, &old], today(), &UTC);
         assert_eq!((c.week, c.shown), (2, 1));
+    }
+
+    #[test]
+    fn each_occurrence_of_a_notification_has_an_id_of_its_own() {
+        let mut item = Item::new("prs\t7 failing".to_string(), "Checks failed");
+        assert_eq!(item_of(&own_id(&item)), ("prs\t7 failing", None));
+        item.data = json!({ "notice": { "at": 1700 } });
+        let first = own_id(&item);
+        assert_eq!(item_of(&first), ("prs\t7 failing", Some(1700)));
+        item.data = json!({ "notice": { "at": 1800 } });
+        assert_ne!(own_id(&item), first);
     }
 }
