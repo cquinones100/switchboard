@@ -666,6 +666,14 @@ body.refused p { color: var(--dim); }
   box-shadow: 0 14px 34px 8px rgba(0, 0, 0, 0.6), 0 3px 8px rgba(0, 0, 0, 0.45);
   animation: box-in var(--move) var(--ease);
 }
+/* A ⋯ menu: app.js moves it below the header where it fits there. */
+.box.menu {
+  top: max(var(--s2), env(safe-area-inset-top));
+  left: max(var(--s5), env(safe-area-inset-left));
+  right: max(var(--edge), env(safe-area-inset-right));
+  max-height: calc(100% - max(var(--s2), env(safe-area-inset-top)) - var(--s2) - var(--inset-bottom));
+  overflow-y: auto;
+}
 .veil.going { animation: fade-out var(--quick) var(--ease) forwards; }
 .veil.going .box { animation: box-out var(--quick) var(--ease) forwards; }
 .box-head { display: flex; align-items: center; gap: var(--s2); min-height: var(--tap); padding: 0 0 0 var(--s4); }

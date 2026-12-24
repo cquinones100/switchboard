@@ -1686,14 +1686,18 @@ function showMenu(tab) {
     options.unshift(el("button", { class: "menu-option mc", role: "menuitem", onclick: () => openPanel() }, el("span", {}, "Mission control"), el("span", { class: "go" }, "›")));
   }
   if (!options.length) return closeMenu();
-  const box = el("div", { class: "box", role: "menu", "aria-label": "Tab " + tab.index + " " + (tab.name || "") }, boxHead("Tab " + tab.index + " · " + (tab.name || "")), options);
+  menuUnderHeader("Tab " + tab.index + " " + (tab.name || ""), "Tab " + tab.index + " · " + (tab.name || ""), options);
+}
+
+// A ⋯ menu's box, just below the header of the screen shown; one too tall to
+// fit there keeps app.css's place for it, at the top clear of the status bar.
+function menuUnderHeader(label, title, options) {
+  const box = el("div", { class: "box menu", role: "menu", "aria-label": label }, boxHead(title), options);
   layer(box);
-  const row = app.querySelector && app.querySelector(".screen:not(.going) .head");
-  if (row && row.getBoundingClientRect) {
-    const r = row.getBoundingClientRect();
-    const below = r.bottom + 4;
-    const tall = 44 + options.length * 44 + 10;
-    box.style.top = below + tall > window.innerHeight ? Math.max(8, r.top - tall) + "px" : below + "px";
+  const head = app.querySelector && app.querySelector(".screen:not(.going) .head");
+  if (head && head.getBoundingClientRect) {
+    const below = head.getBoundingClientRect().bottom + 4;
+    if (below + box.offsetHeight <= window.innerHeight) box.style.top = below + "px";
   }
   if (options[0].focus) options[0].focus();
 }
@@ -1917,8 +1921,7 @@ function phoneMenu() {
   state.menu = { pane: null, asking: false };
   document.addEventListener("keydown", menuKeys);
   const options = [el("button", { class: "menu-option r", role: "menuitem", onclick: () => askDisconnect() }, "Disconnect this phone")];
-  layer(el("div", { class: "box", role: "menu", "aria-label": "This phone" }, boxHead("This phone"), options));
-  if (options[0].focus) options[0].focus();
+  menuUnderHeader("This phone", "This phone", options);
 }
 
 // The question Disconnect this phone asks first, as Close tab's does: No at
