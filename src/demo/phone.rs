@@ -572,6 +572,7 @@ fn prompt(pane: PaneId, asked: &str, question: &str, options: Vec<is::PromptOpti
         options,
         on: None,
         several: false,
+        previews: false,
         words: None,
         steps: Vec::new(),
         showing: None,

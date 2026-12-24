@@ -213,6 +213,8 @@ extension Core {
         public let options: [PromptOption]
         public let on: PromptPlace?
         public let several: Bool
+        /// Whether Claude draws a preview beside the option its cursor is on.
+        public let previews: Bool
         public let words: Int?
         public let steps: [Step]
         public let showing: Int?

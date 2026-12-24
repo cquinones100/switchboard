@@ -29,12 +29,12 @@ use switchboard_protocol::server::Reply;
 
 const PR: &str = "acme/widgets#41";
 
-/// A server with the PR's tab in front of an app of its own, its lone pane
-/// at most `width` wide, and that pane.
-fn on_the_pr(fake: &Fake, width: &str) -> (TestServer, NativeClient, String) {
+/// A server with the PR's tab in front of an app of its own, and that tab's
+/// pane.
+fn on_the_pr(fake: &Fake) -> (TestServer, NativeClient, String) {
     let server = server(
         fake,
-        json!({ "lone_pane_width": width, "behavior_map": true }),
+        json!({ "lone_pane_width": "off", "behavior_map": true }),
     );
     let work = widgets(&server);
     let mut app = NativeClient::attach(&server, 240, 36);
@@ -63,6 +63,14 @@ fn is_open(app: &NativeClient) -> bool {
         && app.view().is_some()
 }
 
+/// Its view opened with this key, in a window with no room for it beside
+/// its pane.
+fn opened_over(app: &mut NativeClient, key: &str) {
+    app.key(key);
+    app.wait("its view", |c| c.view().is_some_and(|v| v.keys));
+    app.stand(true, true);
+}
+
 fn is_closed(app: &NativeClient) -> bool {
     matches!(app.views.last(), Some(None)) && app.view().is_none()
 }
@@ -78,12 +86,16 @@ fn tab_of(app: &NativeClient) -> TabId {
 #[test]
 fn m_v_opens_the_apps_own_view_and_the_pane_view_in_a_terminal() {
     let fake = github(true);
-    let (server, mut app, pane) = on_the_pr(&fake, "off");
+    let (server, mut app, pane) = on_the_pr(&fake);
     app.key("M-v");
     app.wait("its view", is_open);
     let view = app.view().unwrap();
-    assert!(view.covers, "in the pane's place");
+    assert!(
+        !view.covers,
+        "beside the pane, whatever a terminal's is held to"
+    );
     assert_eq!(view.over.to_string(), pane);
+    app.stand(true, true);
     assert!(has_keys(&app));
     // Nothing typed or pasted reaches the pane under it.
     app.type_text("x");
@@ -158,7 +170,7 @@ fn m_v_opens_the_apps_own_view_and_the_pane_view_in_a_terminal() {
 }
 
 #[test]
-fn beside_a_narrow_pane_the_apps_view_takes_half_of_its_room_and_a_pane_opened_there_its_place() {
+fn beside_a_pane_the_apps_view_takes_half_of_its_room_and_a_pane_opened_there_its_place() {
     let fake = github(true);
     let (server, mut app, pane) = beside_the_pane(&fake);
     assert!(has_keys(&app));
@@ -211,8 +223,7 @@ fn a_tab_with_no_pr_opens_the_pane_view_in_the_app_too() {
     app.settle();
     assert_eq!(app.views, []);
     // The ticket's, the app's own, goes over it, and M-v has it back.
-    app.key("M-i");
-    app.wait("the ticket", |c| c.view().is_some());
+    opened_over(&mut app, "M-i");
     app.key("M-v");
     app.wait("it closed", is_closed);
     wait_until(&server, "the branch's CI", &|p| {
@@ -223,7 +234,7 @@ fn a_tab_with_no_pr_opens_the_pane_view_in_the_app_too() {
 #[test]
 fn the_ticket_opens_in_the_apps_own_view_in_the_prs_place() {
     let fake = github(true);
-    let (_server, mut app, _) = on_the_pr(&fake, "off");
+    let (_server, mut app, _) = on_the_pr(&fake);
     app.key("M-v");
     app.wait("the PR", is_open);
     app.key("M-i");
@@ -238,7 +249,7 @@ fn the_ticket_opens_in_the_apps_own_view_in_the_prs_place() {
 #[test]
 fn a_view_of_the_apps_is_still_open_after_an_upgrade() {
     let fake = github(true);
-    let (server, mut app, _) = on_the_pr(&fake, "off");
+    let (server, mut app, _) = on_the_pr(&fake);
     app.key("M-v");
     app.wait("its view", is_open);
     let (code, out, err) = server.run(&["upgrade"]);
@@ -252,7 +263,7 @@ fn a_view_of_the_apps_is_still_open_after_an_upgrade() {
 #[test]
 fn letting_the_tabs_ticket_go_closes_the_apps_view_of_it() {
     let fake = github(true);
-    let (server, mut app, pane) = on_the_pr(&fake, "off");
+    let (server, mut app, pane) = on_the_pr(&fake);
     server.ok(&["set", "-t", &pane, "@tab_ticket", "acme/widgets#13"]);
     app.key("M-i");
     app.wait(
@@ -270,7 +281,7 @@ fn letting_the_tabs_ticket_go_closes_the_apps_view_of_it() {
 #[test]
 fn a_view_follows_the_branch_its_tab_checks_out() {
     let fake = github(true);
-    let (server, mut app, pane) = on_the_pr(&fake, "off");
+    let (server, mut app, pane) = on_the_pr(&fake);
     app.key("M-v");
     app.wait("the PR", is_open);
     server.ok(&["send-keys", "-t", &pane, "git switch -c other", "Enter"]);
@@ -297,7 +308,7 @@ fn a_view_follows_the_branch_its_tab_checks_out() {
 #[test]
 fn a_view_is_sent_the_pictures_it_asks_for_by_their_link() {
     let fake = github(true);
-    let (server, mut app, _) = on_the_pr(&fake, "off");
+    let (server, mut app, _) = on_the_pr(&fake);
     let link = "https://pictures.test/a.png";
     let mut png = std::io::Cursor::new(Vec::new());
     image::RgbaImage::from_pixel(4, 2, image::Rgba([9, 8, 7, 255]))
@@ -349,7 +360,7 @@ fn m_l_opens_the_ticket_the_apps_view_shows_whatever_is_checked_out() {
     let fake = github(true);
     let dir = TempDir::new("m-l");
     let opened = dir.0.join("opened");
-    let (server, mut app, pane) = on_the_pr(&fake, "off");
+    let (server, mut app, pane) = on_the_pr(&fake);
     let tools = server.home.join("bin");
     std::fs::create_dir_all(&tools).unwrap();
     stand_in::desktop(&tools, OPENERS, &opened, &dir.0.join("clipboard"));
@@ -377,7 +388,7 @@ fn m_l_opens_the_ticket_the_apps_view_shows_whatever_is_checked_out() {
 #[test]
 fn m_u_lists_the_links_of_the_pr_in_the_apps_view_not_of_the_pane_under_it() {
     let fake = github(true);
-    let (server, mut app, pane) = on_the_pr(&fake, "off");
+    let (server, mut app, pane) = on_the_pr(&fake);
     server.ok(&[
         "send-keys",
         "-t",
@@ -411,7 +422,7 @@ fn m_u_lists_the_links_of_the_pr_in_the_apps_view_not_of_the_pane_under_it() {
 #[test]
 fn m_d_brings_back_the_diff_under_the_apps_view() {
     let fake = github(true);
-    let (server, mut app, _) = on_the_pr(&fake, "off");
+    let (server, mut app, _) = on_the_pr(&fake);
     let diff = |p: &[serde_json::Value]| {
         let its = p.iter().find(|p| p["options"]["@in_place"] == "diff")?;
         its["id"].as_str().map(str::to_string)
@@ -422,8 +433,7 @@ fn m_d_brings_back_the_diff_under_the_apps_view() {
         c.pane.map(|p| p.to_string()) == diff(&panes)
     });
     app.settle();
-    app.key("M-v");
-    app.wait("the PR over it", is_open);
+    opened_over(&mut app, "M-v");
     app.key("M-d");
     app.wait("it closed", is_closed);
     let after = wait_until(&server, "the diff", &|p| diff(p).is_some());
@@ -433,15 +443,14 @@ fn m_d_brings_back_the_diff_under_the_apps_view() {
 #[test]
 fn the_next_tab_that_needs_you_shows_the_claude_under_the_apps_view() {
     let fake = github(true);
-    let (server, mut app, pane) = on_the_pr(&fake, "off");
+    let (server, mut app, pane) = on_the_pr(&fake);
     let panes = wait_until(&server, "its pane", &|p| p.iter().any(|p| p["id"] == *pane));
     let pid = panes.iter().find(|p| p["id"] == *pane).unwrap()["pid"]
         .as_u64()
         .unwrap();
     session_file(&server.home, pid, json!({ "sessionId": "s" }));
     let tab = tab_of(&app);
-    app.key("M-v");
-    app.wait("the PR over Claude", is_open);
+    opened_over(&mut app, "M-v");
     server.ok(&["new-tab", "-n", "other"]);
     app.wait("another tab", |c| c.tab != Some(tab));
     let asks = json!({ "tool_name": "Bash", "tool_input": { "command": "git push" } });
@@ -454,7 +463,7 @@ fn the_next_tab_that_needs_you_shows_the_claude_under_the_apps_view() {
 #[test]
 fn the_behavior_map_asked_for_again_comes_out_from_under_the_apps_view() {
     let fake = github(true);
-    let (server, mut app, pane) = on_the_pr(&fake, "off");
+    let (server, mut app, pane) = on_the_pr(&fake);
     server.ok(&["press", "behavior-map"]);
     wait_until(&server, "the map", &|p| {
         p.iter().any(|p| marked(p, "@behavior_map"))
@@ -463,8 +472,7 @@ fn the_behavior_map_asked_for_again_comes_out_from_under_the_apps_view() {
         c.pane.is_some_and(|p| p.to_string() != pane)
     });
     app.settle();
-    app.key("M-v");
-    app.wait("the PR over it", is_open);
+    opened_over(&mut app, "M-v");
     server.ok(&["press", "behavior-map"]);
     app.wait("it closed", is_closed);
     wait_until(&server, "the map", &|p| {
@@ -475,7 +483,7 @@ fn the_behavior_map_asked_for_again_comes_out_from_under_the_apps_view() {
 #[test]
 fn a_view_a_narrowed_window_puts_over_its_pane_is_closed_for_the_pane() {
     let fake = github(true);
-    let (server, mut app, pane) = on_the_pr(&fake, "off");
+    let (server, mut app, pane) = on_the_pr(&fake);
     server.ok(&["press", "behavior-map"]);
     wait_until(&server, "the map", &|p| {
         p.iter().any(|p| marked(p, "@behavior_map"))
@@ -493,9 +501,9 @@ fn a_view_a_narrowed_window_puts_over_its_pane_is_closed_for_the_pane() {
     app.wait("the map again", is_closed);
 }
 
-/// The app's view of the PR beside a pane at most 80 wide.
+/// The app's view of the PR beside its pane.
 fn beside_the_pane(fake: &Fake) -> (TestServer, NativeClient, String) {
-    let (server, mut app, pane) = on_the_pr(fake, "80");
+    let (server, mut app, pane) = on_the_pr(fake);
     app.key("M-v");
     app.wait("its view", |c| {
         is_open(c) && c.view().is_some_and(|v| !v.covers)

@@ -157,6 +157,7 @@ fn prompt_of(pane: PaneId, found: &screen::Prompt, before_session: bool) -> is::
             Cursor::Submit => is::PromptPlace::Submit,
         }),
         several: found.multi,
+        previews: found.preview,
         words: found.free,
         steps: found
             .steps

@@ -8,6 +8,8 @@ struct AskCard: View {
     @Environment(\.composed) private var composed
     @Environment(\.caret) private var caret
     let card: PromptCard
+    /// The most of its pane it may cover.
+    let room: CGSize
     /// Whether the card's pane has the keys, so its rows say theirs.
     let hasKeys: Bool
     let choose: (Int) -> Void
@@ -15,11 +17,33 @@ struct AskCard: View {
     let cancel: () -> Void
 
     var body: some View {
+        ViewThatFits(in: .vertical) {
+            whole(scrolls: false)
+            whole(scrolls: true)
+            ScrollView { whole(scrolls: false) }
+        }
+        .frame(width: room.width).frame(maxHeight: room.height)
+    }
+
+    /// With a question too long for the room, that alone scrolls, its options
+    /// in sight.
+    private func whole(scrolls: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             if !card.prompt.steps.isEmpty { steps }
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Circle().fill(Color.orange).frame(width: 8, height: 8)
-                question
+            HStack(alignment: scrolls ? .top : .firstTextBaseline, spacing: 8) {
+                Circle().fill(Color.orange).frame(width: 8, height: 8).padding(.top, scrolls ? 4 : 0)
+                if scrolls {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ScrollView { question.frame(maxWidth: .infinity, alignment: .leading) }
+                            .scrollIndicators(.visible)
+                            .frame(minHeight: 60, idealHeight: 60)
+                            .id(card.prompt.question)
+                        Text("There is more of this: scroll, or press Page Down")
+                            .font(.system(size: 11, weight: .medium)).foregroundStyle(.orange)
+                    }
+                } else {
+                    question
+                }
                 Spacer(minLength: 0)
                 Button(action: cancel) {
                     Image(systemName: "xmark").foregroundStyle(look.dim).frame(width: 18, height: 18)
@@ -47,7 +71,6 @@ struct AskCard: View {
                 .foregroundStyle(look.text)
             if lines.count > 1 {
                 Text(lines[1]).font(.system(size: 12, design: .monospaced)).foregroundStyle(look.quiet)
-                    .lineLimit(8)
             }
         }
         .fixedSize(horizontal: false, vertical: true)

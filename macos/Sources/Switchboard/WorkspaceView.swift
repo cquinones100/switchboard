@@ -538,7 +538,9 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     }
 
     private func take(prompt: Core.Prompt?, in pane: Core.PaneId) {
-        guard let prompt else {
+        // The previews beside its options are drawn in the pane, by the keys
+        // that move Claude's own cursor.
+        guard let prompt, !prompt.previews else {
             if let card = cards.removeValue(forKey: pane) { gone[pane] = (card, .now) }
             gone = gone.filter { $0.value.at.timeIntervalSinceNow > -2 }
             return
@@ -791,18 +793,20 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
 
     private func draw(card pane: Core.PaneId, in view: PaneView) {
         let hasKeys = pane == on?.pane && withKeys == nil && !isOnWork
-        view.ask(cards[pane], make: { KeyView(typing: typing, takesKeys: false) }) { [weak self] holder, card in
+        let make = {
+            let view = KeyView(typing: self.typing, takesKeys: false)
+            view.pages = true
+            return view
+        }
+        view.ask(cards[pane], make: make) { [weak self] holder, card in
             let (width, room) = (view.bounds.width, max(60, view.bounds.height - PaneView.caption))
             holder.show(
-                ViewThatFits(in: .vertical) {
-                    let ask = AskCard(
-                        card: card, hasKeys: hasKeys, choose: { self?.choose($0, in: pane) },
-                        step: { self?.do(card.step($0), in: pane) },
-                        cancel: { self?.press(Key(.named("Esc"), Mods()), in: pane) })
-                    ask
-                    ScrollView { ask }
-                }
-                .frame(width: width).frame(maxHeight: room), look: self?.look ?? Look(theme: .dark))
+                AskCard(
+                    card: card, room: CGSize(width: width, height: room), hasKeys: hasKeys,
+                    choose: { self?.choose($0, in: pane) },
+                    step: { self?.do(card.step($0), in: pane) },
+                    cancel: { self?.press(Key(.named("Esc"), Mods()), in: pane) }),
+                look: self?.look ?? Look(theme: .dark))
         }
     }
 
@@ -1134,7 +1138,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             return true
         }
         guard let view = focused else { return false }
-        return view.grid.copyModeTakes(key) || press(key, in: view.pane)
+        return view.grid.copyModeTakes(key) || view.cardView?.takes(key) == true || press(key, in: view.pane)
     }
 
     override func takes(pasted text: String) -> Bool {

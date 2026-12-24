@@ -284,6 +284,9 @@ pub struct Prompt {
     pub on: Option<PromptPlace>,
     /// Whether several options can be ticked.
     pub several: bool,
+    /// Whether Claude draws a preview beside the option its cursor is on, seen
+    /// only in its pane.
+    pub previews: bool,
     /// The option that takes words typed.
     pub words: Option<u32>,
     /// Each question of a prompt of several, its last step sending the

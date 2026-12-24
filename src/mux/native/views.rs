@@ -5,8 +5,8 @@
 //! tabs have one open, where it goes and what the workspace's keys do with
 //! it, so M-v closes the view it opened and a palette's command reaches it.
 //!
-//! It opens by a pane of the client's own arranging (`guise`): in half of the
-//! room of a narrow lone one, else over it, whose program goes on. The client
+//! It opens by a pane of the client's own arranging (`guise`): in half of
+//! the room of one shown alone, else over it, whose program goes on. The client
 //! places it, covering the pane where the two wouldn't fit, moves the keys
 //! between them and says how it stands (`ViewSaid::Stands`). It has no pane,
 //! so a terminal showing the same tab shows none of it, and it goes once the
@@ -18,16 +18,12 @@ use std::path::Path;
 use std::sync::Arc;
 
 use image::RgbaImage;
-use ratatui::layout::Rect;
 use serde::{Deserialize, Serialize};
 use switchboard_protocol::{PrId, TicketId, action::Target};
 
 use super::wire::{AppView, Place, ToNative, ViewSaid, Viewed};
 use super::{NativeClients, NativeEvent};
-use crate::diff::in_place::BESIDE_LEAST;
-use crate::mux::beside::spare_of;
 use crate::mux::keys::Action;
-use crate::mux::layout::{OWN_WIDTH, capped, width_of};
 use crate::mux::proto::ServerMsg;
 use crate::mux::server::{Client, ClientId, Event, Server};
 use crate::mux::{PaneId, TabId};
@@ -191,7 +187,7 @@ impl Server {
         let view = OpenView {
             shown: shown.clone(),
             over,
-            covers: !self.has_app_room_beside(id, tab, over),
+            covers: !self.is_alone_in_the_app(tab, over),
             keys: true,
             offers: Vec::new(),
             known: self.view_known(tab, &shown),
@@ -202,17 +198,10 @@ impl Server {
         true
     }
 
-    /// Whether a client shows a tab's pane alone, held to a width that leaves
-    /// room beside it.
-    fn has_app_room_beside(&self, id: ClientId, tab: TabId, pane: PaneId) -> bool {
-        let (Some(c), Some(t)) = (self.clients.get(&id), self.tabs.get(&tab)) else {
-            return false;
-        };
-        let whole = Rect::new(0, 0, c.cols, c.rows);
-        let cap = width_of(t.opts.get(OWN_WIDTH).map(String::as_str));
-        let spare = spare_of(whole, capped(whole, cap));
-        spare.is_some_and(|s| s.width >= BESIDE_LEAST)
-            && (self.tab_panes(tab).iter()).all(|p| *p == pane || !self.app_shows(*p))
+    /// Whether the app shows none of a tab's panes but this one, which a view
+    /// goes beside where the app finds the window wide enough for both.
+    fn is_alone_in_the_app(&self, tab: TabId, pane: PaneId) -> bool {
+        (self.tab_panes(tab).iter()).all(|p| *p == pane || !self.app_shows(*p))
     }
 
     fn viewed_pr(&self, tab: TabId) -> Option<Viewed> {
