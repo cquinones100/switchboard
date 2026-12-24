@@ -536,9 +536,11 @@ pub struct View {
     pub heading: String,
     pub title: String,
     pub line: String,
-    /// How many of its items need you.
+    /// How many of its items need you; of the notifications, how many are
+    /// unread.
     pub needs_you: u32,
-    /// The state that matters most among its items.
+    /// The state that matters most among its items; of the notifications,
+    /// among the unread.
     pub state: ItemState,
     pub groups: Vec<ItemGroup>,
     /// What can be done to the view.

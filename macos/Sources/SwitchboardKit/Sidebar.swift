@@ -217,8 +217,9 @@ public struct Sidebar: Equatable {
     // MARK: Its groups
 
     /// Folds a group or unfolds it, a lit heading's first tab lit once it
-    /// shows.
+    /// shows. While finding, every group is unfolded.
     public mutating func fold(_ group: String) {
+        if filter != nil { return }
         let isUnfolding = folded.remove(group) != nil
         if !isUnfolding { folded.insert(group) }
         list()

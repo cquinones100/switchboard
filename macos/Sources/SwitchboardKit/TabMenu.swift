@@ -40,20 +40,35 @@ extension OptionsMenu {
         return answers + [Option("Go to tab", .goTo(tab.id))]
     }
 
+    /// The commands that do what an offer of another name does, none of them
+    /// an action of the core protocol's.
+    private static let named = [
+        "open-diff": "diff", "open-lazygit": "lazygit", "show-tab-title": "tab-title",
+        "show-another-pr": "tab-prs", "set-tab-status": "tab-status", "wait-on-tab": "tab-wait-on",
+    ]
+
     /// What the server offers of a tab, those not allowed last.
     public static func offered(
         _ offers: [Core.Offer], of tab: Core.TabId, actions: [Core.Action], commands: [Command], keys: KeyTable?
     ) -> [Option] {
         let options = offers.map { offer in
             let action = actions.first { $0.name == offer.action && $0.on == .tab }
-            let command = commands.first { $0.actions.contains(offer.action) && !$0.hidden }
+            let name = named[offer.action] ?? offer.action
+            let command =
+                commands.first { $0.actions.contains(offer.action) && !$0.hidden }
+                ?? commands.first { $0.name == name && !$0.hidden }
             // One of two its key goes between is run by it while it is the
             // one that can be.
-            let isKeys = command?.actions.count == 1 || offer.allowed
-            let needsMore = action?.needs.isEmpty == false && !offer.words.hasSuffix("…")
+            let isKeys = (command?.actions.count ?? 0) < 2 || offer.allowed
+            let isPalette = offer.action == "open-palette"
+            let pressed = isPalette ? keys?.palette.written ?? "" : isKeys ? command?.pressed(keys) ?? "" : ""
+            // One after the prefix isn't pressed in a menu.
+            let key = pressed.contains(" ") ? "" : pressed
+            // A terminal's menu writes some keys in the words.
+            let words = key.isEmpty ? offer.words : offer.words.replacing(#/ \(M-[^)]+\)/#, with: "")
+            let needsMore = action?.needs.isEmpty == false && !words.hasSuffix("…")
             return Option(
-                offer.words + (needsMore ? "…" : ""), .action(offer, on: .tab(tab)),
-                key: isKeys ? command?.pressed(keys) ?? "" : "",
+                words + (needsMore ? "…" : ""), .action(offer, on: .tab(tab)), key: key,
                 whyNot: offer.allowed ? nil : offer.whyNot ?? "It can't be done now.")
         }
         return options.filter { $0.whyNot == nil } + options.filter { $0.whyNot != nil }

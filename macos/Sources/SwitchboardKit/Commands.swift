@@ -152,9 +152,10 @@ public struct Command: Decodable, Equatable {
 }
 
 extension [Command] {
-    /// The key of the one a press runs, as it is written (`Command.pressed`);
-    /// empty for none.
+    /// The key of the one a press runs, or the palette's, as it is written
+    /// (`Command.pressed`); empty for none.
     public func written(_ press: KeyMap.Press, _ event: NSEvent, _ keys: KeyTable?) -> String {
+        if let keys, keys.opensPalette(press) { return keys.palette.written }
         switch press {
         case .key(let key):
             let its = first { its in

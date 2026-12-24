@@ -138,7 +138,8 @@ final class Actions {
     private func ended(_ why: Connection.End) {
         started = client?.started ?? []
         client = nil
-        // Its questions went with it.
+        // Its questions went with it, and what a tab's menu has yet to list.
+        tabMenu.close()
         questions = []
         showQuestion()
         said.jobs = []

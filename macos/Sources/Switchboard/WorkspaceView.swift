@@ -360,7 +360,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         case "focus-sidebar" where sidebar.hasKeys:
             sidebar.leave()
             changed()
-        case "focus-sidebar" where !isSidebarOn: outside.say("The sidebar is off")
+        case "focus-sidebar" where !isSidebarOn, "sidebar-select" where !isSidebarOn: outside.say("The sidebar is off")
         case "next-pane":
             if workBeside?.keys == false { give(workKeys: true) } else {
                 desk.arrange { $0.focusNext() }
@@ -376,7 +376,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             changed()
             focused?.grid.startCopyMode()
         case "focus-sidebar", "sidebar-select":
-            if isSidebarOn { sidebar.takeKeys() }
+            sidebar.takeKeys()
             changed()
         case "toggle-sidebar":
             guard let client else { return Beep.play() }

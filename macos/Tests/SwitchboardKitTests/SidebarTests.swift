@@ -113,6 +113,8 @@ final class SidebarTests: XCTestCase {
         XCTAssertEqual(sidebar.filter?.text, "NN")
         XCTAssertEqual(sidebar.rows, [.tab(1)], "folded or not")
         XCTAssertEqual(sidebar.press(Key(.named("Enter"))), .go(1, nil))
+        sidebar.fold("needs")
+        XCTAssertEqual(sidebar.folded, ["working"], "not out of sight")
         XCTAssertEqual(sidebar.press(Key(.char("x"))), .moved)
         XCTAssertEqual(sidebar.rows, [])
         XCTAssertTrue(sidebar.hasKeys)
@@ -175,7 +177,8 @@ final class SidebarTests: XCTestCase {
                 """
                 [{"action":"unflag","words":"Unflag","allowed":false,"why_not":"It isn't flagged.","asks":false,"choices":{}},
                  {"action":"flag","words":"Flag","allowed":true,"asks":false,"choices":{}},
-                 {"action":"rename-tab","words":"Rename it","allowed":true,"asks":false,"choices":{}}]
+                 {"action":"rename-tab","words":"Rename it","allowed":true,"asks":false,"choices":{}},
+                 {"action":"open-diff","words":"Its diff (M-d)","allowed":true,"asks":false,"choices":{}}]
                 """.utf8))
         let commands = try JSONDecoder().decode(
             [Command].self,
@@ -183,12 +186,15 @@ final class SidebarTests: XCTestCase {
                 """
                 [{"name":"toggle-pin","words":"Flag","menu":"tabs","written":"⌥F",
                   "key":{"code":{"Char":"f"},"mods":{"shift":false,"alt":true,"ctrl":false}},
-                  "hidden":false,"detail":"","tags":[],"actions":["flag","unflag"],"own":false,"in_app":null}]
+                  "hidden":false,"detail":"","tags":[],"actions":["flag","unflag"],"own":false,"in_app":null},
+                 {"name":"diff","words":"Open the diff","menu":"git","written":"⌥D",
+                  "key":{"code":{"Char":"d"},"mods":{"shift":false,"alt":true,"ctrl":false}},
+                  "hidden":false,"detail":"","tags":[],"actions":[],"own":false,"in_app":null}]
                 """.utf8))
         let options = OptionsMenu.offered(offers, of: 2, actions: [], commands: commands, keys: nil)
-        XCTAssertEqual(options.map(\.words), ["Flag", "Rename it", "Unflag"])
-        XCTAssertEqual(options.map(\.key), ["⌥F", "", ""])
-        XCTAssertEqual(options.map(\.whyNot), [nil, nil, "It isn't flagged."])
+        XCTAssertEqual(options.map(\.words), ["Flag", "Rename it", "Its diff", "Unflag"])
+        XCTAssertEqual(options.map(\.key), ["⌥F", "", "⌥D", ""])
+        XCTAssertEqual(options.map(\.whyNot), [nil, nil, nil, "It isn't flagged."])
         var menu = OptionsMenu("2 note ids")
         menu.start([], choosing: 0)
         menu.add(options)
