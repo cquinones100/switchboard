@@ -339,6 +339,23 @@ pub mod beside {
         assert!(marked(&panes[1], "@ticket_view"), "{panes:?}");
     }
 
+    /// With a terminal attached, a tab the app opens takes none of the columns
+    /// of the pane the terminal shows alone.
+    #[test]
+    fn a_tab_the_app_opens_is_left_whole_for_a_terminal_attached() {
+        let fake = github(false);
+        let server = server(&fake, json!({"lone_pane_width": "off"}));
+        let work = widgets(&server);
+        let mut client = server.attach(240, 36);
+        client.wait_text("$");
+        let mut native = NativeClient::attach(&server, 240, 36);
+        native.wait_text("$");
+        native.type_text(&format!("{} new-tab -c {}\n", common::BIN, work.display()));
+        native.wait("the tab", |c| c.tabs.len() == 2);
+        native.settle();
+        stays_alone(&server);
+    }
+
     /// A tab the app opens behind has the keys in its own pane, and the app
     /// stays where it is.
     #[test]

@@ -329,26 +329,31 @@ impl Server {
     }
 
     /// Whether a new tab has room for a view beside its pane once that is
-    /// alone: what a terminal has spare, or an app's window wide enough for
-    /// the two.
+    /// alone: what a terminal has spare, or, with no terminal there to lose the
+    /// columns, an app's window wide enough for the two.
     pub(crate) fn opens_with_room(&self, tab: TabId) -> bool {
         let is_wide =
             |c: &crate::mux::server::Client| c.native.is_some() && c.cols >= 2 * BESIDE_LEAST;
         !self.tabs.get(&tab).is_some_and(|t| t.zoomed)
             && (self.spread_with_spare(tab).is_some()
-                || (self.app_makes_room(tab) && self.clients.values().any(is_wide)))
+                || (self.has_the_app_alone(tab) && self.clients.values().any(is_wide)))
     }
 
     /// Whether what opens in a tab is the app's to make room for: done as
     /// the app, or with no terminal on the tab's session.
     pub(crate) fn app_makes_room(&self, tab_id: TabId) -> bool {
+        self.is_in_guise() || self.has_the_app_alone(tab_id)
+    }
+
+    /// Whether only native clients are on a tab's session.
+    fn has_the_app_alone(&self, tab_id: TabId) -> bool {
         let session = self.session_of_tab(tab_id).map(|s| &s.name);
         let mut there = self
             .clients
             .values()
             .filter(|c| Some(&c.session) == session)
             .peekable();
-        self.is_in_guise() || (there.peek().is_some() && there.all(|c| c.native.is_some()))
+        there.peek().is_some() && there.all(|c| c.native.is_some())
     }
 
     /// Whether a view can open beside a tab's pane with nothing closed for
