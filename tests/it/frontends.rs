@@ -1861,3 +1861,169 @@ fn a_setting_of_your_own_files_is_changed_from_the_apps_menu() {
     assert!(matches!(done, Outcome::Done(_)), "{done:?}");
     native.wait("what it says", |c| !c.boxes.shown.is_empty());
 }
+
+/// Has a pane's shell run a program, its screen cleared first.
+fn runs(server: &TestServer, pane: &PaneId, program: &str) {
+    let pane = format!("%{}", pane.0);
+    let line = format!(r"printf '\033[H\033[2J\033[3J\033[3H'; {program}");
+    server.ok(&["send-keys", "-t", &pane, "-l", &line]);
+    server.ok(&["send-keys", "-t", &pane, "Enter"]);
+}
+
+/// A program counting on its pane's first row, a number every `gap` seconds.
+fn counting(gap: &str) -> String {
+    let count =
+        r#"$|=1; for(;;) { printf "\e7\e[H%06d\e8", $n++; select undef, undef, undef, $gap }"#;
+    format!("perl -e '$gap = {gap}; {count}'")
+}
+
+/// The text of the rows a pane's screen changed by.
+fn drawn(change: &ServerMessage, pane: &PaneId) -> Option<String> {
+    let ServerMessage::Changed { to, .. } = change else {
+        return None;
+    };
+    let lines = match &**to {
+        Change::Grid { grid } if grid.pane == *pane => &grid.lines,
+        _ => return None,
+    };
+    let runs = lines.iter().flat_map(|row| &row.runs);
+    Some(
+        runs.flat_map(|run| run.cells.concat().chars().collect::<Vec<_>>())
+            .collect(),
+    )
+}
+
+/// Types the alphabet with `echoed`, which types a letter and waits for all
+/// typed so far to come back, until all but a few of a round take far under the
+/// 16 ms screens are otherwise held to. A busy computer has slow rounds.
+fn echoes_skip_the_limit(server: &TestServer, mut echoed: impl FnMut(char, &str)) {
+    let until = common::deadline(Duration::from_secs(20));
+    let mut slowest = Vec::new();
+    loop {
+        let mut line = String::new();
+        let mut took: Vec<Duration> = ('a'..='z')
+            .zip(0..)
+            .map(|(c, n)| {
+                line.push(c);
+                // Never in step with what else draws.
+                std::thread::sleep(Duration::from_millis(20 + n * 7 % 20));
+                let typed = Instant::now();
+                echoed(c, &line);
+                typed.elapsed()
+            })
+            .collect();
+        took.sort();
+        let most = took[20];
+        if most < Duration::from_millis(4) {
+            return;
+        }
+        slowest.push(most);
+        assert!(Instant::now() < until, "{slowest:?}\n{}", server.log());
+        echoed('\n', "");
+    }
+}
+
+#[test]
+fn a_keys_echo_is_sent_at_once_while_another_pane_draws() {
+    let server = started();
+    let (_, busy) = new_tab(&server, "busy");
+    let (_, quiet) = new_tab(&server, "quiet");
+    let parts = [&busy, &quiet].map(|pane| Part::Grid { pane: pane.clone() });
+    let mut frontend = TestFrontend::connect(&server, Frontend::Mac, &parts);
+    runs(&server, &quiet, "echo ready; cat");
+    frontend.wait("cat", |m| {
+        drawn(m, &quiet).filter(|text| text.trim_start().starts_with("ready"))
+    });
+    runs(&server, &busy, &counting("0.005"));
+    frontend.wait("the count", |m| {
+        drawn(m, &busy).filter(|text| text.starts_with("00"))
+    });
+    echoes_skip_the_limit(&server, |c, line| {
+        frontend.read.clear();
+        let code = match c {
+            '\n' => KeyCode::Enter,
+            c => KeyCode::Char(c),
+        };
+        frontend.say(FrontendMessage::Input {
+            pane: quiet.clone(),
+            input: Input::Key {
+                code,
+                held: Held::default(),
+            },
+        });
+        frontend.wait("the echo", |m| {
+            drawn(m, &quiet).filter(|text| text.contains(line))
+        });
+    });
+}
+
+#[test]
+fn a_key_of_the_apps_is_echoed_at_once_in_a_pane_that_draws() {
+    let server = started();
+    let mut app = NativeClient::attach(&server, 100, 30);
+    let pane = app.pane.unwrap();
+    let program = format!("{} & cat", counting("0.02"));
+    runs(&server, &PaneId(pane.0), &program);
+    app.wait("the count", |a| {
+        let rows = a.text_of(pane);
+        rows.first().is_some_and(|row| row.starts_with("0000"))
+    });
+    echoes_skip_the_limit(&server, |c, line| {
+        app.type_text(&c.to_string());
+        app.wait("the echo", |a| {
+            // The rounds before are still on the rows above.
+            let row = a.grids[&pane].cursor.map(|at| usize::from(at.row));
+            row.is_some_and(|row| a.text_of(pane)[row].trim_end() == line)
+        });
+    });
+}
+
+#[test]
+fn a_pane_not_typed_in_is_sent_at_most_every_16_ms() {
+    let server = started();
+    let (_, pane) = new_tab(&server, "busy");
+    let parts = [Part::Grid { pane: pane.clone() }];
+    let mut frontend = TestFrontend::connect(&server, Frontend::Mac, &parts);
+    runs(&server, &pane, &counting("0.002"));
+    frontend.wait("the count", |m| {
+        drawn(m, &pane).filter(|text| text.starts_with("00"))
+    });
+    let from = Instant::now();
+    for _ in 0..60 {
+        frontend.wait("the next number", |m| drawn(m, &pane));
+    }
+    // A few may have waited to be read.
+    let least = Duration::from_millis(16) * 50;
+    assert!(from.elapsed() >= least, "{:?}", from.elapsed());
+}
+
+#[test]
+fn a_frame_held_back_comes_whole_after_a_key() {
+    let server = started();
+    let (_, pane) = new_tab(&server, "frames");
+    let parts = [Part::Grid { pane: pane.clone() }];
+    let mut frontend = TestFrontend::connect(&server, Frontend::Mac, &parts);
+    let frames = r#"$|=1; print "ready"; while (sysread STDIN, $c, 1) { print "\e[?2026h\e[Hfirst-$c"; select undef, undef, undef, 0.03; print "\e[5Hlast-$c\e[?2026l" }"#;
+    runs(
+        &server,
+        &pane,
+        &format!("stty raw -echo; perl -e '{frames}'"),
+    );
+    frontend.wait("the program", |m| {
+        drawn(m, &pane).filter(|text| text.trim_start().starts_with("ready"))
+    });
+    for c in 'a'..='j' {
+        frontend.say(FrontendMessage::Input {
+            pane: pane.clone(),
+            input: Input::Key {
+                code: KeyCode::Char(c),
+                held: Held::default(),
+            },
+        });
+        let (first, last) = (format!("first-{c}"), format!("last-{c}"));
+        let frame = frontend.wait("the frame", |m| {
+            drawn(m, &pane).filter(|text| text.contains(&first) || text.contains(&last))
+        });
+        assert!(frame.contains(&first) && frame.contains(&last), "{frame}");
+    }
+}

@@ -16,13 +16,16 @@
 //!   note) is read off the server's task and comes back as an event.
 //! - `actions`, `options`: what can be done to a thing, and doing it.
 //! - `asks`: the server's questions, and pairing a phone.
+//! - `echo`: the keys typed whose echo is sent at once.
 //! - `looking`: what a frontend has in front, the sizes it gives panes and
 //!   what is typed into them.
 //! - `handing`: what goes on in a new build of the server.
 //!
 //! The parts are worked out a moment after anything happens (`SETTLE`), at
 //! most that often, and only those someone follows; a pane's screen as its
-//! program draws, at most every `FRAME`. Two kinds of frontend may see
+//! program draws, at most every `FRAME`, one limit for all of them, but for the
+//! first a pane draws after a key or a paste typed in it, which goes at once
+//! and alone (`echo`). Two kinds of frontend may see
 //! different things of one part, so each part is kept once for each
 //! audience (`limits::Audience`) that follows it, and one change is
 //! numbered for one audience: the numbers go up across the server's run,
@@ -37,6 +40,7 @@
 mod actions;
 mod asks;
 mod conversation;
+mod echo;
 mod grid;
 mod handing;
 mod held;
@@ -86,7 +90,8 @@ use limits::Audience;
 /// changes goes as one.
 const SETTLE: Duration = Duration::from_millis(100);
 
-/// The least time between two sendings of a pane's screen.
+/// The least time between two sendings of the panes' screens, a key's echo
+/// aside (`echo`).
 const FRAME: Duration = Duration::from_millis(16);
 
 /// The most messages that wait on a frontend that doesn't read them, before
@@ -225,6 +230,7 @@ pub struct Frontends {
     settling: Option<Instant>,
     screens_due: bool,
     screens_at: Option<Instant>,
+    typed: echo::Typed,
     questions: BTreeMap<u64, asks::Pending>,
     jobs: Vec<Job>,
     next: u64,
@@ -250,6 +256,7 @@ impl Default for Frontends {
             settling: None,
             screens_due: false,
             screens_at: None,
+            typed: Default::default(),
             questions: BTreeMap::new(),
             jobs: Vec::new(),
             next: 1,
@@ -309,6 +316,7 @@ impl Part for Frontends {
     fn pane_closed(&mut self, pane: PaneId) {
         self.conversations.retain(|(_, of), _| *of != pane);
         self.sized.remove(&pane);
+        self.typed.forget(pane);
     }
 }
 

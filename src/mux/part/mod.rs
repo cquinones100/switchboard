@@ -28,6 +28,7 @@ use tokio::sync::mpsc;
 
 use super::{Direction, PaneId, TabId};
 use crate::agent::State;
+use crate::mux::input::PaneModes;
 use crate::mux::server::{Client, ClientId, Event, Opened, PaneSlot, Session, Tab};
 use crate::mux::upgrade::Handover;
 use crate::tabs::prs::TabPr;
@@ -345,6 +346,9 @@ pub trait Ctx {
 
     fn pane(&self, id: PaneId) -> Option<&PaneSlot>;
     fn pane_mut(&mut self, id: PaneId) -> Option<&mut PaneSlot>;
+    /// Writes a key or a paste to a pane's program, as `encode` gives it for
+    /// the pane's modes.
+    fn type_into(&mut self, pane: PaneId, encode: &dyn Fn(&PaneModes) -> Vec<u8>);
     /// A pane taken out of the server, for its owner to end.
     fn take_pane(&mut self, id: PaneId) -> Option<PaneSlot>;
     /// Starts a pane in `tab`: `command` (the login shell when `None`) in

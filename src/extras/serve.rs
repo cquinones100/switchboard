@@ -370,10 +370,7 @@ impl Extras {
 
     /// Writes a key to a pane as the program there reads it.
     fn key_to_pane(&mut self, ctx: &mut dyn Ctx, pane: PaneId, key: Key) {
-        if let Some(slot) = ctx.pane_mut(pane) {
-            let bytes = input::encode_key(&key, &slot.pane.modes());
-            let _ = slot.pane.write(&bytes);
-        }
+        ctx.type_into(pane, &|modes| input::encode_key(&key, modes));
     }
 
     // ── A tab by number and C-w ───────────────────────────────────────────────────────
