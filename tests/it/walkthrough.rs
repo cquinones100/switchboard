@@ -29,6 +29,8 @@ fn the_terminal_recorder_times_its_frames_and_frames_its_video() {
         .arg(&script)
         .arg("--self-test")
         .current_dir(&dir.0)
+        // Where the copy of Chrome its strips are drawn with is made.
+        .env("HOME", &dir.0)
         .output()
         .unwrap();
     let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| {

@@ -24,7 +24,10 @@ const vm = require('node:vm');
 const zlib = require('node:zlib');
 const { spawnSync } = require('node:child_process');
 
-const CHROME = process.env.CHROME || ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium'].find((p) => fs.existsSync(p));
+// The Chrome the boards are drawn with, looked up as one is: Switchboard's own answer first, a copy of the app on macOS, so
+// your own Chrome still opens meanwhile.
+let chrome;
+const findChrome = () => (chrome ??= process.env.CHROME || spawnSync('switchboard', ['platform', 'headless-chrome'], { encoding: 'utf8' }).stdout?.trim() || ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium'].find((p) => fs.existsSync(p)));
 const SITE = 'https://cquinones100.github.io/switchboard/design/';
 // Where the sources are on GitHub, which the README links to, since the site leaves them out (docs/_config.yml).
 const SOURCES = 'https://github.com/cquinones100/switchboard/tree/main/docs/design/src';
@@ -198,7 +201,7 @@ function boardText(html) {
 const SWITCHES = ['--headless', '--disable-gpu', '--no-first-run', '--use-mock-keychain', '--password-store=basic', '--disable-background-networking', '--disable-component-update', '--hide-scrollbars', '--force-device-scale-factor=1'];
 
 function draw(html, out, width, height) {
-  if (!CHROME) throw new Error('no Chrome found: set CHROME to its path');
+  if (!findChrome()) throw new Error('no Chrome found: set CHROME to its path');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'design-docs-'));
   try {
     const page = path.join(dir, 'board.html');
@@ -206,7 +209,7 @@ function draw(html, out, width, height) {
     // Chrome can exit nonzero as it tears down after writing the picture (its teardown watchdog), so the picture is what
     // says whether it drew.
     fs.rmSync(out, { force: true });
-    const run = spawnSync(CHROME, [...SWITCHES, `--user-data-dir=${path.join(dir, 'profile')}`, '--virtual-time-budget=10000', `--window-size=${width},${height}`, `--screenshot=${path.resolve(out)}`, `file://${page}`], { encoding: 'utf8', timeout: 60000 });
+    const run = spawnSync(findChrome(), [...SWITCHES, `--user-data-dir=${path.join(dir, 'profile')}`, '--virtual-time-budget=10000', `--window-size=${width},${height}`, `--screenshot=${path.resolve(out)}`, `file://${page}`], { encoding: 'utf8', timeout: 60000 });
     if (!fs.existsSync(out)) throw new Error(`Chrome drew nothing (exit ${run.status}): ${(run.error?.message || run.stderr || '').trim().split('\n').slice(-3).join(' ')}`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -453,7 +456,7 @@ function selfTest() {
   } finally {
     fs.rmSync(synced, { recursive: true, force: true });
   }
-  if (!CHROME) {
+  if (!findChrome()) {
     console.log('skipped drawing: no Chrome found');
     process.exit(failed ? 1 : 77);
   }

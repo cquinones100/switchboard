@@ -16,16 +16,18 @@
 //!   platform open <file or link>       opens it with the desktop's app
 //!   platform front-app                 the app in front; blank when unknown
 //!   platform chrome-local-state        where Chrome lists its profiles
+//!   platform headless-chrome           the Chrome to run headless, so that
+//!                                      yours still opens beside it
 
 use crate::settings::Key;
 use std::io::Read;
 use std::process::ExitCode;
 
-use crate::platform;
+use crate::platform::{self, headless_app::HeadlessApp};
 
 fn usage() -> ExitCode {
     eprintln!(
-        "Usage: switchboard platform name|secret|secret-set|copy|paste|notify|presence|open|front-app|chrome-local-state"
+        "Usage: switchboard platform name|secret|secret-set|copy|paste|notify|presence|open|front-app|chrome-local-state|headless-chrome"
     );
     ExitCode::from(2)
 }
@@ -126,6 +128,10 @@ pub fn main(args: Vec<String>) -> ExitCode {
         "front-app" => println!("{}", platform::front_app().unwrap_or_default()),
         "chrome-local-state" => match platform::chrome_local_state() {
             Some(p) => println!("{}", p.display()),
+            None => return ExitCode::FAILURE,
+        },
+        "headless-chrome" => match crate::views::image::render::any_chrome() {
+            Some(c) => println!("{}", HeadlessApp::of(&c).program.display()),
             None => return ExitCode::FAILURE,
         },
         _ => return usage(),

@@ -19,6 +19,18 @@ const BAR = 52;
 const KEYS = 52;
 const CAPTION = 76;
 
+// What Playwright starts a headless Chrome with: the program Switchboard
+// gives for it, a copy of the app on macOS, where your own Chrome wouldn't
+// open while one ran from the installed app; the system Chrome where the
+// `switchboard` on the PATH doesn't know the command.
+const headlessChrome = () => {
+  try {
+    return { executablePath: execFileSync("switchboard", ["platform", "headless-chrome"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() };
+  } catch {
+    return { channel: "chrome" };
+  }
+};
+
 // The system ffmpeg lays the strips round the video and makes the MP4, so a
 // recording without it would show none of them: asked for before anything is
 // recorded.
@@ -57,7 +69,7 @@ const spans = (list) => list.map((item, i) => ({ ...item, until: list[i + 1]?.at
 // kind, at, until }) and the captions cut short, too long for two lines.
 const strips = async (dir, items, { width, scale }) => {
   const { chromium } = require("playwright");
-  const browser = await chromium.launch({ channel: "chrome", headless: true });
+  const browser = await chromium.launch({ ...headlessChrome(), headless: true });
   try {
     const page = await browser.newPage({ viewport: { width, height: CAPTION }, deviceScaleFactor: scale });
     const layers = [];
@@ -194,4 +206,4 @@ const writeLog = (out, log) => {
   return file;
 };
 
-module.exports = { BAR, KEYS, CAPTION, needFfmpeg, fileName, videoName, spans, strips, fit, compose, contactSheet, dimensions, writeLog };
+module.exports = { BAR, KEYS, CAPTION, headlessChrome, needFfmpeg, fileName, videoName, spans, strips, fit, compose, contactSheet, dimensions, writeLog };

@@ -523,6 +523,12 @@ pub fn sealed_build() -> (Vec<PathBuf>, Vec<(String, String)>) {
     (Vec::new(), Vec::new())
 }
 
+pub const APPS_RUN_ONCE: bool = false;
+
+pub fn unlist_app(_app: &std::path::Path) {}
+
+pub fn unlist_app_for_a_minute(_app: &std::path::Path) {}
+
 pub fn clone_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
     // Made here first, so a failure removes only what this call made.
     std::fs::create_dir(to)?;

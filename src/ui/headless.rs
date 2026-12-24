@@ -883,7 +883,8 @@ pub fn png(screen: &Screen, file: &Path) -> Result<()> {
     } else {
         std::env::current_dir()?.join(file)
     };
-    let status = std::process::Command::new(chrome)
+    let app = crate::platform::headless_app::HeadlessApp::of(&chrome);
+    let status = std::process::Command::new(&app.program)
         .args([
             "--headless",
             "--hide-scrollbars",
