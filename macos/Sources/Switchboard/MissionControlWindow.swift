@@ -264,8 +264,8 @@ final class MissionControlWindow: NSObject, NSWindowDelegate {
         if case .setting = row.target { targets.append(.item(view: control.front, item: row.id)) }
         open(OptionsMenu(row.title), at: place, first, on: targets.filter { $0 != .nothing }) { option in
             // Of a pane only what its Claude is told: the rest is the pane's.
-            guard case .action(let offer, on: .pane) = option.does else { return true }
-            return ["message", "decline-and-say", "stop"].contains(offer.action)
+            guard case .action(_, on: .pane) = option.does else { return true }
+            return OptionsMenu.isTold(option)
         }
     }
 

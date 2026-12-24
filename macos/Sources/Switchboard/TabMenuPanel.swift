@@ -27,7 +27,7 @@ final class TabMenuPanel {
         close()
         guard let client = outside.client(), let tab = client.tab(id) else { return Beep.play() }
         let asks = client.parts.prompt(of: tab)
-        let first = OptionsMenu.first(of: tab, asking: asks)
+        let first = OptionsMenu.first(of: tab, asking: asks, keys: KeyTable.current)
         let model = OptionsModel(OptionsMenu(of: tab, asking: asks))
         model.menu.start(first, choosing: toGo ? first.count - 1 : 0)
         let panel = KeyPanel(.floating, OptionsView(model: model) { [weak self] in self?.take($0) })
@@ -38,11 +38,18 @@ final class TabMenuPanel {
         window.addChildWindow(panel, ordered: .above)
         panel.makeKey()
         watch = panel.watchClicksElsewhere { [weak self] in self?.close() }
+        let panes = tab.panes.filter { client.panes[$0]?.runsClaude == true }
+        var told: [Core.PaneId: [OptionsMenu.Option]] = [:]
+        for pane in panes {
+            client.offers(on: .pane(pane)) { told[pane] = OptionsMenu.Option.offered($0, on: .pane(pane)).filter(OptionsMenu.isTold) }
+        }
+        // Answered in the order they were asked, so the panes' are there.
         client.offers(on: .tab(id)) { [weak self] offers in
             guard let self, shown?.model === model else { return }
             model.menu.add(
-                OptionsMenu.offered(
-                    offers, of: id, actions: client.actions, commands: outside.commands(), keys: KeyTable.current))
+                panes.flatMap { told[$0] ?? [] }
+                    + OptionsMenu.offered(
+                        offers, of: id, actions: client.actions, commands: outside.commands(), keys: KeyTable.current))
         }
     }
 

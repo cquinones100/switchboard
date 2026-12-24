@@ -375,6 +375,7 @@ final class WorkspaceTests: XCTestCase {
         try wait("what can be done") { (self.actions.tabMenu.shown?.model.menu.options?.count ?? 0) > 3 }
         let menu = try XCTUnwrap(actions.tabMenu.shown?.model.menu)
         XCTAssertEqual(menu.shown[menu.chosen].does, .goTo(first))
+        XCTAssertEqual(menu.shown[menu.chosen].key, "⌥1")
         let panel = try XCTUnwrap(actions.tabMenu.shown?.panel), top = panel.frame.maxY
         try wait("room for them") { panel.frame.height > 300 }
         XCTAssertEqual(panel.frame.maxY, top, accuracy: 1, "its top where it was")
@@ -389,7 +390,7 @@ final class WorkspaceTests: XCTestCase {
         try wait("it gone") { self.boxesUp == 0 }
         XCTAssertTrue(workspace.sidebar.hasKeys, "which it keeps")
         key("Enter")
-        try menuKey(36)
+        try menuKey(18, "1", .option)
         XCTAssertEqual(workspace.on?.tab, first)
 
         // Hidden and shown by the setting, for the terminals too.

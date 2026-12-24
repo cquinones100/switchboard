@@ -30,14 +30,15 @@ extension OptionsMenu {
 
     /// The options there are before the server says what can be done: the
     /// answers, but the one in your own words, and going to the tab.
-    public static func first(of tab: Core.Tab, asking prompt: Core.Prompt?) -> [Option] {
+    public static func first(of tab: Core.Tab, asking prompt: Core.Prompt?, keys: KeyTable?) -> [Option] {
         let answered = prompt.flatMap { isAnswered($0) ? $0 : nil }
         let answers = (answered?.options ?? []).filter { $0.number != answered?.words }.map { option in
             Option(
                 option.words, .answer(answered!.id, option.number), detail: option.detail,
                 key: String(option.number))
         }
-        return answers + [Option("Go to tab", .goTo(tab.id))]
+        let its = keys.flatMap { $0.tabs.indices.contains(tab.number - 1) ? $0.tabs[tab.number - 1].written : nil }
+        return answers + [Option("Go to tab", .goTo(tab.id), key: alone(its))]
     }
 
     /// The commands that do what an offer of another name does, none of them
@@ -46,6 +47,16 @@ extension OptionsMenu {
         "open-diff": "diff", "open-lazygit": "lazygit", "show-tab-title": "tab-title",
         "show-another-pr": "tab-prs", "set-tab-status": "tab-status", "wait-on-tab": "tab-wait-on",
     ]
+
+    /// A key pressed alone: one after the prefix isn't pressed in a menu.
+    private static func alone(_ key: String?) -> String { key.flatMap { $0.contains(" ") ? nil : $0 } ?? "" }
+
+    /// What is told to the Claude in a pane, the rest offered of one being the
+    /// pane's.
+    public static func isTold(_ option: Option) -> Bool {
+        guard case .action(let offer, on: .pane) = option.does else { return false }
+        return ["message", "decline-and-say", "stop"].contains(offer.action)
+    }
 
     /// What the server offers of a tab, those not allowed last.
     public static func offered(
@@ -62,8 +73,7 @@ extension OptionsMenu {
             let isKeys = (command?.actions.count ?? 0) < 2 || offer.allowed
             let isPalette = offer.action == "open-palette"
             let pressed = isPalette ? keys?.palette.written ?? "" : isKeys ? command?.pressed(keys) ?? "" : ""
-            // One after the prefix isn't pressed in a menu.
-            let key = pressed.contains(" ") ? "" : pressed
+            let key = alone(pressed)
             // A terminal's menu writes some keys in the words.
             let words = key.isEmpty ? offer.words : offer.words.replacing(#/ \(M-[^)]+\)/#, with: "")
             let needsMore = action?.needs.isEmpty == false && !words.hasSuffix("…")

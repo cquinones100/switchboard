@@ -138,14 +138,14 @@ final class SidebarTests: XCTestCase {
         let (quiet, asking) = (try XCTUnwrap(parts.tabs[1]), try XCTUnwrap(parts.tabs[2]))
         XCTAssertNil(parts.prompt(of: quiet))
         XCTAssertEqual(OptionsMenu(of: quiet, asking: nil).title, "1 planning")
-        XCTAssertEqual(OptionsMenu.first(of: quiet, asking: nil).map(\.does), [.goTo(1)])
+        XCTAssertEqual(OptionsMenu.first(of: quiet, asking: nil, keys: nil).map(\.does), [.goTo(1)])
 
         let prompt = try XCTUnwrap(parts.prompt(of: asking))
         XCTAssertEqual(prompt.id, "a", "the first pane's")
         var menu = OptionsMenu(of: asking, asking: prompt)
         XCTAssertEqual(menu.title, "Claude wants to run a command")
         XCTAssertEqual(menu.detail, "git push origin")
-        menu.start(OptionsMenu.first(of: asking, asking: prompt), choosing: 2)
+        menu.start(OptionsMenu.first(of: asking, asking: prompt, keys: nil), choosing: 2)
         XCTAssertEqual(menu.options?.map(\.words), ["Yes", "No", "Go to tab"], "but the one in words of your own")
         guard case .take(let gone) = menu.press(Key(.named("Enter"))) else { return XCTFail("not taken") }
         XCTAssertEqual(gone.does, .goTo(2))
@@ -164,7 +164,7 @@ final class SidebarTests: XCTestCase {
             let parts = try parts([asking], prompts: [its])
             let tab = try XCTUnwrap(parts.tabs[2]), prompt = parts.prompt(of: tab)
             XCTAssertNotNil(prompt)
-            XCTAssertEqual(OptionsMenu.first(of: tab, asking: prompt).map(\.does), [.goTo(2)])
+            XCTAssertEqual(OptionsMenu.first(of: tab, asking: prompt, keys: nil).map(\.does), [.goTo(2)])
             XCTAssertFalse(OptionsMenu(of: tab, asking: prompt).note.isEmpty)
         }
     }
@@ -195,6 +195,18 @@ final class SidebarTests: XCTestCase {
         XCTAssertEqual(options.map(\.words), ["Flag", "Rename it", "Its diff", "Unflag"])
         XCTAssertEqual(options.map(\.key), ["⌥F", "", "⌥D", ""])
         XCTAssertEqual(options.map(\.whyNot), [nil, nil, nil, "It isn't flagged."])
+        // Of a pane, only what its Claude is told is in the menu too.
+        let ofPane = try decoder.decode(
+            [Core.Offer].self,
+            from: Data(
+                """
+                [{"action":"message","words":"Send Claude a message","allowed":true,"asks":false,"choices":{}},
+                 {"action":"stop","words":"Stop","allowed":false,"why_not":"It isn't working.","asks":false,"choices":{}},
+                 {"action":"end-pane","words":"Close it","allowed":true,"asks":true,"choices":{}}]
+                """.utf8))
+        let told = OptionsMenu.Option.offered(ofPane, on: .pane(5)).filter(OptionsMenu.isTold)
+        XCTAssertEqual(told.map(\.words), ["Send Claude a message"])
+        XCTAssertFalse(OptionsMenu.isTold(options[0]))
         var menu = OptionsMenu("2 note ids")
         menu.start([], choosing: 0)
         menu.add(options)
