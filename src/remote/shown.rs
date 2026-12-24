@@ -29,9 +29,9 @@ pub struct Shown {
 pub enum ShownEvent {
     /// A tab's Claude showed pictures with `look`, copied to be kept.
     Looked { pane: PaneId, kept: looks::Kept },
-    /// A read of a tab's PR or ticket again answered, for the other parts to
-    /// hear of.
-    Read,
+    /// A read of a tab's PR or ticket again answered, into this cache file,
+    /// for the other parts to hear of.
+    Read(PathBuf),
 }
 
 impl Part for Shown {
@@ -51,7 +51,9 @@ impl Part for Shown {
                 all.drain(..over);
             }
             ShownEvent::Looked { .. } => {}
-            ShownEvent::Read => ctx.when_back::<Shown>(|ctx| ctx.app_views_read()),
+            ShownEvent::Read(file) => {
+                ctx.when_back::<Shown>(move |ctx| ctx.app_views_read(&file));
+            }
         }
     }
 
@@ -217,7 +219,7 @@ impl Reader {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .answer(&file, read);
-                tx.send(ShownEvent::Read);
+                tx.send(ShownEvent::Read(file));
             });
         }
         reads.json(file, refused)

@@ -776,7 +776,7 @@ pub trait Ctx {
     /// whether it has the keys.
     fn app_view_shown(&self, client: ClientId) -> Option<(&'static str, bool)>;
     /// Tells the clients' own views of a read that has answered.
-    fn app_views_read(&mut self);
+    fn app_views_read(&mut self, file: &std::path::Path);
     /// Has the one in front do something of its own menu's.
     fn app_view_runs(&mut self, client: ClientId, offer: &str);
     /// Brings the first of the tabs just opened to the front.

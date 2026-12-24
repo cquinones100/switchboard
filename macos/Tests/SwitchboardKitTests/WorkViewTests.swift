@@ -60,12 +60,12 @@ final class WorkViewTests: XCTestCase {
         XCTAssertEqual(page.facts[2].groups[0].rows[0].words, "blocks ABC-130 Tell the owner")
     }
 
-    func testWhatIsShownStaysWhileAnotherCopyOfItIsFirstRead() throws {
+    func testWhatIsShownStaysThoughAnotherCopyOfItCannotBeRead() throws {
         let whole = try examples().pr
         var json = try XCTUnwrap(
             JSONSerialization.jsonObject(with: JSONEncoder().encode(whole)) as? [String: Any])
         var pr = try XCTUnwrap(json["pr"] as? [String: Any])
-        pr["read"] = ["reading": true]
+        pr["read"] = ["reading": false, "failed": "Couldn't read it again."]
         (json["pr"], json["about"], json["text"]) = (pr, nil, nil)
         let unread = try Core.decoder.decode(
             Core.WholePr.self, from: JSONSerialization.data(withJSONObject: json))
@@ -73,6 +73,8 @@ final class WorkViewTests: XCTestCase {
         view.take(.pr(whole))
         view.take(.pr(unread))
         XCTAssertEqual(view.page(at: now)?.cards.count, 3)
+        guard case .pr(let shown) = view.whole else { return XCTFail("no PR") }
+        XCTAssertEqual(shown.pr.read.failed, "Couldn't read it again.")
     }
 
     func testTabStepsThroughTheCardsAndEnterOpensTheirMenu() throws {

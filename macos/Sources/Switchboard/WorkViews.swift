@@ -30,8 +30,9 @@ final class WorkViews {
         /// shows has changed since.
         var left: Date?
         var isBehind = false
-        /// The pictures asked for, drawn for a light workspace or a dark one.
-        var asked: Set<String> = []
+        /// The pictures asked for, and when, drawn for a light workspace or a
+        /// dark one.
+        var asked: [String: Date] = [:]
         var isLight: Bool?
 
         init(_ shown: Viewed, _ typing: Typing) {
@@ -44,6 +45,8 @@ final class WorkViews {
 
     /// How long away has it read again as it comes back (`follow::STALE`).
     static let stale: TimeInterval = 5 * 60
+    /// How long a picture asked for may take before it is asked for again.
+    static let late: TimeInterval = 60
     /// How far a line's key scrolls.
     private static let line = 40.0
 
@@ -73,6 +76,10 @@ final class WorkViews {
     func show(_ shown: Viewed?, in tab: Int) {
         guard let shown else { return close(tab) }
         if let its = open[tab] {
+            if its.model.view.shown.target != shown.target {
+                // The server stops getting the last one's, and lets them go.
+                (its.asked, its.model.pictures) = ([:], [])
+            }
             its.model.view.show(shown)
             // The server's view is another, which has none yet.
             its.offers = nil
@@ -121,10 +128,16 @@ final class WorkViews {
         }
     }
 
-    /// Asks for the pictures of what it shows that it hasn't asked for.
+    /// Asks for the pictures of what it shows that it hasn't asked for, or
+    /// that never came, as when their host didn't answer.
     private func ask(_ its: Open, in tab: Int) {
         guard let (diagrams, links) = its.model.view.page(at: now())?.pictures else { return }
-        let isNew = { (of: String) in its.asked.insert(of).inserted }
+        let (now, had) = (now(), Set(its.model.pictures.map(\.source)))
+        let isNew = { (of: String) in
+            if let last = its.asked[of], had.contains(of) || now.timeIntervalSince(last) < Self.late { return false }
+            its.asked[of] = now
+            return true
+        }
         let (drawn, fetched) = (diagrams.filter(isNew), links.filter(isNew))
         if drawn.isEmpty && fetched.isEmpty { return }
         typing.send(.view(tab: tab, .pictures(diagrams: drawn, links: fetched)))
@@ -156,7 +169,7 @@ final class WorkViews {
             if its.isLight != look.theme.isLight {
                 // A diagram is drawn in the workspace's colors.
                 if its.isLight != nil {
-                    its.asked = []
+                    its.asked = [:]
                     ask(its, in: tab)
                 }
                 its.isLight = look.theme.isLight

@@ -778,7 +778,7 @@ impl Ctx for Server {
         fn close_app_view(client: ClientId, tab: TabId, named: Option<&str>) -> bool;
         fn app_views_on_ticket(tab: TabId, ticket: Option<&str>) -> Vec<ClientId>;
         fn app_view_runs(client: ClientId, offer: &str);
-        fn app_views_read();
+        fn app_views_read(file: &std::path::Path);
         fn mission_redraw();
         fn open_mission(client: ClientId, how: crate::mission::serve::Opening);
         fn press(pane: PaneId, presses: Vec<crate::agent::screen::Press>);

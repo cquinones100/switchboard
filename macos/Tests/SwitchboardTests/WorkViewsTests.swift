@@ -98,6 +98,10 @@ final class WorkViewsTests: XCTestCase {
         XCTAssertEqual(asks.count, 1)
         view.take(.viewPicture(tab: 1, of: "pie", key: 9))
         XCTAssertEqual(view.work.model(in: 1)?.pictures, [Mission.Diagram(source: "pie", key: 9)])
+        // Back from the ticket, it asks again for what the server let go.
+        view.take(.view(tab: 1, .ticket("ABC-1")))
+        view.take(.view(tab: 1, .pr("acme/web#41", several: false, own: true)))
+        XCTAssertEqual(sent.filter { $0 == .view(tab: 1, .pictures(diagrams: ["pie"], links: [])) }.count, 2)
     }
 
     func testOneBackAfterFiveMinutesAwayIsReadAgain() throws {

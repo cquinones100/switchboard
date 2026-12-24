@@ -281,4 +281,25 @@ fn a_view_is_sent_the_pictures_it_asks_for_by_their_link() {
         })
     });
     assert_eq!(app.view_pictures.len(), 1);
+
+    // An issue's words may be anyone's, so a link in them is never followed.
+    app.send(key("M-i"));
+    app.wait("the issue", |c| {
+        matches!(c.views.last(), Some(Some(Viewed::Ticket(_))))
+    });
+    let asked = |diagrams: Vec<String>, links: Vec<String>| FromNative::View {
+        tab,
+        said: ViewSaid::Pictures { diagrams, links },
+    };
+    app.send(asked(vec![], vec![link.into()]));
+    // The PR's, asked for after it, comes with none before it.
+    app.send(key("M-v"));
+    app.wait("the PR", is_open);
+    let other = "https://pictures.test/b.png";
+    cache.keep_asset(other, "png", png.get_ref()).unwrap();
+    app.send(asked(vec![], vec![other.into()]));
+    app.wait("the other picture", |c| {
+        c.view_pictures.last().is_some_and(|(of, _)| of == other)
+    });
+    assert_eq!(app.view_pictures.len(), 2);
 }

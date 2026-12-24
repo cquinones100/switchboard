@@ -55,10 +55,16 @@ public struct WorkView: Equatable {
         case pr(Core.WholePr)
         case ticket(Core.WholeTicket)
 
-        var isYetToBeRead: Bool {
-            switch self {
-            case .pr(let pr): pr.about == nil && pr.pr.read.reading
-            case .ticket(let ticket): ticket.about == nil && ticket.ticket.read.reading
+        /// This with `now`'s word on its read, where only this was read whole.
+        func kept(over now: Whole) -> Whole? {
+            switch (self, now) {
+            case (.pr(var held), .pr(let now)) where held.about != nil && now.about == nil:
+                held.pr.read = now.pr.read
+                return .pr(held)
+            case (.ticket(var held), .ticket(let now)) where held.about != nil && now.about == nil:
+                held.ticket.read = now.ticket.read
+                return .ticket(held)
+            default: return nil
             }
         }
     }
@@ -121,10 +127,9 @@ public struct WorkView: Equatable {
 
     public mutating func take(_ now: Whole) {
         failure = nil
-        // Nothing of it yet, as when what it is read from changes: what is
-        // shown stays until the read answers.
-        if whole != nil, now.isYetToBeRead { return }
-        whole = now
+        // One not read whole yet, or that couldn't be, as when what it is
+        // read from changes, says only how its read goes: what is shown stays.
+        whole = whole?.kept(over: now) ?? now
         guard let page = page(at: .now) else { return }
         if let chosen, !page.stops.contains(chosen) { self.chosen = nil }
         if let found, !page.places.contains(where: { $0.id == found }) { self.found = nil }

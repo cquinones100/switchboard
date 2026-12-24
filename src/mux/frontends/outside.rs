@@ -330,9 +330,15 @@ impl Server {
 
     /// When a PR or a ticket read whole was read, and whether it is being
     /// read again.
-    pub(in crate::mux) fn read_now(&self, id: &str) -> Option<is::Read> {
+    fn read_now(&self, id: &str) -> Option<is::Read> {
         let file = self.part::<Frontends>().notes.files.get(id)?;
         Some(read_of(&self.part::<Shown>().read_said(file)))
+    }
+
+    /// Whether this is the file a PR or a ticket is read whole into.
+    pub(in crate::mux) fn is_read_into(&self, id: &str, file: &Path) -> bool {
+        let files = &self.part::<Frontends>().notes.files;
+        files.get(id).is_some_and(|its| its == file)
     }
 
     /// `read_again` for a frontend on the computer.

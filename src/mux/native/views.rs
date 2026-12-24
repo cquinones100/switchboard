@@ -16,12 +16,13 @@
 //! moved from one to the other as between two panes. While it has them, none
 //! that nothing is bound to reaches the pane under it.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use image::RgbaImage;
 use ratatui::layout::Rect;
 use serde::{Deserialize, Serialize};
-use switchboard_protocol::{PrId, TicketId, action::Target, state::Read};
+use switchboard_protocol::{PrId, TicketId, action::Target};
 
 use super::wire::{ToNative, ViewArea, ViewSaid, Viewed};
 use super::{NativeClients, NativeEvent};
@@ -54,8 +55,6 @@ pub struct OpenView {
     known: Option<String>,
     /// The keys of the pictures in it, for the client to keep them.
     pictures: Vec<u64>,
-    /// How the last read of it went that the client was told of.
-    read: Option<Read>,
     /// Gone with the view, for the work on its pictures to stop by.
     #[serde(skip)]
     is_open: Arc<()>,
@@ -146,7 +145,6 @@ impl Server {
             offers: Vec::new(),
             known: self.view_known(tab, &shown),
             pictures: Vec::new(),
-            read: None,
             is_open: Arc::default(),
         };
         self.tell_view(id, tab, Some(view));
@@ -198,22 +196,21 @@ impl Server {
         }
     }
 
-    /// Has each client whose view shows something just read take it again:
-    /// one no tab is on is in no list that would say so.
-    pub(crate) fn app_views_read(&mut self) {
+    /// Has each client whose view shows what was just read into `file` take
+    /// it again, however the read went: one no tab is on is in no list that
+    /// would say so.
+    pub(crate) fn app_views_read(&mut self, file: &Path) {
         let open = self.clients.iter().filter_map(|(id, c)| {
             let views = &c.native.as_ref()?.views;
             Some(views.iter().map(|(tab, view)| (*id, *tab, view.clone())))
         });
         let open: Vec<(ClientId, TabId, OpenView)> = open.flatten().collect();
-        for (id, tab, mut view) in open {
+        for (id, tab, view) in open {
             let of = match &view.shown {
                 Viewed::Pr { pr, .. } => pr,
                 Viewed::Ticket(ticket) => ticket,
             };
-            let read = self.read_now(of).filter(|r| !r.reading);
-            if read.is_some() && read != view.read {
-                view.read = read;
+            if self.is_read_into(of, file) {
                 self.tell_view(id, tab, Some(view));
             }
         }
@@ -370,6 +367,11 @@ impl Server {
         };
         if !settings::is_on(settings::Key::VIEW_IMAGES) {
             return;
+        }
+        if let Some(Viewed::Ticket(id)) = view.map(|v| &v.shown)
+            && !Ticket::parse(id).is_some_and(|t| t.fetches_pictures())
+        {
+            links.clear();
         }
         diagrams.truncate(AT_ONE_ASK);
         links.truncate(AT_ONE_ASK);

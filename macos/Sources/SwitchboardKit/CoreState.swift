@@ -329,7 +329,7 @@ extension Core {
     }
 
     public struct WholePr: Codable, Equatable {
-        public let pr: Pr
+        public var pr: Pr
         public let checks: [Check]
         public let text: String?
         /// None until it has been read whole.
@@ -351,13 +351,13 @@ extension Core {
         public let url: String?
         public let line: String
         public let state: TicketState?
-        public let read: Read
+        public var read: Read
     }
 
     public enum TicketState: String, Codable { case open, working, done, dropped }
 
     public struct WholeTicket: Codable, Equatable {
-        public let ticket: Ticket
+        public var ticket: Ticket
         public let text: String?
         /// None until it has been read whole.
         public let about: TicketAbout?
