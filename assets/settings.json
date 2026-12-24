@@ -59,7 +59,7 @@
     "key": "sidebar_reminders",
     "category": "Sidebar",
     "label": "Reminders in the sidebar",
-    "description": "Tabs waiting on a reminder sit under Reminders in the sidebar. Off, they are left out of the sidebar, the top line counts them (⏰ 3) and a click there opens mission control's Reminders view; a tab comes back under Needs you when its reminder comes due",
+    "description": "Tabs waiting on a reminder sit under Reminders in the sidebar. Off, they are left out of the sidebar, the top line counts them (⏰ 3) and a click there opens mission control's Reminders view; a tab comes back under Needs you when its reminder comes due. The macOS app's list has every tab whatever this is set to",
     "default": true
   },
   {
@@ -123,7 +123,7 @@
     "key": "sidebar_notifications",
     "category": "Sidebar",
     "label": "Notifications",
-    "description": "The Notifications block at the bottom of the sidebar: new Slack messages and your Linear inbox, which a click opens in the Notifications window",
+    "description": "The Notifications block at the bottom of the sidebar: new Slack messages and your Linear inbox, which a click opens in the Notifications window. The macOS app's list of tabs has no such block",
     "default": true
   },
   {

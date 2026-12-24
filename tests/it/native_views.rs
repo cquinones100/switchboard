@@ -250,6 +250,10 @@ fn the_ticket_takes_the_place_of_the_view_a_new_tab_opened_beside_its_pane() {
             .is_some_and(|v| !v.covers && v.over.to_string() == pane)
     });
     wait_until(&server, "the PR's closed", &|p| p.len() == 1);
+    // Nothing opens in its place by itself from then on.
+    let left = server.list()["sessions"][0]["tabs"].clone();
+    let tab = left.as_array().unwrap().last().unwrap();
+    assert!(tab["options"].get("@tab_beside").is_none(), "{tab}");
 }
 
 #[test]

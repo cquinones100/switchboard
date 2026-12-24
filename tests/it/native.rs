@@ -2092,6 +2092,31 @@ fn a_tab_chosen_for_the_app_leaves_the_terminals() {
     assert_eq!(server.list()["sessions"][0]["tabs"][0]["current"], true);
 }
 
+/// Going to a tab leaves the panes the app shows there as they were,
+/// whatever a terminal split there since.
+#[test]
+fn a_tab_gone_to_keeps_the_apps_panes_and_not_a_terminals() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 160, 30);
+    native.wait_text("$");
+    let first = tab_at(&server, 0);
+    let its = native.pane.unwrap();
+    server.ok(&["new-tab", "-d"]);
+    native.wait("the tabs", |c| c.tabs.len() == 2);
+    native.go(tab_at(&server, 1));
+    native.wait_text("$");
+    native.settle();
+    let mut terminal = server.attach(120, 30);
+    terminal.wait_text("$");
+    terminal.type_text("\x1bJ");
+    native.wait("the split", |c| c.tabs.iter().any(|t| t.panes.len() == 2));
+    server.ok(&["switch-client", "-a", "-t", &first.to_string()]);
+    native.wait("the tab", |c| c.tab == Some(first));
+    native.settle();
+    assert_eq!(native.gone_to.last().unwrap().pane, None);
+    assert_eq!(native.shown(), [its]);
+}
+
 #[test]
 fn spotlight_is_told_the_setting_and_the_tabs_changes_and_given_the_notes_while_on() {
     let notes = common::TempDir::new("sbn");

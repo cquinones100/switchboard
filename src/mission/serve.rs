@@ -3923,6 +3923,11 @@ impl Server {
         if let Some(s) = &session {
             self.sidebar_unfold_to(s, tab);
         }
+        // The app has a pane of its own in front there.
+        if self.goes_to_another_tab(tab) {
+            self.go_to_tab(client, tab);
+            return;
+        }
         self.focus_tab_on(pane);
         if let Some(s) = session
             && self.clients.get(&client).is_some_and(|c| c.session != s)

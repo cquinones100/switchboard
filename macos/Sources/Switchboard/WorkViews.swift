@@ -29,7 +29,7 @@ final class WorkViews {
         var stands: AppView { didSet { if stands.covers { stands.keys = true } } }
         var told: AppView
         /// Whether it goes over its pane however wide that is.
-        let isOver: Bool
+        var isOver: Bool
         /// What the server was last told its menu can do.
         var offers: [String]?
         /// When it was last left for something else, and whether what it
@@ -95,6 +95,7 @@ final class WorkViews {
         if let its = open[tab], its.stands.over == view.over {
             its.stands = AppView(shown, over: view.over, covers: its.stands.covers, keys: view.keys)
             its.told = view
+            its.isOver = view.covers
             if its.model.view.shown.target != shown.target {
                 // The server stops getting the last one's, and lets them go.
                 (its.asked, its.model.pictures) = ([:], [])

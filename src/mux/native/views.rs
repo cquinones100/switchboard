@@ -186,6 +186,7 @@ impl Server {
                 None => return false,
             },
         };
+        self.beside_done(tab);
         // What is beside the pane goes, unless a terminal alone shows it.
         let is_there = |p: &PaneId| self.app_shows(*p) || self.parked(*p);
         let beside = self.lone_and_views(tab, &|p| self.runs_view(p), &|p| self.runs_work(p));

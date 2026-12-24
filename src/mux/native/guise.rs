@@ -422,6 +422,28 @@ impl Server {
         self.guise.is_some()
     }
 
+    /// Whether this isn't the tab the app has in front, for what is done as
+    /// the app.
+    pub(crate) fn goes_to_another_tab(&self, tab: TabId) -> bool {
+        self.guise.as_ref().is_some_and(|g| g.on.0 != tab)
+    }
+
+    /// The pane that stands for a client's in a tab it went to while this is
+    /// done as it: the one it went to there, else the one it last had the
+    /// keys in, else the tab's Claude or its first, as the app shows a tab it never
+    /// has.
+    pub(in crate::mux) fn pane_gone_to(&self, id: ClientId, tab: TabId) -> Option<PaneId> {
+        let g = self.guise.as_ref();
+        let g = g.filter(|g| g.client == id && g.on.0 != tab)?;
+        let own = &self.clients.get(&id)?.native.as_ref()?.own;
+        let had = own.panes.iter().find(|had| had.tab == tab);
+        let is_there = |p: &PaneId| self.panes.get(p).is_some_and(|slot| slot.tab == tab);
+        let gone_to = g.other_pane.filter(is_there);
+        let had = gone_to.or(had.and_then(|had| had.pane).filter(is_there));
+        had.or_else(|| self.tab_claude_pane(tab))
+            .or_else(|| self.tabs.get(&tab)?.layout.panes().first().copied())
+    }
+
     /// Whether what is done as the app is while its list of tabs has the
     /// keys, in no pane.
     pub(crate) fn is_in_the_apps_list(&self) -> bool {

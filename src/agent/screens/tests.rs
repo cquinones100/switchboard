@@ -86,6 +86,7 @@ fn every_recorded_screen_is_read_as_a_prompt() {
         for name in names {
             let found = read(version, name.trim_end_matches(".txt"));
             assert!(found.options.len() >= 2, "{version} {name}");
+            assert!(!found.cut, "{version} {name}");
             assert!(
                 !found.question.contains("Ask"),
                 "{version} {name}: {}",
@@ -437,6 +438,10 @@ fn a_command_whose_top_is_out_of_what_was_read_is_said_to_be_cut() {
     let cut = format!("{}\n\n{foot}", lines[20..].join("\n"));
     let found = options_in(&cut).unwrap();
     assert!(found.cut && found.question.contains("echo line 40"));
+    for last in ["2. foo", "---", "☐ later"] {
+        let cut = format!("{}\n   {last}\n   EOF\n\n{foot}", lines[20..].join("\n"));
+        assert!(options_in(&cut).is_none_or(|p| p.cut), "{last}");
+    }
 }
 
 #[test]
