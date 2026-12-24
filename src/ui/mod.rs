@@ -109,10 +109,8 @@ pub(crate) struct Layer {
     pub about: Option<String>,
     /// The box Esc goes back to, and how this one opens again.
     pub came: Came,
-    /// What a native client names it by, and the cell of the click that
-    /// opened it (src/mux/native/boxes.rs).
+    /// What a native client names it by (src/mux/native/boxes.rs).
     pub id: u64,
-    pub near: Option<(u16, u16)>,
 }
 
 impl Layer {
@@ -126,7 +124,6 @@ impl Layer {
             about: None,
             came: Came::default(),
             id: NEXT.fetch_add(1, Ordering::Relaxed),
-            near: None,
         }
     }
 }

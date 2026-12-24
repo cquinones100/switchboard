@@ -291,7 +291,8 @@
                   ],
                   "link": "https://example.com/docs"
                 }
-              ]
+              ],
+              "wraps": false
             }
           ],
           "cursor": {
@@ -315,6 +316,7 @@
             }
           ],
           "takes_mouse": false,
+          "wheel_as_arrows": false,
           "history": 1200
         }
       },

@@ -1,30 +1,71 @@
-//! A native client (src/mux/native): one of the test's own attached beside
-//! a terminal, sent the screen as data, pictures and PDFs as bytes and a
-//! browser view's page as its address, and handed over by an upgrade.
+//! A native client (src/mux/native), standing in for the macOS app: attached
+//! beside a terminal on its native connection, told there what its own keys
+//! do, and drawing the tab and the panes it chose itself from the core
+//! protocol's. It is handed over by an upgrade.
 
-use std::collections::HashMap;
-use std::io::Write;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use crate::common::{self, TestServer};
-use switchboard::mux::TabId;
-use switchboard::mux::input::{Key, Mouse, MouseButton, MouseKind};
+use switchboard::mux::input::Key;
 use switchboard::mux::native::VERSION;
 use switchboard::mux::native::wire::{
-    Boxes, Color, Command, Data, FromNative, History, Keys, Meta, Mission, Notice, Page, Row,
-    Screen, ToNative, Viewed, Viewing, Waiting, What, Window,
+    AppView, Boxes, Command, Data, FromNative, Keys, Look, Meta, Mission, Notice, On, Place,
+    ToNative, ViewSaid, Viewed, Viewing, Waiting, What, Window,
 };
 use switchboard::mux::proto::{self, ClientMsg, ServerMsg};
+use switchboard::mux::{Direction, PaneId, TabId};
+use switchboard_protocol::frontend::{Frontend, FrontendMessage, Hello, Looking, OnScreen, Wanted};
+use switchboard_protocol::grid::{self, Grid};
+use switchboard_protocol::server::{Change, Reply, ServerMessage};
+use switchboard_protocol::state::{self, Holds, Part};
+use switchboard_protocol::{self as core, RequestId, TAG};
 use switchboard_ui::describe::Described;
+
+/// What came on either of its connections.
+enum Came {
+    Native(ServerMsg),
+    Core(ServerMessage),
+}
 
 pub struct NativeClient {
     stream: UnixStream,
-    rx: mpsc::Receiver<ServerMsg>,
-    pub cells: Vec<Vec<String>>,
-    /// The last screen but its cells.
-    pub screen: Screen,
+    core: UnixStream,
+    /// The core connection's last receive end, for one opened again.
+    tx: mpsc::Sender<Came>,
+    rx: mpsc::Receiver<Came>,
+    cols: u16,
+    rows: u16,
+    /// Its tab in front and the pane with the keys, and the panes of each
+    /// tab it has shown, left to right.
+    pub tab: Option<TabId>,
+    pub pane: Option<PaneId>,
+    /// The tabs it had in front before, the last one last.
+    before: Vec<TabId>,
+    arranged: BTreeMap<TabId, Vec<PaneId>>,
+    /// The pane each tool shown stands in for.
+    instead: HashMap<PaneId, PaneId>,
+    /// What it was told of before the core protocol said it is there.
+    awaited: HashSet<PaneId>,
+    awaited_tab: Option<TabId>,
+    pub tabs: Vec<state::Tab>,
+    panes: Vec<state::Pane>,
+    pub grids: HashMap<PaneId, Grid>,
+    said: Option<(On, Vec<PaneId>)>,
+    /// Whether the app is in front of the others.
+    has_focus: bool,
+    /// Whether its own mission control's window is the one with the keys.
+    in_own_views: bool,
+    asked: u64,
+    replies: HashMap<u64, Reply>,
+    pub look: Option<Look>,
+    /// The commands it was left to do itself, by their names.
+    pub told_to: Vec<String>,
+    loads: Vec<PaneId>,
+    pub finds: Vec<(PaneId, String)>,
     pub notices: Vec<Notice>,
     pub waiting: Option<Waiting>,
     pub hellos: Vec<u32>,
@@ -34,21 +75,18 @@ pub struct NativeClient {
     pub pdfs: Vec<(u64, Vec<u8>)>,
     pub boxes: Boxes,
     pub mission: Option<Box<Mission>>,
-    pages: HashMap<TabId, Option<Page>>,
-    pages_told: usize,
-    history: Option<History>,
     keys: Option<Keys>,
     pub commands: Vec<Command>,
     /// How many times it was told to open its palette.
     pub palettes: usize,
-    /// The colors of the ⊞ on the top line, its text's and its background's.
-    pub mission_button: Option<(Color, Color)>,
     clipboard: Vec<String>,
     exit: Option<Option<String>>,
     /// The files it was asked to show in Quick Look.
     pub previews: Vec<Vec<String>>,
     /// Whether Spotlight's index is to be kept, each time it was said, and
     /// how many times the tabs were said to change.
+    /// Where it was told to go.
+    pub gone_to: Vec<On>,
     spotlight: Vec<bool>,
     tabs_changed: usize,
     /// The views it was told to open its own window on, in order, and how
@@ -58,8 +96,20 @@ pub struct NativeClient {
     /// Each view of its own it was told to open or close, and what one was
     /// told to do.
     pub views: Vec<Option<Viewed>>,
+    /// The one open in each tab.
+    open: BTreeMap<TabId, AppView>,
     pub view_runs: Vec<String>,
     pub view_pictures: Vec<(String, u64)>,
+}
+
+fn core_message(from: &mut UnixStream) -> Option<ServerMessage> {
+    let mut header = [0; 5];
+    from.read_exact(&mut header).ok()?;
+    assert_eq!(header[0], TAG);
+    let length = u32::from_be_bytes(header[1..].try_into().unwrap());
+    let mut payload = vec![0; length as usize];
+    from.read_exact(&mut payload).ok()?;
+    Some(serde_json::from_slice(&payload).unwrap())
 }
 
 impl NativeClient {
@@ -98,18 +148,41 @@ impl NativeClient {
             .unwrap();
         let mut reader = stream.try_clone().unwrap();
         let (tx, rx) = mpsc::channel();
+        let to = tx.clone();
         std::thread::spawn(move || {
             while let Ok(Some(msg)) = proto::read_server(&mut reader) {
-                if tx.send(msg).is_err() {
+                if to.send(Came::Native(msg)).is_err() {
                     return;
                 }
             }
         });
-        NativeClient {
+        let core = UnixStream::connect(server.socket()).expect("the server answers");
+        let mut client = NativeClient {
             stream,
+            core,
+            tx,
             rx,
-            cells: Vec::new(),
-            screen: Screen::default(),
+            cols,
+            rows,
+            tab: None,
+            pane: None,
+            before: Vec::new(),
+            arranged: BTreeMap::new(),
+            instead: HashMap::new(),
+            awaited: HashSet::new(),
+            awaited_tab: None,
+            tabs: Vec::new(),
+            panes: Vec::new(),
+            grids: HashMap::new(),
+            said: None,
+            has_focus: false,
+            in_own_views: false,
+            asked: 0,
+            replies: HashMap::new(),
+            look: None,
+            told_to: Vec::new(),
+            loads: Vec::new(),
+            finds: Vec::new(),
             notices: Vec::new(),
             waiting: None,
             hellos: Vec::new(),
@@ -117,76 +190,428 @@ impl NativeClient {
             pdfs: Vec::new(),
             boxes: Boxes::default(),
             mission: None,
-            pages: HashMap::new(),
-            pages_told: 0,
-            history: None,
             keys: None,
             commands: Vec::new(),
             palettes: 0,
-            mission_button: None,
             clipboard: Vec::new(),
             exit: None,
             previews: Vec::new(),
+            gone_to: Vec::new(),
             spotlight: Vec::new(),
             tabs_changed: 0,
             opened: Vec::new(),
             closed: 0,
             views: Vec::new(),
+            open: BTreeMap::new(),
             view_runs: Vec::new(),
             view_pictures: Vec::new(),
+        };
+        client.greet_core();
+        if version == VERSION {
+            client.wait("its tab", |c| c.exit.is_some() || c.pane.is_some());
         }
+        client
+    }
+
+    fn greet_core(&mut self) {
+        let mut reader = self.core.try_clone().unwrap();
+        let to = self.tx.clone();
+        std::thread::spawn(move || {
+            while let Some(msg) = core_message(&mut reader) {
+                if to.send(Came::Core(msg)).is_err() {
+                    return;
+                }
+            }
+        });
+        self.say(&FrontendMessage::Hello(Hello {
+            frontend: Frontend::Mac,
+            version: core::VERSION,
+            parts: self.follows(),
+            last: None,
+        }));
+    }
+
+    pub fn say(&mut self, message: &FrontendMessage) {
+        let payload = serde_json::to_vec(message).unwrap();
+        let length = u32::try_from(payload.len()).unwrap().to_be_bytes();
+        let frame = [&[TAG][..], &length, &payload].concat();
+        // One of a server gone is found out by what is waited for.
+        let _ = self.core.write_all(&frame);
     }
 
     pub fn send(&mut self, sent: FromNative) {
+        let was = (self.has_focus, self.in_own_views);
+        match &sent {
+            FromNative::Focus(has) => self.has_focus = *has,
+            FromNative::Viewing(now) => self.in_own_views = now.is_some(),
+            _ => {}
+        }
         let msg = proto::encode_client(&ClientMsg::Native(sent));
         self.stream.write_all(&msg).unwrap();
+        if was != (self.has_focus, self.in_own_views) {
+            self.looks();
+        }
     }
 
-    #[cfg(feature = "net")]
-    pub fn resize(&mut self, cols: u16, rows: u16) {
-        let msg = proto::encode_client(&ClientMsg::Resize {
-            cols,
-            rows,
-            xpixel: cols * 10,
-            ypixel: rows * 20,
-            scale: None,
+    pub fn on(&self) -> Option<On> {
+        let tab = self.tab?;
+        let pane = self.pane;
+        Some(On { tab, pane })
+    }
+
+    /// A key by its notation, for what has the keys.
+    pub fn key(&mut self, notation: &str) {
+        let key = Key::parse(notation).unwrap_or_else(|| panic!("no key {notation}"));
+        self.send(FromNative::Key { on: self.on(), key });
+    }
+
+    fn program_key(&mut self, notation: &str) {
+        let key = Key::parse(notation).unwrap();
+        self.send(FromNative::Program { on: self.on(), key });
+    }
+
+    pub fn run(&mut self, name: &str) {
+        let name = name.into();
+        self.send(FromNative::Run {
+            on: self.on(),
+            name,
         });
-        self.stream.write_all(&msg).unwrap();
     }
 
     pub fn type_text(&mut self, text: &str) {
         for c in text.chars() {
-            let name = match c {
-                '\n' => "Enter".to_string(),
-                ' ' => "Space".to_string(),
-                c => c.to_string(),
-            };
-            let key = Key::parse(&name).unwrap_or_else(|| panic!("no key {name}"));
-            self.send(FromNative::Key(key));
+            match c {
+                '\n' => self.key("Enter"),
+                ' ' => self.key("Space"),
+                c => self.key(&c.to_string()),
+            }
         }
+    }
+
+    /// Asks something once, and waits for the answer.
+    pub fn ask(&mut self, wanted: Wanted) -> Reply {
+        self.asked += 1;
+        let asked = self.asked;
+        let request = RequestId(asked);
+        self.say(&FrontendMessage::Ask { request, wanted });
+        self.wait("a reply", |c| c.replies.contains_key(&asked));
+        self.replies.remove(&asked).unwrap()
+    }
+
+    /// Runs one of the core protocol's actions on a pane.
+    #[cfg(feature = "browser")]
+    fn act_on(&mut self, action: &str, pane: PaneId, given: &[(&str, &str)]) {
+        self.asked += 1;
+        let given = given
+            .iter()
+            .map(|(k, v)| (k.to_string(), vec![v.to_string()]));
+        self.say(&FrontendMessage::Run(switchboard_protocol::frontend::Run {
+            request: RequestId(self.asked),
+            action: action.into(),
+            on: switchboard_protocol::action::Target::Pane {
+                pane: core::PaneId(pane.0),
+            },
+            given: given.collect(),
+        }));
+    }
+
+    /// Says its web view of its tab's page went to `address`.
+    #[cfg(feature = "browser")]
+    fn went(&mut self, address: &str) {
+        let (pane, _) = self.page().expect("a page");
+        self.say(&FrontendMessage::Page {
+            pane: core::PaneId(pane.0),
+            address: address.into(),
+        });
+    }
+
+    fn follows(&self) -> Vec<Part> {
+        let grids = self.shown().into_iter().map(|p| Part::Grid {
+            pane: core::PaneId(p.0),
+        });
+        [Part::Tabs, Part::Panes].into_iter().chain(grids).collect()
+    }
+
+    /// The view of its own open in its tab.
+    pub fn view(&self) -> Option<&AppView> {
+        self.open.get(&self.tab?)
+    }
+
+    /// Whether that one has the keys.
+    pub fn view_has_keys(&self) -> bool {
+        self.view()
+            .is_some_and(|v| v.keys && self.pane == Some(v.over))
+    }
+
+    /// Closes that view itself.
+    #[cfg(feature = "net")]
+    pub fn close_view(&mut self) {
+        let tab = self.tab.unwrap();
+        self.open.remove(&tab);
+        let said = ViewSaid::Closed;
+        self.send(FromNative::View { tab, said });
+    }
+
+    /// Covers its pane with that view or not, and gives it the keys or not,
+    /// as the app does by the window's room and where the keys go.
+    #[cfg(feature = "net")]
+    pub fn stand(&mut self, covers: bool, keys: bool) {
+        let tab = self.tab.unwrap();
+        let view = self.open.get_mut(&tab).expect("a view");
+        (view.covers, view.keys) = (covers, keys);
+        let said = ViewSaid::Stands { covers, keys };
+        self.send(FromNative::View { tab, said });
+    }
+
+    /// The panes on its screen.
+    pub fn shown(&self) -> Vec<PaneId> {
+        let shown = self.tab.and_then(|t| self.arranged.get(&t));
+        shown.cloned().unwrap_or_default()
+    }
+
+    pub fn has(&self, pane: PaneId) -> bool {
+        self.panes.iter().any(|p| p.id.0 == pane.0)
+    }
+
+    /// Every pane of its tab, on its screen or not.
+    pub fn listed(&self) -> Vec<PaneId> {
+        let tab = self.tab.map(|t| t.0);
+        let own = self.panes.iter().filter(|p| Some(p.tab.0) == tab);
+        own.map(|p| PaneId(p.id.0)).collect()
+    }
+
+    /// Its tab's name.
+    pub fn title(&self) -> String {
+        let own = |t: &&state::Tab| Some(t.id.0) == self.tab.map(|t| t.0);
+        let tab = self.tabs.iter().find(own);
+        tab.map(|t| t.name.clone()).unwrap_or_default()
+    }
+
+    pub fn light(&self) -> bool {
+        self.look.as_ref().is_some_and(|l| l.light)
+    }
+
+    /// Whether the pane with the keys takes easy mode's.
+    fn easy(&self) -> bool {
+        let look = self.look.as_ref();
+        look.is_some_and(|l| self.pane.is_some_and(|p| l.easy.contains(&p)))
+    }
+
+    /// The page of its tab, and the pane it is over.
+    #[cfg(feature = "browser")]
+    fn page(&self) -> Option<(PaneId, String)> {
+        let own = self.listed();
+        let mut pages = self.panes.iter().filter(|p| own.contains(&PaneId(p.id.0)));
+        pages.find_map(|p| Some((PaneId(p.id.0), p.page.clone()?)))
+    }
+
+    /// Goes to a tab itself, as a click in its list does.
+    pub fn go(&mut self, tab: TabId) {
+        self.wait("the tab", |c| c.tabs.iter().any(|t| t.id.0 == tab.0));
+        (self.tab, self.pane) = (Some(tab), None);
+        self.arrange();
+    }
+
+    /// Gives a pane the keys itself, put on the screen if it isn't.
+    pub fn focus(&mut self, pane: PaneId) {
+        let tab = self.tab.unwrap();
+        let shown = self.arranged.entry(tab).or_default();
+        let instead = &mut self.instead;
+        if shown.contains(&pane) {
+            // There already, beside a tool in its place or not.
+        } else if let Some(tool) = shown.iter_mut().find(|p| instead.get(p) == Some(&pane)) {
+            instead.remove(tool);
+            *tool = pane;
+        } else {
+            shown.push(pane);
+        }
+        self.pane = Some(pane);
+        self.arrange();
+    }
+
+    /// Holds its screen to the tabs and panes there are, and says it where it
+    /// changed.
+    fn arrange(&mut self) {
+        let is_there = |t: TabId| self.tabs.iter().any(|tab| tab.id.0 == t.0);
+        if let Some(tab) = self.awaited_tab.filter(|t| is_there(*t)) {
+            self.awaited_tab = None;
+            self.tab = Some(tab);
+        }
+        if self.awaited_tab.is_none() && !self.tab.is_some_and(is_there) {
+            let first = self.tabs.first().map(|t| TabId(t.id.0));
+            let last = self.before.iter().rfind(|t| is_there(**t)).copied();
+            (self.tab, self.pane) = (last.or(first), None);
+        }
+        let Some(tab) = self.tab else {
+            return;
+        };
+        let there: Vec<PaneId> = self.panes.iter().map(|p| PaneId(p.id.0)).collect();
+        self.awaited.retain(|p| !there.contains(p));
+        let gone = |p: &PaneId| !there.contains(p) && !self.awaited.contains(p);
+        for shown in self.arranged.values_mut() {
+            for pane in shown.iter_mut().filter(|p| gone(p)) {
+                if let Some(back) = self.instead.remove(pane) {
+                    *pane = back;
+                }
+            }
+            shown.retain(|p| !gone(p));
+        }
+        let own = self.panes.iter().filter(|p| p.tab.0 == tab.0);
+        let first = own.clone().find(|p| p.runs_claude).or(own.clone().next());
+        let first = first.map(|p| PaneId(p.id.0));
+        let shown = self.arranged.entry(tab).or_default();
+        if shown.is_empty() {
+            shown.extend(first);
+        }
+        if !self.pane.is_some_and(|p| shown.contains(&p)) {
+            self.pane = shown.first().copied();
+        }
+        let (shown, pane) = (shown.clone(), self.pane);
+        let now = (On { tab, pane }, shown.clone());
+        if pane.is_none() || self.said.as_ref() == Some(&now) {
+            return;
+        }
+        self.said = Some(now);
+        self.before.retain(|t| *t != tab);
+        self.before.push(tab);
+        self.send(FromNative::Here(On { tab, pane }));
+        let parts = self.follows();
+        self.asked += 1;
+        let request = RequestId(self.asked);
+        self.say(&FrontendMessage::Follow { request, parts });
+        self.looks();
+    }
+
+    /// Says what is on its screen, each pane at its share of the columns.
+    fn looks(&mut self) {
+        let shown = self.shown();
+        if shown.is_empty() {
+            return;
+        }
+        let cols = self.cols / shown.len() as u16;
+        let rows = self.rows;
+        let panes = shown.iter().map(|p| OnScreen {
+            pane: core::PaneId(p.0),
+            cols,
+            rows,
+        });
+        self.say(&FrontendMessage::Looking(Looking {
+            tab: self.tab.map(|t| core::TabId(t.0)),
+            focused: self.has_focus && !self.in_own_views && self.boxes.front == Window::Main,
+            panes: panes.collect(),
+        }));
+    }
+
+    fn take_core(&mut self, msg: ServerMessage) {
+        match msg {
+            ServerMessage::State { parts, .. } => {
+                for part in parts {
+                    match part {
+                        Holds::Tabs { tabs, .. } => self.tabs = tabs,
+                        Holds::Panes { panes } => self.panes = panes,
+                        Holds::Grid { grid } => {
+                            self.grids.insert(PaneId(grid.pane.0), grid);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            ServerMessage::Changed { to, .. } => match *to {
+                Change::Tab { tab } => match self.tabs.iter_mut().find(|t| t.id == tab.id) {
+                    Some(t) => *t = tab,
+                    None => self.tabs.push(tab),
+                },
+                Change::TabGone { tab } => self.tabs.retain(|t| t.id != tab),
+                Change::Pane { pane } => match self.panes.iter_mut().find(|p| p.id == pane.id) {
+                    Some(p) => *p = pane,
+                    None => self.panes.push(pane),
+                },
+                Change::PaneGone { pane } => self.panes.retain(|p| p.id != pane),
+                Change::Grid { grid: change } => {
+                    if let Some(g) = self.grids.get_mut(&PaneId(change.pane.0)) {
+                        for line in change.lines {
+                            g.lines.retain(|l| l.row != line.row);
+                            g.lines.push(line);
+                        }
+                        (g.cursor, g.pictures) = (change.cursor, change.pictures);
+                        (g.takes_mouse, g.history) = (change.takes_mouse, change.history);
+                        g.wheel_as_arrows = change.wheel_as_arrows;
+                    }
+                }
+                Change::Whole {
+                    part: Holds::Grid { grid },
+                } => {
+                    self.grids.insert(PaneId(grid.pane.0), grid);
+                }
+                _ => {}
+            },
+            ServerMessage::Reply { request, reply } => {
+                self.replies.insert(request.0, reply);
+            }
+            _ => {}
+        }
+        self.arrange();
     }
 
     fn take(&mut self, msg: ServerMsg) {
         match msg {
-            ServerMsg::Native(ToNative::Hello { version }) => self.hellos.push(version),
-            ServerMsg::Native(ToNative::Frame(mut s)) => {
-                let blank = vec![" ".to_string(); s.cols.into()];
-                if s.whole {
-                    self.cells = vec![blank; s.rows.into()];
+            ServerMsg::Native(ToNative::Hello { version }) => {
+                self.hellos.push(version);
+                // A new build has the core connection still, and is told
+                // again what is in front.
+                if self.hellos.len() > 1
+                    && let Some(on) = self.on()
+                {
+                    self.send(FromNative::Here(on));
                 }
-                let changed = std::mem::take(&mut s.changed);
-                let mut runs = changed.iter().flat_map(|row| &row.runs);
-                if let Some(run) = runs.find(|run| run.cells.iter().any(|c| c == "⊞")) {
-                    self.mission_button = Some((run.fg, run.bg));
+            }
+            ServerMsg::Native(ToNative::Go { tab, pane }) => {
+                self.gone_to.push(On { tab, pane });
+                if self.tab != Some(tab) {
+                    (self.tab, self.pane) = (Some(tab), None);
+                    self.awaited_tab = Some(tab);
                 }
-                put(&mut self.cells, &changed, 0);
-                self.screen = s;
+                if let Some(pane) = pane {
+                    if !self.has(pane) {
+                        self.awaited.insert(pane);
+                    }
+                    self.focus(pane);
+                }
+                self.arrange();
             }
-            ServerMsg::Native(ToNative::History(h)) => self.history = Some(h),
-            ServerMsg::Native(ToNative::Page { tab, shown }) => {
-                self.pages_told += 1;
-                self.pages.insert(tab, shown);
+            ServerMsg::Native(ToNative::Show { tab, pane, place }) => {
+                if !self.has(pane) {
+                    self.awaited.insert(pane);
+                }
+                let shown = self.arranged.entry(tab).or_default();
+                // One it put back itself as the tool closed is there already.
+                if shown.contains(&pane) {
+                    return;
+                }
+                let (Place::Beside { of, .. } | Place::Instead { of }) = place;
+                // A tab never shown has its own pane there first.
+                if shown.is_empty() {
+                    shown.push(of);
+                    self.awaited.insert(of);
+                }
+                let at = shown.iter().position(|p| *p == of);
+                let at = at.unwrap_or(shown.len());
+                match place {
+                    Place::Beside { side, .. } => {
+                        let before = matches!(side, Direction::Left | Direction::Up);
+                        shown.insert((at + usize::from(!before)).min(shown.len()), pane);
+                    }
+                    Place::Instead { .. } => {
+                        shown.splice(at..(at + 1).min(shown.len()), [pane]);
+                        self.instead.insert(pane, of);
+                    }
+                }
+                self.arrange();
             }
+            ServerMsg::Native(ToNative::Do(name)) => self.told_to.push(name),
+            ServerMsg::Native(ToNative::Look(look)) => self.look = Some(look),
+            ServerMsg::Native(ToNative::Find { pane, words }) => self.finds.push((pane, words)),
+            ServerMsg::Native(ToNative::Load(pane)) => self.loads.push(pane),
             ServerMsg::Native(ToNative::Keys(keys)) => self.keys = Some(keys),
             ServerMsg::Native(ToNative::Commands(list)) => self.commands = list,
             ServerMsg::Native(ToNative::Palette {}) => self.palettes += 1,
@@ -196,16 +621,39 @@ impl NativeClient {
             ServerMsg::Native(ToNative::Preview { files }) => self.previews.push(files),
             ServerMsg::Native(ToNative::Spotlight { on }) => self.spotlight.push(on),
             ServerMsg::Native(ToNative::TabsChanged {}) => self.tabs_changed += 1,
-            ServerMsg::Native(ToNative::Boxes(boxes)) => self.boxes = boxes,
+            ServerMsg::Native(ToNative::Boxes(boxes)) => {
+                let front = self.boxes.front;
+                self.boxes = boxes;
+                if self.boxes.front != front {
+                    self.looks();
+                }
+            }
             ServerMsg::Native(ToNative::Mission(mission)) => self.mission = mission,
-            ServerMsg::Native(ToNative::OpenView(viewing)) => self.opened.push(viewing),
-            ServerMsg::Native(ToNative::CloseViews {}) => self.closed += 1,
-            ServerMsg::Native(ToNative::View { shown, .. }) => self.views.push(shown),
+            ServerMsg::Native(ToNative::OpenView(viewing)) => {
+                self.opened.push(viewing);
+                self.in_own_views = true;
+                self.looks();
+            }
+            ServerMsg::Native(ToNative::CloseViews {}) => {
+                self.closed += 1;
+                self.in_own_views = false;
+                self.looks();
+            }
+            ServerMsg::Native(ToNative::View { tab, view }) => {
+                self.views.push(view.as_ref().map(|v| v.shown.clone()));
+                match view {
+                    Some(view) => self.open.insert(tab, view),
+                    None => self.open.remove(&tab),
+                };
+            }
+            ServerMsg::Native(ToNative::ViewLeft { tab }) => {
+                self.open.get_mut(&tab).expect("a view").keys = false;
+            }
             ServerMsg::Native(ToNative::ViewRun { offer, .. }) => self.view_runs.push(offer),
             ServerMsg::Native(ToNative::ViewPicture { of, key, .. }) => {
                 self.view_pictures.push((of, key.unwrap()))
             }
-            ServerMsg::Native(_) => {}
+            ServerMsg::Native(ToNative::Forget(_)) => {}
             ServerMsg::NativeData { what, bytes } => match what {
                 Data::Picture { key, width, height } => {
                     self.pictures.push((key, width, height, bytes));
@@ -217,16 +665,27 @@ impl NativeClient {
         }
     }
 
+    /// Takes what comes within `left`; false with nothing.
+    fn take_next(&mut self, left: Duration) -> bool {
+        match self.rx.recv_timeout(left) {
+            Ok(Came::Native(msg)) => self.take(msg),
+            Ok(Came::Core(msg)) => self.take_core(msg),
+            Err(_) => return false,
+        }
+        true
+    }
+
     /// Takes what comes until `pred`.
     pub fn wait(&mut self, what: &str, pred: impl Fn(&NativeClient) -> bool) {
         let deadline = common::deadline(Duration::from_secs(10));
         while !pred(self) {
-            if let Ok(msg) = self.rx.recv_timeout(Duration::from_millis(50)) {
-                self.take(msg);
-            }
+            self.take_next(Duration::from_millis(50));
             assert!(
                 Instant::now() < deadline,
-                "no {what}:\n{}\n{:?}\n{:?}",
+                "no {what}: tab {:?} pane {:?} of {:?}\n{}\n{:?}\n{:?}",
+                self.tab,
+                self.pane,
+                self.shown(),
                 self.lines().join("\n"),
                 self.boxes,
                 self.exit
@@ -236,13 +695,38 @@ impl NativeClient {
 
     /// Takes what comes for a moment.
     pub fn settle(&mut self) {
-        while let Ok(msg) = self.rx.recv_timeout(Duration::from_millis(300)) {
-            self.take(msg);
-        }
+        // A pane that goes on drawing never leaves one with nothing.
+        let deadline = common::deadline(Duration::from_secs(3));
+        while self.take_next(Duration::from_millis(300)) && Instant::now() < deadline {}
     }
 
+    /// A pane's rows, as text.
+    pub fn text_of(&self, pane: PaneId) -> Vec<String> {
+        let Some(grid) = self.grids.get(&pane) else {
+            return Vec::new();
+        };
+        let mut lines = vec![String::new(); grid.rows.into()];
+        for row in &grid.lines {
+            lines[row.row as usize] = text(row, grid.cols);
+        }
+        lines
+    }
+
+    /// What it draws in cells: its panes', then the boxes' shown as cells.
     pub fn lines(&self) -> Vec<String> {
-        self.cells.iter().map(|row| row.concat()).collect()
+        let mut lines: Vec<String> = Vec::new();
+        for pane in self.shown() {
+            lines.extend(self.text_of(pane));
+        }
+        for shown in &self.boxes.shown {
+            if let What::Cells(cells) = &shown.what {
+                for line in &cells.lines {
+                    let runs = line.runs.iter().map(|r| (r.x, &r.cells));
+                    lines.push(joined(runs, cells.cols));
+                }
+            }
+        }
+        lines
     }
 
     pub fn wait_text(&mut self, text: &str) {
@@ -250,83 +734,715 @@ impl NativeClient {
     }
 }
 
-/// A key by its notation, as the app sends one.
-pub fn key(notation: &str) -> FromNative {
-    FromNative::Key(Key::parse(notation).unwrap())
-}
-
-/// Puts rows numbered from `first` into cells.
-fn put(cells: &mut [Vec<String>], rows: &[Row], first: u32) {
-    for row in rows {
-        for run in &row.runs {
-            for (i, cell) in run.cells.iter().enumerate() {
-                cells[(row.y - first) as usize][usize::from(run.x) + i] = cell.clone();
-            }
+fn joined<'a>(runs: impl Iterator<Item = (u16, &'a Vec<String>)>, cols: u16) -> String {
+    let mut cells = vec![" ".to_string(); cols.into()];
+    for (at, run) in runs {
+        for (i, cell) in run.iter().enumerate() {
+            cells[usize::from(at) + i] = cell.clone();
         }
     }
+    cells.concat()
+}
+
+fn text(row: &grid::Row, cols: u16) -> String {
+    joined(row.runs.iter().map(|r| (r.col, &r.cells)), cols)
 }
 
 fn first_pane(server: &TestServer) -> serde_json::Value {
     server.list()["sessions"][0]["tabs"][0]["panes"][0].clone()
 }
 
+/// The tab at this place in the list, by its id.
+pub fn tab_at(server: &TestServer, at: usize) -> TabId {
+    let id = server.list()["sessions"][0]["tabs"][at]["id"].clone();
+    TabId(id.as_str().unwrap()[1..].parse().unwrap())
+}
+
+/// The tab a terminal has in front.
+fn terminals_tab(server: &TestServer) -> TabId {
+    let list = server.list();
+    let tabs = list["sessions"][0]["tabs"].as_array().unwrap().clone();
+    let at = tabs.iter().position(|t| t["current"] == true).unwrap();
+    tab_at(server, at)
+}
+
+/// How many panes the terminals' tab in front has, and which is active there.
+fn terminals_panes(server: &TestServer) -> (usize, Option<String>) {
+    let list = server.list();
+    let tabs = list["sessions"][0]["tabs"].as_array().unwrap().clone();
+    let tab = tabs.into_iter().find(|t| t["current"] == true).unwrap();
+    let panes = tab["panes"].as_array().unwrap().clone();
+    let active = panes.iter().find(|p| p["active"] == true);
+    let active = active.map(|p| p["id"].as_str().unwrap().to_string());
+    (panes.len(), active)
+}
+
 #[test]
-fn a_native_client_gets_data_while_a_terminal_gets_escapes_and_both_type_in_one_pane() {
+fn the_app_and_a_terminal_type_in_one_pane_each_at_its_own_size() {
     let server = TestServer::start();
     let mut terminal = server.attach_as("xterm-ghostty", 100, 30);
     terminal.wait_text("$");
     let mut native = NativeClient::attach(&server, 90, 24);
     native.wait_text("$");
     assert_eq!(native.hellos, [VERSION]);
-    assert_eq!((native.screen.cols, native.screen.rows), (90, 24));
     native.type_text("echo from''-app\n");
     native.wait_text("from-app");
     terminal.wait_text("from-app");
-    // Its grid sizes the panes.
-    let pane = first_pane(&server);
-    let area = native.screen.panes[0].clone();
-    assert_eq!(pane["rows"], area.rows);
-    assert_eq!(pane["cols"], area.cols);
-    assert!(area.rows < 24 && area.cols <= 90, "{area:?}");
+    // Used last, it sizes the pane it shows.
+    let pane = native.pane.unwrap();
+    native.wait("its size", |c| {
+        (c.grids[&pane].cols, c.grids[&pane].rows) == (90, 24)
+    });
+    let is = |c: &NativeClient| (c.grids[&pane].cols, c.grids[&pane].rows);
     terminal.type_text("echo from''-terminal\r");
     terminal.wait_text("from-terminal");
-    native.send(FromNative::Paste("echo past''ed".into()));
+    native.wait("the terminal's size", |c| is(c) != (90, 24));
+    let text = "echo past''ed".to_string();
+    native.send(FromNative::Paste {
+        on: native.on(),
+        text,
+    });
     native.type_text("\n");
     native.wait_text("pasted");
     native.wait_text("from-terminal");
+    native.wait("its size again", |c| is(c) == (90, 24));
     assert!(common::sent(&terminal.raw, b"\x1b["));
-    // A larger grid sizes them larger.
-    let resize = ClientMsg::Resize {
-        cols: 120,
-        rows: 40,
-        xpixel: 1200,
-        ypixel: 800,
-        scale: None,
+}
+
+/// A tab the app leaves keeps its panes' size there until a terminal shows it.
+#[test]
+fn a_pane_off_the_apps_screen_keeps_its_size_until_a_terminal_shows_it() {
+    let server = TestServer::start();
+    let mut terminal = server.attach_as("xterm-ghostty", 100, 30);
+    terminal.wait_text("$");
+    let mut native = NativeClient::attach(&server, 90, 24);
+    native.wait_text("$");
+    server.ok(&["new-tab", "-d"]);
+    native.wait("two tabs", |c| c.tabs.len() == 2);
+    let (first, behind) = (tab_at(&server, 0), tab_at(&server, 1));
+    native.go(behind);
+    let size = |server: &TestServer| {
+        let pane = &server.list()["sessions"][0]["tabs"][1]["panes"][0];
+        (pane["cols"].as_u64(), pane["rows"].as_u64())
     };
-    native
-        .stream
-        .write_all(&proto::encode_client(&resize))
-        .unwrap();
-    native.wait("the larger screen", |c| c.screen.rows == 40);
-    native.type_text("true\n");
-    native.wait("a larger pane", |c| c.screen.panes[0].rows > area.rows);
-    assert_eq!(first_pane(&server)["rows"], native.screen.panes[0].rows);
+    let its = (Some(90), Some(24));
+    native.wait("its size", |_| size(&server) == its);
+    native.go(first);
+    native.settle();
+    assert_eq!(size(&server), its);
+    terminal.type_text("x");
+    native.settle();
+    assert_eq!(size(&server), its, "a terminal used in another tab");
+    server.ok(&["select-tab", "-t", &behind.to_string()]);
+    native.wait("the terminal's size", |_| size(&server) != its);
+}
+
+/// With the keys in its list of tabs, the app names no pane, and the one the
+/// session has active is news to it when gone to.
+#[test]
+fn going_to_the_active_pane_from_the_list_of_tabs_is_told() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 120, 30);
+    native.wait_text("$");
+    let (tab, pane) = (native.tab.unwrap(), native.pane.unwrap());
+    native.send(FromNative::Here(On { tab, pane: None }));
+    native.settle();
+    native.pane = None;
+    server.ok(&["select-pane", "-t", &pane.to_string()]);
+    native.wait("the pane", |c| c.pane == Some(pane));
 }
 
 #[test]
-fn a_screen_names_its_tab_and_says_whether_it_is_light() {
+fn a_pane_a_command_opens_is_shown_only_where_the_app_has_the_keys() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 120, 30);
+    native.wait_text("$");
+    let (tab, first) = (native.tab.unwrap(), native.pane.unwrap());
+    server.ok(&["new-tab", "-d"]);
+    native.type_text("\n");
+    let ids = |server: &TestServer| -> Vec<String> {
+        let tabs = server.list()["sessions"][0]["tabs"]
+            .as_array()
+            .unwrap()
+            .clone();
+        tabs.iter()
+            .flat_map(|t| t["panes"].as_array().unwrap().clone())
+            .map(|p| p["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let behind = ids(&server)
+        .into_iter()
+        .find(|id| *id != first.to_string())
+        .unwrap();
+    // Another tab's Claude splits its own pane.
+    let (code, _, err) = server.typed_in(&behind, &["split"]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    native.settle();
+    assert_eq!((native.tab, native.pane), (Some(tab), Some(first)));
+    assert_eq!((native.shown(), ids(&server).len()), (vec![first], 3));
+    let (code, _, err) = server.typed_in(&first.to_string(), &["split"]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    native.wait("the pane it opened", |c| c.shown().len() == 2);
+}
+
+#[test]
+fn a_split_a_resize_and_a_tab_change_in_one_leave_the_others_layout_alone() {
+    let server = TestServer::start();
+    let mut terminal = server.attach_as("xterm-ghostty", 160, 40);
+    terminal.wait_text("$");
+    let mut native = NativeClient::attach(&server, 120, 30);
+    native.wait_text("$");
+    let (tab, first) = (native.tab.unwrap(), native.pane.unwrap());
+    // One made in the terminal is listed, and not put on the app's screen.
+    terminal.send(b"\x1bL");
+    native.wait("the new pane listed", |c| c.listed().len() == 2);
+    native.settle();
+    assert_eq!((native.shown(), native.pane), (vec![first], Some(first)));
+    let made = *native.listed().iter().find(|p| **p != first).unwrap();
+    let held = terminals_panes(&server);
+    assert_eq!(held, (2, Some(made.to_string())));
+    // Put on it, and typed in, the terminal's focus stays where it was.
+    native.focus(first);
+    native.type_text("echo in''-the-app\n");
+    native.wait_text("in-the-app");
+    assert_eq!(terminals_panes(&server), held);
+    // One made in the app is beside the pane it came from there.
+    native.key("M-L");
+    native.wait("its own new pane", |c| c.shown().len() == 2);
+    let new = native.shown()[1];
+    assert_eq!(native.shown(), [first, new]);
+    native.wait("the keys there", |c| c.pane == Some(new));
+    native.type_text("echo in''-the-split\n");
+    native.wait("what it says", |c| {
+        c.text_of(new).iter().any(|l| l.contains("in-the-split"))
+    });
+    let (panes, active) = terminals_panes(&server);
+    assert_eq!((panes, active), (3, held.1));
+    // Moving, resizing and zooming are the app's to do, on its own screen.
+    let whole = |server: &TestServer| {
+        let tab = server.list()["sessions"][0]["tabs"][0].clone();
+        (tab["zoomed"].clone(), terminals_panes(server))
+    };
+    let before = whole(&server);
+    for key in ["M-Left", "M-s"] {
+        native.key(key);
+    }
+    for name in ["zoom", "resize-left-5"] {
+        native.run(name);
+    }
+    native.wait("what it is to do", |c| c.told_to.len() >= 4);
+    native.settle();
+    let own = ["select-pane-left", "focus-sidebar", "zoom", "resize-left-5"];
+    assert_eq!(native.told_to, own);
+    assert_eq!(whole(&server), before);
+    // And each has a tab of its own in front.
+    server.ok(&["new-tab", "-d"]);
+    let other = tab_at(&server, 1);
+    native.wait("the other tab", |c| c.tabs.len() == 2);
+    native.go(other);
+    native.wait_text("$");
+    native.type_text("echo oth''er\n");
+    native.wait_text("other");
+    assert_eq!(terminals_tab(&server), tab);
+    native.key("M-1");
+    native.wait("the first tab", |c| c.tab == Some(tab));
+    assert_eq!(native.shown(), [first, new], "as it was left");
+    terminal.send(b"\x1b2");
+    let until = common::deadline(Duration::from_secs(10));
+    while terminals_tab(&server) != other {
+        assert!(Instant::now() < until, "the terminal's tab");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    native.settle();
+    assert_eq!(native.tab, Some(tab));
+}
+
+#[test]
+fn a_command_from_the_app_acts_on_the_apps_tab() {
+    let server = TestServer::start();
+    let mut terminal = server.attach_as("xterm-ghostty", 160, 40);
+    terminal.wait_text("$");
+    let mut native = NativeClient::attach(&server, 120, 30);
+    native.wait_text("$");
+    server.ok(&["new-tab", "-d", "-n", "second"]);
+    let other = tab_at(&server, 1);
+    let first = tab_at(&server, 0);
+    native.wait("the other tab", |c| c.tabs.len() == 2);
+    native.go(other);
+    native.wait("the commands", |c| !c.commands.is_empty());
+    native.wait_text("$");
+    let evens = native.commands.iter().find(|c| c.name == "default-width");
+    assert_eq!(evens.unwrap().words, "Even out this tab's panes");
+    native.run("toggle-pin");
+    native.wait("it flagged", |c| {
+        c.tabs.iter().any(|t| t.id.0 == other.0 && t.flagged)
+    });
+    assert!(!native.tabs.iter().any(|t| t.id.0 == first.0 && t.flagged));
+    // A pane closed since takes no key meant for it.
+    let gone = Some(On {
+        tab: other,
+        pane: Some(PaneId(9999)),
+    });
+    let key = Key::parse("x").unwrap();
+    native.send(FromNative::Key { on: gone, key });
+    native.type_text("echo to''-it\n");
+    native.wait_text("to-it");
+    assert!(!native.lines().concat().contains("xecho"));
+    // A tab opened is the app's to show, the terminal's staying.
+    native.run("new-tab");
+    native.wait("a new tab", |c| {
+        c.tab.is_some_and(|t| t != other && t != first)
+    });
+    native.wait_text("$");
+    assert_eq!(terminals_tab(&server), first);
+    // Closed, the app goes back, the terminal's still where it was.
+    native.type_text("exit\n");
+    native.wait("the tab before", |c| c.tab == Some(other));
+    assert_eq!(terminals_tab(&server), first);
+}
+
+#[test]
+fn a_tool_opened_in_the_app_stands_in_for_its_pane_until_it_closes() {
+    let server = TestServer::start_with_settings(r#"{"lone_pane_width": "none"}"#);
+    let mut terminal = server.attach_as("xterm-ghostty", 160, 40);
+    terminal.wait_text("$");
+    let repo = server.home.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    crate::tabs::git(&repo, &["init", "-q"]);
+    crate::tabs::git(&repo, &["commit", "-q", "--allow-empty", "-m", "start"]);
+    server.ok(&["new-tab", "-d", "-c", repo.to_str().unwrap()]);
+    let mut native = NativeClient::attach(&server, 160, 30);
+    native.wait("the tabs", |c| c.tabs.len() == 2);
+    native.go(tab_at(&server, 1));
+    native.wait_text("$");
+    let shell = native.pane.unwrap();
+    native.key("M-d");
+    native.wait("the diff", |c| c.pane != Some(shell));
+    let diff = native.pane.unwrap();
+    assert_eq!(native.shown(), [diff]);
+    native.wait("the pane behind it still listed", |c| {
+        c.listed().contains(&shell) && c.listed().contains(&diff)
+    });
+    native.key("M-d");
+    native.wait("the shell back", |c| c.shown() == [shell]);
+    native.type_text("echo ba''ck\n");
+    native.wait_text("back");
+}
+
+/// A tool opened and closed in the app gives its place back in a terminal,
+/// not the focus to the pane that had it before.
+#[test]
+fn a_terminals_focus_stays_in_its_place_as_the_app_closes_a_tool_there() {
+    let server = TestServer::start();
+    let repo = server.home.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    crate::tabs::git(&repo, &["init", "-q"]);
+    crate::tabs::git(&repo, &["commit", "-q", "--allow-empty", "-m", "start"]);
+    let mut terminal = server.attach_as("xterm-ghostty", 160, 40);
+    terminal.wait_text("$");
+    let other = server.list()["sessions"][0]["tabs"][0]["panes"][0]["id"].clone();
+    let shell = server.ok(&["split", "-c", repo.to_str().unwrap()]);
+    let shell: PaneId = shell.trim().parse().unwrap();
+    let both = [other.as_str().unwrap().parse().unwrap(), shell];
+    server.ok(&["select-pane", "-t", other.as_str().unwrap()]);
+    server.ok(&["select-pane", "-t", &shell.to_string()]);
+    let mut native = NativeClient::attach(&server, 160, 30);
+    native.wait("both", |c| c.listed().len() == 2);
+    native.focus(shell);
+    for _ in 0..2 {
+        native.key("M-d");
+        native.wait("the diff", |c| c.pane.is_some_and(|p| !both.contains(&p)));
+        let diff = native.pane.map(|p| p.to_string());
+        assert_eq!(terminals_panes(&server), (2, diff));
+        native.key("M-d");
+        native.wait("the shell back", |c| c.pane == Some(shell));
+        assert_eq!(terminals_panes(&server), (2, Some(shell.to_string())));
+    }
+}
+
+/// A diff opened in a terminal in the place of the pane the app shows is
+/// shown there by the app's key, which closes it once it is.
+#[test]
+fn a_terminals_diff_comes_on_the_apps_screen_by_its_key() {
+    let server = TestServer::start();
+    let repo = server.home.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    crate::tabs::git(&repo, &["init", "-q"]);
+    crate::tabs::git(&repo, &["commit", "-q", "--allow-empty", "-m", "start"]);
+    std::fs::write(repo.join("new.txt"), "new\n").unwrap();
+    let mut terminal = server.attach_as("xterm-ghostty", 160, 40);
+    terminal.wait_text("$");
+    server.ok(&["new-tab", "-c", repo.to_str().unwrap()]);
+    let mut native = NativeClient::attach(&server, 160, 30);
+    native.wait("the tabs", |c| c.tabs.len() == 2);
+    native.go(tab_at(&server, 1));
+    native.wait_text("$");
+    let shell = native.pane.unwrap();
+    native.settle();
+    terminal.send(b"\x1bd");
+    native.wait("the diff listed", |c| c.listed().len() == 2);
+    let diff = native.listed().into_iter().find(|p| *p != shell).unwrap();
+    assert_eq!(native.shown(), [shell]);
+    native.settle();
+    native.key("M-d");
+    native.wait("it on the screen", |c| c.pane == Some(diff));
+    native.key("M-d");
+    native.wait("it closed", |c| !c.has(diff) && c.shown() == [shell]);
+}
+
+/// The key that closes a view on the screen shows one that isn't.
+#[test]
+fn a_view_off_the_apps_screen_comes_on_it_by_its_key_and_then_closes() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 160, 30);
+    native.wait_text("$");
+    let (tab, pane) = (native.tab.unwrap(), native.pane.unwrap());
+    native.settle();
+    for (key, mark) in [
+        ("M-v", "@pr_view"),
+        ("M-i", "@ticket_view"),
+        ("M-e", "@notes_pane"),
+    ] {
+        let view = server.ok(&["split", "-d", "-t", &pane.to_string()]);
+        let view: PaneId = view.trim().parse().unwrap();
+        server.ok(&["set", "-t", &view.to_string(), mark, "1"]);
+        native.wait("it listed", |c| c.has(view));
+        assert_eq!(native.shown(), [pane], "{key}");
+        native.key(key);
+        native.wait("it on the screen", |c| {
+            c.shown() == [pane, view] && c.pane == Some(view)
+        });
+        native.key(key);
+        native.wait("it closed", |c| !c.has(view) && c.shown() == [pane]);
+        assert_eq!(native.tab, Some(tab));
+    }
+    // An image of the PR stands in for the pane it is of.
+    let view = server.ok(&["split", "-d", "-t", &pane.to_string()]);
+    let view: PaneId = view.trim().parse().unwrap();
+    for (name, value) in [
+        ("@parked_pane", pane.to_string()),
+        ("@in_place", "pr-image".into()),
+    ] {
+        server.ok(&["set", "-t", &view.to_string(), name, &value]);
+    }
+    native.wait("the image listed", |c| c.has(view));
+    native.run("pr-image");
+    native.wait("the image on the screen", |c| c.pane == Some(view));
+    native.run("pr-image");
+    native.wait("the image closed", |c| !c.has(view));
+}
+
+/// The app may show a pane beside the tool in its place, which the session's
+/// layout knows nothing of.
+#[test]
+fn a_claude_the_app_shows_beside_its_diff_is_gone_to_and_opened_from() {
+    let server = TestServer::start_with_settings(r#"{"lone_pane_width": "none"}"#);
+    let repo = server.home.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    crate::tabs::git(&repo, &["init", "-q"]);
+    crate::tabs::git(&repo, &["commit", "-q", "--allow-empty", "-m", "start"]);
+    std::fs::write(repo.join("new.txt"), "words\n").unwrap();
+    common::stand_in::lazygit(&server.home.join("bin"));
+    let mut native = NativeClient::attach(&server, 160, 30);
+    server.ok(&["new-tab", "-d", "-c", repo.to_str().unwrap()]);
+    native.wait("the tabs", |c| c.tabs.len() == 2);
+    native.go(tab_at(&server, 1));
+    native.wait_text("$");
+    let (tab, claude) = (native.tab.unwrap(), native.pane.unwrap());
+    crate::frontends::stand_in(&server, &core::PaneId(claude.0));
+    native.key("M-d");
+    native.wait("the diff", |c| {
+        c.pane.is_some_and(|p| p != claude && c.has(p))
+    });
+    let diff = native.pane.unwrap();
+    native.arranged.insert(tab, vec![claude, diff]);
+    native.arrange();
+    native.settle();
+    native.key("M-c");
+    native.wait("its Claude", |c| c.pane == Some(claude));
+    native.settle();
+    assert!(native.has(diff), "the diff goes on");
+    assert_eq!(native.shown(), [claude, diff]);
+    // A tool opens in its place as in any pane's.
+    native.run("lazygit");
+    native.wait("lazygit", |c| {
+        c.shown().len() == 2 && !c.shown().contains(&claude)
+    });
+    assert!(native.shown().contains(&diff));
+}
+
+/// With the keys in the app's list of tabs, its commands are done to the pane
+/// they were in, never the terminal's.
+#[test]
+fn a_command_from_the_apps_list_of_tabs_is_done_to_its_own_pane() {
+    let server = TestServer::start();
+    let mut terminal = server.attach_as("xterm-ghostty", 160, 40);
+    terminal.wait_text("$");
+    let tab = tab_at(&server, 0);
+    let first: PaneId = server.list()["sessions"][0]["tabs"][0]["panes"][0]["id"]
+        .as_str()
+        .and_then(|id| id.parse().ok())
+        .unwrap();
+    let second = server.ok(&["split", "-t", &first.to_string()]);
+    let second: PaneId = second.trim().parse().unwrap();
+    server.ok(&["select-pane", "-t", &second.to_string()]);
+    let mut native = NativeClient::attach(&server, 160, 30);
+    native.wait("two panes", |c| c.listed().len() == 2);
+    native.focus(first);
+    native.settle();
+    let list = On { tab, pane: None };
+    native.send(FromNative::Here(list));
+    native.send(FromNative::Run {
+        on: Some(list),
+        name: "split-down".into(),
+    });
+    native.wait("a third pane", |c| c.listed().len() == 3);
+    let panes = server.list()["sessions"][0]["tabs"][0]["panes"].clone();
+    let at = |pane: PaneId| {
+        let mut all = panes.as_array().unwrap().iter();
+        all.position(|p| p["id"] == pane.to_string().as_str())
+            .unwrap()
+    };
+    let new = *native
+        .listed()
+        .iter()
+        .find(|p| **p != first && **p != second)
+        .unwrap();
+    assert_eq!(at(new), at(first) + 1, "{panes}");
+}
+
+/// The commands that open something from a pane work from the list too,
+/// whose keys reach no pane.
+#[test]
+fn a_view_opens_from_the_apps_list_of_tabs() {
+    let server = TestServer::start();
+    let repo = server.home.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    crate::tabs::git(&repo, &["init", "-q"]);
+    crate::tabs::git(&repo, &["commit", "-q", "--allow-empty", "-m", "start"]);
+    std::fs::write(repo.join("new.txt"), "new\n").unwrap();
+    let mut native = NativeClient::attach(&server, 160, 30);
+    native.wait_text("$");
+    server.ok(&["new-tab", "-c", repo.to_str().unwrap()]);
+    native.wait("the tab", |c| c.tab == Some(tab_at(&server, 1)));
+    native.wait_text("$");
+    let (tab, shell) = (native.tab.unwrap(), native.pane.unwrap());
+    native.settle();
+    let list = On { tab, pane: None };
+    for key in ["x", "M-v", "M-d"] {
+        native.send(FromNative::Here(list));
+        native.settle();
+        native.send(FromNative::Key {
+            on: Some(list),
+            key: Key::parse(key).unwrap(),
+        });
+        if key == "x" {
+            native.settle();
+            assert!(!native.text_of(shell).join("").contains("x"));
+            continue;
+        }
+        native.wait(key, |c| c.pane.is_some_and(|p| p != shell && c.has(p)));
+        let view = native.pane.unwrap();
+        native.settle();
+        native.key(key);
+        native.wait("it closed", |c| !c.has(view) && c.shown() == [shell]);
+        native.settle();
+    }
+}
+
+/// M-w in the app's list of tabs is for the row chosen there, which it says.
+#[test]
+fn a_command_of_a_row_of_the_apps_list_is_done_to_that_row() {
+    let server = TestServer::start_with_settings(r#"{"confirm_close": false}"#);
+    let mut native = NativeClient::attach(&server, 160, 30);
+    native.wait_text("$");
+    server.ok(&["new-tab", "-d"]);
+    server.ok(&["new-tab", "-d"]);
+    native.wait("three tabs", |c| c.tabs.len() == 3);
+    let front = native.tab.unwrap();
+    let (second, third) = (tab_at(&server, 1), tab_at(&server, 2));
+    let list = |tab| On { tab, pane: None };
+    native.send(FromNative::Here(list(front)));
+    native.send(FromNative::Key {
+        on: Some(list(front)),
+        key: Key::parse("M-w").unwrap(),
+    });
+    native.wait("the app asked", |c| c.told_to == ["close-here"]);
+    assert_eq!(native.tabs.len(), 3);
+    for (tab, name) in [(third, "toggle-pin"), (second, "close-here")] {
+        native.send(FromNative::Listed {
+            on: list(tab),
+            name: name.into(),
+        });
+    }
+    native.wait("the row's closed", |c| {
+        c.tabs.len() == 2 && c.tabs.iter().any(|t| t.id.0 == third.0 && t.flagged)
+    });
+    assert_eq!(native.tab, Some(front));
+    // The one in front closed by its Claude's row, the list has the keys at
+    // the one it came to.
+    let claude = native.pane;
+    crate::frontends::stand_in(&server, &core::PaneId(claude.unwrap().0));
+    server.ok(&["split", "-d", "-t", &claude.unwrap().to_string()]);
+    native.wait("two panes", |c| c.listed().len() == 2);
+    native.send(FromNative::Listed {
+        on: On {
+            tab: front,
+            pane: claude,
+        },
+        name: "close-here".into(),
+    });
+    native.wait("the list again", |c| {
+        c.tab == Some(third) && c.told_to == ["close-here", "sidebar-select"]
+    });
+}
+
+/// The list keeps the keys as a diff's row is closed from it.
+#[test]
+fn a_diff_closed_from_the_apps_list_leaves_the_keys_there() {
+    let server = TestServer::start_with_settings(r#"{"confirm_close": false}"#);
+    let repo = server.home.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    crate::tabs::git(&repo, &["init", "-q"]);
+    crate::tabs::git(&repo, &["commit", "-q", "--allow-empty", "-m", "start"]);
+    std::fs::write(repo.join("new.txt"), "new\n").unwrap();
+    let mut native = NativeClient::attach(&server, 160, 30);
+    native.wait_text("$");
+    server.ok(&["new-tab", "-c", repo.to_str().unwrap()]);
+    native.wait("the tab", |c| c.tab == Some(tab_at(&server, 1)));
+    native.wait_text("$");
+    let (tab, shell) = (native.tab.unwrap(), native.pane.unwrap());
+    native.settle();
+    native.key("M-d");
+    native.wait("the diff", |c| {
+        c.pane.is_some_and(|p| p != shell && c.has(p))
+    });
+    let diff = native.pane;
+    native.settle();
+    native.send(FromNative::Here(On { tab, pane: None }));
+    native.settle();
+    assert!(native.has(diff.unwrap()), "{:?}", native.lines());
+    native.gone_to.clear();
+    native.send(FromNative::Listed {
+        on: On { tab, pane: diff },
+        name: "close-here".into(),
+    });
+    native.wait("the diff closed", |c| !c.has(diff.unwrap()));
+    native.settle();
+    assert_eq!(
+        (&native.told_to[..], &native.gone_to[..]),
+        (&["sidebar-select".to_string()][..], &[][..])
+    );
+    native.wait("the shell back", |c| c.shown() == [shell]);
+}
+
+/// What `wt-jump` asks from the pane the app has the keys in.
+#[test]
+fn a_pane_jumped_to_from_the_app_has_the_keys_there() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 160, 30);
+    native.wait_text("$");
+    let first = native.tab.unwrap();
+    server.ok(&["new-tab", "-d"]);
+    native.wait("the tabs", |c| c.tabs.len() == 2);
+    let other = tab_at(&server, 1);
+    let second = server.ok(&["split", "-d", "-t", &other.to_string()]);
+    let second: PaneId = second.trim().parse().unwrap();
+    native.wait("its pane", |c| c.has(second));
+    native.type_text(&format!(
+        "{} switch-client -t {second}\n",
+        env!("CARGO_BIN_EXE_switchboard")
+    ));
+    native.wait("that pane", |c| {
+        c.tab == Some(other) && c.pane == Some(second)
+    });
+    assert_eq!(terminals_tab(&server), first);
+}
+
+/// A reminder goes once its own tab was typed in, not another of the app's.
+#[test]
+fn typing_in_another_tab_of_the_apps_keeps_a_reminder() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 120, 30);
+    native.wait_text("$");
+    let first = tab_at(&server, 0);
+    server.ok(&["new-tab", "-d"]);
+    native.wait("the tabs", |c| c.tabs.len() == 2);
+    native.go(tab_at(&server, 1));
+    native.wait_text("$");
+    let shown = first.to_string();
+    let option = |name: &str| server.ok(&["show", "-t", &shown, name]).trim().to_string();
+    server.ok(&["set", "-t", &shown, "@remind_at", "1"]);
+    let deadline = common::deadline(Duration::from_secs(10));
+    while option("@remind_said") != "1" {
+        assert!(Instant::now() < deadline, "it was never told");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // The box that told it takes the first key.
+    native.type_text("\n");
+    native.settle();
+    native.type_text("echo ty''ped\n");
+    native.wait_text("typed");
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(option("@remind_at"), "1");
+}
+
+/// What a pane's program copies reaches the clipboard from the pane the app
+/// has the keys in alone, wherever the terminal's are.
+#[test]
+fn a_program_copies_only_from_the_pane_the_app_has_the_keys_in() {
+    let server = TestServer::start();
+    let mut terminal = server.attach(160, 30);
+    terminal.wait_text("$");
+    server.ok(&["new-tab", "-d"]);
+    let mut native = NativeClient::attach(&server, 120, 30);
+    native.wait("the tabs", |c| c.tabs.len() == 2);
+    let shared = server.list()["sessions"][0]["tabs"][0]["panes"][0]["id"].clone();
+    let other = tab_at(&server, 1);
+    native.go(other);
+    native.wait_text("$");
+    let own = native.pane.unwrap().to_string();
+    let copies = |pane: &str, coded: &str, done: &str| {
+        let command = format!("printf '\\033]52;c;{coded}\\007'; echo {done}''ed");
+        server.ok(&["send-keys", "-t", pane, "-l", &command]);
+        server.ok(&["send-keys", "-t", pane, "Enter"]);
+        let deadline = common::deadline(Duration::from_secs(10));
+        while !server
+            .ok(&["capture-pane", "-t", pane])
+            .contains(&format!("{done}ed"))
+        {
+            assert!(Instant::now() < deadline, "{done}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    // The terminal's sidebar has its keys, which is nothing to the app.
+    terminal.type_text("\x1bs");
+    native.settle();
+    native.type_text("\n");
+    native.settle();
+    copies(&own, "b3du", "copi");
+    native.wait("its own copy", |c| c.clipboard == ["own"]);
+    native.send(FromNative::Here(On {
+        tab: other,
+        pane: None,
+    }));
+    native.settle();
+    copies(shared.as_str().unwrap(), "b3RoZXI=", "tri");
+    native.settle();
+    assert_eq!(native.clipboard, ["own"]);
+}
+
+#[test]
+fn a_tab_the_app_shows_is_told_from_the_terminals() {
     let server = TestServer::start();
     let mut native = NativeClient::attach(&server, 90, 24);
     native.wait_text("$");
-    assert!(!native.screen.light);
-    let tab = server.list()["sessions"][0]["tabs"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    assert!(!native.light());
+    let tab = native.tab.unwrap().to_string();
     server.ok(&["set", "-t", &tab, "@tab_name", "planning"]);
-    native.wait("the tab's name", |c| c.screen.title.contains("planning"));
+    native.wait("the tab's name", |c| c.title().contains("planning"));
     common::write_settings(&server.home, serde_json::json!({ "theme": "light" }));
-    native.wait("a light screen", |c| c.screen.light);
+    native.wait("a light screen", |c| c.light());
 }
 
 #[test]
@@ -396,18 +1512,16 @@ fn the_app_is_told_to_open_a_palette_of_its_own_by_whatever_opens_the_servers() 
         (palette.key, palette.written.as_str()),
         (Key::parse("M-p"), "⌥P")
     );
-    let pane = native.screen.panes[0].pane;
-    assert_eq!(native.screen.pane, Some(pane));
-    native.send(key("M-p"));
+    native.key("M-p");
     native.wait("its palette", |c| c.palettes == 1);
     // Esc in a box a command picked in it opened goes back to it.
     native.send(FromNative::Picked("search-everything".into()));
-    native.send(FromNative::Run("search-everything".into()));
+    native.run("search-everything");
     native.wait_text("Search");
-    native.send(key("Escape"));
+    native.key("Escape");
     native.wait("back to it", |c| c.palettes == 2);
     // Over mission control, and by a command.
-    native.send(FromNative::Run("mission-control".into()));
+    native.run("mission-control");
     native.wait("mission control", |c| c.boxes.front == Window::Mission);
     server.ok(&["press", "palette"]);
     native.wait("it again", |c| c.palettes == 3);
@@ -416,11 +1530,11 @@ fn the_app_is_told_to_open_a_palette_of_its_own_by_whatever_opens_the_servers() 
     server.ok(&["new-tab", "-d"]);
     let other = server.list()["sessions"][0]["tabs"][1]["id"].clone();
     let other = TabId(other.as_str().unwrap()[1..].parse().unwrap());
-    assert_ne!(native.screen.tab, Some(other));
+    assert_ne!(native.tab, Some(other));
     native.send(FromNative::Open(other));
-    native.send(key("M-p"));
+    native.key("M-p");
     native.wait("it for the other tab", |c| c.palettes == 4);
-    assert_eq!(native.screen.tab, Some(other));
+    assert_eq!(native.tab, Some(other));
     // Bound after the prefix, it has no one key.
     std::fs::write(
         server.home.join(".config/switchboard/keys.json"),
@@ -458,14 +1572,14 @@ fn a_command_chosen_in_the_menu_bar_runs_and_a_hidden_one_doesnt() {
     native.wait("the commands", |c| !c.commands.is_empty());
     let search = native.commands.iter().find(|c| c.name == "search-linear");
     assert!(search.expect("listed though Linear is off").hidden);
-    native.send(FromNative::Run("search-linear".into()));
-    native.send(FromNative::Run("split-right".into()));
-    native.wait("two panes", |c| c.screen.panes.len() == 2);
+    native.run("search-linear");
+    native.run("split-right");
+    native.wait("two panes", |c| c.shown().len() == 2);
     assert!(!server.state.join("palette/recent").exists());
     // A key after the prefix, as the app sends the two.
-    native.send(key("M-b"));
-    native.send(key("%"));
-    native.wait("three panes", |c| c.screen.panes.len() == 3);
+    native.key("M-b");
+    native.key("%");
+    native.wait("three panes", |c| c.shown().len() == 3);
     assert!(!native.lines().concat().contains("Search Linear"));
 }
 
@@ -482,30 +1596,30 @@ fn a_command_with_a_macs_key_waits_for_the_box_that_is_up() {
             .count()
     };
     // The search is drawn in the workspace's own cells.
-    native.send(FromNative::Run("search-everything".into()));
+    native.run("search-everything");
     native.wait_text("Search");
     native.type_text("typed");
     native.wait_text("typed");
     for name in ["close-tab", "search-everything", "new-claude-tab"] {
-        native.send(FromNative::Run(name.into()));
+        native.run(name);
     }
     native.type_text("more");
     native.wait_text("typedmore");
     // Nor from mission control's window, with the search left in the other.
-    native.send(FromNative::Run("mission-control".into()));
+    native.run("mission-control");
     native.wait("mission control", |c| c.boxes.front == Window::Mission);
-    native.send(FromNative::Run("search-everything".into()));
+    native.run("search-everything");
     native.settle();
     assert_eq!(native.boxes.front, Window::Mission);
     native.send(FromNative::Front(Window::Main));
     native.wait("the workspace", |c| c.boxes.front == Window::Main);
     native.wait_text("typedmore");
-    native.send(key("Escape"));
+    native.key("Escape");
     native.wait("the search closed", |c| {
         !c.lines().concat().contains("typed")
     });
     for _ in 0..2 {
-        native.send(FromNative::Run("close-tab".into()));
+        native.run("close-tab");
     }
     native.wait("the question", |c| asks(c) > 0);
     native.settle();
@@ -523,7 +1637,7 @@ fn the_app_in_fronts_commands_are_listed_while_it_is_in_front() {
     native.wait("the commands", |c| !c.commands.is_empty());
     let of_notes = |c: &NativeClient| c.commands.iter().any(|c| c.words == "Notes: New note");
     assert!(!of_notes(&native));
-    let first = native.screen.tab.unwrap().to_string();
+    let first = native.tab.unwrap().to_string();
     server.ok(&["new-tab", "-n", "notes", "--", common::BIN, "notes"]);
     native.wait("Notes' own commands", of_notes);
     let new = native
@@ -542,7 +1656,7 @@ fn the_app_in_fronts_commands_are_listed_while_it_is_in_front() {
         .find(|c| c.words == "Notes: Find a note");
     let find = find.unwrap().clone();
     assert_eq!(find.written, "⌃F");
-    native.send(FromNative::Run(find.name));
+    native.run(&find.name);
     native.wait_text("Find a note");
     server.ok(&["select-tab", "-t", &first]);
     native.wait("Notes' commands gone", |c| !of_notes(c));
@@ -580,28 +1694,18 @@ fn a_pane_that_takes_easy_modes_keys_is_said_and_gets_them_as_ghostty_sends_them
     let server = TestServer::start();
     let mut native = NativeClient::attach(&server, 100, 24);
     native.wait_text("$");
-    assert!(!native.screen.easy);
+    assert!(!native.easy());
     native.type_text("cat -v\n");
-    let pane = native.screen.panes[0].pane.to_string();
+    let pane = native.pane.unwrap().to_string();
     server.ok(&["set", "-t", &pane, "@notes_cmd_keys", "1"]);
-    native.wait("easy mode's pane", |c| c.screen.easy);
-    native.send(key("C-M-S-s"));
+    native.wait("easy mode's pane", |c| c.easy());
+    native.key("C-M-S-s");
     native.type_text("saved\n");
     native.wait_text("^[[115;8usaved");
-    // Not while the sidebar has the keys.
-    native.send(key("M-s"));
-    native.wait("the sidebar's keys", |c| !c.screen.easy);
-    native.send(key("M-s"));
-    native.wait("the pane's keys", |c| c.screen.easy);
-    // Nor under a box, which has its own Cmd-s.
-    server.ok(&["press", "close-tab"]);
-    native.wait("the question's keys", |c| !c.screen.easy);
-    native.send(key("Escape"));
-    native.wait("the pane's keys again", |c| c.screen.easy);
     // A tip hands its keys on, so they are the pane's still.
     server.ok(&["tip", "pinned"]);
     native.wait_text("Pinned.");
-    assert!(native.screen.easy);
+    assert!(native.easy());
 }
 
 #[test]
@@ -609,16 +1713,16 @@ fn a_key_for_the_program_is_no_binding_of_mission_controls() {
     let server = TestServer::start();
     let mut native = NativeClient::attach(&server, 200, 40);
     native.wait_text("$");
-    let first = native.screen.tab.unwrap();
+    let first = native.tab.unwrap();
     server.ok(&["new-tab", "-n", "second"]);
-    native.wait("the second tab", |c| c.screen.tab != Some(first));
-    native.send(key("M-Space"));
+    native.wait("the second tab", |c| c.tab != Some(first));
+    native.key("M-Space");
     native.wait("mission control", |c| c.mission.is_some());
-    native.send(FromNative::Program(Key::parse("M-1").unwrap()));
+    native.program_key("M-1");
     native.settle();
-    assert_ne!(native.screen.tab, Some(first));
-    native.send(key("M-1"));
-    native.wait("the first tab", |c| c.screen.tab == Some(first));
+    assert_ne!(native.tab, Some(first));
+    native.key("M-1");
+    native.wait("the first tab", |c| c.tab == Some(first));
 }
 
 #[test]
@@ -628,13 +1732,13 @@ fn a_key_for_the_program_passes_the_bindings_and_typed_text_reaches_it() {
     native.wait_text("$");
     native.type_text("cat -v\n");
     // M-b is the prefix, and M-Left another pane.
-    native.send(FromNative::Program(Key::parse("M-b").unwrap()));
-    native.send(FromNative::Program(Key::parse("M-Left").unwrap()));
+    native.program_key("M-b");
+    native.program_key("M-Left");
     native.type_text("d\n");
     native.wait_text("^[b^[[1;3Dd");
     // It ends a C-w's wait for its direction, so the h is typed.
-    native.send(key("C-w"));
-    native.send(FromNative::Program(Key::parse("M-b").unwrap()));
+    native.key("C-w");
+    native.program_key("M-b");
     native.type_text("here\n");
     native.wait_text("^[bhere");
     native.type_text("\u{4}");
@@ -643,24 +1747,20 @@ fn a_key_for_the_program_passes_the_bindings_and_typed_text_reaches_it() {
 }
 
 #[test]
-fn what_is_selected_in_a_pane_is_copied_when_asked() {
+fn a_terminals_copy_mode_takes_none_of_the_apps_keys() {
     let server = TestServer::start();
+    let mut terminal = server.attach_as("xterm-ghostty", 100, 30);
+    terminal.wait_text("$");
     let mut native = NativeClient::attach(&server, 100, 24);
     native.wait_text("$");
-    native.send(FromNative::Copy);
-    native.type_text("echo cop''ied\n");
-    native.wait_text("copied");
-    // Selected in copy mode, which copies nothing by itself.
-    native.send(key("M-b"));
-    native.send(key("["));
-    for k in ["k", "0", "v", "$"] {
-        native.send(key(k));
-    }
-    native.settle();
-    assert_eq!(native.clipboard, Vec::<String>::new());
-    native.send(FromNative::Copy);
-    native.wait("the copy", |c| !c.clipboard.is_empty());
-    assert_eq!(native.clipboard[0].trim(), "copied");
+    terminal.send(b"\x1bb[");
+    terminal.wait_text("[0]");
+    // The app's own copy mode is on its own screen.
+    native.key("M-b");
+    native.key("[");
+    native.wait("copy mode", |c| c.told_to == ["copy-mode"]);
+    native.type_text("echo ty''ped\n");
+    native.wait_text("typed");
 }
 
 #[test]
@@ -669,27 +1769,28 @@ fn a_panes_program_is_told_the_colors_a_native_client_draws_in() {
     let mut native = NativeClient::attach(&server, 200, 30);
     native.wait_text("$");
     common::write_settings(&server.home, serde_json::json!({ "theme": "light" }));
-    native.wait("a light screen", |c| c.screen.light);
+    native.wait("a light screen", |c| c.light());
     let script =
         r#"printf '\033]11;?\007'; IFS= read -rs -d $'\a' bg; echo "bg:${bg#*;}"; sleep 30"#;
     server.ok(&["new-tab", "-n", "ask", "--", "bash", "-c", script]);
     native.wait_text("bg:rgb:ffff/ffff/ffff");
     // A terminal beside it answers for itself, until it leaves.
     let mut client = server.attach(200, 30);
-    client.wait_text("bg:");
+    client.wait_text("$");
     client.send(b"\x1b]11;rgb:fafa/f8f8/f0f0\x1b\\");
-    let asked = |native: &mut NativeClient, name: &str, bg: &str| {
+    let ask = |name: &str| {
         let script = script.replace("bg:", &format!("{name}:"));
         server.ok(&["new-tab", "-n", name, "--", "bash", "-c", &script]);
-        native.wait_text(&format!("{name}:rgb:{bg}"));
     };
     std::thread::sleep(Duration::from_millis(200) * common::patience());
-    asked(&mut native, "both", "fafa/f8f8/f0f0");
+    ask("both");
+    client.wait_text("both:rgb:fafa/f8f8/f0f0");
     drop(client);
     native.wait("the terminal gone", |_| {
         server.list()["clients"].as_array().unwrap().len() == 1
     });
-    asked(&mut native, "alone", "ffff/ffff/ffff");
+    ask("alone");
+    native.wait_text("alone:rgb:ffff/ffff/ffff");
 }
 
 #[test]
@@ -700,76 +1801,57 @@ fn a_native_client_of_another_version_is_told_the_servers() {
     assert_eq!(native.hellos, [VERSION]);
     let why = native.exit.clone().flatten().unwrap();
     assert!(why.contains(&format!("version {VERSION}")), "{why}");
-    assert!(native.cells.is_empty(), "nothing was drawn for it");
+    assert!(native.look.is_none(), "it was told nothing more");
 }
 
 #[test]
-fn a_scroll_moves_the_panes_view_and_brings_the_rows_around_it() {
+fn a_panes_rows_scrolled_out_of_view_are_asked_for() {
     let server = TestServer::start();
     let mut native = NativeClient::attach(&server, 100, 24);
     native.wait_text("$");
     native.type_text("seq 1 200; echo do''ne\n");
     native.wait_text("done");
-    let area = native.screen.panes[0].clone();
-    assert!(area.scrolls);
-    let pane = area.pane;
-    let scroll = |rows| FromNative::Scroll { pane, rows };
-    // The rows around the live view first, as a scroll begins.
-    native.send(scroll(0));
-    native.wait("the rows", |c| c.history.is_some());
-    let live = native.history.clone().unwrap();
-    assert_eq!(live.top + live.visible, live.total);
-    assert_eq!(live.first, live.top - live.visible);
-    native.send(scroll(7));
-    native.wait("7 rows back", |c| {
-        c.history.as_ref().is_some_and(|h| h.top == live.top - 7)
+    native.settle();
+    let pane = native.pane.unwrap();
+    let grid = &native.grids[&pane];
+    assert!(!grid.takes_mouse && !grid.wheel_as_arrows);
+    let (total, cols) = (grid.history, grid.cols);
+    let wanted = Wanted::History {
+        pane: core::PaneId(pane.0),
+        first: total - 7,
+        rows: 7,
+    };
+    let Reply::History { rows, .. } = native.ask(wanted) else {
+        panic!("no rows");
+    };
+    // The numbers follow one another, into the first row of its screen.
+    let mut rows: Vec<String> = rows.iter().map(|r| text(r, cols)).collect();
+    rows.push(native.text_of(pane)[0].clone());
+    let numbers: Vec<u32> = rows.iter().map(|r| r.trim().parse().unwrap()).collect();
+    assert_eq!(numbers.len(), 8);
+    assert!(numbers.windows(2).all(|n| n[1] == n[0] + 1), "{numbers:?}");
+    // A line too long for its row goes on in the next.
+    let long = "w".repeat(usize::from(cols) + 5);
+    native.type_text(&format!("clear; echo {}''w; echo short\n", &long[1..]));
+    native.wait("the long line", |c| {
+        let rows = &c.grids[&pane].lines;
+        let row = |n: u32| rows.iter().find(|r| r.row == n);
+        row(0).is_some_and(|r| r.wraps && text(r, cols).starts_with('w'))
+            && row(1).is_some_and(|r| !r.wraps)
+            && row(2).is_some_and(|r| text(r, cols).starts_with("short"))
     });
-    let back = native.history.clone().unwrap();
-    // Each row is where it says: the numbers follow one another, and the
-    // view's first row is the pane's on the screen.
-    let mut cells = vec![vec![" ".to_string(); area.cols.into()]; back.given as usize];
-    put(&mut cells, &back.rows, back.first);
-    let rows: Vec<String> = cells
-        .iter()
-        .map(|r| r.concat().trim().to_string())
-        .collect();
-    let first: u32 = rows[0].parse().unwrap();
-    for (i, row) in rows.iter().enumerate().take(back.visible as usize) {
-        assert_eq!(row.parse::<u32>().unwrap(), first + i as u32);
-    }
-    let shown = &rows[(back.top - back.first) as usize + 1];
-    native.wait("the view moved", |c| {
-        let line = c.cells[usize::from(area.y) + 1][area.x.into()..].concat();
-        line.split_whitespace().next() == Some(shown)
+    // On another screen that takes no mouse, the wheel is arrows.
+    native.type_text("printf '\\033[?1049h'\n");
+    native.wait("the other screen", |c| c.grids[&pane].wheel_as_arrows);
+    native.type_text("printf '\\033[?1000h'\n");
+    native.wait("the mouse taken", |c| {
+        let grid = &c.grids[&pane];
+        grid.takes_mouse && !grid.wheel_as_arrows
     });
-    // The wheel moves the same view.
-    native.send(FromNative::Mouse(Mouse {
-        kind: MouseKind::Press,
-        button: MouseButton::WheelUp,
-        col: area.x + 1,
-        row: area.y + 3,
-        mods: Default::default(),
-    }));
-    native.wait("the wheel's rows", |c| {
-        c.history.as_ref().is_some_and(|h| h.top < back.top)
-    });
-    // Brought back to its live rows by a key, it is told that too.
-    native.type_text("q");
-    native.wait("the live rows", |c| {
-        c.history
-            .as_ref()
-            .is_some_and(|h| h.top + h.visible == h.total)
-    });
-    native.send(scroll(7));
-    native.wait("7 rows back again", |c| {
-        c.history.as_ref().is_some_and(|h| h.top == live.top - 7)
-    });
-    native.send(scroll(-1000));
-    native.wait_text("done");
 }
 
 #[test]
-fn a_panes_picture_reaches_a_native_client_as_pixels_once() {
+fn a_panes_picture_is_placed_in_its_grid_and_read_once() {
     // Whatever is chosen for terminals.
     let server = TestServer::start_with_settings(r#"{"image_protocol": "kitty"}"#);
     let mut native = NativeClient::attach(&server, 100, 30);
@@ -778,37 +1860,42 @@ fn a_panes_picture_reaches_a_native_client_as_pixels_once() {
     terminal.wait_text("$");
     let pane = first_pane(&server)["id"].as_str().unwrap().to_string();
     server.ok(&["set", "-t", &pane, "@allow_passthrough", "1"]);
-    let (line, col) = server.show_picture(&mut terminal, &pane);
-    native.wait("the picture", |c| {
-        !c.screen.pictures.is_empty() && !c.pictures.is_empty()
-    });
-    let (key, width, height, pixels) = native.pictures[0].clone();
-    assert_eq!((width, height, pixels.len()), (40, 40, 40 * 40 * 4));
+    server.show_picture(&mut terminal, &pane);
+    let pane = native.pane.unwrap();
+    let placed = |c: &NativeClient| c.grids.get(&pane)?.pictures.first().cloned();
+    native.wait("the picture", |c| placed(c).is_some());
+    let at = placed(&native).unwrap();
+    assert_eq!((at.col, at.row), (2, 1), "in the pane's own cells");
+    assert_eq!((at.cols, at.rows), (4, 2));
+    assert_eq!((at.of_cols, at.of_rows), (4, 2));
+    let picture = at.picture.clone();
+    let read = |c: &mut NativeClient| {
+        let picture = picture.clone();
+        let Reply::Picture { media, data, .. } = c.ask(Wanted::Picture { picture }) else {
+            panic!("no picture");
+        };
+        assert_eq!(media, "image/png");
+        let bytes = switchboard::util::unbase64(data.as_bytes()).unwrap();
+        image::load_from_memory(&bytes).unwrap().to_rgba8()
+    };
     let png = image::open(server.dir.path().join("four.png")).unwrap();
-    assert_eq!(pixels, png.to_rgba8().into_raw());
-    let at = &native.screen.pictures[0];
-    assert_eq!((at.key, at.x, at.y), (key, col as u16, line as u16));
-    assert_eq!((at.cols, at.rows, at.of), (4, 2, (4, 2)));
+    assert_eq!(read(&mut native), png.to_rgba8());
     assert!(
         !native.lines().concat().contains('\u{10EEEE}'),
         "a placeholder"
     );
     // Given again, as Notes does, and shown to one attaching later.
-    server.ok(&["send-keys", "-t", &pane, "-l", "clear"]);
-    server.ok(&["send-keys", "-t", &pane, "Enter"]);
-    native.wait("the picture gone", |c| c.screen.pictures.is_empty());
+    server.ok(&["send-keys", "-t", &pane.to_string(), "-l", "clear"]);
+    server.ok(&["send-keys", "-t", &pane.to_string(), "Enter"]);
+    native.wait("the picture gone", |c| placed(c).is_none());
     let again = format!("cat {}", server.dir.path().join("picture.out").display());
-    server.ok(&["send-keys", "-t", &pane, "-l", &again]);
-    server.ok(&["send-keys", "-t", &pane, "Enter"]);
-    native.wait("the picture again", |c| !c.screen.pictures.is_empty());
-    native.settle();
-    assert_eq!(native.screen.pictures[0].key, key);
-    let sent = native.pictures.iter().filter(|p| p.0 == key).count();
-    assert_eq!(sent, 1, "sent once");
+    server.ok(&["send-keys", "-t", &pane.to_string(), "-l", &again]);
+    server.ok(&["send-keys", "-t", &pane.to_string(), "Enter"]);
+    native.wait("the picture again", |c| placed(c).is_some());
+    assert_eq!(placed(&native).unwrap().picture, picture, "the same one");
     let mut later = NativeClient::attach(&server, 100, 30);
-    later.wait("the picture for another", |c| {
-        c.pictures.iter().any(|p| p.0 == key)
-    });
+    later.wait("the picture for another", |c| placed(c).is_some());
+    read(&mut later);
 }
 
 #[test]
@@ -821,7 +1908,7 @@ fn the_servers_own_pictures_reach_a_native_client_and_change_at_once() {
     std::fs::create_dir_all(&notes).unwrap();
     std::fs::write(notes.join("Work.md"), "# Work\n\n- [ ] one\n").unwrap();
     native.wait("the commands", |c| !c.commands.is_empty());
-    native.send(FromNative::Run("work-note-continuously".into()));
+    native.run("work-note-continuously");
     // A switch is four cells by one, of the 10 by 20 pixels it said.
     let switch = |c: &NativeClient| {
         let shown = c.boxes.shown.iter().find_map(|b| match &b.what {
@@ -923,7 +2010,7 @@ fn a_note_opened_by_its_path_shows_its_picture_in_the_apps_quick_look() {
     server.ok(&["open-note", &note.to_string_lossy()]);
     native.wait_text("map");
     native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
-    native.wait("Notes in front", |c| c.screen.title.contains("Notes"));
+    native.wait("Notes in front", |c| c.title().contains("Notes"));
     native.settle();
     native.type_text("\n");
     native.wait("the picture", |c| !c.previews.is_empty());
@@ -936,9 +2023,29 @@ fn a_note_opened_by_its_path_shows_its_picture_in_the_apps_quick_look() {
     native.wait("mission control", |c| c.boxes.front == Window::Mission);
     server.ok(&["switch-client", "-a", "-t", first.as_str().unwrap()]);
     native.wait("the tab in front", |c| {
-        c.boxes.front == Window::Main && c.screen.title.contains("home")
+        c.boxes.front == Window::Main && c.title().contains("home")
     });
     assert!(native.mission.is_some());
+}
+
+/// Whatever was used last, and wherever the command was run, what is chosen
+/// for the app comes up in it, and the terminal's tab stays.
+#[test]
+fn a_tab_chosen_for_the_app_leaves_the_terminals() {
+    let server = TestServer::start();
+    let mut terminal = server.attach(120, 30);
+    terminal.wait_text("$");
+    let mut native = NativeClient::attach(&server, 120, 30);
+    native.wait_text("$");
+    let first = native.tab.unwrap();
+    server.ok(&["new-tab", "-d", "-n", "other"]);
+    let other = server.list()["sessions"][0]["tabs"][1].clone();
+    let id = other["id"].as_str().unwrap();
+    terminal.type_text("echo us''ed\r");
+    terminal.wait_text("used");
+    server.ok(&["switch-client", "-a", "-t", id]);
+    native.wait("the other tab", |c| c.tab.is_some_and(|t| t != first));
+    assert_eq!(server.list()["sessions"][0]["tabs"][0]["current"], true);
 }
 
 #[test]
@@ -980,34 +2087,32 @@ fn spotlight_is_told_the_setting_and_the_tabs_changes_and_given_the_notes_while_
 }
 
 #[test]
-fn a_native_client_is_still_sent_data_after_an_upgrade() {
+fn an_upgrade_keeps_the_apps_own_tab_in_front() {
     let (server, _bin) = TestServer::start_from_copy();
-    let mut native = NativeClient::attach(&server, 100, 30);
-    native.wait_text("$");
-    let pane = first_pane(&server)["id"].as_str().unwrap().to_string();
-    server.ok(&["set", "-t", &pane, "@allow_passthrough", "1"]);
     let mut terminal = server.attach_as("xterm-ghostty", 100, 30);
     terminal.wait_text("$");
-    server.show_picture(&mut terminal, &pane);
-    terminal.detach();
-    native.wait("the picture", |c| !c.pictures.is_empty());
-    native.settle();
-    let sent = native.pictures.len();
-    // Scrolled back, its pane is at its live rows in the new build.
-    native.type_text("seq 80; echo all-pri''nted\n");
-    native.wait_text("all-printed");
-    let pane = native.screen.panes[0].pane;
-    native.send(FromNative::Scroll { pane, rows: 7 });
-    let live = |c: &NativeClient| c.history.as_ref().map(|h| h.top + h.visible == h.total);
-    native.wait("the rows back", |c| live(c) == Some(false));
+    let mut native = NativeClient::attach(&server, 100, 30);
+    native.wait_text("$");
+    server.ok(&["new-tab", "-d"]);
+    let (first, other) = (tab_at(&server, 0), tab_at(&server, 1));
+    native.wait("the other tab", |c| c.tabs.len() == 2);
+    native.go(other);
+    native.wait_text("$");
+    native.type_text("echo bef''ore\n");
+    native.wait_text("before");
     let (code, out, err) = server.run(&["upgrade"]);
     assert_eq!(code, 0, "{out}{err}\nserver log: {}", server.log());
-    native.wait("the new build's word", |c| c.hellos.len() == 2);
-    native.wait("the live rows", |c| live(c) == Some(true));
+    // Before the new build's word, and so before it is told again.
     native.type_text("echo aft''er\n");
+    native.wait("the new build's word", |c| c.hellos.len() == 2);
     native.wait_text("after");
-    native.settle();
-    assert_eq!(native.pictures.len(), sent, "none is sent again");
+    assert_eq!((native.tab, terminals_tab(&server)), (Some(other), first));
+    // It goes back to the tab it came from.
+    native.key("M-1");
+    native.wait("the first tab", |c| c.tab == Some(first));
+    native.key("M-Tab");
+    native.wait("the tab before", |c| c.tab == Some(other));
+    assert_eq!(terminals_tab(&server), first);
 }
 
 #[cfg(feature = "browser")]
@@ -1132,8 +2237,8 @@ mod page {
         assert_eq!(code, 0, "{out}{err}");
     }
 
-    fn shown(client: &NativeClient) -> Option<&Page> {
-        client.pages.get(&client.screen.tab?)?.as_ref()
+    fn shows(client: &NativeClient, address: &str) -> bool {
+        client.page().is_some_and(|(_, at)| at == address)
     }
 
     #[test]
@@ -1147,12 +2252,10 @@ mod page {
         let mut native = NativeClient::attach(&server, 220, 40);
         native.wait_text("$");
         browse(&server, first);
-        native.wait("the page", |c| shown(c).is_some_and(|p| p.address == first));
-        // Its view is where the client is to lay the page.
-        let view = shown(&native).unwrap().pane;
-        native.wait("the view's place", |c| {
-            c.screen.panes.iter().any(|p| p.pane == view)
-        });
+        native.wait("the page", |c| shows(c, first));
+        // Its view is put beside the pane it was opened from.
+        let view = native.page().unwrap().0;
+        native.wait("the view's place", |c| c.shown().contains(&view));
         // Both show it: Chrome runs, for the terminal.
         wait_call(&calls, "Page.navigate", first, 0, &server);
         assert_eq!(count(&calls, "Browser.close", ""), 0);
@@ -1161,26 +2264,20 @@ mod page {
 
         // Opened again where it is, it is told again, which loads it again.
         native.settle();
-        let told = native.pages_told;
+        native.loads.clear();
         browse(&server, first);
-        native.wait("the page again", |c| {
-            c.pages_told > told && shown(c).is_some_and(|p| p.address == first)
-        });
+        native.wait("the page again", |c| c.loads == [view]);
         wait_call(&calls, "Page.navigate", first, 1, &server);
         terminal.wait_text("example.com");
         native.settle();
 
         // Moved in the native client, it moves in Chrome.
-        let tab = native.screen.tab.unwrap();
-        let told = native.pages_told;
-        let go = |address: &str| FromNative::Page {
-            tab,
-            address: address.into(),
-        };
+        let tab = native.tab.unwrap();
+        native.loads.clear();
         // An address the view may not open first, which would show after.
-        native.send(go("http://example.com/plain"));
-        native.send(go("file:///etc/passwd"));
-        native.send(go(second));
+        native.went("http://example.com/plain");
+        native.went("file:///etc/passwd");
+        native.went(second);
         wait_call(&calls, "Page.navigate", second, 0, &server);
         let said = server.ok(&["show", "-t", &tab.to_string(), "@tab_browse"]);
         assert_eq!(said.trim(), second);
@@ -1188,36 +2285,31 @@ mod page {
             assert_eq!(count(&calls, "Page.navigate", refused), 0, "{refused}");
         }
         native.settle();
-        assert_eq!(native.pages_told, told, "it isn't told its own move");
+        assert!(native.loads.is_empty(), "it isn't told its own move");
         // Moved elsewhere, it is told.
         server.ok(&["set", "-t", &tab.to_string(), "@tab_browse", first]);
-        native.wait("the move", |c| shown(c).is_some_and(|p| p.address == first));
-        native.send(go(second));
+        native.wait("the move", |c| shows(c, first));
+        native.went(second);
         wait_call(&calls, "Page.navigate", second, 1, &server);
 
         // Typed in its address bar, words are searched for and it is told
         // where to go, there already or not.
         let found = "https://duckduckgo.com/?q=two+words";
-        for _ in 0..2 {
+        for loads in [vec![], vec![view]] {
+            native.loads.clear();
+            native.act_on("go-to-page", view, &[("address", "two words")]);
+            native.wait("the search", |c| shows(c, found) && c.loads == loads);
             native.settle();
-            let told = native.pages_told;
-            native.send(FromNative::Go {
-                tab,
-                typed: "two words".into(),
-            });
-            native.wait("the search", |c| {
-                c.pages_told > told && shown(c).is_some_and(|p| p.address == found)
-            });
         }
 
         // Where Chrome is sent from there isn't where the client goes.
         let private = "https://example.com/private";
-        native.settle();
-        let told = native.pages_told;
-        native.send(go(private));
+        native.went(private);
         terminal.wait_text("example.com/login");
         native.settle();
-        assert_eq!(native.pages_told, told, "Chrome's redirect led");
+        native.wait("the page it went to", |c| shows(c, private));
+        native.settle();
+        assert!(shows(&native, private), "Chrome's redirect led");
         let said = server.ok(&["show", "-t", &tab.to_string(), "@tab_browse"]);
         assert_eq!(said.trim(), private);
 
@@ -1225,9 +2317,9 @@ mod page {
         let tab_named = tab.to_string();
         let set = |to: &str| server.ok(&["set", "-t", &tab_named, "@tab_browse", to]);
         set("file:///etc/passwd");
-        native.wait("no page", |c| shown(c).is_none());
+        native.wait("no page", |c| c.page().is_none());
         set(private);
-        native.wait("the page", |c| shown(c).is_some());
+        native.wait("the page", |c| c.page().is_some());
 
         // The terminal gone, Chrome closes; one attaching starts it again
         // on the page it was left at.
@@ -1235,7 +2327,7 @@ mod page {
         terminal.detach();
         wait_call(&calls, "Browser.close", "", closed, &server);
         let third = "https://example.com/three";
-        native.send(go(third));
+        native.went(third);
         native.settle();
         assert_eq!(count(&calls, "Page.navigate", third), 0, "Chrome is closed");
         let mut terminal = server.attach_as("xterm-ghostty", 220, 40);
@@ -1253,11 +2345,11 @@ mod page {
         let mut native = NativeClient::attach(&server, 220, 40);
         native.wait_text("$");
         browse(&server, "https://example.com/");
-        native.wait("the page", |c| shown(c).is_some());
+        native.wait("the page", |c| c.page().is_some());
         native.wait_text("example.com");
-        let tab = native.screen.tab.unwrap();
+        let tab = native.tab.unwrap();
         // The view's part taken by the test.
-        let view = shown(&native).unwrap().pane.to_string();
+        let view = native.page().unwrap().0.to_string();
         let mut frames = common::open_frames_saying(&server, &view, Some(true));
         frames
             .set_read_timeout(Some(common::patience() * Duration::from_secs(10)))
@@ -1273,10 +2365,7 @@ mod page {
         };
         told(ToView::At("https://example.com/".into()));
         let moved = "https://example.com/moved";
-        native.send(FromNative::Page {
-            tab,
-            address: moved.into(),
-        });
+        native.went(moved);
         told(ToView::Go(moved.into(), 1));
         let mut went = |address: &str, moves| {
             let address = address.into();
@@ -1291,15 +2380,16 @@ mod page {
         assert_eq!(page().trim(), moved);
         went("https://example.com/next", 1);
         native.wait("the next page", |c| {
-            shown(c).is_some_and(|p| p.address.ends_with("/next"))
+            c.page().is_some_and(|(_, at)| at.ends_with("/next"))
         });
         assert_eq!(page().trim(), "https://example.com/next");
         // Its tab closed from behind another, its page is over.
         server.ok(&["new-tab"]);
-        native.wait("another tab", |c| c.screen.tab.is_some_and(|t| t != tab));
-        assert!(native.pages[&tab].is_some());
+        native.wait("another tab", |c| c.tab.is_some_and(|t| t != tab));
+        let has_page = |c: &NativeClient| c.panes.iter().any(|p| p.page.is_some());
+        assert!(has_page(&native));
         server.ok(&["kill-tab", "-t", &named]);
-        native.wait("no page", |c| c.pages[&tab].is_none());
+        native.wait("no page", |c| !has_page(c));
     }
 
     #[test]
@@ -1315,14 +2405,14 @@ mod page {
             let mut native = NativeClient::attach(&server, 220, 40);
             native.wait_text("$");
             browse(&server, "https://example.com/");
-            native.wait("the page", |c| shown(c).is_some());
+            native.wait("the page", |c| c.page().is_some());
             native.wait_text("example.com");
             native.settle();
-            let view = shown(&native).unwrap().pane;
+            let view = native.page().unwrap().0;
             server.ok(&["send-keys", "-t", &view.to_string(), "M-z"]);
             std::thread::sleep(Duration::from_millis(700) * common::patience());
             native.settle();
-            assert!(shown(&native).is_some_and(|p| p.pane == view), "closed");
+            assert!(native.page().is_some_and(|p| p.0 == view), "closed");
             // A terminal in its place is told what it lacks, and leaves it
             // up for the app again.
             let mut terminal = server.attach_as("xterm-ghostty", 220, 40);
@@ -1333,8 +2423,37 @@ mod page {
             server.ok(&["send-keys", "-t", &view.to_string(), "M-z"]);
             std::thread::sleep(Duration::from_millis(700) * common::patience());
             native.settle();
-            assert!(shown(&native).is_some_and(|p| p.pane == view), "closed");
+            assert!(native.page().is_some_and(|p| p.0 == view), "closed");
         }
+    }
+
+    /// The app makes the room a terminal would need spare beside its pane.
+    #[test]
+    fn a_page_opens_beside_the_apps_pane_whatever_a_terminals_room() {
+        let server =
+            TestServer::start_with_settings(r#"{"browser_view": true, "lone_pane_width": "off"}"#);
+        let calls = stand_in_chrome(&server);
+        let mut native = NativeClient::attach(&server, 220, 40);
+        native.wait_text("$");
+        let pane = native.pane.unwrap();
+        native.settle();
+        let (code, out, err) =
+            server.typed_in(&pane.to_string(), &["browse-open", "https://example.com/"]);
+        assert_eq!(code, 0, "{out}{err}");
+        native.wait("the page beside", |c| {
+            let page = c.page().map(|p| p.0);
+            page.is_some_and(|page| c.shown() == [pane, page])
+        });
+        assert_eq!(native.pane, Some(pane), "the keys stay");
+        // Asked for by you, beside a split of yours too.
+        server.ok(&["kill-pane", "-t", &native.page().unwrap().0.to_string()]);
+        native.wait("it gone", |c| c.shown() == [pane]);
+        native.run("split-right");
+        native.wait("a split", |c| c.shown().len() == 2 && c.pane != Some(pane));
+        native.settle();
+        native.run("browse-new");
+        native.wait("a third pane", |c| c.shown().len() == 3 && c.has(pane));
+        assert_eq!(*calls.lock().unwrap(), []);
     }
 
     #[test]
@@ -1344,15 +2463,15 @@ mod page {
         let calls = stand_in_chrome(&server);
         let mut native = NativeClient::attach(&server, 220, 40);
         native.wait_text("$");
-        let tab = native.screen.tab.unwrap();
+        let tab = native.tab.unwrap();
         let pane = first_pane(&server)["id"].as_str().unwrap().to_string();
         server.ok(&["new-tab"]);
-        native.wait("another tab", |c| c.screen.tab.is_some_and(|t| t != tab));
+        native.wait("another tab", |c| c.tab.is_some_and(|t| t != tab));
         let (code, out, err) = server.typed_in(&pane, &["browse-open", "https://example.com/"]);
         assert_eq!(code, 0, "{out}{err}");
         std::thread::sleep(Duration::from_millis(1500) * common::patience());
         server.ok(&["select-tab", "-t", &tab.to_string()]);
-        native.wait("the page", |c| shown(c).is_some());
+        native.wait("the page", |c| c.page().is_some());
         native.settle();
         assert_eq!(*calls.lock().unwrap(), []);
     }
@@ -1366,10 +2485,11 @@ mod page {
         let mut native = NativeClient::attach(&server, 220, 40);
         native.wait_text("$");
         browse(&server, "https://example.com/");
-        native.wait("the page", |c| shown(c).is_some());
-        native.send(FromNative::Shut(native.screen.tab.unwrap()));
-        native.wait("no page", |c| shown(c).is_none());
-        native.wait("its pane alone", |c| c.screen.panes.len() == 1);
+        native.wait("the page", |c| c.page().is_some());
+        let view = native.page().unwrap().0;
+        native.act_on("end-pane", view, &[]);
+        native.wait("no page", |c| c.page().is_none());
+        native.wait("its pane alone", |c| c.shown().len() == 1);
     }
 
     #[test]
@@ -1380,12 +2500,13 @@ mod page {
         let mut native = NativeClient::attach(&server, 220, 40);
         native.wait_text("$");
         browse(&server, "https://example.com/");
-        native.wait("the page", |c| shown(c).is_some());
+        native.wait("the page", |c| c.page().is_some());
         // Its address bar says where it is, not that it is loading.
         native.wait_text("example.com");
         native.settle();
         assert!(!native.lines().concat().contains("Loading"));
-        // The app's request, which no Chrome counts, is.
+        // The app's request, which no Chrome counts, is as it says it.
+        native.went("https://example.com/");
         let counted = |host: &str| {
             let line = format!("\t{host}\t");
             std::fs::read_dir(server.state.join("requests"))
@@ -1398,28 +2519,32 @@ mod page {
         };
         native.wait("the page counted", |_| counted("example.com") == 1);
         // One typed in its address bar is counted once too.
-        let tab = native.screen.tab.unwrap();
-        let typed = "https://example.org/".into();
-        native.send(FromNative::Go { tab, typed });
+        let tab = native.tab.unwrap();
+        let view = native.page().unwrap().0;
+        native.act_on("go-to-page", view, &[("address", "https://example.org/")]);
+        native.wait("that page", |c| shows(c, "https://example.org/"));
+        native.went("https://example.org/");
         native.wait("that page counted", |_| counted("example.org") > 0);
         native.settle();
         std::thread::sleep(Duration::from_millis(300) * common::patience());
         assert_eq!(counted("example.org"), 1);
         // Behind another tab, an upgrade starts none either.
         server.ok(&["new-tab"]);
-        native.wait("another tab", |c| shown(c).is_none());
+        native.wait("another tab", |c| c.page().is_none());
         let (code, out, err) = server.run(&["upgrade"]);
         assert_eq!(code, 0, "{out}{err}");
         native.wait("the new build's word", |c| c.hellos.len() == 2);
         // The view connects again a second on, and hears of a move made
         // before then.
         let moved = "https://example.com/moved";
-        let address = moved.into();
-        native.send(FromNative::Page { tab, address });
+        native.say(&FrontendMessage::Page {
+            pane: core::PaneId(view.0),
+            address: moved.into(),
+        });
         std::thread::sleep(Duration::from_millis(2500) * common::patience());
         assert_eq!(*calls.lock().unwrap(), []);
         server.ok(&["select-tab", "-t", &tab.to_string()]);
-        native.wait("the page again", |c| shown(c).is_some());
+        native.wait("the page again", |c| c.page().is_some());
         native.settle();
         assert_eq!(*calls.lock().unwrap(), []);
         let mut terminal = server.attach_as("xterm-ghostty", 220, 40);
@@ -1439,22 +2564,16 @@ mod page {
         terminal.wait_text("Couldn't make");
         std::fs::remove_file(&profile).unwrap();
         std::fs::rename(&away, &profile).unwrap();
-        let view = shown(&native).unwrap().pane.to_string();
+        let view = native.page().unwrap().0.to_string();
         server.ok(&["select-pane", "-t", &view]);
         let before = count(&calls, "Page.navigate", moved);
         terminal.send(b"r");
         wait_call(&calls, "Page.navigate", moved, before, &server);
         // So is one that goes while the page is open.
-        native.send(FromNative::Page {
-            tab,
-            address: "https://example.com/gone".into(),
-        });
+        native.went("https://example.com/gone");
         terminal.wait_text("Chrome stopped answering");
         let address = "https://example.com/again";
-        native.send(FromNative::Page {
-            tab,
-            address: address.into(),
-        });
+        native.went(address);
         wait_call(&calls, "Page.navigate", address, 0, &server);
     }
 }
@@ -1473,7 +2592,7 @@ fn a_note_opened_as_notes_comes_back_with_the_server_opens_in_that_tab() {
     let mut native = NativeClient::attach(&server, 140, 36);
     native.wait_text("$");
     server.ok(&["open-note", &dir.join("First.md").to_string_lossy()]);
-    native.wait("the note", |c| c.screen.title.contains("Notes"));
+    native.wait("the note", |c| c.title().contains("Notes"));
     native.wait_text("First");
     let tabs = |server: &TestServer| server.list()["sessions"][0]["tabs"].clone();
     let before = tabs(&server).as_array().unwrap().len();
@@ -1482,7 +2601,7 @@ fn a_note_opened_as_notes_comes_back_with_the_server_opens_in_that_tab() {
     server.restart();
 
     let mut native = NativeClient::attach(&server, 140, 36);
-    native.wait("a screen", |c| !c.screen.title.is_empty());
+    native.wait("a screen", |c| !c.title().is_empty());
     let note = dir.join("Second.md").to_string_lossy().into_owned();
     let mut waited = 0;
     let until = common::deadline(Duration::from_secs(30));

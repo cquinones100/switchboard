@@ -198,7 +198,7 @@ public struct Palette {
 extension Command {
     /// The key that runs it now, in the Mac's marks: the one every Mac app
     /// has for it while the menu bar has that, else its own.
-    func pressed(_ keys: KeyTable?) -> String {
+    public func pressed(_ keys: KeyTable?) -> String {
         if let mac = Self.macs[name], keys?.givesMenus(mac) == true {
             return "⌘\(String(Character(mac)).uppercased())"
         }

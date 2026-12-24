@@ -12,7 +12,7 @@ final class TextInputTests: XCTestCase {
     func testWhatIsComposedIsSentOnlyAsItIsCommitted() {
         let view = WorkspaceView(pictures: Pictures())
         var sent: [ToServer] = []
-        view.send = { sent.append($0) }
+        view.outside.send = { sent.append($0) }
         view.setMarkedText(
             "にほ", selectedRange: NSRange(location: 2, length: 0), replacementRange: nowhere)
         XCTAssertTrue(view.hasMarkedText())
@@ -20,19 +20,19 @@ final class TextInputTests: XCTestCase {
         XCTAssertEqual(sent, [])
         view.insertText(NSAttributedString(string: "日本"), replacementRange: nowhere)
         XCTAssertFalse(view.hasMarkedText())
-        XCTAssertEqual(sent, KeyMap.keys(typing: "日本").map { .key($0) })
+        XCTAssertEqual(sent, KeyMap.keys(typing: "日本").map { .key($0, on: nil) })
     }
 
     func testWhatIsComposedIsCommittedOnceBeforeAnythingElse() {
         let view = WorkspaceView(pictures: Pictures())
         var sent: [ToServer] = []
-        view.send = { sent.append($0) }
+        view.outside.send = { sent.append($0) }
         view.setMarkedText(
             "´", selectedRange: NSRange(location: 1, length: 0), replacementRange: nowhere)
         view.commitComposed()
         view.commitComposed()
         view.unmarkText()
-        XCTAssertEqual(sent, KeyMap.keys(typing: "´").map { .key($0) })
+        XCTAssertEqual(sent, KeyMap.keys(typing: "´").map { .key($0, on: nil) })
     }
 
     func testABoxAndMissionControlComposeToo() {
@@ -43,6 +43,6 @@ final class TextInputTests: XCTestCase {
         XCTAssertEqual(sent, [])
         view.insertText("é", replacementRange: nowhere)
         XCTAssertFalse(view.hasMarkedText())
-        XCTAssertEqual(sent, KeyMap.keys(typing: "é").map { .key($0) })
+        XCTAssertEqual(sent, KeyMap.keys(typing: "é").map { .key($0, on: nil) })
     }
 }

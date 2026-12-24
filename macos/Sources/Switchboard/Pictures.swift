@@ -31,7 +31,47 @@ final class Pictures: ObservableObject {
         }
     }
 
-    func clear() { (images, pdfs, unreadable) = ([:], [:], [:]) }
+    func clear() {
+        (images, pdfs, unreadable) = ([:], [:], [:])
+        (inPanes, asked) = ([:], [])
+    }
+
+    /// The pictures in the panes, by the core protocol's ids.
+    private var inPanes: [Core.PictureId: CGImage] = [:]
+    private var asked: Set<Core.PictureId> = []
+    private static let mostInPanes = 64
+
+    /// Asks once for each picture placed that isn't held, letting go of the
+    /// ones no pane has placed any more once there are many.
+    func ask(
+        for placed: Set<Core.PictureId>, keeping all: Set<Core.PictureId>, _ client: CoreClient, came: @escaping (Core.PictureId) -> Void
+    ) {
+        if inPanes.count > Self.mostInPanes { inPanes = inPanes.filter { all.contains($0.key) } }
+        for id in placed where inPanes[id] == nil && asked.insert(id).inserted {
+            client.picture(id) { [weak self] file in
+                guard let self else { return }
+                asked.remove(id)
+                guard let file, let source = CGImageSourceCreateWithData(file as CFData, nil),
+                    let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+                else { return }
+                inPanes[id] = image
+                came(id)
+            }
+        }
+    }
+
+    func draw(
+        _ placed: Core.Placed, in context: CGContext,
+        rect: (_ x: Int, _ y: Int, _ cols: Int, _ rows: Int) -> CGRect
+    ) {
+        guard let picture = inPanes[placed.picture] else { return }
+        draw(
+            picture,
+            in: rect(
+                placed.col - placed.fromCol, placed.row - placed.fromRow, placed.ofCols, placed.ofRows),
+            showing: rect(placed.col, placed.row, placed.cols, placed.rows),
+            isStretched: placed.stretched, context)
+    }
 
     private func image(width: Int, height: Int, pixels: Data) -> CGImage? {
         guard width > 0, height > 0, pixels.count >= width * height * 4,
@@ -53,16 +93,27 @@ final class Pictures: ObservableObject {
         guard let picture = images[placed.key], placed.from.count == 2, placed.of.count == 2 else {
             return
         }
-        var box = rect(
-            placed.x - placed.from[0], placed.y - placed.from[1], placed.of[0], placed.of[1])
-        if !placed.stretched {
+        draw(
+            picture,
+            in: rect(
+                placed.x - placed.from[0], placed.y - placed.from[1], placed.of[0], placed.of[1]),
+            showing: rect(placed.x, placed.y, placed.cols, placed.rows),
+            isStretched: placed.stretched, context)
+    }
+
+    private func draw(
+        _ picture: CGImage, in whole: CGRect, showing part: CGRect, isStretched: Bool,
+        _ context: CGContext
+    ) {
+        var box = whole
+        if !isStretched {
             let size = CGSize(width: picture.width, height: picture.height)
             let fit = min(box.width / size.width, box.height / size.height)
             box = box.insetBy(
                 dx: (box.width - size.width * fit) / 2, dy: (box.height - size.height * fit) / 2)
         }
         context.saveGState()
-        context.clip(to: rect(placed.x, placed.y, placed.cols, placed.rows))
+        context.clip(to: part)
         context.interpolationQuality = .high
         // An image is drawn with y growing up.
         context.translateBy(x: box.minX, y: box.maxY)

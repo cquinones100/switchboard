@@ -17,11 +17,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let menuBar = MenuBar()
     private lazy var mission = MissionWindow(
         pictures: pictures, typing: workspace.typing,
-        painter: { [unowned self] in workspace.cellPainter },
+        painter: { [unowned self] in workspace.painter },
         open: { [weak self] in if WebLink.url($0.absoluteString) != nil { self?.server?.open($0, from: nil) } })
     private lazy var missionControl: MissionControlWindow = MissionControlWindow(
         MissionControlWindow.Outside(
-            send: { [weak self] in self?.connection?.send($0) }, actions: actions,
+            send: { [weak self] in self?.connection?.send($0) }, on: { [weak self] in self?.workspace.on }, actions: actions,
             keys: { [unowned self] in workspace.typing.keys() },
             showWorkspace: { [weak self] in self?.window.makeKeyAndOrderFront(nil) },
             openLink: { [weak self] in if WebLink.url($0.absoluteString) != nil { self?.server?.open($0, from: nil) } }),
@@ -37,7 +37,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             read: { [weak self] in self?.workspace.work.changed($0) },
             end: { [weak self] in self?.end($0) },
             leaveMission: { [weak self] in self?.missionControl.close() },
-            partsChanged: { [weak self] in self?.missionControl.hold($0) }))
+            partsChanged: { [weak self] in self?.missionControl.hold($0) },
+            changed: { [weak self] in
+                self?.workspace.client = $0
+                self?.workspace.changed()
+            },
+            drew: { [weak self] in self?.workspace.drew($0, $1) },
+            go: { [weak self] in self?.workspace.go(to: $0, $1) }))
     /// When a command was last run.
     private var lastRun = Date.distantPast
     /// The boxes up, and mission control, as last said.
@@ -74,7 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         UserDefaults.standard.register(defaults: ["ApplePressAndHoldEnabled": false])
         NSApp.mainMenu = menuBar.menu
         NSApp.helpMenu = menuBar.helpMenu
-        menuBar.run = { [weak self] in self?.send(.run($0)) }
+        menuBar.run = { [weak self] in self?.send(.run($0, on: self?.workspace.on)) }
         menuBar.openPalette = { [weak self] in self?.actions.openPalette() }
         mission.resized = { [weak self] in self?.actions.layOut() }
         mission.tookKeys = { [weak self] in self?.missionControl.leave() }
@@ -83,18 +89,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.title = "Switchboard"
         window.titlebarAppearsTransparent = true
         window.appearance = NSAppearance(named: .darkAqua)
-        window.minSize = NSSize(width: 480, height: 240)
+        window.titleVisibility = .hidden
+        window.minSize = NSSize(width: 720, height: 360)
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
         window.setFrameAutosaveName("workspace")
-        workspace.send = { [weak self] in self?.connection?.send($0) }
-        workspace.openLink = { [weak self] in self?.server?.open($0, from: $1) }
+        workspace.outside = WorkspaceView.Outside(
+            send: { [weak self] in self?.connection?.send($0) },
+            openLink: { [weak self] in self?.server?.open($0, from: $1) },
+            drop: { [weak self] in self?.type($0, into: $1) },
+            openPalette: { [weak self] in self?.actions.openPalette() },
+            openMenu: { [weak self] in self?.actions.openTabMenu(under: $0) },
+            looks: { [weak self] in self?.actions.inFront = $0 },
+            told: { [weak self] in
+                self?.sendUnsent()
+                self?.openChosen()
+            })
         notifications.allowed = { [weak self] in self?.tell(mayNotify: $0) }
         notifications.choose = { [weak self] in self?.choose($1, on: $0) }
         workspace.work.whole = { [weak self] in self?.actions.whole($0, $1) }
         workspace.work.readAgain = { [weak self] in self?.actions.readAgain($0) }
-        workspace.drop = { [weak self] in self?.type($0, into: $1) }
         watchKeys()
         watchEnding()
         window.makeKeyAndOrderFront(nil)
@@ -125,10 +140,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         sendUnsent()
     }
 
-    /// Sends what was chosen once the workspace is shown, so the server has
-    /// taken the app, and knows whether it can say one was refused.
+    /// Sends what was chosen once the server knows what the workspace has in
+    /// front, so it is done there and not in a terminal, and knows whether it can say one was refused.
     private func sendUnsent() {
-        guard let connection, window.contentView === workspace, mayNotify != nil else { return }
+        guard let connection, workspace.isTold, mayNotify != nil else { return }
         unsent.forEach(connection.send)
         unsent = []
     }
@@ -144,7 +159,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func open(tab: Int) {
         missionControl.close()
         bringForward()
-        connection?.send(.open(tab: tab))
+        unsent.append(.open(tab: tab))
+        sendUnsent()
     }
 
     private func bringForward() {
@@ -172,12 +188,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return true
     }
 
-    /// Goes to what was chosen in Spotlight, once the workspace shows.
+    /// Goes to what was chosen in Spotlight, once the server knows what
+    /// the workspace has in front.
     private func openChosen() {
-        guard window.contentView === workspace, let server, let chosen else { return }
+        guard workspace.isTold, let server, let chosen else { return }
         self.chosen = nil
         DispatchQueue.global(qos: .userInitiated).async {
-            if !server.open(chosen) { DispatchQueue.main.async { NSSound.beep() } }
+            if !server.open(chosen) { DispatchQueue.main.async { Beep.play() } }
         }
     }
 
@@ -185,7 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let server else { return }
         dropped.files(savingIn: server.drops) { files in
             let isTyped = Drops.typed(files).map { server.paste($0, into: pane) } ?? false
-            if !isTyped { DispatchQueue.main.async { NSSound.beep() } }
+            if !isTyped { DispatchQueue.main.async { Beep.play() } }
         }
     }
 
@@ -293,8 +310,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let mayNotify { connection.send(.notices(mayNotify)) }
     }
 
-    /// The workspace takes the window with its first screen, so nothing is
-    /// drawn for a server that turns out to speak another version.
+    /// The workspace takes the window once the server has said how it looks,
+    /// so nothing is drawn for one that turns out to speak another version.
     private func receive(_ message: FromServer) {
         switch message {
         case .preview(let files):
@@ -306,6 +323,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case .tabsChanged: return spotlight.tabsChanged()
         case .commands(let commands):
             actions.commands = commands
+            workspace.commands = commands
             return menuBar.show(commands, keys: KeyTable.current)
         case .openView(let viewing): return missionControl.open(viewing)
         case .closeViews: return missionControl.closed()
@@ -332,41 +350,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // What is up shows its keys as they are pressed now.
             if let boxes { workspace.take(.boxes(boxes)) }
             return showMission()
-        case .screen(let screen) where window.contentView !== workspace: look(at: screen)
-        case .screen(let screen):
-            look(at: screen)
-            return workspace.take(message)
+        case .look where window.contentView !== workspace: break
+        case .look:
+            workspace.take(message)
+            return showMission()
         default: return workspace.take(message)
         }
-        // In the window first, whose title and appearance the screen sets.
+        // In the window first, whose appearance it sets.
         window.contentView = workspace
         workspace.take(message)
         window.makeFirstResponder(workspace)
         workspace.focusChanged()
-        sendUnsent()
-        openChosen()
         if let server { actions.connect(to: server) }
     }
 
     /// The server speaks the app's version of both protocols.
     private func welcomed() { (upgrades, wasAppUpdated) = (0, false) }
 
-    private func look(at screen: Screen) {
-        actions.inFront = Actions.InFront(screen)
-    }
 
     private func preview(_ files: [String]) {
         quickLook.show(files.map { URL(filePath: $0) }, over: window)
     }
 
     private func showMission() {
-        mission.show(shownMission, theme: workspace.cellPainter.theme)
+        mission.show(shownMission, theme: workspace.painter.theme)
         mission.show(boxes)
     }
 
     private func send(_ message: ToServer) {
         // The menu of what is chosen in the app's own window is the app's.
-        if case .run("context-menu") = message, missionControl.inFront != nil {
+        if case .run("context-menu", _) = message, missionControl.inFront != nil {
             return missionControl.press(Key(.function(10), Mods(shift: true)))
         }
         if case .run = message { lastRun = .now }

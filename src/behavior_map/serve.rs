@@ -58,7 +58,7 @@ pub fn by_you(ctx: &mut dyn Ctx, client: ClientId, toggle: bool) {
         return;
     };
     if toggle && let Some(view) = open_in(ctx, tab) {
-        if !ctx.uncover(client, view) {
+        if !ctx.shows_again(client, view) {
             crate::views::Views::close_view(ctx, view);
         }
         return;

@@ -1108,6 +1108,13 @@ impl Pane {
         }
     }
 
+    /// Whether `pattern` matches anywhere in the history or on the screen.
+    pub fn has(&self, pattern: &str) -> bool {
+        let top = GridPoint::new(self.term.topmost_line(), Column(0));
+        let next = |s: &mut _| (self.term).search_next(s, top, SearchWay::Right, Side::Left, None);
+        RegexSearch::new(pattern).is_ok_and(|mut s| next(&mut s).is_some())
+    }
+
     /// Copy mode brought up on the last match of `pattern` from the bottom
     /// of the screen up, smart case as `copy_search`, its cursor there and
     /// the match selected (M-j's picker's "Go to the match"). Gives

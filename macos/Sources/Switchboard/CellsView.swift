@@ -1,10 +1,10 @@
 import AppKit
 import SwitchboardKit
 
-/// A box of a kind of its own (autopilot's settings, a key to find) over
-/// mission control, in the cells the server drew it in.
+/// A box of a kind of its own (autopilot's settings, the coordinator, a
+/// picture shown full size), in the cells the server drew it in.
 final class CellsView: NSView, ComposingBox {
-    private let painter: CellPainter
+    var painter: CellPainter { didSet { needsDisplay = true } }
     private let pictures: Pictures
     private let act: (Mouse) -> Void
     private var cells: Cells

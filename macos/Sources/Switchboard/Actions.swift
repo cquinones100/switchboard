@@ -4,23 +4,18 @@ import SwitchboardKit
 
 /// What the app does over the core protocol: its palette, the form an action
 /// that needs more is asked for in, the server's questions as sheets, and what
-/// comes of an action. The window under them is still drawn over the native
-/// connection, which also runs the commands that are no action of the core
-/// protocol's yet.
+/// comes of an action. The window under them draws the panes from the same
+/// connection (`shown`); the native one runs the commands that are no action
+/// of the core protocol's yet.
 final class Actions {
-    /// What the window has in front, as the server last drew it.
+    /// What the window has in front, and the panes on its screen.
     struct InFront: Equatable {
         var tab: Core.TabId?
         /// None while the app's own view has the keys: what is done to a pane
         /// isn't for the one under it, which a server's command closing the
         /// view would then end.
         var pane: Core.PaneId?
-
-        init(tab: Core.TabId? = nil, pane: Core.PaneId? = nil) { (self.tab, self.pane) = (tab, pane) }
-
-        init(_ screen: Screen) {
-            self.init(tab: screen.tab, pane: screen.view?.focused == true ? nil : screen.pane)
-        }
+        var panes: [Core.OnScreen] = []
     }
 
     /// What the app itself does for it.
@@ -41,6 +36,13 @@ final class Actions {
         let leaveMission: () -> Void
         /// What mission control shows has changed.
         let partsChanged: (Core.Parts) -> Void
+        /// The connection, as another is made and as the parts it follows
+        /// change.
+        let changed: (CoreClient?) -> Void
+        /// Some rows of a pane's screen changed.
+        let drew: (Core.PaneId, IndexSet) -> Void
+        /// Brings a tab to the front, or a pane of it.
+        let go: (Core.TabId, Core.PaneId?) -> Void
     }
 
     private let outside: Outside
@@ -150,10 +152,10 @@ final class Actions {
         delay = min(delay * 2, Self.longest)
     }
 
-    /// The panes are left out while the window is drawn over the native
-    /// connection, which gives them their sizes.
     private func look() {
-        client?.look(at: Core.Looking(tab: inFront.tab, focused: isWorkspaceInFront && NSApp.isActive))
+        client?.look(
+            at: Core.Looking(
+                tab: inFront.tab, focused: isWorkspaceInFront && NSApp.isActive, panes: inFront.panes))
     }
 
     private func take(_ told: CoreClient.Told) {
@@ -168,9 +170,11 @@ final class Actions {
                 delay = Self.shortest
                 outside.welcomed()
             }
+            outside.changed(client)
             if let parts = client?.parts, parts.hasViews { outside.partsChanged(parts) }
             updatePalette()
             askOffers()
+        case .drew(let pane, let rows): outside.drew(pane, rows)
         case .ask(let question):
             questions.append(question)
             showQuestion()
@@ -204,10 +208,9 @@ final class Actions {
         if let words = done.say ?? (done.copy == nil ? nil : "Copied") { say(words, isWrong: false) }
         if done.go != nil { outside.leaveMission() }
         switch done.go {
-        case .tab(let tab): outside.send(.open(tab: tab))
+        case .tab(let tab): outside.go(tab, nil)
         case .pane(let pane):
-            if let tab = client?.tab(of: pane) { outside.send(.open(tab: tab)) }
-            outside.send(.pane(pane))
+            if let tab = client?.tab(of: pane) ?? inFront.tab { outside.go(tab, pane) }
         case nil: break
         }
         if let url = done.open.flatMap(URL.init(string:)) { outside.openLink(url) }
@@ -405,15 +408,18 @@ final class Actions {
         guard let model = palette?.model else { return }
         model.light(row)
         // Its why is under the rows.
-        if row.whyNot != nil { return NSSound.beep() }
+        if row.whyNot != nil { return Beep.play() }
         let now = model.palette
         if !now.isKnown(row) {
             model.waiting = row.id
             return
         }
-        let form = now.form(for: row)
         closePalette()
-        if let form { return show(form, for: row.command) }
+        perform(row, in: now)
+    }
+
+    private func perform(_ row: Palette.Row, in now: Palette) {
+        if let form = now.form(for: row) { return show(form, for: row.command) }
         pick(row.command)
         switch row.does {
         case .action(let name, let on): client?.run(name, on: on)
@@ -470,8 +476,39 @@ final class Actions {
         if let command { outside.send(.picked(command)) }
     }
 
-    /// Runs a command over the native connection, which acts on what is in
-    /// front: what the palette was opened on, when something else came since.
+    /// The menu of what can be done to the tab in front, its PR, its ticket
+    /// and its note, under a button.
+    func openTabMenu(under view: NSView) {
+        guard let client, let tab = inFront.tab else { return Beep.play() }
+        let place = Palette.Place(tab: tab, pane: nil, holding: client.tab(tab))
+        let targets = place.targets.filter { $0 != .nothing }
+        var given: [Core.Target: [Core.Offer]] = [:]
+        for target in targets {
+            client.offers(on: target) { [weak self, weak view] offers in
+                given[target] = offers
+                guard let self, let view, view.window != nil, given.count == targets.count else { return }
+                var palette = Palette(at: place)
+                palette.update(
+                    commands: commands, keys: KeyTable.current, actions: client.actions,
+                    allowed: client.welcome?.actions ?? [], offers: given)
+                let menu = NSMenu()
+                menu.autoenablesItems = false
+                for row in palette.rows {
+                    guard case .action(_, let on) = row.does, on != .nothing else { continue }
+                    let item = ActionItem(row.key.isEmpty ? row.title : "\(row.title)  \(row.key)") { [weak self] in
+                        self?.perform(row, in: palette)
+                    }
+                    item.isEnabled = row.whyNot == nil
+                    item.toolTip = row.about
+                    menu.addItem(item)
+                }
+                menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.maxY + 4), in: view)
+            }
+        }
+    }
+
+    /// Runs a command over the native connection, on what the palette was
+    /// opened on.
     private func run(_ command: String, at place: Palette.Place) {
         // One no longer there would leave it to act on what is in front.
         if place.tab != inFront.tab || place.pane != inFront.pane {
@@ -481,9 +518,7 @@ final class Actions {
                 return say(why, isWrong: true)
             }
         }
-        if let tab = place.tab, tab != inFront.tab { outside.send(.open(tab: tab)) }
-        if let pane = place.pane, pane != inFront.pane { outside.send(.pane(pane)) }
-        outside.send(.run(command))
+        outside.send(.run(command, on: place.tab.map { On(tab: $0, pane: place.pane) }))
     }
 
     // MARK: A form
@@ -515,7 +550,7 @@ final class Actions {
         if let missing = model.form.missing {
             model.wrong = "\(missing.need.words) is needed."
             if let at = model.form.fields.firstIndex(of: missing) { model.form.focus = .field(at) }
-            return NSSound.beep()
+            return Beep.play()
         }
         guard let client else {
             model.wrong = Self.notAnswering
@@ -644,7 +679,7 @@ final class Actions {
         case .left where !isInField, .up where !isInField: model.move(by: -1)
         case .space where isInField: return false
         case .enter, .space:
-            if let given = model.answer { answer(given) } else { NSSound.beep() }
+            if let given = model.answer { answer(given) } else { Beep.play() }
         default: return false
         }
         return true

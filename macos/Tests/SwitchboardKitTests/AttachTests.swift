@@ -71,12 +71,14 @@ final class AttachTests: XCTestCase {
 
     private struct Late: Error { let what: String }
 
-    /// What a window attached to the server holds.
+    /// What a window attached to the server holds, over both protocols: its
+    /// own tab in front and arrangement of the panes.
     private final class Window {
         var connection: Connection?
-        var cells = Cells()
-        var screen: Screen?
-        var history: History?
+        var client: CoreClient?
+        var desk = Desk()
+        var isLight: Bool?
+        var did: [String] = []
         var keys: KeyTable?
         var commands: [Command] = []
         var palettes = 0
@@ -91,18 +93,53 @@ final class AttachTests: XCTestCase {
         var hellos = 0
 
         init(_ server: Server, home: URL, patience: Double = Connection.patience) {
+            self.server = server
             let size = GridSize(cols: 90, rows: 24, xpixel: 1440, ypixel: 840)
             connection = Connection(
                 to: server, size: size, home: home, patience: patience,
                 receive: { [weak self] in self?.take($0) }, end: { [weak self] in self?.end = $0 })
         }
 
+        private let server: Server
+        var on: On? { desk.on }
+        var shown: [Core.PaneId] { desk.arrangement?.shown ?? [] }
+
+        private func changed() {
+            guard let client, client.isReady else { return }
+            desk.hold(client.inOrder, client.panes)
+            if let on, on != here {
+                here = on
+                connection?.send(.here(on))
+            }
+            client.follow(shown)
+            client.look(
+                at: Core.Looking(
+                    tab: on?.tab, focused: true,
+                    panes: shown.map { Core.OnScreen(pane: $0, cols: 80 / shown.count, rows: 20) }))
+        }
+
+        private var here: On?
+
+        func arrange(_ change: (inout Arrangement) -> Void) {
+            desk.arrange(change)
+            changed()
+        }
+
         private func take(_ message: FromServer) {
             switch message {
-            case .screen(let screen):
-                self.screen = screen
-                _ = cells.take(screen)
-            case .history(let history): self.history = history
+            case .look(let isLight, _, _):
+                self.isLight = isLight
+                if client == nil {
+                    client = CoreClient(
+                        to: server, told: { [weak self] in if $0 == .changed { self?.changed() } }, end: { _ in })
+                }
+            case .go(let tab, let pane):
+                desk.go(to: tab, pane)
+                changed()
+            case .show(let tab, let pane, let place):
+                desk.show(pane, of: tab, place)
+                changed()
+            case .perform(let name): did.append(name)
             case .keys(let keys): self.keys = keys
             case .commands(let commands): self.commands = commands
             case .palette: palettes += 1
@@ -118,12 +155,14 @@ final class AttachTests: XCTestCase {
         }
 
         func shows(_ text: String) -> Bool {
-            cells.rows.contains { $0.map(\.text).joined().contains(text) }
+            shown.contains { pane in
+                client?.grid(of: pane)?.cells.rows.contains { $0.map(\.text).joined().contains(text) } == true
+            }
         }
 
         func type(_ text: String) {
-            for scalar in text.unicodeScalars { connection?.send(.key(Key(.char(scalar)))) }
-            connection?.send(.key(Key(.named("Enter"))))
+            for scalar in text.unicodeScalars { connection?.send(.key(Key(.char(scalar)), on: on)) }
+            connection?.send(.key(Key(.named("Enter")), on: on))
         }
     }
 
@@ -131,9 +170,9 @@ final class AttachTests: XCTestCase {
         let server = try startServer()
         let window = Window(server, home: home)
         try wait("a prompt") { window.shows("$") }
-        XCTAssertEqual(window.hellos, 0)
+        XCTAssertEqual(window.hellos, 1)
         XCTAssertNil(server.upgrade(to: nil, isStillTooOld: false))
-        try wait("the next build's hello") { window.hellos == 1 }
+        try wait("the next build's hello") { window.hellos == 2 }
         window.type("echo from''-here")
         try wait("the same connection") { window.shows("from-here") }
     }
@@ -144,11 +183,37 @@ final class AttachTests: XCTestCase {
         try wait("a prompt in each") { one.shows("$") && two.shows("$") }
         one.type("echo from''-one")
         try wait("what one typed") { one.shows("from-one") && two.shows("from-one") }
-        two.connection?.send(.paste("echo from''-two"))
+        two.connection?.send(.paste("echo from''-two", on: two.on))
         two.type("")
         try wait("what two pasted") { one.shows("from-two") }
-        XCTAssertEqual(one.screen?.light, false)
-        XCTAssertEqual(one.screen?.title?.isEmpty, false)
+        XCTAssertEqual(one.isLight, false)
+        // Each has a tab of its own in front.
+        one.connection?.send(.run("new-tab", on: one.on))
+        try wait("another tab") { one.on?.tab != two.on?.tab && one.shows("$") }
+        two.type("echo still''-here")
+        try wait("the other where it was") { two.shows("still-here") }
+        XCTAssertFalse(one.shows("still-here"))
+    }
+
+    func testASplitIsArrangedByTheAppThatMadeItAndOnlyListedInAnother() throws {
+        let server = try startServer()
+        let one = Window(server, home: home), two = Window(server, home: home)
+        try wait("a prompt in each") { one.shows("$") && two.shows("$") }
+        let first = try XCTUnwrap(one.on?.pane)
+        one.connection?.send(.run("split-right", on: one.on))
+        try wait("two panes") { one.shown.count == 2 && one.on?.pane != first }
+        let tab = try XCTUnwrap(two.on?.tab)
+        try wait("it listed") { two.client?.tab(tab)?.panes.count == 2 }
+        XCTAssertEqual(two.shown, [first])
+        one.type("echo in''-new")
+        try wait("what was typed in it") { one.shows("in-new") }
+        XCTAssertFalse(two.shows("in-new"))
+        // The keys that move among the panes are the app's to do.
+        one.connection?.send(.run("zoom", on: one.on))
+        try wait("the zoom") { one.did == ["zoom"] }
+        one.arrange { $0.takeOff($0.focused!) }
+        XCTAssertEqual(one.shown, [first])
+        XCTAssertEqual(one.client?.tab(tab)?.panes.count, 2, "left running")
     }
 
     func testTheMenuBarsCommandsAndTypedTextReachTheServer() throws {
@@ -170,13 +235,12 @@ final class AttachTests: XCTestCase {
         }
         let menus = CommandMenus(window.commands)
         XCTAssertTrue(menus.bar.contains { $0.title == "Tabs" })
-        for key in KeyMap.keys(typing: "echo 日本é''x") { window.connection?.send(.key(key)) }
-        window.connection?.send(.program(Key(.named("Enter"))))
-        try wait("the text") { window.cells.rows.contains { $0.map(\.text).joined().contains("本éx") } }
+        for key in KeyMap.keys(typing: "echo 日本é''x") { window.connection?.send(.key(key, on: window.on)) }
+        window.connection?.send(.program(Key(.named("Enter")), on: window.on))
+        try wait("the text") { window.shows("本éx") }
         window.connection?.send(.commands)
-        window.connection?.send(.copy)
-        window.connection?.send(.run("split-right"))
-        try wait("two panes") { window.screen?.panes.count == 2 }
+        window.connection?.send(.run("split-right", on: window.on))
+        try wait("two panes") { window.shown.count == 2 }
     }
 
     func testADropIsTypedAFileIsPreviewedAndSpotlightIsOff() throws {
@@ -186,11 +250,11 @@ final class AttachTests: XCTestCase {
         try wait("the setting") { window.isSpotlightOn == false }
         XCTAssertNil(server.notes([]))
         XCTAssertEqual(server.tabs()?.count, 1)
-        let area = try XCTUnwrap(window.screen?.panes.first)
-        window.connection?.send(.paste("echo "))
+        let pane = try XCTUnwrap(window.on?.pane)
+        window.connection?.send(.paste("echo ", on: window.on))
         let file = home.appending(path: "it's a drop.png")
         try Data("not much of one".utf8).write(to: file)
-        XCTAssertTrue(server.paste(try XCTUnwrap(Drops.typed([file])), into: area.pane))
+        XCTAssertTrue(server.paste(try XCTUnwrap(Drops.typed([file])), into: pane))
         window.type("")
         try wait("the path as the shell reads it") { window.shows("/it's a drop.png") }
         XCTAssertNotNil(
@@ -200,29 +264,58 @@ final class AttachTests: XCTestCase {
         try wait("the file") { window.previewed == [file.path] }
     }
 
-    func testAPaneScrollsAndTheServerFollows() throws {
+    func testATicketTheTabIsPutOnLaterIsHeld() throws {
+        let server = try startServer()
+        let window = Window(server, home: home)
+        try wait("a prompt") { window.shows("$") }
+        let client = try XCTUnwrap(window.client), pane = try XCTUnwrap(window.on?.pane)
+        let issues = home.appending(path: ".cache/switchboard/ticket-view/issues/acme/notes")
+        try FileManager.default.createDirectory(at: issues, withIntermediateDirectories: true)
+        try #"{"number":163,"title":"Time it","body":"Today.","state":"open"}"#
+            .write(to: issues.appending(path: "163.json"), atomically: true, encoding: .utf8)
+        let set = ["set", "-t", "%\(pane)", "@tab_ticket", "acme/notes#163"]
+        XCTAssertNotNil(output(of: server.binary, set, environment: server.environment, seconds: 30))
+        try wait("the ticket") { client.ticket("acme/notes#163") != nil }
+    }
+
+    func testAPanesHistoryIsReadAndCopiedInTheApp() throws {
         let server = try startServer()
         let window = Window(server, home: home)
         try wait("a prompt") { window.shows("$") }
         window.type("seq 1 200; echo do''ne")
         try wait("the rows") { window.shows("done") }
-        let area = try XCTUnwrap(window.screen?.panes.first)
-        XCTAssertTrue(area.scrolls)
-        var scroll = PaneScroll(pane: area.pane)
-        XCTAssertNil(scroll.move(back: 3.5))
-        window.connection?.send(.scroll(pane: area.pane, rows: 0))
-        try wait("the pane's rows") { window.history != nil }
-        let live = try XCTUnwrap(window.history)
-        let rows = try XCTUnwrap(scroll.take(live, isAnswering: true))
-        window.connection?.send(.scroll(pane: area.pane, rows: rows))
-        try wait("the pane 4 rows back") { window.history?.top == live.live - 4 }
-        XCTAssertNil(scroll.take(try XCTUnwrap(window.history), isAnswering: true))
-        XCTAssertEqual(scroll.position, Double(live.live) - 3.5)
-        // The numbers follow one another in the rows it was given.
-        let given = Cells(try XCTUnwrap(window.history), cols: area.cols).rows
-            .compactMap { Int($0.map(\.text).joined().trimmingCharacters(in: .whitespaces)) }
-        XCTAssertGreaterThan(given.count, area.rows)
-        XCTAssertEqual(given, Array(given[0]..<given[0] + given.count))
+        let client = try XCTUnwrap(window.client), pane = try XCTUnwrap(window.on?.pane)
+        try wait("its history") { (client.grid(of: pane)?.history ?? 0) > 150 }
+        var text = PaneText(try XCTUnwrap(client.grid(of: pane)))
+        XCTAssertFalse(text.grid.takesMouse)
+        text.move(back: 30.5)
+        var isRead = false
+        client.history(of: pane, try XCTUnwrap(text.wanted)) { take in
+            take(&text)
+            isRead = true
+        }
+        try wait("the rows in view") { isRead }
+        XCTAssertNil(text.wanted)
+        // The numbers follow one another.
+        let row = Int(text.position)
+        let number = { (row: Int) in
+            Int(text.line(row)?.cells.map(\.text).joined().trimmingCharacters(in: .whitespaces) ?? "")
+        }
+        let first = try XCTUnwrap(number(row))
+        XCTAssertEqual((0..<10).map { number(row + $0) }, (0..<10).map { first + $0 })
+        // From the history on to the screen, as it is copied.
+        var selection = Selection(at: .init(row: row, col: 0), by: .line, in: text)
+        selection.extend(to: .init(row: row + 25, col: 0), in: text)
+        for rows in text.missing(for: selection) {
+            isRead = false
+            client.history(of: pane, rows) { take in
+                take(&text)
+                isRead = true
+            }
+            try wait("the rows selected") { isRead }
+        }
+        XCTAssertEqual(
+            text.text(of: selection), (0...25).map { String(first + $0) }.joined(separator: "\n"))
     }
 
     func testABoxIsDescribedAndMissionControlIsTheAppsToOpen() throws {
@@ -230,25 +323,25 @@ final class AttachTests: XCTestCase {
         let window = Window(server, home: home)
         try wait("a prompt") { window.shows("$") }
         // The palette is the app's own.
-        window.connection?.send(.key(Key(.char("p"), Mods(alt: true))))
+        window.connection?.send(.key(Key(.char("p"), Mods(alt: true)), on: window.on))
         try wait("the palette asked for") { window.palettes == 1 }
         XCTAssertEqual(window.boxes?.shown.isEmpty ?? true, true)
-        window.connection?.send(.run("sidebar-repo"))
-        try wait("a list") {
-            if case .list(let list) = window.boxes?.shown.first?.what { !list.rows.isEmpty } else { false }
+        window.connection?.send(.menu(tab: try XCTUnwrap(window.on).tab))
+        try wait("a menu") {
+            if case .menu = window.boxes?.shown.first?.what { true } else { false }
         }
-        let list = try XCTUnwrap(window.boxes?.shown.first)
-        window.connection?.send(.act(box: list.id, .close))
+        let menu = try XCTUnwrap(window.boxes?.shown.first)
+        window.connection?.send(.act(box: menu.id, .close))
         try wait("it closed") { window.boxes?.shown.isEmpty == true }
 
-        window.connection?.send(.key(Key(.char(" "), Mods(alt: true))))
+        window.connection?.send(.key(Key(.char(" "), Mods(alt: true)), on: window.on))
         try wait("mission control asked for") { window.opened == [Viewing(view: "tabs")] }
         window.connection?.send(.viewing(Viewing(view: "settings", filter: "sidebar")))
-        window.connection?.send(.key(Key(.char(" "), Mods(alt: true))))
+        window.connection?.send(.key(Key(.char(" "), Mods(alt: true)), on: window.on))
         try wait("it closed") { window.closes == 1 }
         XCTAssertNil(window.mission)
-        window.connection?.send(.closedViews)
-        window.connection?.send(.key(Key(.char(" "), Mods(alt: true))))
+        window.connection?.send(.viewing(nil))
+        window.connection?.send(.key(Key(.char(" "), Mods(alt: true)), on: window.on))
         try wait("it opened again, the connection still there") { window.opened.count == 2 }
     }
 
@@ -272,7 +365,7 @@ final class AttachTests: XCTestCase {
             case .takeDown(let id): questions.removeAll { $0.id == id }
             case .done(let now): done.append(now)
             case .refused(let why): refused.append(why)
-            case .changed, .show, .copy, .read: break
+            case .changed, .drew, .show, .copy, .read: break
             }
         }
 
@@ -285,15 +378,15 @@ final class AttachTests: XCTestCase {
         let window = Window(server, home: home)
         try wait("a prompt") { window.shows("$") && !window.commands.isEmpty }
         // The last tab's closing would end the workspace.
-        let first = window.screen?.tab
-        window.connection?.send(.run("new-tab"))
-        try wait("another tab") { window.screen?.tab != first && window.shows("$") }
+        let first = window.on?.tab
+        window.connection?.send(.run("new-tab", on: window.on))
+        try wait("another tab") { window.on?.tab != first && window.shows("$") }
         let front = Front(server)
         try wait("the tab") {
-            front.client?.welcome != nil && window.screen?.tab.flatMap { front.client?.tab($0) } != nil
+            front.client?.welcome != nil && window.on.flatMap { front.client?.tab($0.tab) } != nil
         }
         let client = try XCTUnwrap(front.client)
-        let tab = try XCTUnwrap(window.screen?.tab), pane = try XCTUnwrap(window.screen?.pane)
+        let tab = try XCTUnwrap(window.on?.tab), pane = try XCTUnwrap(window.on?.pane)
         client.look(at: Core.Looking(tab: tab, focused: true))
 
         var palette = Palette(at: Palette.Place(tab: tab, pane: pane, holding: client.tab(tab)))
@@ -354,7 +447,7 @@ final class AttachTests: XCTestCase {
         let front = Front(server)
         try wait("a welcome") { front.client?.welcome != nil }
         let client = try XCTUnwrap(front.client)
-        client.look(at: Core.Looking(tab: window.screen?.tab, focused: true))
+        client.look(at: Core.Looking(tab: window.on?.tab, focused: true))
         client.run("pair-phone", on: .nothing, given: ["device": ["iPhone"]])
         try wait("the question and its job") {
             !front.questions.isEmpty && client.underWay.count == 1
@@ -414,7 +507,7 @@ final class AttachTests: XCTestCase {
         let window = Window(server, home: home)
         try wait("the end") { window.end != nil }
         XCTAssertEqual(window.end, .serverTooOld)
-        XCTAssertNil(window.screen)
+        XCTAssertNil(window.client)
         XCTAssertEqual(
             Status.after(
                 .serverTooOld, wasUpgraded: false, wasAppUpdated: false, isRelease: true
@@ -430,13 +523,13 @@ final class AttachTests: XCTestCase {
     }
 
     func testAServerOfAnotherVersionIsSaidAndNothingAfterIt() throws {
-        let hello = #"{"Native":{"Hello":{"version":9}}}"#
+        let hello = #"{"Native":{"Hello":{"version":10}}}"#
         let server = try oldServer(
             #"printf '\002\000\000\000\0\#(String(hello.count, radix: 8))%s' '\#(hello)' "#
                 + #"| exec /usr/bin/nc -lU "$SWITCHBOARD_STATE_DIR/sock""#)
         let window = Window(server, home: home)
         try wait("the end") { window.end != nil }
-        let other = Connection.End.otherVersion(9, speaks: Wire.version)
+        let other = Connection.End.otherVersion(10, speaks: Wire.version)
         XCTAssertEqual(window.end, other)
         XCTAssertEqual(
             Status.after(other, wasUpgraded: false, wasAppUpdated: false, isRelease: true).remedy,

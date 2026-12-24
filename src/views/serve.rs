@@ -496,21 +496,25 @@ impl Views {
         let Some((pane, tab, _)) = Self::here(ctx, client) else {
             return;
         };
-        if let Some(open) = self.marked_in(ctx, tab, PR_VIEW) {
-            // One under the client's own view of the ticket comes back.
-            if !ctx.uncover(client, open) {
-                ctx.kill_pane(open);
-            }
+        if ctx.close_app_view(client, tab, Some(commands::PR_VIEW)) {
             return;
         }
-        if ctx.close_app_view(client, tab, Some(commands::PR_VIEW)) {
+        // One a terminal alone shows is no reason for the client to show
+        // it, which draws its own.
+        let open = self.marked_in(ctx, tab, PR_VIEW);
+        if let Some(open) = open.filter(|p| !ctx.is_off_the_app(*p)) {
+            if !ctx.shows_again(client, open) {
+                ctx.kill_pane(open);
+            }
             return;
         }
         // The work's, never Notes' beside it, which runs in your home.
         let dir = Self::side_dir(ctx, tab, pane);
         let pane = Self::work_pane(ctx, tab, pane);
         // A branch with no PR has its CI, which only the pane shows.
-        if ctx.open_app_view(client, tab, pane, None) {
+        if ctx.open_app_view(client, tab, pane, None)
+            || open.is_some_and(|open| ctx.shows_again(client, open))
+        {
             return;
         }
         self.open_pr_view(ctx, tab, pane, &dir);
@@ -676,13 +680,14 @@ impl Views {
         let dir = Self::side_dir(ctx, tab, pane);
         // Closed as M-w closes a pane: a shell in its place when it is the
         // tab's last, so the tab and the ticket chosen for it stay.
-        if let Some(open) = self.marked_in(ctx, tab, TICKET_VIEW) {
-            if !ctx.uncover(client, open) {
-                Self::close_view(ctx, open);
-            }
+        if ctx.close_app_view(client, tab, Some(commands::TICKET_VIEW)) {
             return;
         }
-        if ctx.close_app_view(client, tab, Some(commands::TICKET_VIEW)) {
+        let open = self.marked_in(ctx, tab, TICKET_VIEW);
+        if let Some(open) = open.filter(|p| !ctx.is_off_the_app(*p)) {
+            if !ctx.shows_again(client, open) {
+                Self::close_view(ctx, open);
+            }
             return;
         }
         // The picker lists the tickets of the repository's source
@@ -694,6 +699,9 @@ impl Views {
             .tab_ticket_at(ctx, tab, &dir)
             .filter(|f| f.source().is_on() || !picks);
         let Some(found) = found else {
+            if open.is_some_and(|open| ctx.shows_again(client, open)) {
+                return;
+            }
             if picks {
                 self.choose_ticket(ctx, client, tab, true);
             } else if let Some(said) = source.off_said() {
@@ -712,6 +720,9 @@ impl Views {
         let anchor = Self::work_pane(ctx, tab, pane);
         let is_project = matches!(found, Ticket::Project(_));
         if !is_project && ctx.open_app_view(client, tab, anchor, Some(found.arg())) {
+            return;
+        }
+        if open.is_some_and(|open| ctx.shows_again(client, open)) {
             return;
         }
         self.open_ticket_view(ctx, anchor, found);

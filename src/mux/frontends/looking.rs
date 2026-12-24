@@ -2,12 +2,15 @@
 //!
 //! A tab in front of a frontend whose window has the focus is being looked
 //! at: seen a moment later, as a terminal's is (`Server::agent_seen`), its
-//! notifications held back. The macOS app's window is looked at and used as
-//! the native client it is while it names no panes. A pane on two screens is one program with one
-//! size, so it takes the one of the screen used last, and goes back to its
-//! tab's once a terminal showing it is used, or no frontend shows it.
+//! notifications held back. The macOS app's keys come over the native
+//! connection, which counts as using it (`frontends_app_used`). A pane on two
+//! screens is one program with one size, so it takes the one of the screen
+//! used last, and goes back to its tab's once a terminal showing it is used.
+//! One a frontend no longer shows (its tab left, another pane zoomed) keeps
+//! the size it had there until a terminal shows it, or the frontend goes, so
+//! its program and its rows are left as they were for when it is back.
 
-use switchboard_protocol::frontend::Looking;
+use switchboard_protocol::frontend::{Frontend, Looking};
 use switchboard_protocol::input::{self as wire, Input};
 
 use super::limits::{self, Audience};
@@ -82,9 +85,7 @@ impl Server {
         c.used = Some(now);
         let looking = c.looking.clone();
         let is_here = c.on_the_computer();
-        // The keys of the app's window come as a native client's; that its
-        // tab in front changed isn't someone there.
-        if is_here && !self.frontend_draws_natively(id) {
+        if is_here {
             let watch = self.part_mut::<crate::presence::Watch>();
             (watch.last_input, watch.typed) = (now, true);
         }
@@ -104,7 +105,9 @@ impl Server {
         let was = connections
             .get_mut(&id)
             .and_then(|c| c.looking.replace(looking.clone()));
-        if is_focused {
+        // The app also says what nobody there did, as a pane that closed.
+        let has_come = was.as_ref().is_none_or(|w| !w.focused);
+        if is_focused && (has_come || !self.frontend_is_the_app(id)) {
             self.frontend_used(id);
         }
         // Seen once it has been there a moment, as a terminal's is.
@@ -116,6 +119,44 @@ impl Server {
         }
         self.frontend_sizes_again(was.as_ref());
         self.frontend_sizes_again(Some(&looking));
+        let has_moved = was.map(|w| w.tab) != Some(looking.tab);
+        if has_moved {
+            self.rest_browser_views();
+        }
+        // A page waits for the tab to be looked at.
+        if let Some(tab) = front.filter(|_| has_moved || (is_focused && has_come)) {
+            self.beside_shown(tab);
+        }
+    }
+
+    /// The app's window was used: what it shows takes its size.
+    pub(in crate::mux) fn frontends_app_used(&mut self) {
+        let now = std::time::Instant::now();
+        let connections = &mut self.part_mut::<Frontends>().connections;
+        let mut apps = Vec::new();
+        for c in connections.values_mut() {
+            if c.frontend == Frontend::Mac {
+                c.used = Some(now);
+                apps.extend(c.looking.clone());
+            }
+        }
+        for looking in apps {
+            self.frontend_sizes_again(Some(&looking));
+        }
+    }
+
+    /// The tabs in front in the app's windows.
+    pub(in crate::mux) fn app_fronts(&self) -> Vec<TabId> {
+        let connections = self.part::<Frontends>().connections.values();
+        let apps = connections.filter(|c| c.frontend == Frontend::Mac);
+        let tabs = apps.filter_map(|c| c.looking.as_ref()?.tab.as_ref());
+        tabs.map(|tab| TabId(tab.0)).collect()
+    }
+
+    /// Whether a pane is on the screen of an app's window.
+    pub(crate) fn app_shows(&self, pane: PaneId) -> bool {
+        let mut connections = self.part::<Frontends>().connections.values();
+        connections.any(|c| c.frontend == Frontend::Mac && c.shows(pane).is_some())
     }
 
     /// Whether a frontend on the computer, not a phone, is connected.
@@ -137,10 +178,7 @@ impl Server {
     }
 
     fn frontends_at(&self, tab: TabId) -> impl Iterator<Item = &Connection> {
-        let connections = self.part::<Frontends>().connections.iter();
-        // The macOS app's window is a native client, looked at as one.
-        let connections = connections.filter(|(id, _)| !self.frontend_draws_natively(**id));
-        let connections = connections.map(|(_, c)| c);
+        let connections = self.part::<Frontends>().connections.values();
         connections.filter(move |c| {
             let has_it = |l: &Looking| l.focused && l.tab.as_ref().is_some_and(|t| t.0 == tab.0);
             c.looking.as_ref().is_some_and(has_it) && self.sees_tab(c.audience(), tab)
@@ -159,25 +197,18 @@ impl Server {
         let tab = self.panes.get(&pane).map(|slot| slot.tab);
         let shown = tab.filter(|tab| {
             let tab = self.tabs.get(tab);
-            tab.is_some_and(|t| !t.zoomed || t.active == pane)
+            tab.is_some_and(|t| {
+                let (active, _, zoomed) = self.shared_pane(t);
+                t.layout.contains(pane) && (!zoomed || active == pane)
+            })
         });
-        let session = shown
-            .and_then(|tab| Some((tab, self.session_of_tab(tab)?)))
-            .filter(|(tab, session)| session.current == *tab)
-            .map(|(_, session)| session.name.clone());
-        self.clients
-            .values()
-            .filter(move |c| Some(&c.session) == session.as_ref())
+        let terminals = self.clients.values().filter(|c| c.native.is_none());
+        terminals.filter(move |c| shown.is_some() && self.front_tab(c) == shown)
     }
 
-    /// Whether a connection is the macOS app's while its panes are drawn over
-    /// the native connection, so it names none.
-    pub(super) fn frontend_draws_natively(&self, id: ConnectionId) -> bool {
+    pub(super) fn frontend_is_the_app(&self, id: ConnectionId) -> bool {
         let connection = self.part::<Frontends>().connections.get(&id);
-        connection.is_some_and(|c| {
-            let names_panes = c.looking.as_ref().is_some_and(|l| !l.panes.is_empty());
-            c.frontend == switchboard_protocol::frontend::Frontend::Mac && !names_panes
-        })
+        connection.is_some_and(|c| c.frontend == Frontend::Mac)
     }
 
     /// Whether a pane is on the screen of a frontend other than `asking`,
@@ -196,20 +227,25 @@ impl Server {
     }
 
     /// The size a frontend gives a pane, when it was used after every
-    /// terminal showing the pane, remembered so it goes back to its tab's.
+    /// terminal showing the pane, remembered so it goes back to its tab's; the
+    /// one it last had there while nothing shows it.
     pub(in crate::mux) fn frontend_size(&mut self, pane: PaneId) -> Option<(u16, u16)> {
         let connections = self.part::<Frontends>().connections.values();
         // The phone's screen of a pane is drawn at the pane's own size.
         let here = connections.filter(|c| c.on_the_computer());
         let shown = here.filter_map(|c| Some((c.used, c.shows(pane)?)));
-        let (used, size) = shown.max_by_key(|(used, _)| *used)?;
+        let Some((used, size)) = shown.max_by_key(|(used, _)| *used) else {
+            let kept = self.part::<Frontends>().sized.get(&pane).copied();
+            let is_off = self.terminals_showing(pane).next().is_none();
+            return kept.filter(|_| is_off && self.frontend_is_here());
+        };
         let is_last = self
             .terminals_showing(pane)
             .all(|c| used.is_some_and(|used| c.activity < used));
         if !is_last {
             return None;
         }
-        self.part_mut::<Frontends>().sized.insert(pane);
+        self.part_mut::<Frontends>().sized.insert(pane, size);
         Some(size)
     }
 
@@ -222,9 +258,14 @@ impl Server {
     /// A terminal was used: the panes it shows at a frontend's size go back
     /// to its own.
     pub(in crate::mux) fn frontends_terminal_used(&mut self) {
+        self.frontends_sizes_kept();
+    }
+
+    /// Sizes every pane at a frontend's size again.
+    pub(super) fn frontends_sizes_kept(&mut self) {
         let sized = &self.part::<Frontends>().sized;
         if !sized.is_empty() {
-            self.frontends_size(sized.iter().copied().collect());
+            self.frontends_size(sized.keys().copied().collect());
         }
     }
 
@@ -235,11 +276,13 @@ impl Server {
             let sized = &mut self.part_mut::<Frontends>().sized;
             match size {
                 Some((cols, rows)) => {
-                    if let Some(slot) = self.panes.get_mut(&pane) {
-                        slot.pane.resize(cols, rows);
-                    }
+                    let slot = self.panes.get_mut(&pane);
+                    let Some(slot) = slot.filter(|s| s.pane.size() != (cols, rows)) else {
+                        continue;
+                    };
+                    slot.pane.resize(cols, rows);
                 }
-                None if sized.remove(&pane) => {
+                None if sized.remove(&pane).is_some() => {
                     if let Some(tab) = tab {
                         self.relayout(tab);
                     }
@@ -317,6 +360,18 @@ impl Server {
         }
     }
 
+    /// Has the apps showing a pane's page read it again where it is, which
+    /// is counted as each says it opened it.
+    pub(crate) fn page_again(&mut self, pane: PaneId) {
+        #[cfg(feature = "browser")]
+        for c in self.part_mut::<Frontends>().connections.values_mut() {
+            c.pages.remove(&pane);
+        }
+        for c in self.clients.values() {
+            crate::mux::native::tell_page_again(c, pane);
+        }
+    }
+
     #[cfg(not(feature = "browser"))]
     pub(super) fn frontend_page(&mut self, _: ConnectionId, _: PaneId, _address: &str) {}
 
@@ -325,6 +380,10 @@ impl Server {
     pub(super) fn frontend_goes(&mut self, pane: PaneId, typed: &str) -> Result<(), String> {
         use crate::browser::address;
         let to = address::go(typed, &address::search_page())?;
+        // There already, it is read again.
+        if self.page_in(pane).as_deref() == Some(to.url()) {
+            self.page_again(pane);
+        }
         self.page_moved(pane, to.url(), false);
         Ok(())
     }

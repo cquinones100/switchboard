@@ -1,14 +1,18 @@
 import Foundation
 
 /// The app as a frontend of the core protocol, on a connection of its own
-/// beside the native one: the parts it follows (the actions, the jobs, and
-/// what mission control shows) as they stand, and what it asks and runs, each answered once.
+/// beside the native one: the parts it follows (the actions, the tabs, their
+/// panes, what their Claudes ask, the screens shown, the jobs, and what
+/// mission control shows) as they stand, and what it asks and runs, each
+/// answered once.
 /// Everything here is the main queue's.
 public final class CoreClient {
     /// What the server tells the app to do or to show.
     public enum Told: Equatable {
         /// The parts, or what the connection may do, have changed.
         case changed
+        /// These rows of a pane's screen, its cursor or its pictures have.
+        case drew(Core.PaneId, IndexSet)
         case ask(Core.Question)
         case takeDown(Core.QuestionId)
         case done(Core.Done)
@@ -22,8 +26,16 @@ public final class CoreClient {
     public private(set) var welcome: Core.Welcome?
     /// The actions the connection may run.
     public private(set) var actions: [Core.Action] = []
-    /// What mission control shows.
+    /// What mission control shows, the tabs, prompts, PRs and tickets that the
+    /// workspace shows too among it.
     public private(set) var parts = Core.Parts()
+    private var hasTabs = false
+    private var held: [Core.PaneId: Core.Pane]?
+    private var grids: [Core.PaneId: PaneGrid] = [:]
+    /// The panes whose screens it asked to be sent.
+    private var followed: [Core.PaneId] = []
+    /// The asks to follow panes, which are answered only when refused.
+    private var following: Set<Core.RequestId> = []
     private var jobs: [Core.Job] = []
     /// As each was last sent, a PR but for when it was read.
     private var prs: [Core.PrId: Core.Pr] = [:]
@@ -43,6 +55,7 @@ public final class CoreClient {
 
     /// Said of an action the server went before answering.
     public static let lost = "The server went before it answered, so this may not have run."
+    static let away = "The server isn't answering, so this didn't run."
     /// Whether an action, or a yes to one, isn't answered yet.
     public var isWaiting: Bool { !ran.isEmpty }
 
@@ -62,8 +75,7 @@ public final class CoreClient {
         send(
             .hello(
                 Core.Hello(
-                    frontend: .mac, version: Core.version,
-                    parts: [.actions, .tabs, .jobs, .prompts, .prs, .tickets, .views, .settings], last: nil)))
+                    frontend: .mac, version: Core.version, parts: Self.parts, last: nil)))
         socket.start()
         DispatchQueue.main.asyncAfter(deadline: .now() + patience) { [weak self] in
             guard let self, welcome == nil else { return }
@@ -90,15 +102,84 @@ public final class CoreClient {
         end(why)
     }
 
+    private static let parts: [Core.Part] = [.actions, .tabs, .panes, .prompts, .prs, .tickets, .jobs, .views, .settings]
+
     private func send(_ message: Core.FrontendMessage) {
         socket?.send { try Core.frame(message) }
     }
 
     // MARK: What the app says
 
+    /// Whether it has been sent the tabs and the panes there are.
+    public var isReady: Bool { hasTabs && held != nil }
+    /// The tabs, by their numbers.
+    public var inOrder: [Core.Tab] { parts.tabs.values.sorted { $0.number < $1.number } }
+    public var panes: [Core.PaneId: Core.Pane] { held ?? [:] }
     public func tab(_ id: Core.TabId) -> Core.Tab? { parts.tabs[id] }
-    public func tab(of pane: Core.PaneId) -> Core.TabId? {
-        parts.tabs.values.first { $0.panes.contains(pane) }?.id
+    public func tab(of pane: Core.PaneId) -> Core.TabId? { panes[pane]?.tab }
+    public func pr(_ id: Core.PrId) -> Core.Pr? { parts.prs[id] }
+    public func ticket(_ id: Core.TicketId) -> Core.Ticket? { parts.tickets[id] }
+    public func grid(of pane: Core.PaneId) -> PaneGrid? { grids[pane] }
+    /// What the Claude in a pane asks.
+    public func prompt(in pane: Core.PaneId) -> Core.Prompt? {
+        panes[pane]?.prompt.flatMap { parts.prompts[$0] } ?? parts.prompts.values.first { $0.pane == pane }
+    }
+
+    /// Has these panes' screens sent as they change, in place of the ones
+    /// before. One the server doesn't list, not yet or no more, would have
+    /// the lot refused.
+    public func follow(_ panes: [Core.PaneId]) {
+        guard isReady else { return }
+        let panes = panes.filter { self.panes[$0] != nil }
+        if panes == followed { return }
+        followed = panes
+        grids = grids.filter { panes.contains($0.key) }
+        let request = next()
+        following.insert(request)
+        send(.follow(request: request, parts: Self.parts + panes.map(Core.Part.grid)))
+    }
+
+    /// Reads rows of a pane's history into its text.
+    public func history(
+        of pane: Core.PaneId, _ rows: Range<Int>, _ came: @escaping (@escaping (inout PaneText) -> Void) -> Void
+    ) {
+        let request = next()
+        asked[request] = { reply in
+            came { text in
+                if case .history(_, let total, let lines) = reply, total >= rows.lowerBound {
+                    text.take(rows.lowerBound..<min(rows.upperBound, total), lines, total: total)
+                }
+            }
+        }
+        send(
+            .ask(
+                request: request,
+                wanted: .history(pane: pane, first: rows.lowerBound, rows: rows.count)))
+    }
+
+    /// A picture's file; `nil` for one that has gone.
+    public func picture(_ id: Core.PictureId, _ came: @escaping (Data?) -> Void) {
+        let request = next()
+        asked[request] = { reply in
+            guard case .picture(_, _, let data) = reply else { return came(nil) }
+            came(Data(base64Encoded: data))
+        }
+        send(.ask(request: request, wanted: .picture(id)))
+    }
+
+    /// For the program in a pane.
+    public func give(_ key: Key, to pane: Core.PaneId) {
+        let (code, held) = key.core
+        send(.input(pane: pane, input: .key(code, held: held)))
+    }
+
+    public func give(_ mouse: Mouse, to pane: Core.PaneId) {
+        send(.input(pane: pane, input: .mouse(mouse.core)))
+    }
+
+    /// The app's own view of a pane's page went to an address.
+    public func went(to address: String, in pane: Core.PaneId) {
+        send(.page(pane: pane, address: address))
     }
 
     /// The jobs under way that this app started.
@@ -147,6 +228,10 @@ public final class CoreClient {
         _ action: String, on: Core.Target, given: [String: [String]] = [:],
         came: @escaping (Core.Outcome) -> Bool = { _ in false }
     ) {
+        if socket == nil {
+            if !came(.refused(why: Self.away)) { told(.refused(Self.away)) }
+            return
+        }
         let request = next()
         ran[request] = came
         send(.run(Core.Run(request: request, action: action, on: on, given: given)))
@@ -203,16 +288,25 @@ public final class CoreClient {
             parts.listed = welcome.views
             told(.changed)
         case .state(_, let parts):
-            (prs, tickets) = ([:], [:])
+            let isAllScreens = parts.allSatisfy { if case .grid = $0 { true } else { false } }
+            if !isAllScreens { (prs, tickets) = ([:], [:]) }
             parts.forEach(hold)
+            if isAllScreens { return }
             changed()
             // What it missed isn't said, so any of them may have changed.
             told(.read(nil))
+        case .changed(_, .grid(let change)):
+            guard let rows = grids[change.pane]?.take(change) else { return }
+            told(.drew(change.pane, rows))
+        case .changed(_, .whole(.grid(let grid))): hold(.grid(grid))
         case .changed(_, let change):
             take(change)
             changed()
 
         case .reply(let request, let reply): asked.removeValue(forKey: request)?(reply)
+        case .outcome(let request, _) where following.contains(request):
+            // A pane closed as it was asked for, which is said next.
+            followed = []
         case .outcome(let request, let outcome):
             if ran.removeValue(forKey: request)?(outcome) != true { take(outcome) }
         case .question(let question): told(.ask(question))
@@ -236,6 +330,16 @@ public final class CoreClient {
     private func hold(_ part: Core.Holds) {
         switch part {
         case .actions(let actions): self.actions = actions
+        case .tabs:
+            hasTabs = true
+            parts.hold(part)
+        case .panes(let panes):
+            held = Dictionary(panes.map { ($0.id, $0) }) { _, last in last }
+        case .grid(let grid):
+            // One let go of since it was sent.
+            guard followed.contains(grid.pane) else { return }
+            grids[grid.pane] = PaneGrid(grid)
+            told(.drew(grid.pane, IndexSet(integersIn: 0..<grid.rows)))
         case .jobs(let jobs): self.jobs = jobs
         case .prs(let prs):
             prs.forEach(learn)
@@ -267,6 +371,8 @@ public final class CoreClient {
         switch change {
         case .whole(let part): hold(part)
         case .actions(let actions): self.actions = actions
+        case .pane(let pane): held?[pane.id] = pane
+        case .paneGone(let pane): held?[pane] = nil
         case .pr(let pr):
             learn(pr)
             parts.take(change)

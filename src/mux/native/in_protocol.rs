@@ -13,6 +13,7 @@ fn every_message_of_the_native_protocol_has_a_place() {
 }
 
 const NATIVE: &[(&str, Covered)] = &[
+    ("FromNative.Here", At("Looking.tab")),
     (
         "FromNative.Key",
         Instead(
@@ -20,19 +21,11 @@ const NATIVE: &[(&str, Covered)] = &[
         ),
     ),
     ("FromNative.Program", At("Input.Key")),
-    ("FromNative.Mouse", At("Input.Mouse")),
     ("FromNative.Paste", At("Input.Paste")),
     ("FromNative.Focus", At("Looking.focused")),
-    ("FromNative.Scroll", At("Wanted.History")),
-    ("FromNative.Page", At("FrontendMessage.Page")),
-    ("FromNative.Go", Action("go-to-page")),
-    ("FromNative.Shut", Action("end-pane")),
-    (
-        "FromNative.Copy",
-        Instead("the frontend's own selection, of the rows it has"),
-    ),
     ("FromNative.Commands", At("Wanted.Offers")),
     ("FromNative.Run", At("FrontendMessage.Run")),
+    ("FromNative.Listed", At("FrontendMessage.Run")),
     (
         "FromNative.Picked",
         Instead("nothing yet: the core protocol's runs aren't counted for the habits"),
@@ -42,13 +35,13 @@ const NATIVE: &[(&str, Covered)] = &[
         "FromNative.Open",
         Instead("the frontend's own tab in front, which `Looking` says"),
     ),
+    (
+        "FromNative.Menu",
+        Instead("a menu of the frontend's own, from `Wanted::Offers` for the tab"),
+    ),
     ("FromNative.Answer", Action("answer")),
     // `answer` with words instead, for a prompt that could be read.
     ("FromNative.Reply", Action("decline-and-say")),
-    (
-        "FromNative.Pane",
-        Instead("the frontend's own focus: `Input` names its pane"),
-    ),
     ("FromNative.Front", Instead("the frontend's own windows")),
     (
         "FromNative.Act",
@@ -67,17 +60,22 @@ const NATIVE: &[(&str, Covered)] = &[
         Instead("the frontend's own window: which view it shows is its own to know"),
     ),
     (
-        "FromNative.ClosedViews",
-        Instead("the frontend's own window: whether it is open is its own to know"),
-    ),
-    (
         "FromNative.View",
         Instead("the frontend's own view, whose keys and menu are its own"),
     ),
     ("ToNative.Hello", At("ServerMessage.Version")),
-    ("ToNative.Frame", At("Holds.Grid")),
-    ("ToNative.History", At("Reply.History")),
-    ("ToNative.Page", At("Pane.page")),
+    (
+        "ToNative.Go",
+        Instead("the frontend's own tab in front, which its own actions move"),
+    ),
+    ("ToNative.Show", At("Done.go")),
+    ("ToNative.Do", Instead("the frontend's own keys")),
+    (
+        "ToNative.Look",
+        Instead("the `theme` setting, in `Holds.Settings`, and the frontend's own keys"),
+    ),
+    ("ToNative.Load", Action("go-to-page")),
+    ("ToNative.Find", Instead("the frontend's own copy mode")),
     (
         "ToNative.Boxes",
         Instead(
@@ -85,10 +83,6 @@ const NATIVE: &[(&str, Covered)] = &[
         ),
     ),
     ("ToNative.Mission", At("Holds.Views")),
-    (
-        "ToNative.Pointer",
-        Instead("the frontend's own pointer, over what it draws itself"),
-    ),
     ("ToNative.Clipboard", At("ServerMessage.Clipboard")),
     ("ToNative.Preview", At("ServerMessage.Show")),
     (
@@ -118,6 +112,10 @@ const NATIVE: &[(&str, Covered)] = &[
     ("ToNative.Waiting", At("Tab.claude")),
     // The frontend's own view opens on it, by its own key.
     ("ToNative.View", At("Tab.pr")),
+    (
+        "ToNative.ViewLeft",
+        Instead("the frontend's own keys, which it moves itself"),
+    ),
     (
         "ToNative.ViewRun",
         Instead("the frontend's own view, whose keys and menu are its own"),

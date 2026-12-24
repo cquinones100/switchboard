@@ -449,10 +449,9 @@ pub fn main(args: Vec<String>) -> ExitCode {
         }
         &rows[worktree::choose_numbered("Select tab [1]: ", rows.len())]
     };
-    // A tab in another session takes your terminal along to that session.
-    if let Err(e) = socket::ask_ok(&["switch-client", "-t", &chosen.tab])
-        .and_then(|_| socket::ask_ok(&["select-pane", "-t", &chosen.pane]))
-    {
+    // A tab in another session takes your terminal along to that session. One
+    // command, since a second would no longer come from the pane in front.
+    if let Err(e) = socket::ask_ok(&["switch-client", "-t", &chosen.pane]) {
         return fail(&e.to_string());
     }
     ExitCode::SUCCESS

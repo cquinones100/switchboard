@@ -6,10 +6,12 @@
 //!
 //! A box that says what it holds (`Overlay::described`) is sent so, and so
 //! are the pictures and PDFs beside a pane (`ui::pictures`). Any other is
-//! drawn as cells: in the workspace's window with the screen, as a terminal
-//! has it; over mission control, whose own cells no client is sent, alone
-//! (`Cells`), cut from where it stands (`Told::cut`), which its mouse is
-//! put back to.
+//! drawn alone as cells (`Cells`), over mission control at mission control's
+//! size, over the workspace at the size the client gives as its own, and cut
+//! from where it stands (`Told::cut`), which its mouse is put back to. The
+//! coordinator, which is no box of the overlays', is sent as one of those,
+//! with its place beside the panes, as a picture shown full size is with the
+//! pane it is over (`Seat`), the panes around them there to be used.
 //!
 //! Mission control is still drawn, off the screen, at one size (`COLS` by
 //! `ROWS`) whatever the window's: moving through it, paging and the pane
@@ -21,21 +23,27 @@ use std::sync::Arc;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
-use super::wire::{Boxes, Cells, Look, Looks, Mission, Shown, ToNative, What, Window};
+use super::wire::{Boxes, Cells, Looks, Mission, Seat, Shot, Shown, ToNative, What, Window};
 use super::{cursor_of, rows_of};
 use crate::mission::described;
 use crate::mux::compose::{Frame, Links};
 use crate::mux::input::{Input, Mods, Mouse, MouseButton, MouseKind, Parsed};
 use crate::mux::proto::ServerMsg;
 use crate::mux::server::{ClientId, Server};
+use crate::mux::{PaneId, TabId};
+use crate::ui::picture::Picture;
 use crate::ui::pictures::Pictures;
-use crate::ui::{Layer, Outcome, Step, draw_layers};
+use crate::ui::{Outcome, Step, draw_layers};
 use switchboard_ui::describe::Act;
 
 /// The cells mission control is drawn into for a native client: wide enough
 /// for three cards side by side with a pane beside.
 pub const COLS: u16 = 180;
 pub const ROWS: u16 = 60;
+
+/// The coordinator's id among the boxes, which an overlay's never is.
+#[cfg(feature = "coordinator")]
+const COORDINATOR: u64 = 0;
 
 /// What a client was last sent of them; nothing yet, it is sent both even
 /// when none is up, since one an upgrade handed on still shows the old
@@ -51,47 +59,9 @@ pub struct Told {
 /// A box a client is sent, before its pictures are.
 enum Held {
     Said(What),
-    Drawn(Box<Frame>, Rect),
-    Panel(crate::ui::pictures::Panel),
-}
-
-/// Whether the client draws a layer of the workspace's window from what it
-/// holds.
-fn is_told(layer: &Layer) -> bool {
-    let overlay = &layer.overlay;
-    overlay.kind() == "mission"
-        || overlay.as_any().is::<Pictures>()
-        || overlay.described().is_some()
-}
-
-/// Draws the boxes over a client's frame: all of them for a terminal, for a
-/// native client those of the workspace's window it is sent as cells.
-pub fn draw_over(c: &mut crate::mux::server::Client, frame: &mut Frame, beside: Option<Rect>) {
-    if c.native.is_none() {
-        c.overlays.draw(frame, beside);
-        return;
-    }
-    let look = *c.overlays.look();
-    let layers = c.overlays.of_mut(Window::Main);
-    if layers.iter().all(|l| l.overlay.lets_through()) {
-        draw_layers(
-            layers.iter_mut().filter(|l| !is_told(l)),
-            look,
-            frame,
-            beside,
-        );
-        return;
-    }
-    draw_layers(
-        layers.iter_mut().filter(|l| !is_told(l)),
-        look,
-        frame,
-        beside,
-    );
-    frame.cursor = layers
-        .last()
-        .filter(|l| !is_told(l))
-        .and_then(|l| l.overlay.cursor());
+    Drawn(Box<Frame>, Rect, Option<Seat>),
+    /// The pictures of a tab, asked for from a pane of it that holds them.
+    Panel(crate::ui::pictures::Panel, TabId, Option<PaneId>),
 }
 
 /// The part of a buffer anything is drawn in.
@@ -126,9 +96,20 @@ impl Server {
         let front = c.overlays.front();
         let look = *c.overlays.look();
         let size = Rect::new(0, 0, c.cols, c.rows);
-        let mut held: Vec<(Shown, Held)> = Vec::new();
-        let mut over: Vec<Rect> = Vec::new();
-        let mut over_has_keys = false;
+        let mut held: Vec<(u64, Window, Option<String>, Held)> = Vec::new();
+        #[cfg(feature = "coordinator")]
+        if let Some((frame, area)) = self.coordinator_box(id) {
+            let coordinator = self.part::<crate::coordinator::Coordinator>();
+            let seat = Seat {
+                pane: None,
+                has_keys: coordinator.focused(id),
+            };
+            let drawn = Held::Drawn(Box::new(frame), area, Some(seat));
+            held.push((COORDINATOR, Window::Main, None, drawn));
+        }
+        let Some(c) = self.clients.get_mut(&id) else {
+            return keys;
+        };
         for window in [Window::Main, Window::Mission] {
             for layer in c.overlays.of_mut(window) {
                 let is_mission = layer.overlay.kind() == "mission";
@@ -143,26 +124,25 @@ impl Server {
                 let what = if let Some(said) = layer.overlay.described() {
                     Held::Said(What::Described(said))
                 } else if let Some(p) = layer.overlay.as_any_mut().downcast_mut::<Pictures>() {
+                    let (tab, over) = (p.tab, p.over);
                     let Some(panel) = p.panel() else {
                         continue;
                     };
-                    Held::Panel(panel)
-                } else if window == Window::Main {
-                    // On the screen, over the boxes under it.
-                    let outer = layer.overlay.drawn().map(|d| d.outer);
-                    over.extend(outer.or_else(|| {
-                        let mut alone = Frame::new(size.width, size.height);
-                        alone.graphics = graphics;
-                        layer.overlay.draw_frame(&mut alone, &look);
-                        drawn_in(&alone.buf)
-                    }));
-                    if !layer.overlay.lets_through() {
-                        over_has_keys = true;
-                        held.retain(|(_, h)| matches!(h, Held::Panel(_)));
-                    }
-                    continue;
+                    Held::Panel(panel, tab, over)
                 } else {
-                    let mut frame = Frame::new(COLS, ROWS);
+                    // The pictures under it have no keys to take.
+                    if !layer.overlay.lets_through() {
+                        for (.., what) in held.iter_mut().filter(|h| h.1 == window) {
+                            if let Held::Panel(panel, ..) = what {
+                                panel.chosen = None;
+                            }
+                        }
+                    }
+                    let (cols, rows) = match window {
+                        Window::Main => (size.width, size.height),
+                        Window::Mission => (COLS, ROWS),
+                    };
+                    let mut frame = Frame::new(cols.max(1), rows.max(1));
                     frame.graphics = graphics;
                     layer.overlay.draw_frame(&mut frame, &look);
                     frame.cursor = layer.overlay.cursor();
@@ -170,28 +150,32 @@ impl Server {
                     let Some(area) = outer.or_else(|| drawn_in(&frame.buf)) else {
                         continue;
                     };
-                    Held::Drawn(Box::new(frame), area)
+                    let picture = layer.overlay.as_any().downcast_ref::<Picture>();
+                    let seat = picture.map(|p| Seat {
+                        pane: Some(p.pane),
+                        has_keys: p.focused,
+                    });
+                    Held::Drawn(Box::new(frame), area, seat)
                 };
-                let shown = Shown {
-                    id: layer.id,
-                    window,
-                    near: layer.near,
-                    about: layer.about.clone(),
-                    what: What::Looks(Looks::default()),
-                };
-                held.push((shown, what));
+                held.push((layer.id, window, layer.about.clone(), what));
             }
         }
         let mut cut = HashMap::new();
         let mut shown = Vec::new();
-        for (mut one, what) in held {
-            one.what = match what {
+        for (box_id, window, about, what) in held {
+            let what = match what {
                 Held::Said(what) => what,
-                Held::Drawn(frame, area) => {
-                    cut.insert(one.id, (area.x, area.y));
-                    What::Cells(self.cells_of(id, *frame, area, &mut keys))
+                Held::Drawn(frame, area, seat) => {
+                    cut.insert(box_id, (area.x, area.y));
+                    What::Cells(Cells {
+                        seat,
+                        ..self.cells_of(id, *frame, area, &mut keys)
+                    })
                 }
-                Held::Panel(panel) => {
+                Held::Panel(panel, tab, over) => {
+                    let Some((pane, over)) = self.looks_go(tab, over) else {
+                        continue;
+                    };
                     let mut items = Vec::new();
                     for item in panel.items {
                         let (width, height) = item.img.dimensions();
@@ -200,7 +184,7 @@ impl Server {
                             None => self.send_picture(id, item.key, &item.img, false),
                         };
                         keys.push(key);
-                        items.push(Look {
+                        items.push(Shot {
                             title: item.title,
                             key,
                             pdf: item.pdf.is_some(),
@@ -209,24 +193,22 @@ impl Server {
                         });
                     }
                     What::Looks(Looks {
-                        x: panel.area.x,
-                        y: panel.area.y,
-                        cols: panel.area.width,
-                        rows: panel.area.height,
+                        pane,
+                        over,
                         title: panel.title,
                         tab: panel.tab,
                         items,
-                        chosen: panel.chosen.filter(|_| !over_has_keys),
+                        chosen: panel.chosen,
                         first: panel.first,
-                        under: over
-                            .iter()
-                            .filter(|r| r.intersects(panel.area))
-                            .map(|r| [r.x, r.y, r.width, r.height])
-                            .collect(),
                     })
                 }
             };
-            shown.push(one);
+            shown.push(Shown {
+                id: box_id,
+                window,
+                about,
+                what,
+            });
         }
         let boxes = Boxes { front, shown };
         if let Some(c) = self.clients.get_mut(&id)
@@ -241,6 +223,29 @@ impl Server {
         keys
     }
 
+    /// The pane a tab's pictures go beside in the app, or over (a tool, which
+    /// holds them itself): its Claude's, else the one in front there.
+    fn looks_go(&self, tab: TabId, over: Option<PaneId>) -> Option<(PaneId, bool)> {
+        let t = self.tabs.get(&tab)?;
+        let panes = self.tab_panes(tab);
+        if let Some(tool) = over.filter(|p| panes.contains(p)) {
+            return Some((tool, true));
+        }
+        let claude = panes.into_iter().find(|p| self.runs_claude(*p));
+        Some((claude.unwrap_or(t.active), false))
+    }
+
+    /// The coordinator, while the client shows it, drawn alone.
+    #[cfg(feature = "coordinator")]
+    fn coordinator_box(&self, id: ClientId) -> Option<(Frame, Rect)> {
+        let c = self.clients.get(&id)?;
+        let mut frame = Frame::new(c.cols.max(1), c.rows.max(1));
+        let coordinator = self.part::<crate::coordinator::Coordinator>();
+        coordinator.draw(self, &mut frame, id);
+        let area = drawn_in(&frame.buf)?;
+        Some((frame, area))
+    }
+
     /// A box drawn alone, as its own cells and pictures.
     fn cells_of(
         &mut self,
@@ -249,7 +254,7 @@ impl Server {
         area: Rect,
         keys: &mut Vec<u64>,
     ) -> Cells {
-        let mut pictures = self.native_pictures(id, &mut frame, &Default::default());
+        let mut pictures = self.native_pictures(id, &mut frame);
         pictures.retain(|p| area.contains((p.x, p.y).into()));
         for p in &mut pictures {
             (p.x, p.y) = (p.x - area.x, p.y - area.y);
@@ -274,6 +279,7 @@ impl Server {
                 ..c
             }),
             pictures,
+            seat: None,
         }
     }
 
@@ -335,22 +341,6 @@ impl Server {
         c.overlays.bring(window);
         c.dirty = true;
         self.mission_changed();
-    }
-
-    /// The mouse in the workspace's window, which is its own whichever
-    /// window has the keys; a press gives it them.
-    pub(super) fn native_mouse(&mut self, id: ClientId, mouse: Mouse) {
-        let Some(c) = self.clients.get_mut(&id) else {
-            return;
-        };
-        let before = c.overlays.front();
-        c.overlays.bring(Window::Main);
-        let input = Input::Mouse(mouse);
-        let raw = super::raw_of(&input);
-        self.take_input(id, vec![Parsed { input, raw }]);
-        if !gives_keys(mouse) {
-            self.keys_back(id, before);
-        }
     }
 
     /// Leaves the keys with the window that had them, after what the mouse
@@ -420,7 +410,7 @@ impl Server {
         self.mission_changed();
     }
 
-    /// The mouse over a box shown as cells over mission control.
+    /// The mouse over a box shown as cells.
     pub(super) fn native_over(&mut self, id: ClientId, on: u64, mouse: Mouse) {
         let cut = self
             .clients
@@ -429,6 +419,20 @@ impl Server {
         let Some((x, y)) = cut else {
             return;
         };
+        #[cfg(feature = "coordinator")]
+        if on == COORDINATOR {
+            let mouse = Mouse {
+                col: mouse.col.saturating_add(x),
+                row: mouse.row.saturating_add(y),
+                ..mouse
+            };
+            self.take_input(id, Vec::new());
+            if gives_keys(mouse) {
+                self.native_front(id, Window::Main);
+            }
+            self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.mouse(ctx, id, mouse));
+            return;
+        }
         let Some(before) = self.box_on_top(id, on) else {
             return;
         };

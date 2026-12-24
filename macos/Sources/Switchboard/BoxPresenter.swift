@@ -19,9 +19,7 @@ final class BoxPresenter {
     private let pictures: Pictures
     private let typing: Typing
     private let painter: () -> CellPainter
-    /// The rectangle a cell clicked fills, and where a menu opened by a key
-    /// belongs, if anywhere.
-    private let place: ([Int]) -> NSRect
+    /// Where a menu opened by a key belongs, if anywhere.
     private let anchor: () -> NSRect?
     private var holders: [UInt64: Holder] = [:]
     private var shown: [Box] = []
@@ -32,11 +30,10 @@ final class BoxPresenter {
 
     init(
         _ name: WindowName, over container: NSView, pictures: Pictures, typing: Typing,
-        painter: @escaping () -> CellPainter, place: @escaping ([Int]) -> NSRect,
-        anchor: @escaping () -> NSRect?
+        painter: @escaping () -> CellPainter, anchor: @escaping () -> NSRect?
     ) {
         (self.name, self.container, self.pictures, self.typing) = (name, container, pictures, typing)
-        (self.painter, self.place, self.anchor) = (painter, place, anchor)
+        (self.painter, self.anchor) = (painter, anchor)
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
             [weak self] event in
             if let self, let window = self.container.window, event.window === window {
@@ -92,6 +89,7 @@ final class BoxPresenter {
         shown = (boxes?.shown ?? []).filter { box in
             guard box.window == name else { return false }
             if case .looks = box.what { return false }
+            if case .cells(let cells) = box.what, cells.seat != nil { return false }
             return box.what != .other
         }
         // One sheet shows at a time, and the box on top has the keys: a
@@ -203,10 +201,8 @@ final class BoxPresenter {
         return .card(card, host)
     }
 
-    /// What a menu opens beside: the cell clicked, else the click just made,
-    /// else what is chosen.
+    /// What a menu opens beside: the click just made, else what is chosen.
     private func from(_ box: Box) -> NSRect? {
-        if let near = box.near, near.count == 2 { return place(near) }
         if let lastClick, ProcessInfo.processInfo.systemUptime - lastClick.at < 1 {
             return NSRect(origin: lastClick.place, size: NSSize(width: 1, height: 1))
         }

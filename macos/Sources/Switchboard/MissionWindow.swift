@@ -42,7 +42,7 @@ final class MissionWindow: NSObject, NSWindowDelegate {
         window.setFrameAutosaveName("mission")
         boxes = BoxPresenter(
             .mission, over: content, pictures: pictures, typing: typing, painter: painter,
-            place: { _ in .zero }, anchor: { [model] in model.chosen })
+            anchor: { [model] in model.chosen })
         content.boxes = boxes
     }
 

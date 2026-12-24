@@ -12,6 +12,7 @@
 //! Everything that reads a file or starts Chrome runs off the server's
 //! task.
 
+use crate::diff::in_place::BROWSER;
 use crate::mux::part::{Ctx, CtxExt, Part};
 use crate::mux::server::{ClientId, Reply, Server};
 use crate::mux::{PaneId, TabId};
@@ -399,7 +400,7 @@ pub fn open(
     let existing = open_in(ctx, tab);
     let room = existing.is_some()
         || ctx.side_panel_spare(tab)
-        || (opening == Opening::ByYou && ctx.beside(tab).is_some());
+        || (opening == Opening::ByYou && (ctx.beside(tab).is_some() || ctx.app_makes_room(tab)));
     if !room {
         return Err(match opening {
             Opening::ByYou => "No room beside the pane for the browser view, which opens in the side panel beside a narrow lone pane: close the split or narrow the pane".into(),
@@ -419,9 +420,7 @@ pub fn open(
             .map_err(|e| failed(ctx, e))?;
         mark(ctx, old);
         // Loaded again, as the view started again loads it.
-        for c in ctx.clients_mut().values_mut() {
-            crate::mux::native::tell_page_again(c, tab);
-        }
+        ctx.page_again(old);
         if opening == Opening::ByYou {
             if let Some(client) = client {
                 ctx.uncover(client, old);
@@ -431,12 +430,12 @@ pub fn open(
         return Ok(old);
     }
     let taken = match opening {
-        Opening::ByYou => ctx.take_side_panel(tab, "browse-view", command.clone(), client),
+        Opening::ByYou => ctx.take_side_panel(tab, BROWSER, command.clone(), client),
         Opening::Beside => None,
     };
     let view = match taken {
         Some(opened) => opened,
-        None => ctx.open_in_place(pane, "browse-view", command, client),
+        None => ctx.open_in_place(pane, BROWSER, command, client),
     }
     .map_err(|e| failed(ctx, e))?;
     mark(ctx, view);

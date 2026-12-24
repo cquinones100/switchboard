@@ -55,7 +55,7 @@ fn new_tab(server: &TestServer, name: &str) -> (TabId, PaneId) {
 }
 
 /// Makes a pane's shell stand in for Claude.
-fn stand_in(server: &TestServer, pane: &PaneId) {
+pub(crate) fn stand_in(server: &TestServer, pane: &PaneId) {
     let id = format!("%{}", pane.0);
     let pane_in = |list: &serde_json::Value| {
         let tabs = list["sessions"][0]["tabs"].as_array().unwrap().clone();
@@ -1562,6 +1562,36 @@ fn a_page_a_frontend_opens_is_counted_once() {
     std::thread::sleep(Duration::from_millis(500) * common::patience());
     assert_eq!(counted("told.example.com"), 1);
     assert_eq!(counted("itself.example.com"), 1);
+    // Gone to again where it is, it is read again.
+    let on = Target::Pane { pane: pane.clone() };
+    let again = [("address", "https://itself.example.com/")];
+    frontend.run("go-to-page", on, &again);
+    frontend.say(at("https://itself.example.com/"));
+    wait_until(&server, "the page read again", || {
+        counted("itself.example.com") == 2
+    });
+}
+
+#[test]
+fn a_prompt_is_canceled_by_its_id_from_the_computer_alone() {
+    let server = started();
+    let (_, pane) = tabs_of(&server).remove(0);
+    stand_in(&server, &pane);
+    let mut phone = TestFrontend::connect(&server, Frontend::Phone, &[Part::Prompts]);
+    let mut mac = TestFrontend::connect(&server, Frontend::Mac, &[Part::Prompts]);
+    show_prompt(&server, &pane, "Do you want to proceed?");
+    let prompt = prompt_told(&mut mac, "Do you want to proceed?");
+    let on = Target::Prompt { prompt };
+    let cancel = [("choice", "cancel")];
+    let why = refused(phone.run(names::ANSWER, on.clone(), &cancel));
+    assert!(why.contains("doesn't cancel"), "{why}");
+    let canceled = mac.run(names::ANSWER, on, &cancel);
+    assert!(matches!(canceled, Outcome::Done(_)), "{canceled:?}");
+    // Esc reaches its terminal, as the shell standing in echoes it.
+    wait_until(&server, "Esc pressed", || {
+        let screen = server.ok(&["capture-pane", "-t", &format!("%{}", pane.0)]);
+        screen.contains("^[")
+    });
 }
 
 fn offered(app: &mut TestFrontend, on: &Target) -> Vec<Offer> {
@@ -1743,7 +1773,7 @@ fn a_messages_two_replies_and_a_tabs_menu_in_the_app_are_each_their_own() {
         let done = app.run("reply", on.clone(), &[("to", to)]);
         assert!(matches!(done, Outcome::Done(_)), "{done:?}");
         native.wait_text(&reply.words);
-        native.send(crate::native::key("Escape"));
+        native.key("Escape");
         native.settle();
     }
 

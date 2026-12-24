@@ -63,7 +63,7 @@ pub(crate) mod making {
 pub use handing::Handed;
 pub use wire::{FIRST, serve};
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -234,8 +234,8 @@ pub struct Frontends {
     apps: state::AppsRead,
     /// What `app-notice` and the like told a frontend, newest last.
     told: VecDeque<Notification>,
-    /// The panes at a frontend's size rather than their tab's.
-    sized: HashSet<PaneId>,
+    /// The panes at a frontend's size rather than their tab's, and that size.
+    sized: HashMap<PaneId, (u16, u16)>,
 }
 
 impl Default for Frontends {
@@ -257,7 +257,7 @@ impl Default for Frontends {
             notes: Default::default(),
             apps: Default::default(),
             told: VecDeque::new(),
-            sized: HashSet::new(),
+            sized: HashMap::new(),
         }
     }
 }
@@ -399,6 +399,7 @@ impl Server {
         };
         self.frontend_questions_dropped(id);
         self.frontend_sizes_again(gone.looking.as_ref());
+        self.frontends_sizes_kept();
     }
 
     fn frontend_said(&mut self, id: ConnectionId, message: FrontendMessage) {

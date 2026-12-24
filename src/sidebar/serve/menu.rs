@@ -117,7 +117,7 @@ impl Server {
         }
     }
 
-    fn sidebar_tab_menu(&mut self, client: ClientId, tab: TabId, from: TabMenuFrom) {
+    pub(crate) fn sidebar_tab_menu(&mut self, client: ClientId, tab: TabId, from: TabMenuFrom) {
         let Some(model) = self.sidebar_all_tabs().into_iter().find(|t| t.id == tab) else {
             return;
         };

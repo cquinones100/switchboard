@@ -732,11 +732,7 @@ impl Server {
 
     /// Whether a client has a pane's tab in front.
     fn has_in_front(&self, client: ClientId, pane: PaneId) -> bool {
-        let front = self
-            .clients
-            .get(&client)
-            .and_then(|c| self.session(&c.session))
-            .map(|s| s.current);
+        let front = self.clients.get(&client).and_then(|c| self.front_tab(c));
         front.is_some() && front == self.panes.get(&pane).map(|slot| slot.tab)
     }
 

@@ -593,6 +593,7 @@ extension Core {
         public let cursor: Cursor?
         public let pictures: [Placed]
         public let takesMouse: Bool
+        public let wheelAsArrows: Bool
         public let history: Int
     }
 
@@ -602,12 +603,14 @@ extension Core {
         public let cursor: Cursor?
         public let pictures: [Placed]
         public let takesMouse: Bool
+        public let wheelAsArrows: Bool
         public let history: Int
     }
 
     public struct Row: Codable, Equatable {
         public let row: Int
         public let runs: [Cells]
+        public let wraps: Bool
     }
 
     /// Cells side by side that look alike (`grid::Run`).

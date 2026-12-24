@@ -12,8 +12,11 @@ use std::os::unix::net::UnixStream;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use crate::native::NativeClient;
 use common::{TestServer, stand_in};
 use serde_json::{Value, json};
+use switchboard::mux::native::wire::{Cells, FromNative, What};
+use switchboard_ui::describe::Act;
 
 /// A Claude that says how it was started, then echoes what it is typed.
 fn claude(server: &TestServer) {
@@ -188,6 +191,51 @@ fn its_key_shows_it_beside_the_tab_and_a_second_press_hides_it() {
     client.wait_for("it to hide", |s| {
         !s.iter().any(|l| l.contains("Coordinator · asleep"))
     });
+}
+
+/// In the app it has a place beside the panes, which are used as they were
+/// once it has given up the keys.
+#[test]
+fn the_app_shows_it_beside_its_panes_and_types_in_them_once_it_gives_up_the_keys() {
+    let server = TestServer::start();
+    claude(&server);
+    turn_on(&server);
+    let pane = coordinator_pane(&server);
+    wait(
+        "Claude to start",
+        || screen(&server, &pane),
+        |s| s.contains("coordinator up:"),
+    );
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    fn it(c: &NativeClient) -> Option<(u64, &Cells)> {
+        c.boxes.shown.iter().find_map(|b| match &b.what {
+            What::Cells(cells) if cells.seat.is_some_and(|s| s.pane.is_none()) => {
+                Some((b.id, cells))
+            }
+            _ => None,
+        })
+    }
+    let has_keys = |c: &NativeClient| it(c).map(|(_, cells)| cells.seat.unwrap().has_keys);
+    native.key("M-C");
+    native.wait("it with the keys", |c| has_keys(c) == Some(true));
+    let (id, cells) = it(&native).unwrap();
+    assert!(cells.cols < 80 && cells.rows < 40, "{cells:?}");
+    native.key("Escape");
+    native.wait("it without the keys", |c| has_keys(c) == Some(false));
+    native.type_text("echo in the''pane\n");
+    native.wait_text("in thepane");
+    assert!(!screen(&server, &pane).contains("echo in"));
+    // A press elsewhere, which the app says, gives them back too.
+    native.key("M-C");
+    native.wait("it hidden", |c| it(c).is_none());
+    native.key("M-C");
+    native.wait("it with the keys again", |c| has_keys(c) == Some(true));
+    native.send(FromNative::Act {
+        id,
+        act: Act::Close,
+    });
+    native.wait("the keys given back", |c| has_keys(c) == Some(false));
 }
 
 #[test]

@@ -720,6 +720,45 @@ fn a_landed_item_stays_under_landed_once_its_tab_is_yours_and_once_it_is_closed(
     );
 }
 
+// The macOS app keeps its tab on the screen while another app has the focus,
+// where a terminal has it in front too.
+#[test]
+fn a_landed_tab_the_app_shows_without_the_focus_closes_only_once_left() {
+    let (_notes, _note, server, mut client, repo) = set_up(json!({ "autopilot_close": "seen" }));
+    client.wait_text("WAITING ON YOU");
+    let first = || {
+        opened(&server)
+            .into_iter()
+            .find(|t| t["options"]["@autopilot_item"] == "First thing")
+    };
+    wait("the first item's tab in its worktree", &server, || {
+        first().is_some_and(|t| t["options"]["@autopilot_in"] == "1")
+    });
+    let tab = first().unwrap();
+    let id = tab["id"].as_str().unwrap().parse().unwrap();
+    let pane = tab["panes"][0]["id"].as_str().unwrap().to_string();
+    let mut native = crate::native::NativeClient::attach(&server, 120, 30);
+    native.wait("the tabs", |c| c.tab.is_some() && c.tabs.len() > 1);
+    let own = native.tab.unwrap();
+    native.go(id);
+    server.ok(&[
+        "respawn-pane",
+        "-k",
+        "-t",
+        &pane,
+        "-c",
+        repo.to_str().unwrap(),
+    ]);
+    wait("the tab marked seen", &server, || {
+        first().is_none_or(|t| t["options"]["@autopilot_seen"] == "1")
+    });
+    // Some of autopilot's looks later.
+    std::thread::sleep(Duration::from_secs(4) * common::patience());
+    assert!(first().is_some(), "still on the screen");
+    native.go(own);
+    wait("the tab left closed", &server, || first().is_none());
+}
+
 // With "Notify when autopilot lands" off, as it starts, a landed tab closed
 // before you saw it is kept in the notifications' history as dismissed, out
 // of autopilot.json's closed ones and never in the sidebar.

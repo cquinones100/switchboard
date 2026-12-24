@@ -23,7 +23,7 @@ use std::marker::PhantomData;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use switchboard_plugin_api::{Manifest, PaletteCommand, When};
+use switchboard_plugin_api::Manifest;
 use tokio::sync::mpsc;
 
 use super::{Direction, PaneId, TabId};
@@ -324,6 +324,7 @@ pub trait Ctx {
     fn agent_seen(&mut self, tab: TabId);
     fn native_later(&mut self, event: crate::mux::native::notices::Later);
     fn native_view_drawn(&mut self, drawn: crate::mux::native::views::Drawn);
+    fn frontends_pictures_named(&mut self);
     fn ui_event(&mut self, event: crate::ui::UiEvent);
     fn respawn_checked(
         &mut self,
@@ -509,6 +510,16 @@ pub trait Ctx {
     /// Focuses a pane, its tab made current in its session, the focus taken
     /// out of the session's sidebar.
     fn focus_pane(&mut self, pane: PaneId);
+    /// Puts a pane the macOS app has off its screen on it, for what is done
+    /// as the app. Whether it did.
+    fn comes_to_the_app(&mut self, pane: PaneId) -> bool;
+    /// Whether the macOS app has a pane off its screen, for what is done as
+    /// the app.
+    fn is_off_the_app(&self, pane: PaneId) -> bool;
+    /// Puts a pane that is open already in front of a client that can't see
+    /// it: one off the macOS app's screen, or under a view of its own.
+    /// Whether it couldn't.
+    fn shows_again(&mut self, client: ClientId, pane: PaneId) -> bool;
     fn leave_copy(&mut self, pane: PaneId);
     /// Goes to a tab: mission control closes, the tab comes to the front and
     /// its pane takes the focus, in its own session, listed in its sidebar.
@@ -531,7 +542,7 @@ pub trait Ctx {
     /// Whether the Calendar view needs a tab to keep it, as the starter
     /// Calendar routine is made (`starters::Was`): no feed (known to be
     fn calendar_needs_tab(&mut self) -> bool;
-    /// The current pane of a client's session.
+    /// The pane a client's commands are for.
     fn current_pane(&self, id: ClientId) -> Option<PaneId>;
     /// The view a client that draws mission control itself has in front
     /// (src/mux/native/own_views.rs).
@@ -542,6 +553,8 @@ pub trait Ctx {
         &mut self,
         client: ClientId,
     ) -> Option<(crate::mission::views::View, Option<usize>)>;
+    /// The pane a client's keys reach, none while the app's list has them.
+    fn typed_pane(&self, id: ClientId) -> Option<PaneId>;
     /// What the last action did, in mission control's footer when it is
     /// open, else in a box.
     fn mission_note(&mut self, client: ClientId, note: String);
@@ -613,6 +626,8 @@ pub trait Ctx {
     /// Whether a tool `open_in_place` opens goes in the empty side panel
     /// beside the tab's narrow lone pane rather than in the pane's place.
     fn side_panel_spare(&self, tab_id: TabId) -> bool;
+    /// Whether what opens in a tab is the macOS app's to make room for.
+    fn app_makes_room(&self, tab_id: TabId) -> bool;
     /// What `clear_beside` would keep and close, changing nothing.
     fn beside(&self, tab_id: TabId) -> Option<crate::diff::in_place::Beside>;
     /// What every view key does beside a narrow lone pane: what is beside
@@ -683,6 +698,8 @@ pub trait Ctx {
     /// (the tab's facts) or its ticket (the Tickets lookup's copy: its
     fn views_follow(&mut self, answered: Option<&str>);
 
+    /// Has the apps showing a pane's page read it again where it is.
+    fn page_again(&mut self, pane: PaneId);
     /// The tab, and its pane in copy mode on the last line showing `text`,
     /// the match selected; with the pane gone or the text no longer there,
     fn mission_go_to_match(
@@ -1026,6 +1043,8 @@ pub trait Ctx {
     /// Whether a tab is the one in front in a session someone is looking at
     /// (tmux's `window_active` and `session_attached`).
     fn tab_in_front(&self, tab: crate::mux::TabId) -> bool;
+    /// Whether a client shows a tab, the macOS app without the focus too.
+    fn tab_on_screen(&self, tab: crate::mux::TabId) -> bool;
 
     /// Mission control's Landing view, with the view_landing setting on:
     /// there only while something lands in a repository a tab is in, while
@@ -1363,55 +1382,6 @@ impl dyn Ctx + '_ {
     }
 }
 
-/// Every part's manifest, with the part it is: read once, from a registry
-/// of its own, since a command's name is read where there is no server
-/// (keys.json, the palette's tests).
-pub fn manifests() -> &'static [(TypeId, Manifest)] {
-    static MANIFESTS: std::sync::LazyLock<Vec<(TypeId, Manifest)>> =
-        std::sync::LazyLock::new(|| {
-            registry()
-                .slots
-                .iter()
-                .map(|s| (s.id, (s.manifest)()))
-                .collect()
-        });
-    &MANIFESTS
-}
-
-/// Every part's palette commands.
-pub fn commands() -> impl Iterator<Item = &'static PaletteCommand> {
-    manifests().iter().flat_map(|(_, m)| &m.palette)
-}
-
-/// The command keys.json and M-p name `name`, and the part it runs in: by
-/// its name, a former one, or the prefix it begins with.
-pub fn command(name: &str) -> Option<(TypeId, &'static PaletteCommand)> {
-    manifests().iter().find_map(|(part, manifest)| {
-        let named = |c: &&PaletteCommand| {
-            c.name == name
-                || c.formerly.iter().any(|f| f == name)
-                || (c.name.ends_with(':') && name.starts_with(&c.name))
-        };
-        Some((*part, manifest.palette.iter().find(named)?))
-    })
-}
-
-/// Whether a command's `When` holds now: its settings read as Settings
-/// has them, a view as mission control shows it. An app's own command
-/// (`InFront`) is never among the palette's rows: M-p lists it first,
-/// from what the app in front offers (`palette::front_entries`).
-pub fn holds(when: &When) -> bool {
-    match when {
-        When::Always => true,
-        When::Never => false,
-        When::Settings(names) => names
-            .iter()
-            .all(|n| crate::settings::Key::named(n).is_some_and(crate::settings::is_on)),
-        When::View(slug) => crate::mission::views::slug_shows(slug),
-        When::InFront(_) => false,
-    }
-}
-
 /// A core part (ARCHITECTURE.md's "The parts"): its state is in the
 /// registry and its work is the server's own methods, which reach the part
 /// again, so its tick and its events run them through `Ctx` once it is back
@@ -1495,4 +1465,7 @@ pub fn registry() -> Parts {
     parts
 }
 
+mod manifests;
 mod serve;
+
+pub use manifests::{command, commands, holds, manifests};

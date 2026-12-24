@@ -155,9 +155,8 @@ fn start() -> Result<String, String> {
     args.extend(command.iter().map(String::as_str));
     let out = socket::ask_ok(&args).map_err(|e| e.to_string())?;
     let mut ids = out.split_whitespace();
-    let (tab, pane) = (ids.next().unwrap_or(""), ids.next().unwrap_or(""));
+    let pane = ids.nth(1).unwrap_or("");
     let _ = socket::ask_ok(&["set", "-t", pane, MARK, "1"]);
-    let _ = socket::ask_ok(&["select-tab", "-t", tab]);
     Ok(String::new())
 }
 

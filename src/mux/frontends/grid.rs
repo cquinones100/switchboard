@@ -1,12 +1,13 @@
 //! A pane's screen, and the rows of its history. The live screen is sent,
 //! whatever a terminal has the pane scrolled back to, since each frontend
-//! scrolls for itself (`Wanted::History`). The pictures in it are left out:
-//! the terminals and the macOS app, which draw them, are sent theirs another
-//! way until they move onto the protocol.
+//! scrolls for itself (`Wanted::History`). A frontend on the computer has the
+//! pictures in it placed, each asked for by its id (`Wanted::Picture`,
+//! src/mux/native/pictures.rs); the phone gets their cells blank.
 
 use std::collections::BTreeSet;
 use std::time::Instant;
 
+use ratatui::buffer::Buffer;
 use switchboard_protocol::grid::{Color, Cursor, CursorShape, Grid, GridChange, Row, Run, Style};
 use switchboard_protocol::server::Reply;
 use switchboard_protocol::state::Part as Followed;
@@ -16,10 +17,12 @@ use super::limits::Audience;
 use super::state::{self, pane_id};
 use super::{FRAME, Frontends, FrontendsEvent};
 use crate::mux::PaneId;
+use crate::mux::compose::Links;
 use crate::mux::input::MouseReporting;
 use crate::mux::native;
 use crate::mux::pane::Pane;
 use crate::mux::server::{Event, Server};
+use crate::mux::sixel::Sixel;
 
 /// The most rows of history one request reads.
 const MOST_ROWS: u32 = 1000;
@@ -36,6 +39,7 @@ pub(super) fn change(was: &Grid, is: &Grid) -> GridChange {
         found.unwrap_or(Row {
             row,
             runs: Vec::new(),
+            wraps: false,
         })
     };
     GridChange {
@@ -48,6 +52,7 @@ pub(super) fn change(was: &Grid, is: &Grid) -> GridChange {
         cursor: is.cursor,
         pictures: is.pictures.clone(),
         takes_mouse: is.takes_mouse,
+        wheel_as_arrows: is.wheel_as_arrows,
         history: is.history,
     }
 }
@@ -79,13 +84,21 @@ fn styles(attrs: u16) -> Vec<Style> {
     .collect()
 }
 
-/// `rows` of a pane from the line `first`, numbered from `number`.
+/// `rows` of a pane from the line `first`, numbered from `number`, any
+/// picture's cells blank.
 fn rows_from(pane: &Pane, first: usize, rows: usize, number: u32) -> Vec<Row> {
-    let (cells, links) = pane.lines(first, rows);
-    native::rows_of(&native::drawn_cells(&cells), &links, None, number)
+    let (mut cells, links) = pane.lines(first, rows);
+    crate::mux::sixel::place::blank(&mut cells);
+    rows_in(pane, first, &cells, &links, number)
+}
+
+/// Cells drawn from a pane's line `first` on, as rows numbered from `number`.
+fn rows_in(pane: &Pane, first: usize, cells: &Buffer, links: &Links, number: u32) -> Vec<Row> {
+    native::rows_of(&native::drawn_cells(cells), links, None, number)
         .into_iter()
         .map(|row| Row {
             row: row.y,
+            wraps: pane.wraps(first + (row.y - number) as usize),
             runs: row
                 .runs
                 .into_iter()
@@ -132,14 +145,25 @@ impl Server {
         let (cols, rows) = pane.size();
         let (total, _, visible) = pane.scroll_extent();
         let history = total - visible;
+        let modes = pane.modes();
+        let takes_mouse = modes.mouse != MouseReporting::Off;
+        let (mut cells, links) = pane.lines(history, visible);
+        let pictures = match audience {
+            Audience::Full => self.pane_pictures(id, &mut cells),
+            Audience::Phone => {
+                crate::mux::sixel::place::blank(&mut cells);
+                Vec::new()
+            }
+        };
         Some(Grid {
             pane: pane_id(id),
             cols,
             rows,
-            lines: rows_from(pane, history, visible, 0),
+            lines: rows_in(pane, history, &cells, &links, 0),
             cursor: cursor_of(pane),
-            pictures: Vec::new(),
-            takes_mouse: pane.modes().mouse != MouseReporting::Off,
+            pictures,
+            takes_mouse,
+            wheel_as_arrows: !takes_mouse && modes.alt_screen && modes.alternate_scroll,
             history: match audience {
                 Audience::Full => count(history),
                 Audience::Phone => 0,
@@ -171,6 +195,21 @@ impl Server {
             total: history,
             rows: rows_from(pane, first as usize, rows as usize, first),
         }))
+    }
+
+    /// A pane's picture is known by its id now: the screens showing any are
+    /// drawn with them.
+    pub(crate) fn frontends_pictures_named(&mut self) {
+        let mut kept = std::mem::take(&mut self.part_mut::<Frontends>().kept);
+        for k in &mut kept {
+            if let Followed::Grid { pane } = &k.part
+                && self.part::<Sixel>().images.contains_key(&PaneId(pane.0))
+            {
+                k.draw_again();
+            }
+        }
+        self.part_mut::<Frontends>().kept = kept;
+        self.frontends_screens();
     }
 
     /// Has the followed screens drawn again, called as the server draws its
@@ -226,6 +265,7 @@ mod tests {
                 styles: Vec::new(),
                 link: None,
             }],
+            wraps: false,
         }
     }
 
@@ -238,6 +278,7 @@ mod tests {
             cursor: None,
             pictures: Vec::new(),
             takes_mouse: false,
+            wheel_as_arrows: false,
             history: 0,
         }
     }
@@ -249,6 +290,7 @@ mod tests {
         let emptied = Row {
             row: 2,
             runs: Vec::new(),
+            wraps: false,
         };
         assert_eq!(change(&was, &is).lines, [row(1, "new"), emptied]);
     }

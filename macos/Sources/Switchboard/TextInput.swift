@@ -31,10 +31,11 @@ class TypingView: NSView, NSTextInputClient {
     private var composing: NSEvent?
     private var isTaken = false
 
-    /// Something is about to be sent.
-    func willType() {}
+    /// Something is about to be sent: a key, or text with none.
+    func willType(_ key: Key?) {}
     /// Whether it has a use of its own for a key.
     func takes(_ key: Key) -> Bool { false }
+    func takes(pasted text: String) -> Bool { false }
     /// Where what is composed is drawn, and that it is to be drawn again.
     var composedRect: NSRect { .zero }
     func redrawComposed() {}
@@ -55,10 +56,14 @@ class TypingView: NSView, NSTextInputClient {
     }
 
     func sendKey(_ press: KeyMap.Press) {
-        willType()
         switch press {
-        case .key(let key): if !takes(key) { typing.send(.key(key)) }
-        case .program(let key): typing.send(.program(key))
+        case .key(let key): willType(key)
+        case .program: willType(nil)
+        case .text, .mac: break
+        }
+        switch press {
+        case .key(let key): if !takes(key) { typing.send(.key(key, on: typing.on())) }
+        case .program(let key): typing.send(.program(key, on: typing.on()))
         case .text, .mac: break
         }
     }
@@ -85,8 +90,8 @@ class TypingView: NSView, NSTextInputClient {
     @objc func paste(_ sender: Any?) {
         guard let text = NSPasteboard.general.string(forType: .string) else { return }
         commitComposed()
-        willType()
-        typing.send(.paste(text))
+        willType(nil)
+        if !takes(pasted: text) { typing.send(.paste(text, on: typing.on())) }
     }
 
     /// Gives a key to the text input; one it makes no text of is sent as the
@@ -115,8 +120,10 @@ class TypingView: NSView, NSTextInputClient {
 
     private func type(_ text: String) {
         if text.isEmpty { return }
-        willType()
-        for key in KeyMap.keys(typing: text) where !takes(key) { typing.send(.key(key)) }
+        for key in KeyMap.keys(typing: text) {
+            willType(key)
+            if !takes(key) { typing.send(.key(key, on: typing.on())) }
+        }
     }
 
     private func setComposed(_ text: String) {

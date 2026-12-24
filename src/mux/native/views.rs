@@ -5,16 +5,14 @@
 //! tabs have one open, where it goes and what the workspace's keys do with
 //! it, so M-v closes the view it opened and a palette's command reaches it.
 //!
-//! It takes the place its pane would: the side panel beside a narrow lone
-//! pane, closing what is there, else the place of the pane under it, whose
-//! program goes on. It has no pane, so a terminal showing the same tab shows
-//! none of it, and it goes once the pane under it does, or the panel it is in
-//! is taken.
+//! It opens by a pane of the client's own arranging (`guise`): in half of the
+//! room of a narrow lone one, else over it, whose program goes on. The client
+//! places it, covering the pane where the two wouldn't fit, moves the keys
+//! between them and says how it stands (`ViewSaid::Stands`). It has no pane,
+//! so a terminal showing the same tab shows none of it, and it goes once the
+//! pane does, or the client shows another where it is.
 //!
-//! In a pane's place it has the keys while that pane is the tab's current
-//! one. Beside one, the keys are the pane's or the view's (`OpenView::keys`),
-//! moved from one to the other as between two panes. While it has them, none
-//! that nothing is bound to reaches the pane under it.
+//! While it has the keys, none that nothing is bound to reaches the pane.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -24,14 +22,15 @@ use ratatui::layout::Rect;
 use serde::{Deserialize, Serialize};
 use switchboard_protocol::{PrId, TicketId, action::Target};
 
-use super::wire::{ToNative, ViewArea, ViewSaid, Viewed};
+use super::wire::{AppView, Place, ToNative, ViewSaid, Viewed};
 use super::{NativeClients, NativeEvent};
-use crate::mux::header;
+use crate::diff::in_place::BESIDE_LEAST;
+use crate::mux::beside::spare_of;
 use crate::mux::keys::Action;
-use crate::mux::layout::Layout;
+use crate::mux::layout::{OWN_WIDTH, capped, width_of};
 use crate::mux::proto::ServerMsg;
 use crate::mux::server::{Client, ClientId, Event, Server};
-use crate::mux::{Direction, PaneId, TabId};
+use crate::mux::{PaneId, TabId};
 use crate::notes::socket::{InFront, Listed};
 use crate::remote::shown::{Shown, Why};
 use crate::settings;
@@ -45,8 +44,9 @@ pub struct OpenView {
     pub shown: Viewed,
     /// The pane it is over, or beside.
     over: PaneId,
-    beside: bool,
-    /// Beside a pane, whether it has the keys.
+    /// Whether it covers that pane, and has the keys while the pane is the
+    /// one in front, as the client says.
+    covers: bool,
     keys: bool,
     /// What its menu can do now, by the views' names for it.
     offers: Vec<String>,
@@ -155,27 +155,8 @@ impl Client {
         self.native.as_ref()?.views.get(&tab)
     }
 
-    /// Whether the view beside a tab's pane has the keys its pane would.
-    pub(in crate::mux) fn view_beside_has_keys(&self, tab: TabId) -> bool {
-        self.view_in(tab).is_some_and(|v| v.beside && v.keys)
-    }
-
-    /// The view that is what a tab shows, with `active` its current pane.
-    pub(in crate::mux) fn view_shown(&self, tab: TabId, active: PaneId) -> Option<header::Shown> {
-        let view = self.view_in(tab)?;
-        let is_it = if view.beside {
-            view.keys
-        } else {
-            view.over == active
-        };
-        is_it.then_some(match view.shown {
-            Viewed::Pr { .. } => header::Shown::Pr,
-            Viewed::Ticket(_) => header::Shown::Ticket,
-        })
-    }
-
     pub(crate) fn has_view_beside(&self, tab: TabId) -> bool {
-        self.view_in(tab).is_some_and(|v| v.beside)
+        self.view_in(tab).is_some_and(|v| !v.covers)
     }
 }
 
@@ -199,16 +180,19 @@ impl Server {
                 None => return false,
             },
         };
-        self.beside_done(tab);
-        // Closed in every client's, whose panel it is too.
-        self.clear_beside(tab);
-        let beside = self.spare_beside(tab).is_some();
+        // What is beside the pane goes, unless a terminal alone shows it.
+        let is_there = |p: &PaneId| self.app_shows(*p);
+        if (self.beside(tab)).is_some_and(|b| b.views.iter().all(is_there)) {
+            self.clear_beside(tab);
+        }
         self.focus_pane(pane);
+        // The tool in its place, where that is what shows.
+        let over = self.current_pane(id).unwrap_or(pane);
         let view = OpenView {
             shown: shown.clone(),
-            over: pane,
-            beside,
-            keys: beside,
+            over,
+            covers: !self.has_app_room_beside(id, tab, over),
+            keys: true,
             offers: Vec::new(),
             known: self.view_known(tab, &shown),
             pictures: Vec::new(),
@@ -216,6 +200,19 @@ impl Server {
         };
         self.tell_view(id, tab, Some(view));
         true
+    }
+
+    /// Whether a client shows a tab's pane alone, held to a width that leaves
+    /// room beside it.
+    fn has_app_room_beside(&self, id: ClientId, tab: TabId, pane: PaneId) -> bool {
+        let (Some(c), Some(t)) = (self.clients.get(&id), self.tabs.get(&tab)) else {
+            return false;
+        };
+        let whole = Rect::new(0, 0, c.cols, c.rows);
+        let cap = width_of(t.opts.get(OWN_WIDTH).map(String::as_str));
+        let spare = spare_of(whole, capped(whole, cap));
+        spare.is_some_and(|s| s.width >= BESIDE_LEAST)
+            && (self.tab_panes(tab).iter()).all(|p| *p == pane || !self.app_shows(*p))
     }
 
     fn viewed_pr(&self, tab: TabId) -> Option<Viewed> {
@@ -361,20 +358,24 @@ impl Server {
         is_it
     }
 
-    /// The clients' views beside a pane give their keys to it.
+    /// A pane is gone to: the client whose doing that is has its keys go
+    /// there from a view beside it.
     pub(in crate::mux) fn views_beside_let_go(&mut self, pane: PaneId) {
-        let Some(tab) = self.panes.get(&pane).map(|s| s.tab) else {
+        let Some(id) = self.guise_of() else {
             return;
         };
-        for c in self.clients.values_mut() {
-            if let Some(view) = c.native.as_mut().and_then(|n| n.views.get_mut(&tab)) {
-                c.dirty |= std::mem::take(&mut view.keys);
-            }
+        let Some(tab) = self.pane_tab(pane) else {
+            return;
+        };
+        let native = self.clients.get_mut(&id).and_then(|c| c.native.as_mut());
+        let view = native.and_then(|n| n.views.get_mut(&tab));
+        if let Some(view) = view.filter(|v| v.over == pane && !v.covers && v.keys) {
+            view.keys = false;
+            self.tell_native(id, ToNative::ViewLeft { tab });
         }
     }
 
-    /// Whether a client has a view beside a tab's pane, where the layout has
-    /// none.
+    /// Whether a client has a view beside a tab's pane.
     pub(crate) fn app_view_beside(&self, tab: TabId) -> bool {
         self.clients.values().any(|c| c.has_view_beside(tab))
     }
@@ -384,14 +385,19 @@ impl Server {
         let view = self
             .pane_tab(pane)
             .and_then(|t| self.clients.get(&id)?.view_in(t));
-        // One beside it is over it in a window too narrow for both.
-        view.is_some_and(|v| {
-            let is_beside = v.beside
-                && self
-                    .pane_tab(pane)
-                    .is_some_and(|t| self.spare_beside(t).is_some());
-            v.over == pane && !is_beside
-        })
+        view.is_some_and(|v| v.over == pane && v.covers)
+    }
+
+    /// A client shows a pane opened where a view of its own is, which goes.
+    pub(super) fn takes_views_place(&mut self, id: ClientId, tab: TabId, place: Place) {
+        let view = self.clients.get(&id).and_then(|c| c.view_in(tab));
+        let is_taken = view.is_some_and(|v| match place {
+            Place::Beside { of, .. } => v.over == of && !v.covers,
+            Place::Instead { of } => v.over == of,
+        });
+        if is_taken {
+            self.tell_view(id, tab, None);
+        }
     }
 
     /// Closes the view a client has in this pane's place, so the pane shows
@@ -412,13 +418,18 @@ impl Server {
         let Some(n) = c.native.as_mut() else {
             return;
         };
-        let shown = view.as_ref().map(|v| v.shown.clone());
-        let target = shown.as_ref().map(Viewed::target);
+        let target = view.as_ref().map(|v| v.shown.target());
+        let said = view.as_ref().map(|v| AppView {
+            shown: v.shown.clone(),
+            over: v.over,
+            covers: v.covers,
+            keys: v.keys,
+        });
         let last = match view {
             Some(view) => n.views.insert(tab, view),
             None => n.views.remove(&tab),
         };
-        let said = ToNative::View { tab, shown };
+        let said = ToNative::View { tab, view: said };
         let _ = c.tx.send(ServerMsg::Native(said));
         c.dirty = true;
         // What the lookups know now is what it was told of, so its copy, up
@@ -434,13 +445,6 @@ impl Server {
         if let ViewSaid::Pictures { diagrams, links } = said {
             return self.view_draws(id, tab, diagrams, links);
         }
-        if said == ViewSaid::Clicked {
-            // In use, and the window's own, as with a pane clicked.
-            let over = self.clients.get(&id).and_then(|c| c.view_in(tab));
-            if let Some(over) = over.map(|v| v.over) {
-                self.native_pane(id, over);
-            }
-        }
         let Some(c) = self.clients.get_mut(&id) else {
             return;
         };
@@ -454,7 +458,7 @@ impl Server {
             ViewSaid::Closed => {
                 n.views.remove(&tab);
             }
-            ViewSaid::Clicked => view.keys = view.beside,
+            ViewSaid::Stands { covers, keys } => (view.covers, view.keys) = (covers, keys),
             ViewSaid::Offers(offers) => view.offers = offers,
             ViewSaid::Pictures { .. } => {}
         }
@@ -566,30 +570,8 @@ impl Server {
             .any(|v| v.shown.id() == id)
     }
 
-    /// A press on the pane beside a client's view gives the pane the keys.
-    pub(super) fn native_pressed(&mut self, id: ClientId, at: (u16, u16)) {
-        let area = self.clients.get(&id).and_then(|c| {
-            let session = self.session(&c.session)?;
-            Some(session.area_for(self.tabs.get(&session.current)?))
-        });
-        if area.is_some_and(|area| area.contains(at.into())) {
-            self.native_view_left(id);
-        }
-    }
-
-    fn native_view_left(&mut self, id: ClientId) {
-        let tab = self.tab_before(id);
-        if let Some(c) = self.clients.get_mut(&id)
-            && let Some(n) = c.native.as_mut()
-            && let Some(view) = tab.and_then(|t| n.views.get_mut(&t))
-        {
-            c.dirty |= std::mem::take(&mut view.keys);
-        }
-    }
-
     fn tab_before(&self, id: ClientId) -> Option<TabId> {
-        let c = self.clients.get(&id)?;
-        Some(self.session(&c.session)?.current)
+        self.front_tab(self.clients.get(&id)?)
     }
 
     /// The view a client has open in the tab in front of it.
@@ -603,20 +585,11 @@ impl Server {
         let Some(view) = self.app_view(id) else {
             return false;
         };
-        let is_elsewhere = self.mission_in_front(id)
-            || self
-                .clients
-                .get(&id)
-                .is_some_and(|c| self.sidebar_focused(&c.session));
         #[cfg(feature = "coordinator")]
-        let is_elsewhere =
-            is_elsewhere || self.part::<crate::coordinator::Coordinator>().focused(id);
-        !is_elsewhere
-            && if view.beside {
-                view.keys
-            } else {
-                self.current_pane(id) == Some(view.over)
-            }
+        if self.part::<crate::coordinator::Coordinator>().focused(id) {
+            return false;
+        }
+        view.keys && self.typed_pane(id) == Some(view.over) && !self.mission_in_front(id)
     }
 
     /// What a client's view in front offers the palette, as the view's
@@ -652,11 +625,11 @@ impl Server {
         }
     }
 
-    /// An action on the tab's current pane while a client's view is over it
-    /// or beside it: done here when it is the view's.
+    /// An action on the tab's current pane while a client has a view by it:
+    /// done here when it is the view's.
     pub(in crate::mux) fn app_view_takes(&mut self, id: ClientId, action: &Action) -> bool {
-        let Some((tab, beside)) = self.tab_before(id).zip(self.app_view(id).map(|v| v.beside))
-        else {
+        let open = self.app_view(id).and_then(|_| self.tab_before(id));
+        let Some(tab) = open else {
             return false;
         };
         let has_keys = self.app_view_has_keys(id);
@@ -667,69 +640,24 @@ impl Server {
                 self.tell_view(id, tab, None);
                 return self.tab_claude_pane(tab).is_none();
             }
-            Action::SelectPane(Direction::Left) if beside && has_keys => self.native_view_left(id),
-            Action::SelectPane(Direction::Right) if beside && !has_keys => {
-                self.native_view_said(id, tab, ViewSaid::Clicked);
-            }
-            Action::NextPane | Action::LastPane if beside => {
-                if has_keys {
-                    self.native_view_left(id);
-                } else {
-                    self.native_view_said(id, tab, ViewSaid::Clicked);
-                }
-            }
             // Of the program under it.
-            Action::CopyMode | Action::SendPrefix if has_keys => {}
+            Action::SendPrefix if has_keys => {}
             _ => return false,
         }
         true
     }
 
-    /// Where a client's view in front goes, from the panes drawn for it;
-    /// closes the views whose place has gone.
-    pub(super) fn native_view(
-        &mut self,
-        id: ClientId,
-        panes: &[(PaneId, Rect)],
-    ) -> Option<ViewArea> {
-        let open = self.clients.get(&id)?.native.as_ref()?.views.iter();
-        let gone: Vec<TabId> = open
-            .filter(|(tab, v)| {
-                !self.tabs.get(*tab).is_some_and(|t| {
-                    let is_lone = matches!(t.layout, Layout::Pane(_));
-                    t.layout.contains(v.over) && (is_lone || !v.beside)
-                })
-            })
+    /// Closes a client's views whose pane has gone.
+    pub(super) fn views_hold(&mut self, id: ClientId) {
+        let native = self.clients.get(&id).and_then(|c| c.native.as_ref());
+        let views = native.into_iter().flat_map(|n| &n.views);
+        let gone: Vec<TabId> = views
+            .filter(|(tab, v)| self.pane_tab(v.over) != Some(**tab))
             .map(|(tab, _)| *tab)
             .collect();
         for tab in gone {
             self.tell_view(id, tab, None);
         }
-        let tab = self.tab_before(id)?;
-        let view = self.app_view(id)?;
-        let spare = view.beside.then(|| self.spare_beside(tab)).flatten();
-        // Over the pane once the window is too narrow for both, with the
-        // keys, which the pane can't be seen to take.
-        let over = panes.iter().find(|(p, _)| *p == view.over);
-        if view.beside && spare.is_none() {
-            let native = self.clients.get_mut(&id)?.native.as_mut()?;
-            native.views.get_mut(&tab)?.keys = true;
-        }
-        let at = spare
-            .map(|(_, spare)| spare)
-            .or(over.map(|(_, area)| *area))?;
-        let boxed = self
-            .clients
-            .get(&id)
-            .is_some_and(|c| c.overlays.main().iter().any(|l| !l.overlay.lets_through()));
-        Some(ViewArea {
-            x: at.x,
-            y: at.y,
-            cols: at.width,
-            rows: at.height,
-            covered: false,
-            focused: self.app_view_has_keys(id) && !boxed,
-        })
     }
 }
 
@@ -752,8 +680,8 @@ mod tests {
         let view = OpenView {
             shown: pr("acme/web#1", true),
             over: PaneId(1),
-            beside: false,
-            keys: false,
+            covers: true,
+            keys: true,
             offers: Vec::new(),
             known: None,
             pictures: vec![picture("a", 7, 40)],

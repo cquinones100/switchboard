@@ -27,6 +27,8 @@ final class MissionControlWindow: NSObject, NSWindowDelegate {
     /// What the rest of the app does for it.
     struct Outside {
         let send: (ToServer) -> Void
+        /// What the workspace has in front, which its keys act on.
+        let on: () -> On?
         let actions: Actions
         let keys: () -> KeyTable?
         let showWorkspace: () -> Void
@@ -122,7 +124,6 @@ final class MissionControlWindow: NSObject, NSWindowDelegate {
         // Its menu first, which may do something as it closes.
         closePanels()
         if told != nil { outside.send(.viewing(nil)) }
-        outside.send(.closedViews)
         closed()
     }
 
@@ -199,8 +200,8 @@ final class MissionControlWindow: NSObject, NSWindowDelegate {
 
     private func take(_ sent: ToServer) {
         switch sent {
-        case .key(let key): press(key)
-        case .paste(let text):
+        case .key(let key, _): press(key)
+        case .paste(let text, _):
             guard model.control.isFiltering || model.control.naming != nil else { return }
             let line = text.replacingOccurrences(of: "\n", with: " ")
             for key in KeyMap.keys(typing: line) { press(key) }
@@ -214,7 +215,7 @@ final class MissionControlWindow: NSObject, NSWindowDelegate {
         change { effect = $0.press(key, edges: edges) }
         switch effect {
         case .close: close()
-        case .send(let key): outside.send(.key(key))
+        case .send(let key): outside.send(.key(key, on: outside.on()))
         case .itemMenu: openItemMenu(at: nil)
         case .viewMenu: openViewMenu(at: nil)
         case .keys: openKeyList()
@@ -340,7 +341,7 @@ final class MissionControlWindow: NSObject, NSWindowDelegate {
             // The server's walk, as its key's: the flagged tabs, those whose
             // build fails and the notifications come after.
             close()
-            outside.send(.run("next-needs-you"))
+            outside.send(.run("next-needs-you", on: outside.on()))
         case .several: openPicker()
         case .settings:
             let title = model.control.title(of: model.control.front)

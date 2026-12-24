@@ -77,10 +77,14 @@ public enum Frames {
         if message.Output != nil { return .output }
         guard let native = message.Native else { return .other }
         if let hello = native.Hello { return .hello(version: hello.version) }
-        if let screen = native.Frame { return .screen(screen) }
-        if let history = native.History { return .history(history) }
-        if let page = native.Page { return .page(tab: page.tab, page.shown) }
-        if let shape = native.Pointer { return .pointer(shape) }
+        if let went = native.Go { return .go(tab: went.tab, pane: went.pane) }
+        if let opened = native.Show {
+            return .show(tab: opened.tab, pane: opened.pane, opened.place)
+        }
+        if let name = native.Do { return .perform(name) }
+        if let look = native.Look { return .look(isLight: look.light, easy: look.easy, stopped: look.stopped) }
+        if let pane = native.Load { return .load(pane: pane) }
+        if let its = native.Find { return .find(pane: its.pane, words: its.words) }
         if let text = native.Clipboard { return .clipboard(text) }
         if let keys = native.Forget { return .forget(keys) }
         if let keys = native.Keys { return .keys(keys) }
@@ -93,7 +97,8 @@ public enum Frames {
         if native.TabsChanged != nil { return .tabsChanged }
         if let viewing = native.OpenView { return .openView(viewing) }
         if native.CloseViews != nil { return .closeViews }
-        if let view = native.View { return .view(tab: view.tab, view.shown) }
+        if let view = native.View { return .view(tab: view.tab, view.view) }
+        if let left = native.ViewLeft { return .viewLeft(tab: left.tab) }
         if let run = native.ViewRun { return .viewRun(tab: run.tab, offer: run.offer) }
         if let of = native.ViewPicture { return .viewPicture(tab: of.tab, of: of.of, key: of.key) }
         if let boxes = native.Boxes { return .boxes(boxes) }
@@ -109,31 +114,45 @@ public enum Frames {
             struct Preview: Decodable { let files: [String] }
             struct Spotlight: Decodable { let on: Bool }
             struct Empty: Decodable {}
-            struct Shown: Decodable {
+            struct Opened: Decodable {
                 let tab: Int
-                let shown: SwitchboardKit.Page?
+                let pane: Int
+                let place: Arrangement.Place
+            }
+            struct Found: Decodable {
+                let pane: Int
+                let words: String
+            }
+            struct Look: Decodable {
+                let light: Bool
+                let easy: [Int]
+                let stopped: [String]
             }
             struct View: Decodable {
                 let tab: Int
-                let shown: Viewed?
+                let view: AppView?
             }
             struct ViewRun: Decodable {
                 let tab: Int
                 let offer: String
             }
             let Hello: Hello?
-            let View: View?
             struct ViewPicture: Decodable {
                 let tab: Int
                 let of: String
                 let key: UInt64?
             }
+            struct Left: Decodable { let tab: Int }
+            let View: View?
+            let ViewLeft: Left?
             let ViewRun: ViewRun?
             let ViewPicture: ViewPicture?
-            let Frame: Screen?
-            let History: SwitchboardKit.History?
-            let Page: Shown?
-            let Pointer: String?
+            let Go: On?
+            let Show: Opened?
+            let Do: String?
+            let Look: Look?
+            let Load: Int?
+            let Find: Found?
             let Clipboard: String?
             let Forget: [UInt64]?
             let Keys: KeyTable?

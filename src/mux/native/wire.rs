@@ -1,7 +1,7 @@
 //! What a native client and the server say to each other, as plain data
 //! (src/mux/native/mod.rs says when each is sent). Carried by `proto`'s
 //! `ClientMsg::Native`, `ServerMsg::Native` and `ServerMsg::NativeData`.
-//! Every place on the screen is in cells, from 0 at the top left.
+//! Every place in a box is in cells, from 0 at its top left.
 //!
 //! A change an older client would misread, or a message an older server
 //! would not know, bumps `VERSION`; a field added reads with a default and
@@ -12,50 +12,48 @@ use serde::{Deserialize, Serialize};
 use crate::mission::described;
 pub use crate::mission::described::Mission;
 use crate::mux::input::{Key, Mouse};
-use crate::mux::{PaneId, TabId};
+use crate::mux::{Direction, PaneId, TabId};
 pub use crate::ui::windows::Window;
 use switchboard_ui::describe::{Act, Described};
 
 /// This protocol's version, which each side names as a client attaches.
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 9;
+
+/// The tab the client has in front and the pane in it with the keys, which
+/// are its own: what a key, a paste or a command is for, whatever the session
+/// has in front in a terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct On {
+    pub tab: TabId,
+    /// None where it shows none of the tab's panes.
+    pub pane: Option<PaneId>,
+}
 
 /// What a native client sends.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FromNative {
+    /// What it has in front, as it attaches, as the server says its version
+    /// again after an upgrade, and as it changes.
+    Here(On),
     /// A key pressed, as the server's input names one, or a character
     /// typed. Easy mode's Cmd keys come as the Ctrl-Alt-Shift ones Ghostty
     /// sends for them (src/mux/passthrough.rs).
-    Key(Key),
+    Key { on: Option<On>, key: Key },
     /// A key for the program in the pane alone, which no binding takes (one
     /// pressed with Option while Cmd is the app's `M-`).
-    Program(Key),
-    /// The mouse, its movement with no button held too, the wheel a press a
-    /// notch.
-    Mouse(Mouse),
+    Program { on: Option<On>, key: Key },
     /// Text pasted.
-    Paste(String),
+    Paste { on: Option<On>, text: String },
     /// The window took or lost the keys.
     Focus(bool),
-    /// A pane that scrolls (`PaneArea::scrolls`) scrolled this many rows
-    /// back into its history, forward when negative, in every client
-    /// showing it. Answered with its rows around the view (`History`), so 0
-    /// asks for them as a scroll begins.
-    Scroll { pane: PaneId, rows: i32 },
-    /// The page of the tab's browser view moved to this address.
-    Page { tab: TabId, address: String },
-    /// Typed in the address bar of the tab's page: an address, or words to
-    /// search for, which the page is told where to go for.
-    Go { tab: TabId, typed: String },
-    /// The tab's page closed by its button or key, which no pane's keyboard
-    /// mode has a say in.
-    Shut(TabId),
-    /// What is selected in the pane, for the clipboard.
-    Copy,
     /// The menu bar is opening: the commands as they are now, sent when
     /// they differ from the last.
     Commands,
     /// A command chosen in the menu bar, by its name.
-    Run(String),
+    Run { on: Option<On>, name: String },
+    /// A command of the row chosen in its list of tabs, by its name, for the
+    /// tab or the pane listed there, in front or not.
+    Listed { on: On, name: String },
     /// The command its own palette ran something of, by its name, which the
     /// habits count as a pick of the palette's.
     Picked(String),
@@ -64,6 +62,9 @@ pub enum FromNative {
     Notices(bool),
     /// A tab to bring to the front, chosen in a notification or the menu.
     Open(TabId),
+    /// The menu of a tab, in front or not, as a right click on it in the
+    /// sidebar opens it.
+    Menu(TabId),
     /// An answer chosen on a notification (`Answer::reply`), for the prompt
     /// it was shown for.
     Answer {
@@ -77,9 +78,6 @@ pub enum FromNative {
         prompt: Option<String>,
         text: String,
     },
-    /// A pane the client draws something of its own over (a page) clicked
-    /// there: it takes the focus, the click itself being the page's.
-    Pane(PaneId),
     /// The window the keys and pastes after this are typed in, as you go
     /// from one to the other.
     Front(Window),
@@ -95,9 +93,6 @@ pub enum FromNative {
     /// once the workspace's window has the keys or its own has closed.
     /// While it is one, a `Key` is typed there.
     Viewing(Option<Viewing>),
-    /// That window has closed, rather than stayed open behind the
-    /// workspace's.
-    ClosedViews {},
     /// Of the view the client has open in a tab (`ToNative::View`).
     View { tab: TabId, said: ViewSaid },
 }
@@ -134,8 +129,9 @@ pub enum Viewed {
 pub enum ViewSaid {
     /// Closed by its own key or button.
     Closed,
-    /// Clicked, which gives it the keys.
-    Clicked,
+    /// Whether it covers its pane now, and whether it has the keys while
+    /// that pane is the one in front, as either changes.
+    Stands { covers: bool, keys: bool },
     /// What its menu can do now, by the names the views have for it
     /// (`read-again`), for the palette to list.
     Offers(Vec<String>),
@@ -153,23 +149,31 @@ pub enum ToNative {
     /// The first message, and again from the build an upgrade put in place:
     /// the version the server speaks. A client of another is then ended.
     Hello { version: u32 },
-    /// The screen, as what changed since the last one.
-    Frame(Screen),
-    /// A pane's rows around its view, as its view or its rows change while
-    /// it is scrolled back, and as it is back at its live rows, however it
-    /// got there.
-    History(History),
-    /// The page of a tab's browser view, as the view opens, as the page
-    /// moves and as the view closes (`None`), said while the tab is the one
-    /// in front, or once it has closed.
-    Page { tab: TabId, shown: Option<Page> },
+    /// The client is to bring this tab to its front, or give this pane of
+    /// it the keys: something it did would have moved the session there.
+    Go { tab: TabId, pane: Option<PaneId> },
+    /// A pane something it did opened, and where among the tab's panes it is
+    /// to show it.
+    Show {
+        tab: TabId,
+        pane: PaneId,
+        place: Place,
+    },
+    /// A command that only moves around or arranges its screen, by its name,
+    /// which it does itself (`guise::is_the_apps`).
+    Do(String),
+    /// How its panes are drawn and typed in, as it attaches and as it
+    /// changes.
+    Look(Look),
+    /// A pane's page is to be opened again where it is already.
+    Load(PaneId),
+    /// Copy mode on the last of these words in a pane's rows, selected.
+    Find { pane: PaneId, words: String },
     /// The boxes up, as they or what they hold change.
     Boxes(Boxes),
     /// Mission control as its window shows it, as it changes; none once it
     /// has closed.
     Mission(Option<Box<Mission>>),
-    /// The mouse pointer's shape, by its CSS cursor name.
-    Pointer(String),
     /// Text for the clipboard.
     Clipboard(String),
     /// Files to show together in the client's Quick Look, by their paths,
@@ -204,9 +208,10 @@ pub enum ToNative {
     /// The tabs waiting on you, each time they change.
     Waiting(Waiting),
     /// The client is to open its own view of a PR or a ticket in a tab, have
-    /// the one open there show it, or close it (`None`). `Screen::view` says
-    /// where it goes.
-    View { tab: TabId, shown: Option<Viewed> },
+    /// the one open there show it, or close it (`None`).
+    View { tab: TabId, view: Option<AppView> },
+    /// Its pane has the keys now rather than the view beside it.
+    ViewLeft { tab: TabId },
     /// Something of its menu's for the view open in a tab to do itself, by
     /// its name.
     ViewRun { tab: TabId, offer: String },
@@ -218,6 +223,56 @@ pub enum ToNative {
         of: String,
         key: Option<u64>,
     },
+}
+
+/// A view of a client's own open by a pane.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppView {
+    pub shown: Viewed,
+    pub over: PaneId,
+    /// Whether it goes over the pane, else in half of the pane's room.
+    pub covers: bool,
+    /// Whether it has the keys while the pane is the one in front.
+    pub keys: bool,
+}
+
+/// Where a pane goes among those a client shows of its tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Place {
+    /// On this side of that pane, taking this percent of the room the two
+    /// have, or half. A tool may stand in for the pane it is beside.
+    Beside {
+        of: PaneId,
+        side: Direction,
+        percent: Option<u16>,
+        stands_in: bool,
+    },
+    /// In that pane's place, which has it back once this one closes.
+    Instead { of: PaneId },
+}
+
+impl Place {
+    /// A pane split from another.
+    pub(crate) fn split(of: PaneId, side: Direction, percent: Option<u16>) -> Place {
+        Place::Beside {
+            of,
+            side,
+            percent,
+            stands_in: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Look {
+    /// Whether the theme is for a light background, which the client's own
+    /// text and background then follow, else for a dark one.
+    pub light: bool,
+    /// The panes that take easy mode's Cmd keys (src/mux/passthrough.rs):
+    /// none while a box over them keeps the keys.
+    pub easy: Vec<PaneId>,
+    /// What the health light names (src/health.rs), nothing while all is well.
+    pub stopped: Vec<String>,
 }
 
 /// The key the app takes as `M-`, the values of Settings' `mac_meta_key`.
@@ -247,6 +302,11 @@ pub struct Keys {
     /// is the workspace's too, whatever it is.
     pub plain: Vec<Key>,
     pub starts: Vec<Key>,
+    /// The keys bound with no prefix, as they are sent.
+    pub alone: Vec<Key>,
+    /// What goes to each tab, the first's first, which `Command` lists for
+    /// the first alone.
+    pub tabs: Vec<Shortcut>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -347,13 +407,13 @@ pub struct WaitingTab {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Data {
     /// A picture's pixels, 8-bit RGBA (not premultiplied), row by row, sent
-    /// once for its key. It may come after the screen that places it.
+    /// once for its key. It may come after the box that places it.
     Picture { key: u64, width: u32, height: u32 },
     /// A PDF `switchboard look` shows, whole, sent once for its key.
     Pdf { key: u64 },
 }
 
-/// The boxes a client draws itself, over or beside what `Screen` has.
+/// The boxes a client draws itself, over or beside its panes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Boxes {
     /// The window that has the keys, which the client brings to the front
@@ -367,9 +427,6 @@ pub struct Boxes {
 pub struct Shown {
     pub id: u64,
     pub window: Window,
-    /// The cell of the screen clicked to open it, which it opens beside;
-    /// none for one a key opened.
-    pub near: Option<(u16, u16)>,
     /// The tab it is about, as its header names it.
     pub about: Option<String>,
     pub what: What,
@@ -379,8 +436,7 @@ pub struct Shown {
 pub enum What {
     /// A menu, a question, a list or a message.
     Described(Described),
-    /// A box of its own kind over mission control's window, as cells. In the
-    /// workspace's window such a box is in `Screen`.
+    /// A box of its own kind, as cells.
     Cells(Cells),
     /// What `switchboard look` shows beside a tab's pane.
     Looks(Looks),
@@ -393,30 +449,38 @@ pub struct Cells {
     pub lines: Vec<Row>,
     pub cursor: Option<Cursor>,
     pub pictures: Vec<Placed>,
+    /// Its place among the panes; in the window's middle, over them all, with
+    /// none.
+    pub seat: Option<Seat>,
 }
 
-/// Pictures and PDFs in the side panel, over these cells of the screen.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The place of a box that leaves the panes around it to be used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Seat {
+    /// The pane it is over; beside them all with none.
+    pub pane: Option<PaneId>,
+    pub has_keys: bool,
+}
+
+/// Pictures and PDFs beside a pane.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Looks {
-    pub x: u16,
-    pub y: u16,
-    pub cols: u16,
-    pub rows: u16,
+    /// The pane they are for.
+    pub pane: PaneId,
+    /// Whether they go over that pane, a tool with nothing beside it.
+    pub over: bool,
     pub title: String,
     /// The tab's name.
     pub tab: String,
-    pub items: Vec<Look>,
+    pub items: Vec<Shot>,
     /// The chosen one, while they have the keys.
     pub chosen: Option<usize>,
     /// The first of those shown, while more are up than fit.
     pub first: usize,
-    /// Where boxes drawn as cells are over them on the screen: each one's
-    /// column, row, columns and rows.
-    pub under: Vec<[u16; 4]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Look {
+pub struct Shot {
     pub title: String,
     /// The `Data` it is, a picture's or a PDF's.
     pub key: u64,
@@ -424,53 +488,6 @@ pub struct Look {
     /// A picture's size in pixels, as its file has it.
     pub width: u32,
     pub height: u32,
-}
-
-/// A screen.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Screen {
-    pub cols: u16,
-    pub rows: u16,
-    /// Every cell not in `changed` is blank, rather than as it was.
-    pub whole: bool,
-    /// The rows with a changed cell, by their place on the screen.
-    pub changed: Vec<Row>,
-    pub cursor: Option<Cursor>,
-    /// Every picture showing, each time.
-    pub pictures: Vec<Placed>,
-    /// The tab in front, and where its panes are.
-    pub tab: Option<TabId>,
-    pub panes: Vec<PaneArea>,
-    /// The tab's current pane, whether or not what is typed goes to it.
-    pub pane: Option<PaneId>,
-    /// The name of the tab in front, for the window's title.
-    #[serde(default)]
-    pub title: String,
-    /// Whether it is drawn for a light background, which the client's own
-    /// text and background then follow, else for a dark one.
-    #[serde(default)]
-    pub light: bool,
-    /// Whether the pane in front takes easy mode's Cmd keys
-    /// (src/mux/passthrough.rs).
-    #[serde(default)]
-    pub easy: bool,
-    /// Where the view the client draws itself goes, while the tab in front
-    /// has one.
-    #[serde(default)]
-    pub view: Option<ViewArea>,
-}
-
-/// Where a client's own view is.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ViewArea {
-    pub x: u16,
-    pub y: u16,
-    pub cols: u16,
-    pub rows: u16,
-    /// Whether something is drawn over some of it, which it would hide.
-    pub covered: bool,
-    /// Whether what is typed in the window goes to it.
-    pub focused: bool,
 }
 
 /// Cells of one row.
@@ -564,7 +581,7 @@ pub enum CursorShape {
     Bar,
 }
 
-/// A part of a picture on the screen. The picture fills a box of `of` cells
+/// A part of a picture in a box. The picture fills a box of `of` cells
 /// (columns, rows), of which the part from `from` (column, row) shows at
 /// `x`, `y`, `cols` by `rows` cells.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -579,45 +596,4 @@ pub struct Placed {
     /// Whether the picture is stretched to its box, else as large as fits,
     /// its shape kept, in the box's middle.
     pub stretched: bool,
-}
-
-/// Where a pane is.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PaneArea {
-    pub pane: PaneId,
-    pub x: u16,
-    pub y: u16,
-    pub cols: u16,
-    pub rows: u16,
-    /// Whether the server scrolls it (`FromNative::Scroll`), rather than its
-    /// program, which takes the wheel as the mouse.
-    pub scrolls: bool,
-    /// Whether something is drawn over some of it, so a page laid over it
-    /// would hide that.
-    pub covered: bool,
-    /// Whether what is typed in the window goes to it.
-    pub focused: bool,
-}
-
-/// The page a browser view shows, and the view's pane.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Page {
-    pub pane: PaneId,
-    pub address: String,
-}
-
-/// A pane's rows from as many above its view as the view has to as many
-/// below, as far as it has them, numbered from its oldest.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct History {
-    pub pane: PaneId,
-    /// Every row it has.
-    pub total: u32,
-    /// The view's first row, and how many it has.
-    pub top: u32,
-    pub visible: u32,
-    /// The first row given, and how many: one not in `rows` is blank.
-    pub first: u32,
-    pub given: u32,
-    pub rows: Vec<Row>,
 }

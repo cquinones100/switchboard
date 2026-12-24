@@ -65,5 +65,9 @@ final class CommandsTests: XCTestCase {
         let bound: [[Key]]
         let edges: [String] = []
         let palette = ["written": ""]
+        let plain: [Key] = []
+        let starts = [Key(.char("b"), Mods(alt: true))]
+        let alone: [Key] = []
+        let tabs: [[String: String]] = []
     }
 }

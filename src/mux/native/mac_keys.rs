@@ -144,6 +144,10 @@ impl Pressed {
                 starts.push(bindings.prefix_key);
                 starts
             },
+            alone: bindings.root.keys().map(Key::normalized).collect(),
+            tabs: (1..10)
+                .map(|n| self.shortcut(&palette::keys_of(bindings, &Action::SelectTab(n))))
+                .collect(),
         }
     }
 
@@ -350,6 +354,8 @@ mod tests {
         assert!(table.bound.contains(&(key("C-M-c"), key("M-c"))));
         assert!(table.bound.contains(&(key("M-d"), key("M-d"))));
         assert!(table.kept.contains(&key("M-Space")));
+        assert_eq!(table.starts, [key("C-w"), key("M-b")]);
+        assert!(table.alone.contains(&key("C-w")) && !table.alone.contains(&key("x")));
         let pressed: HashSet<Key> = table.bound.iter().map(|(p, _)| *p).collect();
         assert_eq!(pressed.len(), table.bound.len());
         assert!(table.kept.iter().all(|k| !pressed.contains(k)));

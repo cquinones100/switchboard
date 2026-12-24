@@ -61,6 +61,9 @@ pub const HELD_AFTER_TYPING: std::time::Duration = std::time::Duration::from_sec
 /// The columns the side panel needs to take it; narrower, it goes over the
 /// tab's right half.
 pub const LEAST_COLUMNS: u16 = 50;
+/// The rows of the macOS app's window its tab's header and the gaps round the
+/// panes take, at the smallest size of text.
+const APP_HEADER: u16 = 4;
 
 /// Something that wakes it, typed into its session as one line.
 #[derive(Clone, Debug, PartialEq, Eq)]

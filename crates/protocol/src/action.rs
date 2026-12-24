@@ -18,9 +18,9 @@ use crate::{
 /// the ones it lists as the server gives them.
 pub mod names {
     /// Answer the prompt it acts on: `choice` (an option's number, several
-    /// where the prompt takes several), `words` typed, or `submit`. Words for
-    /// a prompt that takes none decline it, then go to its Claude as a
-    /// message.
+    /// where the prompt takes several), `words` typed, `submit`, or
+    /// `cancel`, which does what Esc does there. Words for a prompt that
+    /// takes none decline it, then go to its Claude as a message.
     pub const ANSWER: &str = "answer";
     /// Go to another step of a prompt of several questions: `step`, which is
     /// `back`, `forward` or a step's name.

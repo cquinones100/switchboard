@@ -49,6 +49,7 @@ use anyhow::{Result, anyhow};
 use ratatui::layout::Rect;
 
 use crate::mux::layout::Layout;
+use crate::mux::native::wire::Place as Shows;
 use crate::mux::procinfo::Program;
 use crate::mux::server::{ClientId, Server, Tab};
 use crate::mux::{Direction, PaneId, TabId};
@@ -97,6 +98,9 @@ fn share_percent(value: &serde_json::Value) -> Option<u32> {
     let percent = value.as_u64().or_else(|| value.as_str()?.parse().ok())?;
     u32::try_from(percent.min(100)).ok()
 }
+
+/// The browser view, as the tool it is, which only ever opens beside.
+pub(crate) const BROWSER: &str = "browse-view";
 
 /// `pane` in `layout`, placed in `spread`, made `keep` columns wide by
 /// moving its right edge.
@@ -188,6 +192,10 @@ impl Server {
         client: Option<ClientId>,
         keep: Option<u16>,
     ) -> Result<PaneId> {
+        // One the app shows beside its tool joins it in the layout.
+        if self.is_beside_in_the_app(pane) {
+            self.unpark_beside(pane);
+        }
         let slot = self
             .panes
             .get(&pane)
@@ -205,12 +213,22 @@ impl Server {
         {
             return Err(anyhow!("{pane} is waiting already"));
         }
+        // Opened beside the pane in the app, which makes its own room, it
+        // takes half of what the pane has in the layout.
+        let is_for_beside = self.opening_beside || tool == BROWSER;
+        let halved = is_for_beside && self.spare_beside(tab_id).is_none();
+        let halved = halved && self.app_makes_room(tab_id);
         let beside = self.spare_beside(tab_id).map(|(spread, spare)| match keep {
             Some(keep) => {
                 let width = spread.width.saturating_sub(keep + 1);
                 (spread, Rect { width, ..spare })
             }
             None => (spread, spare),
+        });
+        let beside = beside.or_else(|| {
+            let spread = Rect::new(0, 0, cols, rows);
+            let width = cols / 2;
+            halved.then_some((spread, Rect { width, ..spread }))
         });
         let width = beside.map_or(cols, |(spread, spare)| {
             beside_width(tool, spread.width, spare.width)
@@ -226,8 +244,10 @@ impl Server {
                 // The tool takes its columns at the right (the spare ones,
                 // so the pane keeps its width, or the diff's share), the
                 // rule at the pane's edge the line between.
-                let keep = spread.width.saturating_sub(width + 1);
-                widen_to(&mut tab.layout, spread, pane, keep);
+                if !halved {
+                    let keep = spread.width.saturating_sub(width + 1);
+                    widen_to(&mut tab.layout, spread, pane, keep);
+                }
             }
             None => {
                 tab.layout.replace(pane, made);
@@ -253,6 +273,21 @@ impl Server {
             slot.opts.insert(PANE_PARKED.into(), "1".into());
         }
         self.relayout(tab_id);
+        self.pane_opened(
+            tab_id,
+            made,
+            match beside {
+                Some((spread, _)) => Shows::Beside {
+                    of: pane,
+                    side: Direction::Right,
+                    percent: (u32::from(width) * 100)
+                        .checked_div(u32::from(spread.width))
+                        .and_then(|p| u16::try_from(p).ok()),
+                    stands_in: true,
+                },
+                None => Shows::Instead { of: pane },
+            },
+        );
         self.focus_pane(made);
         self.dirty_tab(tab_id);
         if beside.is_none() {
@@ -275,6 +310,53 @@ impl Server {
         let spread = session.spread_for(tab);
         let spare = crate::mux::beside::spare_of(spread, session.area_for(tab))?;
         (spare.width >= BESIDE_LEAST).then_some((spread, spare))
+    }
+
+    /// A tab's spread and its pane alone in it, when that would leave the room
+    /// `spare_beside` finds, so nothing is closed for a view that would then
+    /// cover the pane.
+    fn spread_with_spare(&self, tab_id: TabId) -> Option<(Rect, Rect)> {
+        let tab = self.tabs.get(&tab_id)?;
+        let spread = self.session_of_tab(tab_id)?.spread_for(tab);
+        let cap = crate::mux::layout::width_of(
+            tab.opts
+                .get(crate::mux::layout::OWN_WIDTH)
+                .map(String::as_str),
+        );
+        let alone = crate::mux::layout::capped(spread, cap);
+        let spare = crate::mux::beside::spare_of(spread, alone)?;
+        (spare.width >= BESIDE_LEAST).then_some((spread, alone))
+    }
+
+    /// Whether a new tab has room for a view beside its pane once that is
+    /// alone: what a terminal has spare, or an app's window wide enough for
+    /// the two.
+    pub(crate) fn opens_with_room(&self, tab: TabId) -> bool {
+        let is_wide =
+            |c: &crate::mux::server::Client| c.native.is_some() && c.cols >= 2 * BESIDE_LEAST;
+        !self.tabs.get(&tab).is_some_and(|t| t.zoomed)
+            && (self.spread_with_spare(tab).is_some()
+                || (self.app_makes_room(tab) && self.clients.values().any(is_wide)))
+    }
+
+    /// Whether what opens in a tab is the app's to make room for: done as
+    /// the app, or with no terminal on the tab's session.
+    pub(crate) fn app_makes_room(&self, tab_id: TabId) -> bool {
+        let session = self.session_of_tab(tab_id).map(|s| &s.name);
+        let mut there = self
+            .clients
+            .values()
+            .filter(|c| Some(&c.session) == session)
+            .peekable();
+        self.is_in_guise() || (there.peek().is_some() && there.all(|c| c.native.is_some()))
+    }
+
+    /// Whether a view can open beside a tab's pane with nothing closed for
+    /// it.
+    pub(crate) fn has_room_beside(&self, tab_id: TabId) -> bool {
+        let is_lone = |t: &crate::mux::server::Tab| matches!(t.layout, Layout::Pane(_));
+        self.spare_beside(tab_id).is_some()
+            || (self.tabs.get(&tab_id).is_some_and(is_lone) && self.app_makes_room(tab_id))
     }
 
     /// What every view key does beside a narrow lone pane, M-v's way: what
@@ -377,17 +459,7 @@ impl Server {
     /// (`runs_view`), each standing in for the pane, for nothing, or for
     /// another view (parked behind it, closed too, after it); and at least
     /// `BESIDE_LEAST` columns spare beside the pane alone and right of it now.
-    /// A client's own view there has no pane to close: it goes as the new
-    /// one opens (`native_view`).
     pub fn beside(&self, tab_id: TabId) -> Option<Beside> {
-        if self.app_view_beside(tab_id) && self.spare_beside(tab_id).is_some() {
-            let lone = self.tabs.get(&tab_id)?.active;
-            let width = self.panes.get(&lone)?.pane.size().0;
-            let views = Vec::new();
-            return self
-                .runs_work(lone)
-                .then_some(Beside { lone, width, views });
-        }
         self.beside_by(tab_id, &|p| self.runs_view(p), &|p| self.runs_work(p))
     }
 
@@ -430,20 +502,7 @@ impl Server {
                 }
             }
         }
-        let session = self.session_of_tab(tab_id)?;
-        let spread = session.spread_for(tab);
-        let cap = crate::mux::layout::width_of(
-            tab.opts
-                .get(crate::mux::layout::OWN_WIDTH)
-                .map(String::as_str),
-        );
-        // The room `spare_beside` finds once the pane is alone again, so
-        // nothing is closed for a view that would then cover the pane.
-        let alone = crate::mux::layout::capped(spread, cap);
-        let spare = crate::mux::beside::spare_of(spread, alone);
-        if spare.is_none_or(|s| s.width < BESIDE_LEAST) {
-            return None;
-        }
+        let (spread, alone) = self.spread_with_spare(tab_id)?;
         let placed = tab.layout.place(spread).panes;
         let (_, at) = placed.iter().find(|(p, _)| p == lone)?;
         let at_left = at.x == spread.x && at.height == spread.height;
@@ -581,7 +640,7 @@ impl Server {
         // The focus goes to the pane only when the tool had it, in a tab in
         // front: one closed in the background (a handover there) leaves the
         // focus and the tab where they are.
-        // Nor while the sidebar has it.
+        // Nor while the sidebar, or the app's list of tabs, has it.
         let session = self
             .session_of_tab(tab_id)
             .map(|s| (s.name.clone(), s.current));
@@ -589,6 +648,7 @@ impl Server {
             && let Some((name, current)) = session
             && current == tab_id
             && !self.sidebar_focused(&name)
+            && !self.is_in_the_apps_list()
         {
             self.focus_pane(parked);
         }
@@ -640,7 +700,7 @@ impl Server {
     /// to the pane it stands in for, the focus with it.
     pub fn saved_layout(&self, tab: &Tab) -> (Layout, PaneId, Option<PaneId>) {
         let mut layout = tab.layout.clone();
-        let (mut active, mut last) = (tab.active, tab.last_pane);
+        let (mut active, mut last, _) = self.shared_pane(tab);
         for tool in tab.layout.panes() {
             if let Some(parked) = self.parked_of(tool)
                 && !layout.contains(parked)

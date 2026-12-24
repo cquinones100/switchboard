@@ -34,8 +34,9 @@
 //!                                        at its edges
 //! select-tab -t tab
 //! switch-client [-a] -t tab              the client used last shown the
-//!                                        tab, in its session; -a, the
-//!                                        macOS app while it is attached
+//!                                        tab, or the pane, in its
+//!                                        session; -a, the macOS app while
+//!                                        it is attached
 //! kill-pane [-t pane] | kill-tab [-t tab]
 //! rename-tab [-t tab] name               "" to name it after its directory
 //! set [-t target] [-u] @option [value]   a tab's or pane's option
@@ -223,7 +224,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ("select-tab", "select-tab -t tab"),
     (
         "switch-client",
-        "switch-client [-a] -t tab: the terminal used last shown the tab, in its session; -a, the macOS app while it is attached, over any view open there",
+        "switch-client [-a] -t tab: the client used last shown the tab, or a pane of it, in its session; -a, the macOS app while it is attached, over any view open there",
     ),
     ("kill-pane", "kill-pane [-t pane]"),
     (
@@ -617,6 +618,10 @@ impl Server {
                         self.switch_client(client, &s);
                     }
                 }
+                // Named by a pane, that one has the keys there.
+                if let Ok(Target::Pane(pane)) = self.switches_to(rest) {
+                    self.focus_pane(pane);
+                }
                 Reply::ok("")
             }),
             "kill-pane" => self.target_pane(rest, caller).map(|p| {
@@ -971,6 +976,12 @@ impl Server {
         serde_json::Value::Null
     }
 
+    /// What `-t` names, a tab or a pane.
+    fn switches_to(&self, rest: &[String]) -> Result<Target, String> {
+        let a = Args::parse(rest, "t")?;
+        self.parse_target(a.value('t').ok_or("no -t")?)
+    }
+
     fn target_pane(&self, rest: &[String], caller: Option<PaneId>) -> Result<PaneId, String> {
         self.pane_from(&Args::parse(rest, "t")?, caller)
     }
@@ -1004,7 +1015,7 @@ impl Server {
                                 let (cols, rows) = slot.pane.size();
                                 Some(json!({
                                     "id": p.to_string(),
-                                    "active": p == tab.active,
+                                    "active": p == self.shared_pane(tab).0,
                                     "cwd": self.pane_dir(p).map(|d| d.to_string_lossy().into_owned()),
                                     "command": slot.pane.foreground_command(),
                                     "title": slot.pane.title(),
@@ -1055,8 +1066,8 @@ impl Server {
                                 .map(crate::tabs::prs::TabPr::key)
                                 .collect::<Vec<_>>(),
                             "facts": self.part::<crate::sources::Sources>().facts.get(id),
-                            "current": *id == s.current,
-                            "zoomed": tab.zoomed,
+                            "current": *id == self.shared_tab(s),
+                            "zoomed": self.shared_pane(tab).2,
                             "options": tab.opts,
                             "agent": self.tab_agent(*id).map(|a| a.name()),
                             "stage": stages.get(id),

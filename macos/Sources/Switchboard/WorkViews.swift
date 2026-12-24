@@ -17,13 +17,19 @@ final class WorkModel: ObservableObject {
 }
 
 /// The app's own views of the tabs' PRs and tickets, over the workspace where
-/// the server puts them (src/mux/native/views.rs): opened and closed as it
-/// says, read whole over the core protocol, again as what they show changes,
-/// and worked by keys of their own.
+/// a pane of the app's arranging is: opened and closed as the server says
+/// (src/mux/native/views.rs), beside the pane they are by or over it, read
+/// whole over the core protocol, again as what they show changes, and worked
+/// by keys of their own.
 final class WorkViews {
     private final class Open {
         let model: WorkModel
         let host: KeyView
+        /// Where it is now, and as the server was last told.
+        var stands: AppView { didSet { if stands.covers { stands.keys = true } } }
+        var told: AppView
+        /// Whether it goes over its pane however wide that is.
+        let isOver: Bool
         /// What the server was last told its menu can do.
         var offers: [String]?
         /// When it was last left for something else, and whether what it
@@ -35,13 +41,20 @@ final class WorkViews {
         var asked: [String: Date] = [:]
         var isLight: Bool?
 
-        init(_ shown: Viewed, _ typing: Typing) {
-            model = WorkModel(WorkView(shown))
+        init(_ view: AppView, _ typing: Typing) {
+            model = WorkModel(WorkView(view.shown))
+            (stands, told, isOver) = (view, view, view.covers)
             host = KeyView(typing: typing, takesKeys: false)
             host.fills()
             host.isHidden = true
+            host.wantsLayer = true
+            host.layer?.cornerRadius = 10
+            host.layer?.masksToBounds = true
         }
     }
+
+    /// The narrowest it and its pane are beside each other.
+    private static let leastBeside = 320.0
 
     /// How long away has it read again as it comes back (`follow::STALE`).
     static let stale: TimeInterval = 5 * 60
@@ -54,6 +67,9 @@ final class WorkViews {
     /// Asks for what one shows, and for that to be read again.
     var whole: (Core.Target, @escaping Answer) -> Void = { _, _ in }
     var readAgain: (Core.Target) -> Void = { _ in }
+    /// One was closed by its own key or button, or clicked.
+    var closed: () -> Void = {}
+    var pressed: () -> Void = {}
     var now: () -> Date = { .now }
     var isAppInFront = true { didSet { if isAppInFront != oldValue { look() } } }
 
@@ -73,9 +89,12 @@ final class WorkViews {
 
     // MARK: What the server says
 
-    func show(_ shown: Viewed?, in tab: Int) {
-        guard let shown else { return close(tab) }
-        if let its = open[tab] {
+    func show(_ view: AppView?, in tab: Int) {
+        guard let view else { return close(tab) }
+        let shown = view.shown
+        if let its = open[tab], its.stands.over == view.over {
+            its.stands = AppView(shown, over: view.over, covers: its.stands.covers, keys: view.keys)
+            its.told = view
             if its.model.view.shown.target != shown.target {
                 // The server stops getting the last one's, and lets them go.
                 (its.asked, its.model.pictures) = ([:], [])
@@ -84,7 +103,8 @@ final class WorkViews {
             // The server's view is another, which has none yet.
             its.offers = nil
         } else {
-            open[tab] = Open(shown, typing)
+            close(tab)
+            open[tab] = Open(view, typing)
         }
         read(tab)
     }
@@ -168,7 +188,40 @@ final class WorkViews {
 
     // MARK: Where it is
 
-    /// Puts a tab's where the server says, the others out of sight.
+    func stands(in tab: Int?) -> AppView? { tab.flatMap { open[$0]?.stands } }
+
+    /// Gives it the keys, or the pane it is beside.
+    func give(keys: Bool, in tab: Int) { open[tab]?.stands.keys = keys }
+
+    /// Brings a pane it is by into sight, with the keys.
+    func reveal(_ pane: Core.PaneId) {
+        for (tab, its) in open where its.stands.over == pane {
+            if its.stands.covers { perform([.close], in: tab) } else { its.stands.keys = false }
+        }
+    }
+
+    /// Where a tab's goes, making room for it beside its pane: over the pane
+    /// when little would be left of either, and nowhere while that is out of
+    /// sight.
+    func room(in tab: Int, _ places: inout [Core.PaneId: CGRect]) -> CGRect? {
+        guard let its = open[tab], let whole = places[its.stands.over] else { return nil }
+        let half = ((whole.width - Arrangement.gap) / 2).rounded()
+        let covers = its.isOver || half < Self.leastBeside
+        if its.stands.covers != covers { its.stands.covers = covers }
+        if covers { return whole }
+        places[its.stands.over] = CGRect(x: whole.minX, y: whole.minY, width: half, height: whole.height)
+        return CGRect(x: whole.maxX - half, y: whole.minY, width: half, height: whole.height)
+    }
+
+    /// Tells the server how each is now, before anything is typed there.
+    func sayStands() {
+        for (tab, its) in open where its.stands != its.told {
+            its.told = its.stands
+            typing.send(.view(tab: tab, .stands(covers: its.stands.covers, keys: its.stands.keys)))
+        }
+    }
+
+    /// Puts a tab's in its place, the others out of sight.
     func place(_ area: NSRect?, in tab: Int?, hasKeys: Bool, look: Look) {
         for (its, one) in open where its != tab || area == nil { one.host.isHidden = true }
         if let area, let tab, let its = open[tab] {
@@ -250,7 +303,7 @@ final class WorkViews {
         }
         let hit = window.contentView?.hitTest(event.locationInWindow)
         if hit?.isDescendant(of: its.host) == true, !its.model.hasKeys {
-            typing.send(.view(tab: front, .clicked))
+            pressed()
         }
     }
 
@@ -273,7 +326,7 @@ final class WorkViews {
             switch one {
             case .offer(.open): open(view.page(at: now())?.url)
             case .offer(.again): readAgain(view.shown.target)
-            case .offer(let offer): typing.send(.run("\(view.shown.command)-\(offer.rawValue)"))
+            case .offer(let offer): typing.send(.run("\(view.shown.command)-\(offer.rawValue)", on: typing.on()))
             case .open(let url): open(url)
             case .copy(let text):
                 NSPasteboard.general.clearContents()
@@ -282,6 +335,7 @@ final class WorkViews {
             case .close:
                 close(tab)
                 typing.send(.view(tab: tab, .closed))
+                closed()
             case .scroll(let by): scroll(its.host, by)
             case .show(let place): its.model.show(place)
             }

@@ -5,7 +5,7 @@ import Foundation
 /// from 0 at the top left.
 public enum Wire {
     /// The version of the protocol the app speaks (`native::VERSION`).
-    public static let version = 8
+    public static let version = 9
 }
 
 public struct Mods: Codable, Hashable {
@@ -97,42 +97,45 @@ public struct GridSize: Encodable, Equatable {
     public let ypixel: Int
 }
 
+/// The tab in front and the pane in it with the keys, which what is typed and
+/// run is for.
+public struct On: Codable, Equatable {
+    public let tab: Int
+    /// None while the list of tabs has the keys.
+    public let pane: Int?
+
+    public init(tab: Int, pane: Int?) { (self.tab, self.pane) = (tab, pane) }
+}
+
 /// What the app sends (`ClientMsg`, and `FromNative` in its `Native`).
 public enum ToServer: Encodable, Equatable {
     case attach(GridSize, cwd: String)
     case resize(GridSize)
-    case key(Key)
+    /// What the app has in front, as it changes and as a server says hello.
+    case here(On)
+    case key(Key, on: On?)
     /// A key for the pane's program, which no binding takes.
-    case program(Key)
-    case mouse(Mouse)
-    case paste(String)
+    case program(Key, on: On?)
+    case paste(String, on: On?)
     case focus(Bool)
-    /// A pane scrolled this many rows back, forward when negative.
-    case scroll(pane: Int, rows: Int)
-    /// What is selected in the pane, for the clipboard.
-    case copy
     /// The menu bar is opening: the commands as they are now.
     case commands
     /// A command chosen in the menu bar, by its name.
-    case run(String)
+    case run(String, on: On?)
+    /// A command of the row chosen in the list of tabs, for what it lists.
+    case listed(String, on: On)
     /// The command the app's palette ran something of.
     case picked(String)
     /// Whether macOS lets the app show notifications.
     case notices(Bool)
     /// A tab to bring to the front.
     case open(tab: Int)
+    /// The menu of a tab, in front or not.
+    case menu(tab: Int)
     /// An answer chosen on a notification, and a reply typed on one, for the
     /// prompt it was shown for.
     case answer(pane: Int, prompt: String, reply: String)
     case reply(pane: Int, prompt: String?, text: String)
-    /// The page of a tab's browser view moved.
-    case page(tab: Int, address: String)
-    /// A pane something of the app's own is drawn over, clicked there.
-    case pane(Int)
-    /// Typed in the address bar of a tab's page.
-    case go(tab: Int, typed: String)
-    /// A tab's page closed, by its button or its key.
-    case shut(tab: Int)
     /// The window what is typed goes to from here on.
     case front(WindowName)
     case act(box: UInt64, BoxAct)
@@ -142,27 +145,32 @@ public enum ToServer: Encodable, Equatable {
     /// The view the app's own mission control has in front, `nil` once it
     /// closes or the workspace's window has the keys.
     case viewing(Viewing?)
-    /// The app's own mission control has closed, rather than stayed open
-    /// behind the workspace's window.
-    case closedViews
     /// Of the app's own view open in a tab.
     case view(tab: Int, ViewSaid)
 
     public enum ViewSaid: Encodable, Equatable {
-        case closed, clicked
+        case closed
+        /// Whether it covers its pane now, and whether it has the keys while
+        /// that pane is the one in front, as either changes.
+        case stands(covers: Bool, keys: Bool)
         /// What its menu can do now, for the palette.
         case offers([String])
         /// The pictures it hasn't, by their source and their link.
         case pictures(diagrams: [String], links: [String])
 
-        private enum Kind: String, CodingKey { case Offers, Pictures }
-        private enum Inside: String, CodingKey { case diagrams, links }
+        private enum Kind: String, CodingKey { case Stands, Offers, Pictures }
+        private enum Inside: String, CodingKey { case covers, keys, diagrams, links }
 
         public func encode(to encoder: Encoder) throws {
             switch self {
-            case .closed, .clicked:
+            case .closed:
                 var plain = encoder.singleValueContainer()
-                try plain.encode(self == .closed ? "Closed" : "Clicked")
+                try plain.encode("Closed")
+            case .stands(let covers, let keys):
+                var of = encoder.container(keyedBy: Kind.self)
+                var inside = of.nestedContainer(keyedBy: Inside.self, forKey: .Stands)
+                try inside.encode(covers, forKey: .covers)
+                try inside.encode(keys, forKey: .keys)
             case .offers(let offers):
                 var of = encoder.container(keyedBy: Kind.self)
                 try of.encode(offers, forKey: .Offers)
@@ -177,8 +185,8 @@ public enum ToServer: Encodable, Equatable {
 
     private enum Outer: String, CodingKey { case Attach, Resize, Native }
     private enum Inner: String, CodingKey {
-        case Key, Program, Mouse, Paste, Focus, Scroll, Run, Picked, Notices, Open, Answer, Reply
-        case Page, Go, Shut, Pane, Front, Act, Over, Mission, Viewing, ClosedViews, View
+        case Here, Key, Program, Paste, Focus, Run, Listed, Picked, Notices, Open, Menu, Answer, Reply
+        case Front, Act, Over, Mission, Viewing, View
     }
 
     private struct Attach: Encodable {
@@ -196,9 +204,19 @@ public enum ToServer: Encodable, Equatable {
         let own_views = true
     }
 
-    private struct Scroll: Encodable {
-        let pane: Int
-        let rows: Int
+    private struct Pressed: Encodable {
+        let on: On?
+        let key: SwitchboardKit.Key
+    }
+
+    private struct Pasted: Encodable {
+        let on: On?
+        let text: String
+    }
+
+    private struct Ran: Encodable {
+        let on: On?
+        let name: String
     }
 
     private struct Answer: Encodable {
@@ -216,16 +234,6 @@ public enum ToServer: Encodable, Equatable {
     private struct OfView: Encodable {
         let tab: Int
         let said: ViewSaid
-    }
-
-    private struct Moved: Encodable {
-        let tab: Int
-        let address: String
-    }
-
-    private struct Go: Encodable {
-        let tab: Int
-        let typed: String
     }
 
     private struct Acted: Encodable {
@@ -249,8 +257,6 @@ public enum ToServer: Encodable, Equatable {
         case .resize(let size):
             return try outer.encode(size, forKey: .Resize)
         // One with nothing in it is its name alone.
-        case .copy:
-            return try outer.encode("Copy", forKey: .Native)
         case .commands:
             return try outer.encode("Commands", forKey: .Native)
         default:
@@ -258,34 +264,28 @@ public enum ToServer: Encodable, Equatable {
         }
         var inner = outer.nestedContainer(keyedBy: Inner.self, forKey: .Native)
         switch self {
-        case .key(let key): try inner.encode(key, forKey: .Key)
-        case .program(let key): try inner.encode(key, forKey: .Program)
-        case .run(let name): try inner.encode(name, forKey: .Run)
+        case .here(let on): try inner.encode(on, forKey: .Here)
+        case .key(let key, let on): try inner.encode(Pressed(on: on, key: key), forKey: .Key)
+        case .program(let key, let on): try inner.encode(Pressed(on: on, key: key), forKey: .Program)
+        case .run(let name, let on): try inner.encode(Ran(on: on, name: name), forKey: .Run)
+        case .listed(let name, let on): try inner.encode(Ran(on: on, name: name), forKey: .Listed)
         case .picked(let name): try inner.encode(name, forKey: .Picked)
-        case .mouse(let mouse): try inner.encode(mouse, forKey: .Mouse)
-        case .paste(let text): try inner.encode(text, forKey: .Paste)
+        case .paste(let text, let on): try inner.encode(Pasted(on: on, text: text), forKey: .Paste)
         case .focus(let has): try inner.encode(has, forKey: .Focus)
-        case .scroll(let pane, let rows):
-            try inner.encode(Scroll(pane: pane, rows: rows), forKey: .Scroll)
         case .notices(let can): try inner.encode(can, forKey: .Notices)
         case .open(let tab): try inner.encode(tab, forKey: .Open)
+        case .menu(let tab): try inner.encode(tab, forKey: .Menu)
         case .answer(let pane, let prompt, let reply):
             try inner.encode(Answer(pane: pane, prompt: prompt, reply: reply), forKey: .Answer)
         case .reply(let pane, let prompt, let text):
             try inner.encode(Reply(pane: pane, prompt: prompt, text: text), forKey: .Reply)
-        case .page(let tab, let address):
-            try inner.encode(Moved(tab: tab, address: address), forKey: .Page)
-        case .go(let tab, let typed): try inner.encode(Go(tab: tab, typed: typed), forKey: .Go)
-        case .shut(let tab): try inner.encode(tab, forKey: .Shut)
-        case .pane(let pane): try inner.encode(pane, forKey: .Pane)
         case .front(let window): try inner.encode(window, forKey: .Front)
         case .act(let id, let act): try inner.encode(Acted(id: id, act: act), forKey: .Act)
         case .over(let id, let mouse): try inner.encode(Over(id: id, mouse: mouse), forKey: .Over)
         case .mission(let act): try inner.encode(act, forKey: .Mission)
         case .viewing(let now): try inner.encode(now, forKey: .Viewing)
-        case .closedViews: try inner.encode([String: String](), forKey: .ClosedViews)
         case .view(let tab, let said): try inner.encode(OfView(tab: tab, said: said), forKey: .View)
-        case .attach, .resize, .copy, .commands: break
+        case .attach, .resize, .commands: break
         }
     }
 }
@@ -312,11 +312,20 @@ public enum FromServer: Equatable {
     case output
     case exit(message: String?)
     case hello(version: Int)
-    case screen(Screen)
-    case history(History)
-    /// The page of a tab's browser view, `nil` once the view closes.
-    case page(tab: Int, Page?)
-    case pointer(String)
+    /// A tab to bring to the front, or a pane of it to give the keys.
+    case go(tab: Int, pane: Int?)
+    /// A pane something the app did opened, and where it goes.
+    case show(tab: Int, pane: Int, Arrangement.Place)
+    /// A command that only moves around or arranges the app's screen, by its
+    /// name.
+    case perform(String)
+    /// The theme, the panes that take easy mode's keys, and what the health
+    /// light names.
+    case look(isLight: Bool, easy: [Int], stopped: [String])
+    /// A pane's page is to be read again where it is.
+    case load(pane: Int)
+    /// Words in a pane's rows are to be gone to, in copy mode.
+    case find(pane: Int, words: String)
     case clipboard(String)
     case forget([UInt64])
     case keys(KeyTable)
@@ -340,7 +349,9 @@ public enum FromServer: Equatable {
     case notice(Notice)
     case waiting(Waiting)
     /// The app's own view of a PR or a ticket to open in a tab, or to close.
-    case view(tab: Int, Viewed?)
+    case view(tab: Int, AppView?)
+    /// Its pane has the keys now rather than the view beside it.
+    case viewLeft(tab: Int)
     /// Something of its menu's for that view to do, by its name.
     case viewRun(tab: Int, offer: String)
     /// A picture that view asked for, and the key of its pixels, none for a
@@ -436,65 +447,4 @@ public struct Placed: Decodable, Equatable {
     public let of: [Int]
     /// Stretched to its box, else as large as fits in the box's middle.
     public let stretched: Bool
-}
-
-public struct PaneArea: Decodable, Equatable {
-    public let pane: Int
-    public let x: Int
-    public let y: Int
-    public let cols: Int
-    public let rows: Int
-    /// Whether the server scrolls it, rather than its program.
-    public let scrolls: Bool
-    /// Whether something is drawn over some of it.
-    public let covered: Bool
-    /// Whether what is typed goes to it; none from a server a version behind.
-    public let focused: Bool?
-}
-
-/// A screen, as what changed since the last one.
-public struct Screen: Decodable, Equatable {
-    public let cols: Int
-    public let rows: Int
-    /// Every cell not in `changed` is blank, rather than as it was.
-    public let whole: Bool
-    public let changed: [Row]
-    public let cursor: Cursor?
-    public let pictures: [Placed]
-    public let tab: Int?
-    /// The tab's current pane, whether or not it has the keys.
-    public let pane: Int?
-    public let panes: [PaneArea]
-    /// The name of the tab in front; none from a server a version behind.
-    public let title: String?
-    public let light: Bool?
-    /// Whether the pane in front takes easy mode's Cmd keys.
-    public let easy: Bool?
-    /// Where the app's own view goes, while the tab in front has one.
-    public let view: ViewArea?
-}
-
-/// A pane's rows from as many above its view as the view has to as many
-/// below, numbered from its oldest.
-public struct History: Decodable, Equatable {
-    public let pane: Int
-    /// Every row it has.
-    public let total: Int
-    /// The view's first row, and how many it has.
-    public let top: Int
-    public let visible: Int
-    /// The first row given, and how many: one not in `rows` is blank.
-    public let first: Int
-    public let given: Int
-    public let rows: [Row]
-
-    /// The view's first row while it isn't scrolled back.
-    public var live: Int { max(0, total - visible) }
-}
-
-public struct Page: Decodable, Equatable {
-    public let pane: Int
-    public let address: String
-
-    public init(pane: Int, address: String) { (self.pane, self.address) = (pane, address) }
 }

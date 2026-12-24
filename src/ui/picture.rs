@@ -330,8 +330,8 @@ impl Server {
         let coordinator_has_keys = self.part::<crate::coordinator::Coordinator>().focused(id);
         #[cfg(not(feature = "coordinator"))]
         let coordinator_has_keys = false;
-        let keys_elsewhere = coordinator_has_keys || self.sidebar_focused(&c.session);
-        let current = self.current_pane(id).filter(|_| !keys_elsewhere);
+        let keys_elsewhere = coordinator_has_keys || self.sidebar_has_keys(id);
+        let current = self.typed_pane(id).filter(|_| !keys_elsewhere);
         let Some(c) = self.clients.get_mut(&id) else {
             return;
         };

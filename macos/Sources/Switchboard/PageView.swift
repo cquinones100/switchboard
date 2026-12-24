@@ -2,7 +2,7 @@ import AppKit
 import SwitchboardKit
 @preconcurrency import WebKit
 
-/// The page of a tab's browser view, over the view's pane: WebKit's own,
+/// The page of a tab's browser view, in the view's pane: WebKit's own,
 /// loaded from its address, with a bar to go by (board 234). It says where
 /// the page goes, so the tab's page is the same one wherever it is shown.
 final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
@@ -12,8 +12,12 @@ final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
     private static let barHeight = 36.0
     private static let blank = "about:blank"
 
-    private(set) var pane: Int
+    let pane: Int
     private var address = ""
+    /// The addresses it told of that the server hasn't said back.
+    private var said: [String] = []
+    /// The address the server was last seen to have for it.
+    private var listed: String?
     /// The address asked for, until its page opens: kept when it doesn't,
     /// for the reload to ask for again.
     private var asked: String?
@@ -105,16 +109,31 @@ final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
         failure.frame = web.frame.insetBy(dx: 40, dy: max(0, web.frame.height / 2 - 40))
     }
 
-    func show(_ page: Page, background: RGB) {
-        layer?.backgroundColor = background.cgColor
-        pane = page.pane
-        if page.address != address { load(page.address) }
+    /// Where the server has its page, which it is told of as it goes there by
+    /// itself too. Only a change of it is news: until the server has heard
+    /// where the page went, it goes on listing the address before.
+    func show(_ page: String) {
+        if page == listed { return }
+        listed = page
+        if let at = said.firstIndex(of: page) {
+            said.removeSubrange(...at)
+        } else if page != address {
+            said = []
+            load(page)
+        }
     }
 
-    /// Told where to go, there already or not.
-    func goAgain(to page: Page) {
-        if page.address == address { load(page.address) }
+    /// Tells a server connected to again where it went meanwhile.
+    func sayAgain() {
+        said = []
+        if let listed, listed != address {
+            said = [address]
+            moved(address)
+        }
     }
+
+    /// Reads the page again where it is.
+    func goAgain() { load(address) }
 
     /// The server's address checked again here, since only these may load. A
     /// blank one is an address bar to type in.
@@ -157,6 +176,7 @@ final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
             return
         }
         address = url.absoluteString
+        said.append(address)
         moved(address)
     }
 
@@ -252,7 +272,7 @@ final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
     private func findNext(isBack: Bool) {
         let how = WKFindConfiguration()
         how.backwards = isBack
-        web.find(find.stringValue, configuration: how) { if !$0.matchFound { NSSound.beep() } }
+        web.find(find.stringValue, configuration: how) { if !$0.matchFound { Beep.play() } }
     }
 
     // MARK: The bar
@@ -416,9 +436,11 @@ final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         failure.isHidden = true
+        let wasSent = asked != nil && web.url?.absoluteString == address && address == listed
         asked = nil
         back.isEnabled = web.canGoBack
-        wentElsewhere()
+        // One opened where the server has it is said too, to be counted.
+        if wasSent { moved(address) } else { wentElsewhere() }
     }
 
     /// Read again, unless it stops as soon as it is.

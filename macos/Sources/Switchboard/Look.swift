@@ -32,7 +32,7 @@ struct Look: Equatable {
         Color(theme.rgb(.index(index), standard: theme.text))
     }
 
-    private func shade(_ dark: Int, _ light: Int) -> Color {
+    func shade(_ dark: Int, _ light: Int) -> Color {
         let hex = theme.isLight ? light : dark
         let part = { (shift: Int) in Double(hex >> shift & 0xFF) / 255 }
         return Color(.sRGB, red: part(16), green: part(8), blue: part(0))

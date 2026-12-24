@@ -1,0 +1,418 @@
+import AppKit
+import XCTest
+
+@testable import Switchboard
+@testable import SwitchboardKit
+
+/// The workspace's window against a real server: its own arrangement of the
+/// panes, what is typed, selected and asked in them, by its keys and mouse.
+final class WorkspaceTests: XCTestCase {
+    private var home: URL!
+    private var process: Process?
+    private var defaults: UserDefaults!
+    private let pasteboard = NSPasteboard.withUniqueName()
+    private var suite = ""
+    private var window: NSWindow!
+    private var workspace: WorkspaceView!
+    private var connection: Connection?
+    private var actions: Actions!
+    private var sent: [ToServer] = []
+    private var told: [ToServer?] = []
+    private var looking = Actions.InFront()
+
+    override func setUpWithError() throws {
+        _ = NSApplication.shared
+        // Short, since a socket's path can be only so long.
+        home = URL(filePath: "/tmp/sbw-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        suite = "switchboard-tests-\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suite)
+    }
+
+    override func tearDownWithError() throws {
+        actions?.stop()
+        connection?.close()
+        process?.terminate()
+        process?.waitUntilExit()
+        defaults.removePersistentDomain(forName: suite)
+        try FileManager.default.removeItem(at: home)
+    }
+
+    private struct Late: Error { let what: String }
+
+    private func wait(_ what: String, until isDone: () -> Bool) throws {
+        let deadline = Date.now.addingTimeInterval(30)
+        while !isDone() {
+            guard Date.now < deadline else {
+                try picture("late")
+                throw Late(what: "\(what), with \(panes().map(words)) after \(sent.suffix(3))")
+            }
+            RunLoop.main.run(until: .now.addingTimeInterval(0.02))
+        }
+    }
+
+    private func startServer() throws -> Server {
+        let named = ProcessInfo.processInfo.environment["SWITCHBOARD_TEST_BINARY"]
+        let built = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../../target/debug/switchboard").standardizedFileURL
+        let binary = named.map { URL(filePath: $0) } ?? built
+        guard FileManager.default.isExecutableFile(atPath: binary.path) else {
+            throw XCTSkip("no server to attach to: cargo build makes \(built.path)")
+        }
+        let settings = home.appending(path: ".config/switchboard")
+        try FileManager.default.createDirectory(at: settings, withIntermediateDirectories: true)
+        try #"{"theme":"dark","routines":false,"slack":false,"standup_note":false}"#
+            .write(to: settings.appending(path: "settings.json"), atomically: true, encoding: .utf8)
+        let environment = [
+            "HOME": home.path, "PATH": "/usr/bin:/bin",
+            "SWITCHBOARD_STATE_DIR": home.appending(path: "s").path, "SHELL": "/bin/sh", "ENV": "",
+            "PS1": "$ ", "SWITCHBOARD_PRESENCE": "unknown", "SWITCHBOARD_CHECKOUT": "",
+            "SWITCHBOARD_MAIN_CLONE": "", "LANG": "en_US.UTF-8",
+        ]
+        let process = Process()
+        process.executableURL = binary
+        process.arguments = ["server"]
+        process.environment = environment
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        self.process = process
+        let server = Server(binary: binary, environment: environment, home: home)
+        try wait("the server") { server.isRunning }
+        return server
+    }
+
+    private func open(_ server: Server) throws {
+        workspace = WorkspaceView(pictures: Pictures(), defaults: defaults, pasteboard: pasteboard)
+        window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1232, height: 826),
+            styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        actions = Actions(
+            Actions.Outside(
+                send: { [weak self] in self?.connection?.send($0) }, openLink: { _ in }, show: { _ in },
+                window: { [window] in window! }, welcomed: {}, end: { XCTFail("\($0)") },
+                leaveMission: {}, partsChanged: { _ in },
+                changed: { [weak self] in
+                    self?.workspace.client = $0
+                    self?.workspace.changed()
+                },
+                drew: { [weak self] in self?.workspace.drew($0, $1) },
+                go: { [weak self] in self?.workspace.go(to: $0, $1) }))
+        actions.isWorkspaceInFront = true
+        workspace.outside.send = { [weak self] in
+            self?.sent.append($0)
+            self?.connection?.send($0)
+        }
+        workspace.outside.looks = { [weak self] in
+            self?.looking = $0
+            self?.actions.inFront = $0
+        }
+        workspace.outside.told = { [weak self] in self?.told.append(self?.sent.last) }
+        window.contentView = workspace
+        window.makeFirstResponder(workspace)
+        connection = Connection(
+            to: server, size: workspace.grid(in: window), home: home,
+            receive: { [weak self] message in
+                guard let self else { return }
+                if case .commands(let commands) = message { workspace.commands = commands }
+                workspace.take(message)
+                if case .look = message, workspace.client == nil { actions.connect(to: server) }
+            }, end: { _ in })
+        try wait("a prompt") { self.shows("$") }
+        XCTAssertEqual(told.count, 1, "what waits for the server to know its front goes once")
+        guard case .here = told.first ?? nil else { return XCTFail("\(told)") }
+    }
+
+    /// Keeps a picture of the window, for a person to look at, where
+    /// `SWITCHBOARD_TEST_PICTURES` names a folder.
+    private func picture(_ name: String) throws {
+        guard let folder = ProcessInfo.processInfo.environment["SWITCHBOARD_TEST_PICTURES"],
+            let view = workspace, let image = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+        else { return }
+        view.layoutSubtreeIfNeeded()
+        view.displayIfNeeded()
+        view.cacheDisplay(in: view.bounds, to: image)
+        try image.representation(using: .png, properties: [:])?
+            .write(to: URL(filePath: folder).appending(path: "\(name).png"))
+    }
+
+    private func panes(in view: NSView? = nil) -> [PaneView] {
+        (view ?? workspace).subviews.compactMap { $0 as? PaneView }.sorted { $0.frame.minX < $1.frame.minX }
+    }
+
+    private func words(_ pane: PaneView) -> [String] {
+        (pane.grid.text?.grid.cells.rows ?? []).map { $0.map(\.text).joined() }
+    }
+
+    private func shows(_ text: String) -> Bool {
+        panes().contains { words($0).contains { $0.contains(text) } }
+    }
+
+    private func type(_ text: String) {
+        workspace.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        workspace.sendKey(.key(Key(.named("Enter"))))
+    }
+
+    private func press(_ scalar: Unicode.Scalar, _ mods: Mods = Mods()) {
+        workspace.sendKey(.key(Key(.char(scalar), mods)))
+    }
+
+    private func mouse(
+        _ type: NSEvent.EventType, _ pane: PaneView, col: Int, row: Int, clicks: Int = 1
+    ) throws -> NSEvent {
+        let metrics = workspace.painter.metrics
+        let at = NSPoint(
+            x: (CGFloat(col) + 0.5) * metrics.width, y: (CGFloat(row) + 0.5) * metrics.height)
+        return try XCTUnwrap(
+            NSEvent.mouseEvent(
+                with: type, location: pane.grid.convert(at, to: nil), modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks,
+                pressure: 1))
+    }
+
+    func testPanesAreArrangedTypedInSelectedAndScrolled() throws {
+        try open(try startServer())
+        let first = try XCTUnwrap(panes().first)
+        try wait("its size") { self.looking.panes.first?.cols == first.grid.size.cols }
+        try wait("the pane as large") { first.grid.text?.grid.cols == first.grid.size.cols }
+        type("seq 1 300; echo do''ne")
+        try wait("the rows") { self.shows("done") }
+
+        // Scrolled back, the rows of the history are read and drawn.
+        workspace.take(.perform("copy-mode"))
+        press("g")
+        try wait("the oldest rows") { first.grid.text?.line(2)?.cells.first?.text == "2" }
+        XCTAssertEqual(first.grid.text?.position, 0)
+        press("j")
+        press("V")
+        press("j")
+        press("j")
+        press("y")
+        try wait("the rows copied") { self.pasteboard.string(forType: .string) == "1\n2\n3" }
+        XCTAssertEqual(first.grid.text?.isLive, true)
+
+        // Another tab in front leaves it scrolled where it is, as the
+        // workspace's keys do; what is typed in it doesn't.
+        first.grid.scroll { $0.move(back: 50) }
+        let place = try XCTUnwrap(first.grid.text?.position)
+        XCTAssertLessThan(place, Double(first.grid.text?.grid.history ?? 0))
+        first.grid.mouseDown(with: try mouse(.leftMouseDown, first, col: 0, row: 1))
+        first.grid.mouseDragged(with: try mouse(.leftMouseDragged, first, col: 2, row: 3))
+        first.grid.mouseUp(with: try mouse(.leftMouseUp, first, col: 2, row: 3))
+        XCTAssertTrue(first.grid.hasSelection)
+        let shapes = first.grid.text?.renumberings
+        let tab = try XCTUnwrap(workspace.on?.tab)
+        workspace.outside.send(.run("new-tab", on: workspace.on))
+        try wait("another tab") { self.workspace.on?.tab != tab && self.workspace.on?.pane != nil }
+        workspace.sendKey(.key(Key(.char("1"), Mods(alt: true))))
+        try wait("the first again") { self.panes().first === first }
+        // Its rows sent again are at the size they had.
+        RunLoop.main.run(until: .now + 1)
+        XCTAssertEqual(first.grid.text?.renumberings, shapes)
+        XCTAssertTrue(first.grid.hasSelection)
+        press("w", Mods(ctrl: true))
+        press("l")
+        XCTAssertEqual(first.grid.text?.position, place)
+        press(" ")
+        XCTAssertEqual(first.grid.text?.isLive, true)
+
+        // Its rows are searched, and gone to when the server says.
+        workspace.take(.perform("copy-mode"))
+        for scalar in "/^12.$".unicodeScalars { press(scalar) }
+        XCTAssertEqual(first.grid.copyMode?.line, "/^12.$▏")
+        try picture("search")
+        workspace.sendKey(.key(Key(.named("Enter"))))
+        try wait("the match") {
+            first.grid.text?.line(first.grid.copyMode?.cursor.row ?? 0)?.cells.prefix(3).map(\.text) == ["1", "2", "0"]
+        }
+        press("q")
+        workspace.take(.find(pane: first.pane, words: "299"))
+        try wait("the words found") { first.grid.copyMode?.selection(in: first.grid.text!) != nil }
+        press("y")
+        try wait("the words copied") { self.pasteboard.string(forType: .string) == "299" }
+
+        // Dragged over, then copied as Command-C does.
+        type("clear; echo drag''ged over")
+        try wait("the line") { self.words(first).first?.hasPrefix("dragged over") == true }
+        first.grid.mouseDown(with: try mouse(.leftMouseDown, first, col: 0, row: 0))
+        first.grid.mouseDragged(with: try mouse(.leftMouseDragged, first, col: 6, row: 0))
+        first.grid.mouseUp(with: try mouse(.leftMouseUp, first, col: 6, row: 0))
+        workspace.copy(nil)
+        try wait("the word copied") { self.pasteboard.string(forType: .string) == "dragged" }
+
+        workspace.outside.send(.run("split-right", on: workspace.on))
+        try wait("two panes") { self.panes().count == 2 && self.looking.panes.count == 2 }
+        let second = try XCTUnwrap(panes().last)
+        try wait("the keys in it") { self.workspace.on?.pane == second.pane }
+        type("echo sec''ond")
+        try wait("what was typed") { self.words(second).contains { $0.hasPrefix("second") } }
+        XCTAssertFalse(words(first).contains { $0.contains("second") })
+        try wait("it listed") { self.workspace.client?.inOrder.first?.panes.count == 2 }
+        try picture("panes")
+
+        workspace.take(.perform("select-pane-left"))
+        XCTAssertEqual(workspace.on?.pane, first.pane)
+        let width = first.frame.width
+        workspace.take(.perform("resize-right-5"))
+        XCTAssertGreaterThan(first.frame.width, width)
+        workspace.take(.perform("zoom"))
+        XCTAssertEqual(panes().map(\.pane), [first.pane])
+        workspace.take(.perform("zoom"))
+
+        // Left of them all is the list, which puts a pane back on the screen.
+        workspace.take(.perform("select-pane-left"))
+        XCTAssertNil(workspace.on?.pane)
+        press("j")
+        press("x")
+        XCTAssertEqual(panes().map(\.pane), [second.pane], "the first is left running")
+        try picture("list")
+        workspace.sendKey(.key(Key(.named("Enter"))))
+        XCTAssertEqual(workspace.on?.pane, first.pane)
+        XCTAssertEqual(panes().count, 2)
+
+        // Its key again gives the keys back, and a row's commands name the row.
+        workspace.take(.perform("focus-sidebar"))
+        XCTAssertNil(workspace.on?.pane)
+        press("f", Mods(alt: true))
+        let row = On(tab: try XCTUnwrap(workspace.on).tab, pane: nil)
+        try wait("the row's tab flagged") { self.sent.contains(.listed("toggle-pin", on: row)) }
+        workspace.take(.perform("focus-sidebar"))
+        XCTAssertEqual(workspace.on?.pane, first.pane)
+
+        // One with nothing to do in the app beeps, which no test sounds.
+        var beeps = 0
+        let usual = Beep.play
+        defer { Beep.play = usual }
+        Beep.play = { beeps += 1 }
+        workspace.take(.perform("sidebar-repo"))
+        XCTAssertEqual(beeps, 1)
+
+        // Tabs yet to come over a new connection leave the list its keys.
+        workspace.take(.perform("focus-sidebar"))
+        let client = workspace.client
+        workspace.client = nil
+        workspace.changed()
+        workspace.client = client
+        workspace.changed()
+        XCTAssertNil(workspace.on?.pane)
+
+        // The coordinator goes beside the panes, and takes the keys from the
+        // list; without them, what is typed is the panes' again.
+        let right = try XCTUnwrap(panes().last).frame.maxX
+        try showCoordinator(hasKeys: true)
+        let its = try XCTUnwrap(workspace.subviews.compactMap { $0 as? CellsView }.first)
+        XCTAssertLessThan(try XCTUnwrap(panes().last).frame.maxX, its.frame.minX)
+        XCTAssertNotNil(workspace.on?.pane)
+        XCTAssertFalse(workspace.takes(pasted: "for it"))
+        workspace.take(.perform("copy-mode"))
+        XCTAssertFalse(workspace.takes(Key(.char("j"))), "its key, not copy mode's")
+        try showCoordinator(hasKeys: false)
+        XCTAssertTrue(workspace.takes(Key(.char("q"))))
+        try picture("coordinator")
+        workspace.take(.boxes(try JSONDecoder().decode(Boxes.self, from: Data(#"{"front":"Main","shown":[]}"#.utf8))))
+        XCTAssertNil(its.superview)
+        XCTAssertEqual(try XCTUnwrap(panes().last).frame.maxX, right)
+
+        // Kept for the next window.
+        let next = WorkspaceView(pictures: Pictures(), defaults: defaults, pasteboard: pasteboard)
+        next.client = workspace.client
+        next.changed()
+        XCTAssertEqual(next.on, workspace.on)
+        next.client = nil
+    }
+
+    private func showCoordinator(hasKeys: Bool) throws {
+        let boxes = """
+            {"front":"Main","shown":[{"id":0,"window":"Main","about":null,"what":{"Cells":{"cols":50,"rows":30,
+            "lines":[],"cursor":null,"pictures":[],"seat":{"pane":null,"has_keys":\(hasKeys)}}}}]}
+            """
+        workspace.take(.boxes(try JSONDecoder().decode(Boxes.self, from: Data(boxes.utf8))))
+    }
+
+    private func run(_ server: Server, _ arguments: [String]) {
+        XCTAssertNotNil(output(of: server.binary, arguments, environment: server.environment, seconds: 30))
+    }
+
+    private func flags(_ held: NSEvent.ModifierFlags) throws -> NSEvent {
+        try XCTUnwrap(
+            NSEvent.keyEvent(
+                with: .flagsChanged, location: .zero, modifierFlags: held, timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: "",
+                charactersIgnoringModifiers: "", isARepeat: false, keyCode: 58))
+    }
+
+    func testAPromptIsAnsweredOnItsCardAndPicturesShowBesideThePane() throws {
+        let server = try startServer()
+        try open(server)
+        let pane = try XCTUnwrap(panes().first), id = "%\(pane.pane)"
+        try FileManager.default.createDirectory(
+            at: home.appending(path: ".claude/sessions"), withIntermediateDirectories: true)
+        type(#"printf '{"pid":%d,"entrypoint":"cli","sessionId":"s1"}' $$ > ~/.claude/sessions/$$.json; echo wr''itten"#)
+        try wait("the session's file") { self.shows("written") }
+        let line = String(repeating: "─", count: 60)
+        let screen = """
+            \(line)
+              Ask · Layout
+
+              Which layout should the settings page use?
+              ❯ 1. Sidebar
+                   Sections listed down the left
+                2. Top bar
+                   Sections as tabs across the top
+                3. Single page
+                   Everything on one long page
+                4. Type something else
+
+              ↑/↓ to navigate · enter to select · esc to cancel
+
+            """
+        try screen.write(to: home.appending(path: "ask"), atomically: true, encoding: .utf8)
+        // By builtins alone: a program in front is no Claude.
+        type(#"printf "\033[H\033[2J%s\n" "$(<~/ask)"; while read -r l; do echo "got $l"; done"#)
+        try wait("the question") { self.shows("Which layout") }
+        run(server, ["set", "-t", id, "@agent_state", "waiting"])
+        try wait("its card") { pane.cardView != nil }
+        press("4")
+        for scalar in "a grid".unicodeScalars { press(scalar) }
+        let asked = sent.count
+        press("3")
+        XCTAssertEqual(sent.count, asked, "typed in the card alone")
+        try picture("card")
+
+        let shown = home.appending(path: "a.png")
+        let image = try XCTUnwrap(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: 300, pixelsHigh: 200, bitsPerSample: 8,
+                samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                bytesPerRow: 0, bitsPerPixel: 0))
+        try XCTUnwrap(image.representation(using: .png, properties: [:])).write(to: shown)
+        let width = pane.frame.width
+        run(server, ["look", "-t", id, shown.path])
+        try wait("the picture beside the pane") { pane.frame.width < width * 0.6 }
+        workspace.takeFlags(try flags(.option))
+        try wait("the keys on the buttons") { self.workspace.isMetaHeld }
+        try picture("look")
+        workspace.takeFlags(try flags([]))
+        XCTAssertFalse(workspace.isMetaHeld)
+
+        // What follows the prefix is the workspace's, not an answer.
+        press("b", Mods(alt: true))
+        press("4")
+        XCTAssertEqual(sent.count, asked + 2)
+        // Nor is the rest of a tab's number.
+        let tabs = (1...9).map { _ in ["new-tab", "-d"] }
+        tabs.forEach { run(server, $0) }
+        try wait("ten tabs") { self.workspace.client?.inOrder.count == 10 }
+        press("1", Mods(alt: true))
+        press("0")
+        XCTAssertEqual(sent.count, asked + 4)
+        try wait("the tenth") { self.workspace.on?.pane != pane.pane && self.workspace.on != nil }
+        press("1", Mods(alt: true))
+        try wait("the first again") { self.workspace.on?.pane == pane.pane }
+        try wait("its Claude found") { self.workspace.client?.panes[pane.pane]?.runsClaude == true }
+        workspace.sendKey(.key(Key(.named("Up"))))
+        workspace.sendKey(.key(Key(.named("Enter"))))
+        try wait("the option pressed") { self.words(pane).contains { $0.hasPrefix("3 ") } }
+    }
+}

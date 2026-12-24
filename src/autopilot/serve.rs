@@ -1886,7 +1886,7 @@ impl Autopilot {
                     in_main: in_main_clone(&dirs),
                     landed,
                     seen: marked(SEEN),
-                    front: ctx.tab_in_front(*id),
+                    front: ctx.tab_on_screen(*id),
                     stand_in,
                     home,
                     prompted_since,

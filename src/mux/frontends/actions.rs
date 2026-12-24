@@ -22,10 +22,11 @@ use super::limits::{Audience, PHONES_ACTIONS};
 use super::state::{prompt_named, tab_id};
 use super::views::{choices_of, value_given, value_text};
 use super::{ConnectionId, Frontends, options};
+use crate::agent::screen;
 use crate::mission::Ran;
 use crate::mux::server::Server;
 use crate::mux::sides::{Side, side};
-use crate::mux::{PaneId, TabId, keys};
+use crate::mux::{PaneId, TabId, input, keys};
 use crate::remote::places::{self, Known};
 use crate::remote::protocol::{How, opened_of};
 use crate::remote::serve::Remote;
@@ -692,6 +693,9 @@ impl Server {
             self.reply_to(pane, Some(hash), words, audience.name())?;
             return Ok(said(""));
         }
+        if name == names::ANSWER && given.all("choice") == ["cancel"] {
+            return self.cancel_prompt(audience, pane);
+        }
         let step = (name == names::STEP)
             .then(|| given.needed("step"))
             .transpose()?;
@@ -721,6 +725,31 @@ impl Server {
             self.answered(pane, hash);
         }
         Ok(said(&done.stdout))
+    }
+
+    /// Esc at the prompt a pane shows.
+    fn cancel_prompt(
+        &mut self,
+        audience: Audience,
+        pane: PaneId,
+    ) -> Result<Option<Outcome>, String> {
+        // The phone's own commands decline nothing.
+        if audience == Audience::Phone {
+            return Err("The phone doesn't cancel a prompt.".into());
+        }
+        if self.scrolled_back(pane) {
+            return Err(
+                "Its Claude's view is scrolled up past what it waits on: scroll it down.".into(),
+            );
+        }
+        let esc = input::Key::new(input::KeyCode::Esc, input::Mods::NONE);
+        self.press(pane, vec![screen::Press::Key(esc)]);
+        self.agents.wait_answered(pane, true);
+        if let Some(tab) = self.panes.get(&pane).map(|slot| slot.tab) {
+            let remote = self.part::<Remote>();
+            remote.did(self, audience.name(), tab, "Canceled what it asked");
+        }
+        Ok(said(""))
     }
 
     fn run_on_tab(
@@ -793,7 +822,11 @@ impl Server {
             names::END_PANE => {
                 // A tab's Notes has its note remembered first.
                 self.with(|notes: &mut crate::notes::serve::Notes, ctx| notes.close(ctx, pane));
-                self.kill_pane(pane);
+                if self.page_in(pane).is_some() {
+                    crate::views::Views::close_view(self, pane);
+                } else {
+                    self.kill_pane(pane);
+                }
                 return Ok(said(""));
             }
             names::RUN_IN_APP => {
@@ -900,11 +933,10 @@ impl Server {
 
     /// What closing a tab or ending a pane would end that is on a screen
     /// `asking` hasn't said is its own: the question, and a line for each
-    /// program. `None` when it ends nothing there. The macOS app draws its
-    /// panes over the native connection and names none, so it is asked about
-    /// whatever the tab runs, hidden or parked too, and about a pane while
-    /// "Ask before closing a pane" is on, as `M-b &` and `M-b x` ask: that
-    /// setting is no part of the first.
+    /// program. `None` when it ends nothing there, or only shows a page. The
+    /// macOS app is asked about whatever the tab runs, hidden or parked too,
+    /// and about a pane while "Ask before closing a pane" is on, as `M-b &`
+    /// and `M-b x` ask: that setting is no part of the first.
     pub(super) fn would_end(
         &self,
         asking: ConnectionId,
@@ -922,7 +954,7 @@ impl Server {
                 ends: true,
             });
         }
-        let is_the_app = self.frontend_draws_natively(asking);
+        let is_the_app = self.frontend_is_the_app(asking);
         if is_the_app && name == names::END_PANE && !settings::is_on(Key::CONFIRM_CLOSE) {
             return None;
         }
@@ -936,6 +968,9 @@ impl Server {
                     self.tab_panes(tab)
                 };
                 (panes, words, "Close Tab")
+            }
+            (names::END_PANE, Target::Pane { pane }) if self.page_in(PaneId(pane.0)).is_some() => {
+                return None;
             }
             (names::END_PANE, Target::Pane { pane }) => {
                 let words = "End the pane? This is still running and will end:";

@@ -29,19 +29,4 @@ final class GridTests: XCTestCase {
         let least = metrics.grid(in: .zero)
         XCTAssertEqual([least.cols, least.rows], [1, 1])
     }
-
-    func testAPaneWithoutTheKeysIsToldByItsBackground() throws {
-        let area = PaneArea(pane: 1, x: 0, y: 0, cols: 2, rows: 1, scrolls: true, covered: false, focused: nil)
-        let tint = { (cells: String) in
-            let json = """
-                {"cols":2,"rows":1,"whole":true,"changed":[{"y":0,"runs":[\(cells)]}],"cursor":null,
-                "pictures":[],"tab":null,"panes":[]}
-                """
-            var drawn = Cells()
-            _ = drawn.take(try JSONDecoder().decode(Screen.self, from: Data(json.utf8)))
-            return drawn.tint(of: area)
-        }
-        XCTAssertEqual(try tint(#"{"x":0,"cells":["a","b"],"bg":[9,9,9]}"#), .rgb(9, 9, 9))
-        XCTAssertNil(try tint(#"{"x":0,"cells":["a"],"bg":[9,9,9]}"#))
-    }
 }

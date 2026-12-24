@@ -17,6 +17,9 @@ pub struct Grid {
     /// Whether the program takes the mouse, the wheel among it. Else a
     /// frontend scrolls the pane's history itself (`Wanted::History`).
     pub takes_mouse: bool,
+    /// Whether the wheel is for the program as the arrow keys: it shows the
+    /// alternate screen, takes no mouse and has alternate scroll on.
+    pub wheel_as_arrows: bool,
     /// How many rows of history are above the grid.
     pub history: u32,
 }
@@ -31,6 +34,7 @@ pub struct GridChange {
     /// Every picture showing.
     pub pictures: Vec<Placed>,
     pub takes_mouse: bool,
+    pub wheel_as_arrows: bool,
     pub history: u32,
 }
 
@@ -40,6 +44,9 @@ pub struct GridChange {
 pub struct Row {
     pub row: u32,
     pub runs: Vec<Run>,
+    /// Whether its line goes on in the next row, too long for the width, so
+    /// that the two are copied as one.
+    pub wraps: bool,
 }
 
 /// Cells side by side that look alike.

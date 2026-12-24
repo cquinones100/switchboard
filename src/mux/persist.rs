@@ -748,6 +748,7 @@ impl Persist {
         }
         let mut sessions = Vec::new();
         for s in &server.sessions {
+            let (current, last, trail) = server.shared_places(s);
             let mut tabs = Vec::new();
             // The Notifications window is made again when wanted, not restored.
             for tab in s
@@ -813,7 +814,7 @@ impl Persist {
                     layout,
                     active,
                     last_pane,
-                    zoomed: tab.zoomed,
+                    zoomed: server.shared_pane(tab).2,
                     opts: tab.opts.clone(),
                     panes,
                 });
@@ -823,13 +824,12 @@ impl Persist {
                 name: s.name.clone(),
                 cols: s.cols,
                 rows: s.rows,
-                current: s.current,
-                last: s.last,
+                current,
+                last,
                 // Of the trail, only the tabs left, the saved ones, for what
                 // ranks by them; the places back and forward start empty.
                 trail: Trail {
-                    left: s
-                        .trail
+                    left: trail
                         .left
                         .iter()
                         .copied()
@@ -1439,9 +1439,9 @@ pub fn layout_now(server: &Server) -> Saved {
             name: s.name.clone(),
             cols: s.cols,
             rows: s.rows,
-            current: s.current,
-            last: s.last,
-            trail: s.trail.clone(),
+            current: server.shared_places(s).0,
+            last: server.shared_places(s).1,
+            trail: server.shared_places(s).2.clone(),
             sidebar_repo: server
                 .part::<Sidebar>()
                 .sides
@@ -1469,9 +1469,9 @@ pub fn layout_now(server: &Server) -> Saved {
                     id: tab.id,
                     name: tab.name.clone(),
                     layout: tab.layout.clone(),
-                    active: tab.active,
-                    last_pane: tab.last_pane,
-                    zoomed: tab.zoomed,
+                    active: server.shared_pane(tab).0,
+                    last_pane: server.shared_pane(tab).1,
+                    zoomed: server.shared_pane(tab).2,
                     opts: tab.opts.clone(),
                     panes: server
                         .panes_with_parked(tab.id)

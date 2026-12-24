@@ -380,7 +380,13 @@ impl Server {
         Some(is::Pane {
             id: pane_id(pane),
             tab: tab_id(tab.id),
-            program: slot.pane.foreground_command().unwrap_or_default(),
+            program: match audience {
+                // One of Switchboard's own views by what it is.
+                Audience::Full => self.running_name(pane),
+                Audience::Phone => None,
+            }
+            .or_else(|| slot.pane.foreground_command())
+            .unwrap_or_default(),
             directory: self
                 .pane_dir(pane)
                 .map(|d| d.to_string_lossy().into_owned()),

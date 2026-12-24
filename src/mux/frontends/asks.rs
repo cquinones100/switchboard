@@ -167,7 +167,7 @@ impl Server {
         let Target::Tab { tab } = &run.on else {
             return false;
         };
-        if run.action != names::CLOSE_TAB || !self.frontend_draws_natively(to) {
+        if run.action != names::CLOSE_TAB || !self.frontend_is_the_app(to) {
             return false;
         }
         let Some(read) = self.reads_offer(TabId(tab.0)) else {
