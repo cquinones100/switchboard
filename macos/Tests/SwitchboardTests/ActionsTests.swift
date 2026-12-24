@@ -104,7 +104,7 @@ final class ActionsTests: XCTestCase {
         mission = window
         connection = Connection(
             to: server, size: GridSize(cols: 90, rows: 24, xpixel: 1440, ypixel: 840), home: home,
-            receive: { if case .screen(let screen) = $0 { actions.inFront = .init(tab: screen.tab, pane: screen.pane) } },
+            receive: { if case .screen(let screen) = $0 { actions.inFront = .init(screen) } },
             end: { _ in })
         actions.connect(to: server)
         let keyed = { (name: String) in Key(.named(name)) }
@@ -155,6 +155,19 @@ final class ActionsTests: XCTestCase {
         connection?.close()
     }
 
+    func testAPaneUnderTheAppsOwnViewIsNotInFrontWhileThatHasTheKeys() throws {
+        let screen = { (focused: Bool) in
+            try JSONDecoder().decode(
+                Screen.self,
+                from: Data(#"""
+                    {"cols":80,"rows":24,"whole":true,"changed":[],"pictures":[],"tab":3,"pane":7,"panes":[],
+                     "view":{"x":0,"y":0,"cols":80,"rows":24,"covered":false,"focused":\#(focused)}}
+                    """#.utf8))
+        }
+        XCTAssertEqual(Actions.InFront(try screen(true)), Actions.InFront(tab: 3))
+        XCTAssertEqual(Actions.InFront(try screen(false)), Actions.InFront(tab: 3, pane: 7))
+    }
+
     func testAnActionIsFoundAskedForAndAnsweredByTheKeyboard() throws {
         let server = try startServer()
         var connection: Connection?
@@ -172,7 +185,7 @@ final class ActionsTests: XCTestCase {
             receive: { message in
                 switch message {
                 case .screen(let screen):
-                    actions.inFront = Actions.InFront(tab: screen.tab, pane: screen.pane)
+                    actions.inFront = Actions.InFront(screen)
                 case .commands(let commands): actions.commands = commands
                 default: break
                 }

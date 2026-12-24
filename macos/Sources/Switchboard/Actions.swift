@@ -11,7 +11,16 @@ final class Actions {
     /// What the window has in front, as the server last drew it.
     struct InFront: Equatable {
         var tab: Core.TabId?
+        /// None while the app's own view has the keys: what is done to a pane
+        /// isn't for the one under it, which a server's command closing the
+        /// view would then end.
         var pane: Core.PaneId?
+
+        init(tab: Core.TabId? = nil, pane: Core.PaneId? = nil) { (self.tab, self.pane) = (tab, pane) }
+
+        init(_ screen: Screen) {
+            self.init(tab: screen.tab, pane: screen.view?.focused == true ? nil : screen.pane)
+        }
     }
 
     /// What the app itself does for it.

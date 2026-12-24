@@ -111,6 +111,12 @@ fn m_v_opens_the_apps_own_view_and_the_pane_view_in_a_terminal() {
     app.wait("its commands gone", |c| !lists(c, "pr-view-read-again"));
     app.send(key("M-v"));
     app.wait("its view again", is_open);
+    // "End the pane" is the view's too, the pane under it left alone.
+    app.send(FromNative::Run("close-pane".into()));
+    app.wait("it closed for the command", is_closed);
+    app.send(key("M-v"));
+    app.wait("its view back", is_open);
+    assert_eq!(app.screen.panes[0].pane.to_string(), pane);
     app.send(key("M-c"));
     app.wait("it closed by M-c", is_closed);
     // Closed by a key of its own, the next M-v opens it.

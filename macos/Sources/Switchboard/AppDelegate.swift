@@ -352,7 +352,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func welcomed() { (upgrades, wasAppUpdated) = (0, false) }
 
     private func look(at screen: Screen) {
-        actions.inFront = Actions.InFront(tab: screen.tab, pane: screen.pane)
+        actions.inFront = Actions.InFront(screen)
     }
 
     private func preview(_ files: [String]) {
