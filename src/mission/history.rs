@@ -246,6 +246,12 @@ fn date_of(ms: i64, tz: &jiff::tz::TimeZone) -> Option<jiff::civil::Date> {
         .map(|t| t.to_zoned(tz.clone()).date())
 }
 
+/// Whether a row's notification waits to be read: the sidebar still shows
+/// it, or no history is kept, which lists only what the sidebar shows.
+pub fn unread(item: &Item) -> bool {
+    notice_of(item).is_none() || shown(item)
+}
+
 /// A notification as a folded source's heading counts it, by its id and
 /// time alone: its words and data are never drawn there, so they aren't
 /// copied.

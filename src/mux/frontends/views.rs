@@ -687,6 +687,33 @@ mod tests {
     }
 
     #[test]
+    fn the_notifications_that_need_you_are_the_unread() {
+        let row = |id: &str, state, sidebar: &str| {
+            Item::new(id, id)
+                .state(state)
+                .data(serde_json::json!({ "notice": { "sidebar": sidebar } }))
+        };
+        let items = vec![
+            row("new", State::Active, "shown"),
+            row("asks", State::Attention, "shown"),
+            row("read", State::Attention, "read"),
+            row("dismissed", State::Attention, "dismissed"),
+            row("older", State::Attention, "older"),
+        ];
+        let view = View {
+            id: crate::mission::notifications_view::ID,
+            title: "Notifications".into(),
+            data: crate::items::ViewData {
+                items,
+                ..Default::default()
+            },
+            loaded: true,
+        };
+        let sent = view_of(Audience::Full, &view, None, Vec::new(), &|_, _| Vec::new());
+        assert_eq!(sent.needs_you, 2);
+    }
+
+    #[test]
     fn an_item_names_the_pr_or_the_ticket_it_is_about() {
         let pr = board_pr(41, "Draft", "", "");
         assert_eq!(pr_about(&pr), Some(wire::PrId("acme/web#41".into())));
