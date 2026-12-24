@@ -6527,6 +6527,45 @@ const out = [];
     );
 }
 
+/// The drawer's ⋯ menu and a tab's (assets/phone/app.js), run in Node over a
+/// page made of plain objects: both open just below the header, and one too
+/// tall to fit there is left where app.css places it, clear of the status
+/// bar; skipped without Node.
+#[test]
+fn both_menus_open_below_the_header_where_they_fit() {
+    let script = [PRELUDE, COMPUTER].concat()
+        + r#"vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+Object.defineProperty(Node.prototype, "offsetHeight", { get() { return 44 * this.kids.length; } });
+app.querySelector = (q) => (q.endsWith(" .head") ? { getBoundingClientRect: () => ({ top: 59, bottom: 111 }) } : null);
+vm.runInContext(`state.me = { paired: true, computer: "work" }; listen();`, ctx);
+tell([{ index: 4, pane: "%4", name: "full titles", state: "done", needs: true, stage: "needs", group: "Needs you", group_tone: "needs", mark: "✓", tone: "passed", words: "finished" }]);
+computer.answer = () => ({ type: "offers", offers: [] });
+const tops = () => {
+  const top = (open) => {
+    vm.runInContext(open, ctx);
+    const box = body.all((x) => x.attrs.role === "menu").at(-1);
+    vm.runInContext("closeMenu()", ctx);
+    return box.className + " " + (box.style.top || "app.css");
+  };
+  return top("phoneMenu()") + ", " + top("openMenu('4')");
+};
+console.log("upright=" + tops());
+ctx.window.innerHeight = 150;
+console.log("short=" + tops());
+"#;
+    let Some(out) = run_app_js(&script) else {
+        return;
+    };
+    assert_eq!(
+        out.lines().collect::<Vec<_>>(),
+        [
+            "upright=box menu 115px, box menu 115px",
+            "short=box menu app.css, box menu app.css",
+        ],
+        "{out}"
+    );
+}
+
 /// `claude-screen` and `claude-keys`, which the phone's screen view asks:
 /// the screen is the Claude pane as drawn, in its colors with the cursor,
 /// at its own size, which reading it leaves alone; keys go by name, a word
