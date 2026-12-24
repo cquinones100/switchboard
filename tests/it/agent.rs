@@ -15,8 +15,10 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use crate::native::{NativeClient, tab_at};
 use common::{TempDir, TestServer, stand_in};
 use serde_json::{Value, json};
+use switchboard::mux::native::wire::FromNative;
 
 const ALT: &str = "\x1b";
 
@@ -321,6 +323,54 @@ fn a_finished_tab_clears_once_it_has_been_in_front() {
     assert_eq!(pane_of(&server.list(), &pane)["agent"]["state"], "done");
     hook(&server, &pane, "UserPromptSubmit", json!({}));
     assert_eq!(pane_of(&server.list(), &pane)["agent"]["state"], "working");
+}
+
+#[test]
+fn a_tab_in_a_terminal_behind_another_window_needs_you_until_you_are_back() {
+    let server = start(json!({}));
+    let mut terminal = server.attach(100, 30);
+    terminal.wait_text("$");
+    let (pane, pid) = first_pane(&server);
+    session_file(&server.home, pid, json!({"sessionId": "s-1"}));
+    let finish = || {
+        hook(&server, &pane, "UserPromptSubmit", json!({}));
+        hook(&server, &pane, "Stop", json!({}));
+    };
+    let state = || pane_of(&server.list(), &pane)["agent"]["state"].clone();
+    // Its window in use, the terminal's tab is looked at as Claude finishes.
+    finish();
+    assert_eq!(state(), Value::Null);
+
+    // The terminal goes behind the app, which shows another tab.
+    server.ok(&["new-tab", "-d", "-n", "other"]);
+    let mut app = NativeClient::attach(&server, 100, 30);
+    app.go(tab_at(&server, 1));
+    app.send(FromNative::Focus(true));
+    app.settle();
+    terminal.send(b"\x1b[O");
+    // The server takes the terminal's report before a key sent after it.
+    terminal.type_text("echo behind");
+    terminal.wait_text("echo behind");
+    finish();
+    assert_eq!(state(), "done");
+    assert_eq!(tabs(&server.list())[0]["stage"]["title"], "Needs you");
+    let finished = tab_at(&server, 0);
+    app.key("M-a");
+    app.wait("the finished tab", |a| a.tab == Some(finished));
+    wait_list(&server, "the tab seen in the app", |l| {
+        pane_of(l, &pane)["agent"].is_null()
+    });
+
+    // Finished again with the app away, it is seen back at the terminal.
+    app.go(tab_at(&server, 1));
+    app.settle();
+    finish();
+    std::thread::sleep(Duration::from_millis(1500) * common::patience());
+    assert_eq!(state(), "done");
+    terminal.send(b"\x1b[I");
+    wait_list(&server, "the tab seen in the terminal", |l| {
+        pane_of(l, &pane)["agent"].is_null()
+    });
 }
 
 #[test]

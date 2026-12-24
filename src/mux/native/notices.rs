@@ -204,9 +204,20 @@ impl Server {
             n.behind = !has;
         } else {
             let terminals = &mut self.part_mut::<NativeClients>().behind;
-            terminals.retain(|other| *other != id);
+            let was_behind = terminals.remove(&id);
             terminals.extend((!has).then_some(id));
+            // Back at the terminal, its tab is looked at again.
+            let front = self.clients.get(&id).and_then(|c| self.front_tab(c));
+            if let Some(tab) = front.filter(|_| has && was_behind) {
+                self.agent_focus(tab);
+            }
         }
+    }
+
+    /// Whether a terminal's window said it is without the keys; one that
+    /// never reports its focus never is.
+    pub(crate) fn terminal_is_behind(&self, id: ClientId) -> bool {
+        self.part::<NativeClients>().behind.contains(&id)
     }
 
     /// Whether a tab is in front, with mission control closed over it, in a
@@ -215,11 +226,10 @@ impl Server {
         if self.frontend_looks_at(tab) {
             return true;
         }
-        let behind = &self.part::<NativeClients>().behind;
         self.clients.values().any(|c| {
             c.native.is_none()
                 && self.front_tab(c) == Some(tab)
-                && !behind.contains(&c.id)
+                && !self.terminal_is_behind(c.id)
                 && !self.mission_in_front(c.id)
         })
     }

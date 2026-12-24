@@ -440,18 +440,26 @@ impl Server {
         })
     }
 
-    /// Whether a tab is the one in front in a session someone is looking at
-    /// (tmux's `window_active` and `session_attached`).
+    /// Whether a tab is the one in front in a session someone is looking at:
+    /// a terminal whose window said it is behind another shows its tab to
+    /// nobody.
     pub(crate) fn tab_in_front(&self, tab: TabId) -> bool {
         self.frontend_looks_at(tab)
-            || self
-                .clients
-                .values()
-                .any(|c| c.native.is_none() && self.front_tab(c) == Some(tab))
+            || self.clients.values().any(|c| {
+                c.native.is_none()
+                    && self.front_tab(c) == Some(tab)
+                    && !self.terminal_is_behind(c.id)
+            })
     }
 
-    /// Whether a client shows a tab, whoever looks at it: the app keeps its
-    /// own on the screen while another app has the focus.
+    /// Whether a terminal shows a tab, behind another window or not.
+    pub(crate) fn terminal_shows(&self, tab: TabId) -> bool {
+        let mut terminals = self.clients.values().filter(|c| c.native.is_none());
+        terminals.any(|c| self.front_tab(c) == Some(tab))
+    }
+
+    /// Whether a client shows a tab, whoever looks at it: the app and a
+    /// terminal keep theirs on the screen while another app has the focus.
     pub(crate) fn tab_on_screen(&self, tab: TabId) -> bool {
         self.tab_in_front(tab)
             || self
