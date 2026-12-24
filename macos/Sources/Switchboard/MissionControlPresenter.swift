@@ -15,7 +15,7 @@ final class MissionControlModel: ObservableObject {
 
     init(_ control: MissionControl) { self.control = control }
 
-    var read: Core.Reply? { whole?.of == control.reading ? whole?.reply : nil }
+    func read(of target: Core.Target) -> Core.Reply? { whole?.of == target ? whole?.reply : nil }
 }
 
 /// Mission control over the whole of the workspace's window, drawn from the
@@ -42,6 +42,9 @@ final class MissionControlPresenter {
     let model: MissionControlModel
     let content: KeyView
     private(set) var isOpen = false
+    /// The parts that came while it was closed, which it takes in as it opens:
+    /// working them out and drawing them would hold up the keys typed in a pane.
+    private var waiting: Core.Parts?
     private var appearance: NSKeyValueObservation?
     private var told: Viewing?
     /// What was asked for whole, as the list had it then.
@@ -92,7 +95,8 @@ final class MissionControlPresenter {
     // MARK: Opening and closing
 
     func hold(_ parts: Core.Parts) {
-        if parts == model.control.parts { return isOpen ? ask() : () }
+        guard isOpen else { return waiting = parts }
+        if parts == model.control.parts { return ask() }
         change { $0.hold(parts) }
     }
 
@@ -111,7 +115,12 @@ final class MissionControlPresenter {
     private func show(_ viewing: Viewing) {
         isOpen = true
         closePanels()
-        change { $0.open(viewing) }
+        let parts = waiting
+        waiting = nil
+        change { control in
+            if let parts { control.hold(parts) }
+            control.open(viewing)
+        }
         workspace.cover(with: content)
         workspace.window?.makeKeyAndOrderFront(nil)
         outside.changed()
@@ -179,7 +188,7 @@ final class MissionControlPresenter {
         if now == asked { return }
         asked = now
         outside.actions.whole(target) { [weak self] reply in
-            guard let self, model.control.reading == target else { return }
+            guard let self, isOpen, model.control.reading == target else { return }
             model.whole = MissionControlModel.Whole(of: target, reply: reply)
         }
     }
