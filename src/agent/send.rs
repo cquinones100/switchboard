@@ -41,6 +41,10 @@ impl Server {
             }
         }
         self.press(claude, presses);
+        let clients: Vec<_> = self.clients.keys().copied().collect();
+        for client in clients {
+            self.uncover(client, claude);
+        }
         self.focus_pane(claude);
         Ok(Reply::ok(""))
     }

@@ -2553,8 +2553,17 @@ impl Server {
     }
 
     /// Focuses a pane, its tab made current in its session, the focus taken
-    /// out of the session's sidebar.
+    /// out of the session's sidebar and of a view beside it the client draws.
     pub fn focus_pane(&mut self, pane: PaneId) {
+        if !self.opening_beside {
+            self.views_beside_let_go(pane);
+        }
+        self.focus_tab_on(pane);
+    }
+
+    /// `focus_pane`, the keys left to a view beside it that has them: for
+    /// going to a tab as it was left.
+    pub(crate) fn focus_tab_on(&mut self, pane: PaneId) {
         // A pane parked behind a tool in its place isn't drawn: the focus
         // goes to the tool, as it was left.
         let pane = if self.parked(pane) {

@@ -341,6 +341,18 @@ impl Server {
         is_it
     }
 
+    /// The clients' views beside a pane give their keys to it.
+    pub(in crate::mux) fn views_beside_let_go(&mut self, pane: PaneId) {
+        let Some(tab) = self.panes.get(&pane).map(|s| s.tab) else {
+            return;
+        };
+        for c in self.clients.values_mut() {
+            if let Some(view) = c.native.as_mut().and_then(|n| n.views.get_mut(&tab)) {
+                c.dirty |= std::mem::take(&mut view.keys);
+            }
+        }
+    }
+
     /// Whether a client's view is in this pane's place, the pane under it.
     pub(crate) fn is_hidden(&self, id: ClientId, pane: PaneId) -> bool {
         self.app_view(id)

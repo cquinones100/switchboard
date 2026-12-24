@@ -163,6 +163,12 @@ fn beside_a_narrow_pane_the_apps_view_takes_the_side_panel_and_the_keys_move_to_
     app.wait("the pane's keys", |c| !has_keys(c));
     app.type_text("echo in''-pane\n");
     app.wait_text("in-pane");
+    // A command that gives the pane the keys takes them from the view.
+    app.send(key("C-w"));
+    app.send(key("l"));
+    app.wait("the view's keys", has_keys);
+    server.ok(&["select-pane", "-t", &pane]);
+    app.wait("the pane's keys", |c| !has_keys(c));
     // In a window with no room for both it covers the pane, so it has them.
     app.resize(100, 36);
     app.wait("the view over the pane", |c| {

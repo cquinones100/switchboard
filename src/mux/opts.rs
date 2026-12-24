@@ -81,6 +81,7 @@ impl Server {
         };
         self.switch_client(client, &session);
         self.focus_pane(pane);
+        self.uncover(client, pane);
     }
 
     /// Shows a client a tab, in whichever session it is.

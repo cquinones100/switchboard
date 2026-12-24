@@ -3923,7 +3923,7 @@ impl Server {
         if let Some(s) = &session {
             self.sidebar_unfold_to(s, tab);
         }
-        self.focus_pane(pane);
+        self.focus_tab_on(pane);
         if let Some(s) = session
             && self.clients.get(&client).is_some_and(|c| c.session != s)
         {
@@ -3954,6 +3954,7 @@ impl Server {
             exit_at_bottom: false,
             search: Some((pattern, false)),
         });
+        self.uncover(client, pane);
         self.focus_pane(pane);
         self.dirty_tab(tab);
     }
