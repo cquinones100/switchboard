@@ -400,8 +400,12 @@ final class WorkspaceTests: XCTestCase {
         }
         let left = try XCTUnwrap(panes().first).frame.minX
         workspace.take(.perform("toggle-sidebar"))
-        try wait("it hidden") { !self.workspace.isSidebarOn }
-        XCTAssertEqual(isOn(), false)
+        XCTAssertFalse(workspace.isSidebarOn, "at once")
+        workspace.take(.perform("toggle-sidebar"))
+        XCTAssertTrue(workspace.isSidebarOn, "each press counts")
+        workspace.take(.perform("toggle-sidebar"))
+        try wait("it hidden for the terminals") { isOn() == false }
+        XCTAssertFalse(workspace.isSidebarOn)
         XCTAssertLessThan(try XCTUnwrap(panes().first).frame.minX, left)
         workspace.take(.perform("focus-sidebar"))
         XCTAssertEqual(saying, ["The sidebar is off"])

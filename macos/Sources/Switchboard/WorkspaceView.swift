@@ -42,6 +42,9 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     private(set) var sidebar: Sidebar
     /// Settings' `sidebar`, as the server last said it.
     private(set) var isSidebarOn = true
+    /// What `M-S` last asked of the setting, which goes until the server's
+    /// settings, sent a moment later, have it.
+    private var sidebarAsked: (isOn: Bool, ask: UUID)?
     private var panes: [Core.PaneId: PaneView] = [:]
     /// Each pane's page, kept as its tab goes behind.
     private var pages: [Core.PaneId: PageView] = [:]
@@ -258,7 +261,10 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     }
 
     private func hold(_ parts: Core.Parts) {
-        if case .on(let isOn) = parts.settings[Self.setting] { isSidebarOn = isOn }
+        if case .on(let isOn) = parts.settings[Self.setting] {
+            if sidebarAsked?.isOn == isOn { sidebarAsked = nil }
+            isSidebarOn = sidebarAsked?.isOn ?? isOn
+        }
         if !isSidebarOn { sidebar.leave() }
         sidebar.hold(parts, front: desk.front)
         let folded = sidebar.folded.sorted()
@@ -373,15 +379,34 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             if isSidebarOn { sidebar.takeKeys() }
             changed()
         case "toggle-sidebar":
-            // It goes, or comes, as the server says the setting has changed.
             guard let client else { return Beep.play() }
-            client.run("set", on: .setting(Self.setting), given: ["value": [String(!isSidebarOn)]])
+            turnSidebar(on: !isSidebarOn, client)
         case "sidebar-default-width": setWidth(Self.usualWidth)
         case "default-width": !sidebar.hasKeys ? arrange { $0.evenOut() } : setWidth(Self.usualWidth)
         case "tool-beside": arrange { $0.putBeside(true) }
         case "tool-alone": arrange { $0.putBeside(false) }
         // The sidebar has no repository to go by.
         default: Beep.play()
+        }
+    }
+
+    /// Changes the setting, the app's own sidebar at once.
+    private func turnSidebar(on isOn: Bool, _ client: CoreClient) {
+        let ask = UUID()
+        sidebarAsked = (isOn, ask)
+        hold(client.parts)
+        changed()
+        let settle = { [weak self, weak client] in
+            guard let self, let client, sidebarAsked?.ask == ask else { return }
+            sidebarAsked = nil
+            hold(client.parts)
+            changed()
+        }
+        client.run("set", on: .setting(Self.setting), given: ["value": [String(isOn)]]) { outcome in
+            // Its settings follow within a second or so; changed elsewhere
+            // since, they never have what was asked.
+            if case .refused = outcome { settle() } else { DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: settle) }
+            return false
         }
     }
 
