@@ -57,6 +57,10 @@ extension Core.Parts {
         case "inbox":
             // Who did what first, then the ticket.
             (title, detail) = detail.isEmpty ? (title, "") : (detail.components(separatedBy: ": ")[0], title)
+        case "new-notes":
+            // What wrote it first, which its detail says (src/day/new_notes.rs).
+            let written = detail.hasPrefix("Written from ") ? detail.dropFirst("Written ".count) : ""
+            (title, detail) = (written.range(of: " into ").map { String(written[..<$0.lowerBound]) } ?? "", title)
         case "prs", "routines": break
         default: detail = ""
         }
