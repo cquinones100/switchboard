@@ -32,8 +32,18 @@ struct MarkdownView: View {
         let how = AttributedString.MarkdownParsingOptions(
             interpretedSyntax: .inlineOnlyPreservingWhitespace,
             failurePolicy: .returnPartiallyParsedIfPossible)
-        let said = try? AttributedString(markdown: text, options: how)
-        return Text(marked(said ?? AttributedString(text)))
+        var said = (try? AttributedString(markdown: text, options: how)) ?? AttributedString(text)
+        // A picture among words is its own words, which open it.
+        for run in said.runs where run.link == nil {
+            if let picture = run.imageURL { said[run.range].link = picture }
+        }
+        return Text(marked(said))
+    }
+
+    static func linked(_ words: String, to link: String) -> AttributedString {
+        var said = AttributedString(words)
+        said.link = URL(string: link)
+        return said
     }
 
     private func marked(_ text: AttributedString) -> AttributedString {
@@ -78,14 +88,14 @@ struct MarkdownView: View {
                     }
                 }
             }
-        case .picture(let link, let line):
+        case .picture(let link, let words):
             if let image = diagram(link) {
                 Image(decorative: image, scale: 1).resizable().interpolation(.high)
                     .aspectRatio(contentMode: .fit)
                     .frame(maxWidth: CGFloat(image.width) / 2)
                     .accessibilityLabel("Picture")
             } else {
-                inline(line).fixedSize(horizontal: false, vertical: true)
+                Text(marked(Self.linked(words, to: link))).fixedSize(horizontal: false, vertical: true)
             }
         case .rule: Divider()
         }

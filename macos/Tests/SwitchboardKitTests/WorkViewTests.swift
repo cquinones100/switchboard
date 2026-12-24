@@ -143,8 +143,8 @@ final class WorkViewTests: XCTestCase {
             ![Not one](file:///etc/hosts)
             """
         XCTAssertEqual(
-            MarkdownBlock.parse(text).compactMap { if case .picture(let link, _) = $0 { link } else { nil } },
-            ["https://x.test/a.png", "https://x.test/b?c=1&d=2"])
+            MarkdownBlock.parse(text).compactMap { if case .picture(let link, let words) = $0 { [link, words] } else { nil } },
+            [["https://x.test/a.png", "Image: A shot →"], ["https://x.test/b?c=1&d=2", "Image: b →"]])
     }
 
     func testTheKeysThatMoveScroll() {

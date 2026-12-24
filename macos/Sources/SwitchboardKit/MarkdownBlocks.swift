@@ -11,7 +11,8 @@ public enum MarkdownBlock: Equatable {
     /// A code block, by its language.
     case code(String, String)
     case table([[String]])
-    /// A picture on a line of its own, by its link, and the line.
+    /// A picture on a line of its own, by its link, and the words it has while
+    /// it isn't drawn, the terminal views'.
     case picture(String, String)
     case rule
 
@@ -57,9 +58,9 @@ public enum MarkdownBlock: Equatable {
             } else if let heading = heading(bare) {
                 end()
                 blocks.append(heading)
-            } else if let link = picture(bare) {
+            } else if let (link, words) = picture(bare) {
                 end()
-                blocks.append(.picture(link, bare))
+                blocks.append(.picture(link, words))
             } else if isRule(bare) {
                 end()
                 blocks.append(.rule)
@@ -109,13 +110,24 @@ public enum MarkdownBlock: Equatable {
         return .heading(level, rest.trimmingCharacters(in: .whitespaces))
     }
 
-    /// The link of a picture that is all a line has, as Markdown or as the
+    /// The picture that is all a line has, as Markdown or as the
     /// `<img>` GitHub writes for one pasted.
-    private static func picture(_ line: String) -> String? {
-        let written = #/!\[[^\]]*\]\((https:[^\s)]+)(?:\s+"[^"]*")?\)/#
+    private static func picture(_ line: String) -> (link: String, words: String)? {
+        let written = #/!\[([^\]]*)\]\((https:[^\s)]+)(?:\s+"[^"]*")?\)/#
         let tag = #/<img\s[^>]*?src="(https:[^"]+)"[^>]*>/#
-        let link = line.wholeMatch(of: written)?.1 ?? line.wholeMatch(of: tag)?.1
-        return link.map { String($0).replacingOccurrences(of: "&amp;", with: "&") }
+        let (link, alt): (Substring, Substring)
+        if let found = line.wholeMatch(of: written)?.output {
+            (link, alt) = (found.2, found.1)
+        } else if let found = line.wholeMatch(of: tag)?.output {
+            (link, alt) = (found.1, line.firstMatch(of: #/\salt="([^"]*)"/#)?.output.1 ?? "")
+        } else {
+            return nil
+        }
+        let said = alt.trimmingCharacters(in: .whitespaces)
+        return (
+            String(link).replacingOccurrences(of: "&amp;", with: "&"),
+            said.isEmpty ? "Image →" : "Image: \(said) →"
+        )
     }
 
     private static func isRule(_ line: String) -> Bool {
