@@ -471,8 +471,11 @@ mod tests {
         copy["author"] = bot.clone();
         let threads = copy["reviewThreads"]["nodes"].as_array_mut().unwrap();
         for thread in threads {
-            thread["comments"]["nodes"][0]["author"] = bot.clone();
-            thread["latest"]["nodes"][0]["author"] = bot.clone();
+            for said in ["/comments/nodes/0", "/latest/nodes/0"] {
+                if let Some(said) = thread.pointer_mut(said) {
+                    said["author"] = bot.clone();
+                }
+            }
         }
         let about = pr_about(&copy);
         let thread = &about.threads[0];
