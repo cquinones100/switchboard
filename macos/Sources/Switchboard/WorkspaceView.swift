@@ -469,7 +469,11 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     private func act(_ act: SidebarView.Act) {
         switch act {
         case .does(let what): return does(what)
-        case .menu(let tab): return outside.openTabMenu(tab, false, NSEvent.mouseLocation)
+        case .menu(let tab):
+            // A right click leaves the keys to another window, over which the
+            // menu would open.
+            window?.makeKeyAndOrderFront(nil)
+            return outside.openTabMenu(tab, false, NSEvent.mouseLocation)
         case .run(let command): return run(command)
         case .fold(let group): sidebar.fold(group)
         case .find:
