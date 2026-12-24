@@ -9,6 +9,7 @@
 
 use crate::common;
 
+#[cfg(feature = "net")]
 use std::io::Write;
 use std::time::{Duration, Instant};
 
@@ -6274,6 +6275,7 @@ const out = [];
 /// the rest fold under a closed Other repos line with their count; the
 /// filter outlives a reload, the search covers every tab, and Every
 /// repository brings the drawer back as it was; skipped without Node.
+#[cfg(feature = "net")]
 #[test]
 fn the_drawers_repository_filter_folds_the_others_and_keeps_what_needs_you() {
     use switchboard::demo::phone;

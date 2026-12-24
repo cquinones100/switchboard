@@ -53,7 +53,7 @@
 
 pub mod agent;
 pub mod fixtures;
-#[cfg(feature = "phone")]
+#[cfg(all(feature = "phone", feature = "net"))]
 pub mod phone;
 #[cfg(feature = "phone")]
 pub mod phone_screens;
