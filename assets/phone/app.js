@@ -786,6 +786,7 @@ const conversationOf = (pane) => holding.conversations[pane] || null;
 let line = null;
 let asked = 0; // numbers what is asked, each its own
 const ANSWER_MS = 60000; // how long an answer is waited for, something done longer while its stream lives
+const RETIRED_WAITS = 5; // how many times that for an option of a menu, on a stream another took the place of, which may have died unheard
 
 const PLAIN = { type: "nothing" };
 const onPane = (n) => ({ type: "pane", pane: Number(n) });
@@ -868,11 +869,15 @@ async function say(message, again) {
   const on = await streamNamed();
   const number = ++asked;
   const answered = new Promise((resolve, reject) => {
-    const one = { resolve, reject, timer: null };
+    const isLook = message.type === "ask";
+    const one = { resolve, reject, timer: null, isLook };
     // Work done on the computer answers as it ends, however long it takes.
-    const isWork = message.type !== "ask";
+    const isOption = message.type === "answer" || (message.on && ["view", "item"].includes(message.on.type));
+    let waits = 0;
+    const lives = () => (on.retired ? isOption && waits < RETIRED_WAITS : state.live);
     const wait = () => {
-      one.timer = setTimeout(() => (isWork && line === on && state.live ? wait() : lost(on, number)), ANSWER_MS);
+      waits += 1;
+      one.timer = setTimeout(() => (!isLook && lives() ? wait() : lost(on, number)), ANSWER_MS);
     };
     wait();
     on.waiting.set(number, one);
@@ -883,12 +888,19 @@ async function say(message, again) {
     await Promise.race([post(on, { ...message, request: number }), answered]);
   } catch (e) {
     forget(on, number);
+    // A look let go of with its stream is asked on the next.
+    if (e.moved) return say(message);
     // Its stream had ended, so nothing was asked: once more on a new one.
     if (e.status !== 410 || again) throw e;
     if (line === on) listen();
     return say(message, true);
   }
-  return answered;
+  try {
+    return await answered;
+  } catch (e) {
+    if (e.moved) return say(message);
+    throw e;
+  }
 }
 
 function forget(on, number) {
@@ -4543,10 +4555,6 @@ function openView(key) {
   }
 }
 
-// The read of a tab's view waited on, and the stream it was asked on; null
-// once it answers. One asked again since is the only one heard.
-let tabViewRead = null;
-
 // The tab's view of `key` read from the computer, "Loading…" meanwhile,
 // kept while the stream redraws the panel; drawn once it answers if it
 // still shows.
@@ -4556,27 +4564,29 @@ async function loadTabView(key) {
   const at = n + ":" + kind;
   if (!(state.tabView && state.tabView.key === at && state.tabView.data)) state.tabView = { key: at, data: null, error: "" };
   state.tabViewOf = listedAs(kind);
-  const read = (tabViewRead = { on: line });
   drawPanel();
   try {
     const id = (openTabNow() || {})[kind];
     if (!id) throw new Error("This tab hasn't one.");
     const data = WHOLE_VIEWS[kind]((await askFor({ type: kind, [kind]: id }))[kind]);
-    if (tabViewRead !== read) return;
     if (state.tabView && state.tabView.key === at) state.tabView = { key: at, data, error: "" };
   } catch (e) {
-    if (tabViewRead !== read) return;
     if (state.tabView && state.tabView.key === at) state.tabView.error = String(e.message || e);
   }
-  tabViewRead = null;
   if (state.panel && state.panel.view === key) betweenTouches(drawPanel);
 }
 
 // The open tab's PR or ticket as the computer lists it, which changes as it
 // is read again there.
-function listedAs(kind) {
+function listedNow(kind) {
   const id = (openTabNow() || {})[kind];
-  return JSON.stringify((holding.parts[THINGS[kind]] || []).find((t) => t.id === id) || null);
+  return (holding.parts[THINGS[kind]] || []).find((t) => t.id === id) || null;
+}
+
+// It as compared: a PR's time is the lookups', new with each that finds
+// nothing changed, and asking for its view has GitHub read again.
+function listedAs(kind) {
+  return JSON.stringify(listedNow(kind), (key, value) => (kind === "pr" && key === "at" ? undefined : value));
 }
 
 // A tab's view's head: ‹ to the list, its name, and its tab as a chip.
@@ -4623,15 +4633,17 @@ async function readTabViewAgain(key) {
 
 // The open PR or ticket view asked for again, once the computer has read it
 // again, kept as it is drawn until the answer comes; and any whose read
-// failed or waits on a stream let go of, a note's too, once the stream is
-// `back`.
+// failed, a note's too, once the stream is `back`.
 function reloadTabView(back) {
   const key = state.panel && state.panel.view;
   if (!isTabView(key)) return;
   const kind = key.replace(/^tab:/, "");
-  const hasChanged = READ_AGAIN_KINDS.includes(kind) && listedAs(kind) !== state.tabViewOf;
-  const isLost = (state.tabView && state.tabView.error) || (tabViewRead && tabViewRead.on !== line);
-  if (hasChanged || (back && isLost)) loadTabView(key);
+  const { data, error } = state.tabView || {};
+  const wasReading = !!(data && data.again && data.again.reading);
+  const listed = listedNow(kind);
+  const hasBeenRead = wasReading && !!listed && !listed.read.reading;
+  const hasChanged = READ_AGAIN_KINDS.includes(kind) && (hasBeenRead || listedAs(kind) !== state.tabViewOf);
+  if (hasChanged || (back && error)) loadTabView(key);
 }
 
 // Under the header, dim: why the copy shown wasn't read again (it failed,
@@ -5153,11 +5165,14 @@ const REOPEN_MS = 1000; // before a stream that dropped is opened again
 
 function stopListening() {
   if (line) {
-    // Kept only for the answers it still owes, which may yet come.
-    line.retired = true;
-    if (!line.waiting.size) line.stream.close();
+    // Kept only for what it was to do, whose answers may yet come; a look is
+    // asked again on the stream after it.
+    const old = line;
+    old.retired = true;
+    line = null;
+    for (const [number, one] of [...old.waiting]) if (one.isLook) forget(old, number).reject({ moved: true });
+    if (!old.waiting.size) old.stream.close();
   }
-  line = null;
   streamed = null;
 }
 

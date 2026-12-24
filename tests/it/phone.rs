@@ -1605,6 +1605,65 @@ const minute = () => minutes.splice(0).forEach((f) => f());
     );
 }
 
+/// A menu's option still running as the app comes back on another stream is
+/// waited for on the one it was asked on, and a look is asked again on the
+/// new one; skipped without Node.
+#[test]
+fn an_option_running_as_the_app_reconnects_is_answered_on_its_stream() {
+    let script = [CHANNEL_PAGE, COMPUTER, LOADED, r##"
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const minutes = [];
+const later = ctx.setTimeout;
+ctx.setTimeout = (f, ms) => (ms === 60000 ? minutes.push(f) : later(f, ms));
+const minute = () => minutes.splice(0).forEach((f) => f());
+(async () => {
+  vm.runInContext(`state.me = { paired: true, computer: "mac" }; listen();`, ctx);
+  const tabs = [{ pane: "%5", index: 2, name: "phone", state: "idle" }];
+  tell(tabs);
+  computer.answer = () => null;
+  ctx.heard = [];
+  vm.runInContext(`
+    runAction("priority", { type: "item", view: "autopilot", item: "1" }).then((o) => heard.push(o.say), (e) => heard.push(e.message));
+    askFor({ type: "offers", on: { type: "nothing" } }).then(() => heard.push("offers"), (e) => heard.push(e.message));
+  `, ctx);
+  await wait(5);
+  const old = source;
+  const [request] = vm.runInContext("[...line.waiting.keys()]", ctx);
+  computer.answer = (m) => (m.type === "ask" ? { type: "offers", offers: [] } : null);
+  vm.runInContext("listen()", ctx);
+  tell(tabs);
+  await wait(80);
+  console.log("back=" + ctx.heard.splice(0).join("|") + " asked=" + computer.said.length);
+  minute();
+  await wait(5);
+  old.onmessage({ data: JSON.stringify({ messages: [{ type: "outcome", request, outcome: done("High now.") }] }) });
+  await wait(5);
+  console.log("done=" + ctx.heard.splice(0).join("|"));
+  computer.answer = () => null;
+  vm.runInContext(`runAction("priority", { type: "item", view: "autopilot", item: "1" }).then((o) => heard.push(o.say), (e) => heard.push("lost"));`, ctx);
+  await wait(5);
+  vm.runInContext("listen()", ctx);
+  for (let i = 0; i < 4; i++) minute();
+  await wait(5);
+  const before = ctx.heard.length;
+  minute();
+  await wait(5);
+  console.log("never=" + before + " then " + ctx.heard.join("|"));
+  process.exit(0);
+})();
+"##]
+    .concat();
+    let Some(stdout) = run_app_js(&script) else {
+        return;
+    };
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(
+        lines,
+        ["back=offers asked=3", "done=High now.", "never=0 then lost",],
+        "{stdout}"
+    );
+}
+
 /// The app started while the computer's server is down says so, and opens
 /// the tab it was started for once its tabs come; skipped without Node.
 #[test]
@@ -2981,7 +3040,7 @@ console.log("whole=" + classes.has("clipped"));
     assert_eq!(lines, ["short=true", "whole=false"], "{stdout}");
 }
 
-/// What the phone's Close tab asks of the server: a Claude tab closed and
+/// `kill-tab -s`, as a front-end closes a tab: a Claude tab closed and
 /// logged, with no notification; another pane refused.
 #[test]
 fn the_phone_closes_a_claude_tab_and_refuses_any_other() {
@@ -3017,7 +3076,7 @@ fn the_phone_closes_a_claude_tab_and_refuses_any_other() {
     );
 }
 
-/// `claude-tab`, which the phone's New tab sheet asks: a tab opened in
+/// The `claude-tab` command, which `new-claude` runs too: a tab opened in
 /// the background in a place the list offers, running Claude with the
 /// prompt and its pane marked as the tab's Claude; a place not listed and a
 /// worktree of someone else's PR checked out untrusted refused.
@@ -3134,7 +3193,7 @@ fn the_phone_opens_a_claude_tab_in_a_listed_place_and_refuses_any_other() {
     );
 }
 
-/// `remind`, which the phone's route asks: a typed or offered time sets
+/// The `remind` command: a typed or offered time sets
 /// the tab's reminder, which the sidebar and the phone's tabs show with
 /// the time left and its note, and `-c` clears it; a time it can't read
 /// is refused in the reminder box's words, as are a pane not running
@@ -3216,7 +3275,7 @@ fn the_phone_sets_and_clears_a_claude_tabs_reminder() {
     });
 }
 
-/// `stop`, which the phone's route asks: Esc pressed in a working Claude
+/// The `stop` command: Esc pressed in a working Claude
 /// pane, as Esc at the computer stops its turn, and logged; refused for an
 /// idle Claude and for a pane not running Claude.
 #[test]
@@ -3316,7 +3375,7 @@ fn hook(server: &TestServer, pane: &str, input: Value) {
     assert_eq!(code, 0, "{}", String::from_utf8_lossy(&err));
 }
 
-/// `pin`, which the phone's route asks: it pins a Claude tab as M-f does,
+/// The `pin` command: it pins a Claude tab as M-f does,
 /// which the sidebar files under Flagged and the phone's tabs
 /// say, `-u` unpins it, and a tab pinned with M-f reads as pinned too; a
 /// pane not running Claude is refused; each pin and unpin is logged.
@@ -5829,6 +5888,54 @@ const shown = (when) => console.log(when + "=" + of("tab-view").map((x) => x.tex
             "lost=Lost the computer before it answered. asked=3",
             "back=Drawn twice. asked=4",
         ],
+        "{stdout}"
+    );
+}
+
+/// An open PR's view is asked for again as its read ends or the PR changes,
+/// never for the lookups' newer time alone, which would have GitHub read
+/// again each minute; skipped without Node.
+#[test]
+fn an_open_prs_view_is_read_again_only_as_the_pr_changes() {
+    let script = [PRELUDE, COMPUTER].concat()
+        + r##"let read = { at: 1, reading: true, failed: null };
+let title = "Speed";
+const pr = () => ({ id: "acme/web#41", title, url: "", line: "open", state: "open", review: null, checks: { passed: 1, failed: 0, running: 0 }, in_merge_queue: false, read });
+ctx.history = { state: null, replaceState() {}, pushState(s) { ctx.history.state = s; }, back() {} };
+ctx.window.innerWidth = 400;
+computer.answer = () => ({ type: "pr", pr: { pr: pr(), checks: [], text: "" } });
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+vm.runInContext(`state.me = { paired: true, computer: "studio" }; listen();`, ctx);
+const listed = async () => {
+  const all = wire([{ index: 2, pane: "%12", name: "speed", state: "idle", words: "idle", pr: "acme/web#41" }], { views: [] });
+  all.messages[1].parts.find((p) => p.type === "prs").prs = [pr()];
+  heard(all);
+  await new Promise((r) => setTimeout(r, 5));
+  return computer.said.length;
+};
+(async () => {
+  read = { ...read, reading: false };
+  await listed();
+  read = { ...read, reading: true };
+  vm.runInContext('openTab("12"); openPanel(); openView("tab:pr");', ctx);
+  await new Promise((r) => setTimeout(r, 5));
+  console.log("open=" + computer.said.length);
+  read = { ...read, reading: false };
+  console.log("read=" + (await listed()));
+  read = { ...read, at: 2 };
+  console.log("looked up=" + (await listed()));
+  title = "Speed it up";
+  console.log("changed=" + (await listed()));
+  process.exit(0);
+})();
+"##;
+    let Some(stdout) = run_app_js(&script) else {
+        return;
+    };
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(
+        lines,
+        ["open=1", "read=2", "looked up=2", "changed=3"],
         "{stdout}"
     );
 }

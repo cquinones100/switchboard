@@ -1332,7 +1332,7 @@ impl Server {
             self.mission_changed();
         }
         // The parts hear that something changed after anything but a key,
-        // and their own events (the phone's watchers, sent what changed).
+        // and their own events (what the core protocol's frontends are sent).
         match &event {
             Event::Input(..)
             | Event::Native(..)
