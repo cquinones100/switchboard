@@ -994,7 +994,7 @@
       "page": "design"
     },
     "MacMissionPrs.dc.html": {
-      "title": "250. Mission control's PRs in the Mac app: the list grouped by what each waits on, the chosen PR read beside it; Return opens what can be done to it",
+      "title": "250. Mission control's PRs in the Mac app: the list grouped by what each waits on, the chosen PR read beside it; Return opens what can be done to it, replaced by a kanban board (270)",
       "page": "design"
     },
     "MacPr.dc.html": {
@@ -1071,6 +1071,10 @@
     },
     "MacMap.dc.html": {
       "title": "269. Mission control's Work map in the Mac app: each repository joined to its branches, their PRs and the tabs they are open in, on a canvas you pinch to zoom and drag to pan, the chosen node ringed with the line that leads to it, and its details beside",
+      "page": "design"
+    },
+    "MacPrBoard.dc.html": {
+      "title": "270. Mission control's PRs in the Mac app, in place of the list (250): a column each for Draft, In Review, Changes Asked, Approved and Landing with its count, each PR a card with its number, checks, title and tab, the week's merged ones under them, and the chosen PR's description beside",
       "page": "design"
     }
   }
