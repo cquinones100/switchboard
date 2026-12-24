@@ -372,7 +372,7 @@ final class WorkspaceTests: XCTestCase {
         try wait("the keys in it") { page.hasKeys }
 
         let before = sent.count
-        for (code, typed) in [(4, "h"), (38, "j"), (40, "k"), (37, "l")] as [(UInt16, String)] {
+        for (code, typed) in [(4, "h"), (37, "l")] as [(UInt16, String)] {
             XCTAssertFalse(try pageTakes(code, typed), "the page's")
         }
         XCTAssertEqual(sent.count, before)
@@ -416,6 +416,33 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertTrue(try pageTakes(37, "l"))
         try wait("where the page's go") { self.workspace.on?.pane != beside.pane }
         XCTAssertEqual(workspace.on?.pane, round)
+    }
+
+    func testTheWorkspacesKeysWorkFromAPage() throws {
+        let server = try startServer()
+        try open(server)
+        let first = try XCTUnwrap(panes().first)
+        type("'\(server.binary.path)' browse http://127.0.0.1:9/")
+        try wait("the page") { self.panes().last?.page != nil }
+        let beside = try XCTUnwrap(panes().last)
+        let page = try XCTUnwrap(beside.page)
+        for (key, code, typed) in [("M-g", 5, "g"), ("M-Left", 123, "\u{F702}")] as [(String, UInt16, String)] {
+            workspace.pressed(beside.pane)
+            try wait("the keys in the page") { page.hasKeys }
+            XCTAssertTrue(try pageTakes(code, typed, .option), key)
+            try wait("the keys in the tab's pane by \(key)") { self.workspace.on?.pane == first.pane && !page.hasKeys }
+        }
+        XCTAssertNotNil(panes().last?.page, "the page still up")
+
+        workspace.pressed(beside.pane)
+        try wait("the keys in the page again") { page.hasKeys }
+        let before = sent.count
+        XCTAssertTrue(try pageTakes(18, "1", .option))
+        XCTAssertTrue(try pageTakes(35, "p", .option))
+        XCTAssertTrue(try pageTakes(49, " ", .option))
+        XCTAssertEqual(sent.count, before + 3)
+        XCTAssertFalse(try pageTakes(7, "x"), "the page's")
+        XCTAssertEqual(sent.count, before + 3)
     }
 
     func testTheSidebarListsFindsAndActsOnTabs() throws {

@@ -306,6 +306,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func attach(to server: Server, home: URL) {
         self.server = server
+        workspace.zooms = SiteZooms(in: server.directory)
         DispatchQueue.global(qos: .utility).async { server.drops.removeOld() }
         connection = Connection(
             to: server, size: workspace.grid(in: window), home: home,
