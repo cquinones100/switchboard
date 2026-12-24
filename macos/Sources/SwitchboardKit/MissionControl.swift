@@ -78,13 +78,31 @@ public struct MissionControl: Equatable {
         public let target: Core.Target
         /// What is read beside it.
         public let whole: Core.Target?
+        /// The sub-heading it is under.
+        public var part: String?
+        /// A notification the sidebar no longer shows.
+        public var isDimmed = false
         let words: String
+    }
+
+    /// The rows under one sub-heading, or under none.
+    public struct Part: Equatable {
+        public let title: String?
+        public let rows: [Row]
     }
 
     public struct Section: Equatable {
         public let title: String
         public let state: Core.ItemState
         public let rows: [Row]
+
+        /// Its rows by the sub-headings they stand under.
+        public var parts: [Part] {
+            let starts = rows.indices.filter { $0 == 0 || rows[$0].part != rows[$0 - 1].part }
+            return zip(starts, starts.dropFirst() + [rows.count]).map { start, end in
+                Part(title: rows[start].part, rows: Array(rows[start..<end]))
+            }
+        }
     }
 
     /// A view as the list of views names it.
@@ -281,12 +299,15 @@ public struct MissionControl: Equatable {
         let setting = view == Self.settings ? Self.setting(item.id) : nil
         var value: String?
         if case .setting(let name) = setting { value = parts.settings[name]?.words }
+        let detail = pr.map { "\($0.id.numbered) · \($0.id.repository)" } ?? item.detail
+        let stands = [item.notice?.sidebar.rawValue, item.time.map { Core.when($0) }].compactMap { $0 }
         return Row(
             id: item.id, title: pr?.title ?? item.title,
-            under: [pr.map { "\($0.id.numbered) · \($0.id.repository)" } ?? item.detail].filter { !$0.isEmpty },
-            right: pr?.status.words ?? value ?? item.time.map { Core.when($0) } ?? "", rightState: pr?.status.state,
+            under: [detail, item.notice?.ledTo ?? ""].filter { !$0.isEmpty },
+            right: pr?.status.words ?? value ?? stands.joined(separator: " · "), rightState: pr?.status.state,
             state: item.state, number: nil, target: setting ?? .item(view: view, item: item.id),
-            whole: Self.boards.contains(view) ? whole : nil, words: words)
+            whole: Self.boards.contains(view) ? whole : nil, part: item.part,
+            isDimmed: item.notice.map { $0.sidebar != .shown } ?? false, words: words)
     }
 
     private static func setting(_ id: Core.ItemId) -> Core.Target? {

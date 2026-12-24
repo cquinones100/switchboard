@@ -46,6 +46,13 @@ impl Sidebar {
             Sidebar::Older => "older",
         }
     }
+
+    /// The one a word names.
+    pub fn of_word(word: &str) -> Option<Sidebar> {
+        use Sidebar::{Dismissed, Older, Read, Shown};
+        let all = [Shown, Dismissed, Read, Older];
+        all.into_iter().find(|s| s.word() == word)
+    }
 }
 
 /// The kinds the view's keycaps filter by, after All, in their order: each

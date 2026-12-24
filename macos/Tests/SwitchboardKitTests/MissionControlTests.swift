@@ -260,6 +260,30 @@ final class MissionControlTests: XCTestCase {
         XCTAssertEqual(rows.map(\.target), [.setting("slack"), .item(view: "settings", item: "file")])
     }
 
+    func testANotificationTheSidebarNoLongerShowsIsDimmedAndSaysWhy() throws {
+        let notice = { (sidebar: String, ledTo: String, part: String) in
+            #","part":\#(part),"notice":{"sidebar":"\#(sidebar)","led_to":\#(ledTo)}"#
+        }
+        let slack = [
+            item("a", "Ship it?", more: notice("shown", #""you went to tab 5""#, ##""#general""##)),
+            item("b", "Done", more: notice("dismissed", "null", ##""#general""##)),
+            item("c", "Hi", more: notice("read", "null", ##""#ops""##)),
+        ]
+        let calendar = [item("d", "Standup", more: notice("older", "null", "null"))]
+        let views = [view("notifications", under: "Day", groups: [("Slack", slack), ("Calendar", calendar)])]
+        var control = MissionControl()
+        control.hold(try parts(views, listed: ["notifications"]))
+        let sections = control.sections(of: "notifications")
+        let rows = sections.flatMap(\.rows)
+        XCTAssertEqual(rows.map(\.right), ["shown", "dismissed", "read", "older"])
+        XCTAssertEqual(rows.map(\.isDimmed), [false, true, true, true])
+        XCTAssertEqual(rows[0].under, ["about a", "you went to tab 5"])
+        XCTAssertEqual(rows[1].under, ["about b"])
+        XCTAssertEqual(sections[0].parts.map(\.title), ["#general", "#ops"])
+        XCTAssertEqual(sections[0].parts.map(\.rows.count), [2, 1])
+        XCTAssertEqual(sections[1].parts.map(\.title), [nil])
+    }
+
     func testUsageListsWhatEachTabSpentAndAutopilotHoldsItsRun() throws {
         let usage = view(
             "usage", under: "System",

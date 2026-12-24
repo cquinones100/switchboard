@@ -528,6 +528,8 @@
                     "pr": "acme/web#41",
                     "ticket": null,
                     "search_text": "retry-failed-webhook",
+                    "part": null,
+                    "notice": null,
                     "offers": [
                       {
                         "action": "open",
@@ -568,6 +570,42 @@
                 "choices": {}
               }
             ],
+            "standing": {
+              "type": "loaded"
+            },
+            "holds": null
+          },
+          {
+            "id": "notifications",
+            "heading": "Day",
+            "title": "Notifications",
+            "line": "1 slack",
+            "needs_you": 0,
+            "state": "idle",
+            "groups": [
+              {
+                "title": "Slack",
+                "items": [
+                  {
+                    "id": "slack\tD1\u001f1790000000000",
+                    "title": "@ Ada · #general",
+                    "detail": "Ship it?",
+                    "time": 1790000000000,
+                    "state": "idle",
+                    "pr": null,
+                    "ticket": null,
+                    "search_text": "",
+                    "part": "#general",
+                    "notice": {
+                      "sidebar": "dismissed",
+                      "led_to": "you went to tab 5"
+                    },
+                    "offers": []
+                  }
+                ]
+              }
+            ],
+            "offers": [],
             "standing": {
               "type": "loaded"
             },

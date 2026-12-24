@@ -318,8 +318,11 @@ private struct ViewItems: View {
                 if !section.title.isEmpty {
                     SectionTitle(section: section).padding(.horizontal, 10).frame(height: 26).padding(.top, 8)
                 }
-                ForEach(section.rows) { row in
-                    ItemRow(row: row, isChosen: isChosen(row), hasKeys: hasKeys).modifier(item(row))
+                ForEach(Array(section.parts.enumerated()), id: \.offset) { _, part in
+                    if let title = part.title { PartTitle(title: title, count: part.rows.count) }
+                    ForEach(part.rows) { row in
+                        ItemRow(row: row, isChosen: isChosen(row), hasKeys: hasKeys).modifier(item(row))
+                    }
                 }
             }
         }
@@ -361,6 +364,21 @@ private struct SectionTitle: View {
             Text("\(section.rows.count)").fontWeight(.medium)
         }
         .foregroundStyle(section.state.color)
+    }
+}
+
+private struct PartTitle: View {
+    let title: String
+    let count: Int
+
+    var body: some View {
+        HStack {
+            Text(title).lineLimit(1)
+            Spacer(minLength: 6)
+            Text("\(count)")
+        }
+        .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+        .padding(.horizontal, 10).frame(height: 24)
     }
 }
 
@@ -411,6 +429,7 @@ private struct ItemRow: View {
                 .foregroundStyle(isLit ? .white : row.rightState?.color ?? .secondary)
         }
         .foregroundStyle(isLit ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+        .opacity(row.isDimmed ? (isLit ? 0.75 : 0.5) : 1)
         .padding(.horizontal, 10).padding(.vertical, 5).frame(minHeight: row.under.isEmpty ? 32 : 46)
         .background(
             isLit ? AnyShapeStyle(Color.accentColor) : isChosen ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear),
