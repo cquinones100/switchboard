@@ -129,7 +129,7 @@ extension Key {
     /// The form the server's tables are in (`Key::normalized`): a letter
     /// with Shift is its capital, but with Ctrl it is lowercase with Shift
     /// beside it, and Shift-Tab is a key of its own.
-    var normalized: Key {
+    public var normalized: Key {
         switch code {
         case .char(let scalar) where scalar.properties.isCased:
             let text = String(Character(scalar))

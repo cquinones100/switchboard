@@ -27,6 +27,9 @@ use crate::mux::part::{Ctx, CtxExt};
 use crate::mux::server::ClientId;
 use crate::settings::{self, Key};
 
+/// What a view offers its reading again as.
+const READ_AGAIN: &str = "read-again";
+
 /// Mission control's CI log read beside the pane (src/mission/serve.rs).
 pub const CI_LOG: &str = "@ci_log";
 
@@ -117,6 +120,9 @@ impl Views {
     /// Whether the palette lists "Read this view again" for `client`: a
     /// view to act on, whose service Settings has on.
     pub(crate) fn again_listed(ctx: &dyn Ctx, client: ClientId) -> bool {
+        if ctx.app_view_shown(client).is_some() {
+            return true;
+        }
         Self::again_view(ctx, client)
             .is_some_and(|(_, service)| service.is_none_or(settings::is_on))
     }
@@ -153,6 +159,9 @@ impl Views {
             .iter()
             .find(|(a, _)| *a == app)
             .map_or("", |(_, w)| w);
+        if ctx.app_view_shown(client) == Some((app, true)) {
+            return self.run_in_app(ctx, client, offer);
+        }
         let view = Self::view_in_front(ctx, client).filter(|(_, a)| *a == app);
         let Some((view, _)) = view else {
             ctx.say(Some(client), &format!("There's no {words} view in front."));
@@ -171,8 +180,27 @@ impl Views {
         );
     }
 
+    /// One of the commands of the view a native client draws itself: its own
+    /// to do, or the server's beneath it, as its pane's menu runs them.
+    fn run_in_app(&mut self, ctx: &mut dyn Ctx, client: ClientId, offer: &str) {
+        use super::commands;
+        let is = |command: &str| in_front_command(command).is_some_and(|(_, o)| o == offer);
+        if is(commands::PR_VIEW_RESOLVE_CONFLICTS) {
+            self.command(ctx, client, commands::RESOLVE_CONFLICTS);
+        } else if is(commands::PR_VIEW_FAILING_CHECKS) {
+            self.command(ctx, client, commands::FAILING_CHECKS);
+        } else if is(commands::PR_VIEW_TAB_PRS) {
+            ctx.act(client, crate::mux::keys::Action::TabPrs);
+        } else {
+            ctx.app_view_runs(client, offer);
+        }
+    }
+
     /// M-p's "Read this view again", the focus staying where it is.
     pub(crate) fn read_again(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        if ctx.app_view_shown(client).is_some() {
+            return ctx.app_view_runs(client, READ_AGAIN);
+        }
         let Some((view, service)) = Self::again_view(ctx, client) else {
             ctx.say(Some(client), "There's no view here to read again.");
             return;

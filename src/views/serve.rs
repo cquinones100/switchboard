@@ -500,9 +500,16 @@ impl Views {
             ctx.kill_pane(open);
             return;
         }
+        if ctx.close_app_view(client, tab, Some(commands::PR_VIEW)) {
+            return;
+        }
         // The work's, never Notes' beside it, which runs in your home.
         let dir = Self::side_dir(ctx, tab, pane);
         let pane = Self::work_pane(ctx, tab, pane);
+        // A branch with no PR has its CI, which only the pane shows.
+        if ctx.open_app_view(client, tab, pane, None) {
+            return;
+        }
         self.open_pr_view(ctx, tab, pane, &dir);
     }
 
@@ -670,6 +677,9 @@ impl Views {
             Self::close_view(ctx, open);
             return;
         }
+        if ctx.close_app_view(client, tab, Some(commands::TICKET_VIEW)) {
+            return;
+        }
         // The picker lists the tickets of the repository's source
         // (`tickets::picks_from`). One of a source turned off counts as
         // none when that source can offer a choice.
@@ -695,6 +705,10 @@ impl Views {
         }
         // Beside the work, never in Notes' place.
         let anchor = Self::work_pane(ctx, tab, pane);
+        let is_project = matches!(found, Ticket::Project(_));
+        if !is_project && ctx.open_app_view(client, tab, anchor, Some(found.arg())) {
+            return;
+        }
         self.open_ticket_view(ctx, anchor, found);
     }
 
@@ -1409,6 +1423,7 @@ impl Views {
             );
             return;
         }
+        ctx.close_app_view(client, tab, None);
         // Claude parked behind the PR view (in its place) is
         // given its place back first, as M-c would.
         let claude = ctx

@@ -15,6 +15,8 @@ public final class CoreClient {
         case refused(String)
         case show(files: [String])
         case copy(String)
+        /// What a PR or a ticket holds may have changed, or any of them's.
+        case read(Core.Target?)
     }
 
     public private(set) var welcome: Core.Welcome?
@@ -115,6 +117,27 @@ public final class CoreClient {
         send(.ask(request: request, wanted: wanted))
     }
 
+    /// A PR or a ticket whole for the app's own view of it, or why it can't be
+    /// read.
+    public func whole(
+        _ target: Core.Target, _ answer: @escaping (Result<WorkView.Whole, Refusal>) -> Void
+    ) {
+        let wanted: Core.Wanted
+        switch target {
+        case .pr(let pr): wanted = .pr(pr)
+        case .ticket(let ticket): wanted = .ticket(ticket)
+        default: return
+        }
+        whole(wanted) { reply in
+            switch reply {
+            case .pr(let pr): answer(.success(.pr(pr)))
+            case .ticket(let ticket): answer(.success(.ticket(ticket)))
+            case .refused(let why): answer(.failure(Refusal(why: why)))
+            default: break
+            }
+        }
+    }
+
     /// Runs an action; what comes of it is `told`, unless `came`, given it
     /// first, says it has dealt with it.
     public func run(
@@ -179,9 +202,16 @@ public final class CoreClient {
         case .state(_, let parts):
             parts.forEach(hold)
             changed()
+            if parts.contains(where: \.isOutside) { told(.read(nil)) }
         case .changed(_, let change):
             take(change)
             changed()
+            switch change {
+            case .pr(let pr): told(.read(.pr(pr.id)))
+            case .ticket(let ticket): told(.read(.ticket(ticket.id)))
+            case .whole(let part) where part.isOutside: told(.read(nil))
+            default: break
+            }
         case .reply(let request, let reply): asked.removeValue(forKey: request)?(reply)
         case .outcome(let request, let outcome):
             if ran.removeValue(forKey: request)?(outcome) != true { take(outcome) }
@@ -239,6 +269,15 @@ public final class CoreClient {
             case .failed(let why): told(.refused(why))
             case nil: break
             }
+        }
+    }
+}
+
+extension Core.Holds {
+    fileprivate var isOutside: Bool {
+        switch self {
+        case .prs, .tickets: true
+        default: false
         }
     }
 }

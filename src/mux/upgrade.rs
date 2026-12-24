@@ -1544,6 +1544,7 @@ mod tests {
                     scale: Some(200),
                 },
                 native: Some(crate::mux::native::Handed {
+                    views: Vec::new(),
                     version: 1,
                     pictures: vec![(u64::MAX, 64)],
                     scrolled: vec![PaneId(4)],

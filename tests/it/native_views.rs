@@ -1,0 +1,205 @@
+//! The macOS app's own view of a tab's PR (src/mux/native/views.rs), beside
+//! a terminal on the same server: M-v opens and closes it in the app and the
+//! pane view in the terminal, it goes where the pane view would, the keys
+//! and the palette are its while it has them, and it is still open after an
+//! upgrade. GitHub is a stand-in on 127.0.0.1.
+
+#![cfg(feature = "net")]
+
+use serde_json::json;
+
+use crate::common::{TestServer, http::Fake};
+use crate::native::{NativeClient, key};
+use crate::tab_beside::beside::{
+    github, marked, new_tab, server, wait_for_pr, wait_until, widgets,
+};
+use switchboard::mux::TabId;
+use switchboard::mux::native::wire::{FromNative, ViewSaid, Viewed};
+
+const PR: &str = "acme/widgets#41";
+
+/// A server with the PR's tab in front of an app of its own, its lone pane
+/// at most `width` wide, and that pane.
+fn on_the_pr(fake: &Fake, width: &str) -> (TestServer, NativeClient, String) {
+    let server = server(fake, json!({ "lone_pane_width": width }));
+    let work = widgets(&server);
+    let mut app = NativeClient::attach(&server, 240, 36);
+    app.wait_text("$");
+    let pane = new_tab(&server, &work);
+    wait_for_pr(&server);
+    app.wait("the tab", |c| {
+        c.screen.panes.iter().any(|p| p.pane.to_string() == pane)
+    });
+    (server, app, pane)
+}
+
+fn is_open(app: &NativeClient) -> bool {
+    matches!(app.views.last(), Some(Some(Viewed::Pr { pr, own: true, several: false })) if pr == PR)
+        && app.screen.view.is_some()
+}
+
+fn is_closed(app: &NativeClient) -> bool {
+    matches!(app.views.last(), Some(None)) && app.screen.view.is_none()
+}
+
+fn has_keys(app: &NativeClient) -> bool {
+    app.screen.view.as_ref().is_some_and(|v| v.focused)
+}
+
+fn tab_of(app: &NativeClient) -> TabId {
+    app.screen.tab.unwrap()
+}
+
+#[test]
+fn m_v_opens_the_apps_own_view_and_the_pane_view_in_a_terminal() {
+    let fake = github(true);
+    let (server, mut app, pane) = on_the_pr(&fake, "off");
+    app.send(key("M-v"));
+    app.wait("its view", is_open);
+    let (view, under) = (
+        app.screen.view.clone().unwrap(),
+        app.screen.panes[0].clone(),
+    );
+    assert_eq!(
+        (view.x, view.y, view.cols, view.rows),
+        (under.x, under.y, under.cols, under.rows),
+        "in the pane's place"
+    );
+    assert!(view.focused);
+    // Nothing typed or pasted reaches the pane under it.
+    app.type_text("x");
+    app.send(FromNative::Paste("pasted".into()));
+    app.settle();
+    let under = server.ok(&["capture-pane", "-t", &pane]);
+    assert!(!under.contains('x') && !under.contains("pasted"), "{under}");
+
+    // Its menu is the palette's, and what is its own to do is sent it.
+    let tab = tab_of(&app);
+    let offers = ["read-again", "failing-checks"].map(String::from).to_vec();
+    app.send(FromNative::View {
+        tab,
+        said: ViewSaid::Offers(offers),
+    });
+    let lists = |c: &NativeClient, name: &str| c.commands.iter().any(|c| c.name == name);
+    app.wait("its commands", |c| lists(c, "pr-view-read-again"));
+    assert!(lists(&app, "pr-view-failing-checks") && !lists(&app, "pr-view-resolve-conflicts"));
+    app.send(FromNative::Run("pr-view-read-again".into()));
+    app.wait("the command", |c| c.view_runs == ["read-again"]);
+
+    app.send(key("M-v"));
+    app.wait("it closed", is_closed);
+    app.wait("its commands gone", |c| !lists(c, "pr-view-read-again"));
+    app.send(key("M-v"));
+    app.wait("its view again", is_open);
+    app.send(key("M-c"));
+    app.wait("it closed by M-c", is_closed);
+    // Closed by a key of its own, the next M-v opens it.
+    app.send(key("M-v"));
+    app.wait("its view again", is_open);
+    app.send(FromNative::View {
+        tab,
+        said: ViewSaid::Closed,
+    });
+    app.wait("its place gone", |c| c.screen.view.is_none());
+    app.type_text("echo typ''ed\n");
+    app.wait_text("typed");
+    let one = wait_until(&server, "the panes", &|p| p.len() == 1);
+    assert!(!marked(&one[0], "@pr_view"));
+
+    // The terminal's opens the pane view, over the app's own.
+    app.send(key("M-v"));
+    app.wait("its view again", is_open);
+    let mut terminal = server.attach(200, 36);
+    terminal.wait_text("$");
+    terminal.type_text("\x1bv");
+    wait_until(&server, "the pane view", &|p| {
+        p.iter().any(|p| marked(p, "@pr_view"))
+    });
+    app.wait("the app's own closed", is_closed);
+    // M-v in the app closes the pane view already open there.
+    app.send(key("M-v"));
+    wait_until(&server, "it closed", &|p| {
+        !p.iter().any(|p| marked(p, "@pr_view"))
+    });
+    app.settle();
+    assert!(is_closed(&app));
+}
+
+#[test]
+fn beside_a_narrow_pane_the_apps_view_takes_the_side_panel_and_the_keys_move_to_and_from_it() {
+    let fake = github(true);
+    let (server, mut app, pane) = on_the_pr(&fake, "80");
+    // The one the tab opened beside its pane by itself is a pane.
+    wait_until(&server, "the PR beside", &|p| {
+        p.iter().any(|p| marked(p, "@pr_view"))
+    });
+    app.send(key("M-v"));
+    wait_until(&server, "it closed", &|p| p.len() == 1);
+    app.send(key("M-v"));
+    app.wait("its view", |c| is_open(c) && has_keys(c));
+    let (view, beside) = (
+        app.screen.view.clone().unwrap(),
+        app.screen.panes[0].clone(),
+    );
+    assert!(
+        view.x >= beside.x + beside.cols && view.cols > 80,
+        "{view:?} {beside:?}"
+    );
+    app.send(key("C-w"));
+    app.send(key("h"));
+    app.wait("the pane's keys", |c| !has_keys(c));
+    app.type_text("echo in''-pane\n");
+    app.wait_text("in-pane");
+    app.send(key("C-w"));
+    app.send(key("l"));
+    app.wait("the view's keys", has_keys);
+    // The diff, opened, takes the panel.
+    server.ok(&["split", "-t", &pane]);
+    app.wait("it closed", is_closed);
+}
+
+#[test]
+fn a_tab_with_no_pr_opens_the_pane_view_in_the_app_too() {
+    let fake = github(false);
+    let server = server(&fake, json!({ "lone_pane_width": "off" }));
+    let work = widgets(&server);
+    let mut app = NativeClient::attach(&server, 200, 36);
+    app.wait_text("$");
+    new_tab(&server, &work);
+    app.settle();
+    app.send(key("M-v"));
+    wait_until(&server, "the branch's CI", &|p| {
+        p.iter().any(|p| marked(p, "@pr_view"))
+    });
+    app.settle();
+    assert_eq!(app.views, []);
+}
+
+#[test]
+fn the_ticket_opens_in_the_apps_own_view_in_the_prs_place() {
+    let fake = github(true);
+    let (_server, mut app, _) = on_the_pr(&fake, "off");
+    app.send(key("M-v"));
+    app.wait("the PR", is_open);
+    app.send(key("M-i"));
+    app.wait(
+        "the ticket",
+        |c| matches!(c.views.last(), Some(Some(Viewed::Ticket(id))) if id.contains("12")),
+    );
+    app.send(key("M-i"));
+    app.wait("it closed", is_closed);
+}
+
+#[test]
+fn a_view_of_the_apps_is_still_open_after_an_upgrade() {
+    let fake = github(true);
+    let (server, mut app, _) = on_the_pr(&fake, "off");
+    app.send(key("M-v"));
+    app.wait("its view", is_open);
+    let (code, out, err) = server.run(&["upgrade"]);
+    assert_eq!(code, 0, "{out}{err}\nserver log: {}", server.log());
+    app.wait("the new build's word", |c| c.hellos.len() == 2);
+    app.wait("its view", |c| has_keys(c) && is_open(c));
+    app.send(key("M-v"));
+    app.wait("it closed", is_closed);
+}

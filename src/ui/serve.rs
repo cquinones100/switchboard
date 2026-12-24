@@ -997,6 +997,9 @@ impl Server {
         if self.graphics_of(c).is_none() && !(pdfs && self.is_native(client)) {
             return Spare::Gone(NO_IMAGES);
         }
+        if c.has_view_beside(tab) {
+            return Spare::Gone(NO_SIDE_PANEL);
+        }
         // A zoomed pane covers the side panel the tab has once zoomed out.
         let (spread, pane) = s.unzoomed_areas(t);
         let holds =

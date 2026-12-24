@@ -951,9 +951,11 @@ impl Server {
         if !in_front {
             return;
         }
-        if let Some(view) =
-            self.part::<crate::views::Views>()
-                .marked_in(self, tab, crate::views::PR_VIEW)
+        let is_the_apps = self.app_view_on_current_pr(client, tab);
+        if !is_the_apps
+            && let Some(view) =
+                self.part::<crate::views::Views>()
+                    .marked_in(self, tab, crate::views::PR_VIEW)
         {
             self.kill_pane(view);
             self.with(|p: &mut crate::views::Views, ctx| {

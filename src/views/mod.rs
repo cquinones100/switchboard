@@ -32,6 +32,7 @@
 //!   or the GitHub issue its branch was started for.
 //! - `issue`: a GitHub issue, as the ticket view shows it.
 //! - `project`: a Linear project, as the ticket view shows it.
+//! - `whole`: a PR and a ticket for a frontend that draws them itself.
 //! - `image`: the PR or ticket as GitHub draws it, as pictures in a pane's
 //!   place (pr-image.js).
 //! - `page`: what a link holds (link-view.sh's `show`, lib/link-view.js).
@@ -77,6 +78,7 @@ pub(crate) use serve::{
 };
 pub mod shown;
 pub mod ticket;
+pub mod whole;
 
 pub use switchboard_ui::{markdown, mermaid};
 

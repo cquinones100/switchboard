@@ -47,7 +47,9 @@ fn parsed(file: &str) -> syn::File {
 fn protocol() -> (BTreeSet<String>, BTreeSet<String>) {
     let mut places = BTreeSet::new();
     let mut actions = BTreeSet::new();
-    for file in ["action", "frontend", "grid", "input", "server", "state"] {
+    for file in [
+        "action", "frontend", "grid", "input", "server", "state", "whole",
+    ] {
         for item in parsed(&format!("crates/protocol/src/{file}.rs")).items {
             match item {
                 syn::Item::Struct(s) => {

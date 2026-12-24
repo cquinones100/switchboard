@@ -332,11 +332,15 @@ extension Core {
         public let pr: Pr
         public let checks: [Check]
         public let text: String?
+        /// None until it has been read whole.
+        public let about: PrAbout?
     }
 
     public struct Check: Codable, Equatable {
         public let name: String
         public let state: CheckState
+        /// None where nothing says which are.
+        public let required: Bool?
     }
 
     public enum CheckState: String, Codable { case passed, failed, running }
@@ -355,6 +359,8 @@ extension Core {
     public struct WholeTicket: Codable, Equatable {
         public let ticket: Ticket
         public let text: String?
+        /// None until it has been read whole.
+        public let about: TicketAbout?
     }
 
     public struct Note: Codable, Equatable, Identifiable {

@@ -130,6 +130,20 @@ impl Pressed {
             kept: self.meta.kept().collect(),
             bound,
             palette: self.shortcut(&palette::keys_of(bindings, &Action::Palette)),
+            plain: {
+                let root = bindings.root.keys().chain([&bindings.prefix_key]);
+                let mut plain: Vec<Key> = root.filter(|k| !k.mods.alt).copied().collect();
+                plain.sort_by_key(Key::notation);
+                plain
+            },
+            starts: {
+                let nav = Action::part(crate::extras::commands::PANE_NAV);
+                let its = bindings.root.iter().filter(|(_, a)| **a == nav);
+                let mut starts: Vec<Key> = its.map(|(k, _)| *k).collect();
+                starts.sort_by_key(Key::notation);
+                starts.push(bindings.prefix_key);
+                starts
+            },
         }
     }
 

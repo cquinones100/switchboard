@@ -29,6 +29,12 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
     private var looksView: KeyView?
     private let pdfScroller = PDFScroller()
     private var boxes: BoxPresenter?
+    /// The app's own views of the tabs' PRs and tickets.
+    private(set) lazy var work = WorkViews(
+        over: self, typing: typing, pictures: pictures,
+        openLink: { [weak self] in self?.openLink($0, nil) })
+    /// The next key is the workspace's, after one that waits for another.
+    private var isKeyAwaited = false
     private var monitor: Any?
 
     /// How the keys are pressed, once the server has said.
@@ -67,7 +73,8 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
         monitor = NSEvent.addLocalMonitorForEvents(
             matching: [.keyDown, .leftMouseDown, .rightMouseDown]
         ) { [weak self] in
-            self?.pdfTakes($0) == true || self?.pageTakes($0) == true ? nil : $0
+            self?.work.sees($0)
+            return self?.pdfTakes($0) == true || self?.pageTakes($0) == true ? nil : $0
         }
         registerForDraggedTypes(Dropped.types)
         addTrackingArea(
@@ -117,6 +124,10 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
             keys = table
             KeyTable.current = table
             pageViews.values.forEach { $0.sayKeys() }
+        case .view(let tab, let shown):
+            work.show(shown, in: tab)
+            placeWork()
+        case .viewRun(let tab, let offer): work.run(offer, in: tab)
         case .commands, .palette, .output, .exit, .hello, .mission, .openView, .closeViews, .notice, .waiting, .preview, .spotlight,
             .tabsChanged, .other:
             break
@@ -133,6 +144,8 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
         pictures.clear()
         for view in pageViews.values { view.removeFromSuperview() }
         pageViews = [:]
+        work.clear()
+        isKeyAwaited = false
         show(nil)
         for pane in scrolled.keys { endScroll(pane) }
         placePage()
@@ -179,6 +192,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
             view.tint = cells.tint(of: view.area)
         }
         placePage()
+        placeWork()
     }
 
     private func show(_ history: History) {
@@ -231,6 +245,13 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
         }
         view.show(shown.mask(Holed(holes: view.holes)), look: Look(theme: painter.theme))
         view.frame = frame
+    }
+
+    private func placeWork() {
+        let area = screen?.view.flatMap { $0.covered ? nil : $0 }
+        work.place(
+            area.map { rect($0.x, $0.y, $0.cols, $0.rows) }, in: screen?.tab,
+            hasKeys: area?.focused == true, look: Look(theme: painter.theme))
     }
 
     private func placePage() {
@@ -346,6 +367,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
             send(.resize(size))
         }
         placePage()
+        placeWork()
         placeLooks()
         boxes?.layOut()
         needsDisplay = true
@@ -504,6 +526,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
         if isInFront != sentFocus {
             sentFocus = isInFront
             send(.focus(isInFront))
+            work.isAppInFront = isInFront
         }
         isCursorOn = true
         redrawCursor(cursor)
@@ -541,7 +564,20 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
     // MARK: The keyboard
 
     override func willType() { settleFocused() }
-    override func takes(_ key: Key) -> Bool { scrollsPDF(key) }
+    override func takes(_ key: Key) -> Bool {
+        if scrollsPDF(key) { return true }
+        guard screen?.view?.focused == true, let keys else { return false }
+        let isWorkspaces = isKeyAwaited || keys.isWorkspaces(key)
+        isKeyAwaited = !isKeyAwaited && keys.starts.contains(key.normalized)
+        if !isWorkspaces { work.press(key) }
+        return !isWorkspaces
+    }
+
+    override func paste(_ sender: Any?) {
+        // Which the server would take for the pane's under the view.
+        if screen?.view?.focused == true, boxes?.isBlocking != true { return }
+        super.paste(sender)
+    }
 
     /// The chosen PDF's pages, which only the app has, move by its keys.
     private func scrollsPDF(_ key: Key) -> Bool {

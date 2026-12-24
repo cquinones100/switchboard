@@ -34,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             show: { [weak self] in self?.preview($0) },
             window: { [unowned self] in overWindow },
             welcomed: { [weak self] in self?.welcomed() },
+            read: { [weak self] in self?.workspace.work.changed($0) },
             end: { [weak self] in self?.end($0) },
             leaveMission: { [weak self] in self?.missionControl.close() },
             partsChanged: { [weak self] in self?.missionControl.hold($0) }))
@@ -91,6 +92,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         workspace.openLink = { [weak self] in self?.server?.open($0, from: $1) }
         notifications.allowed = { [weak self] in self?.tell(mayNotify: $0) }
         notifications.choose = { [weak self] in self?.choose($1, on: $0) }
+        workspace.work.whole = { [weak self] in self?.actions.whole($0, $1) }
+        workspace.work.readAgain = { [weak self] in self?.actions.readAgain($0) }
         workspace.drop = { [weak self] in self?.type($0, into: $1) }
         watchKeys()
         watchEnding()

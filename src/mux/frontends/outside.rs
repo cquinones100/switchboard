@@ -33,9 +33,9 @@ use crate::remote::tab_views::{self, PrRead};
 use crate::settings::{self, Key};
 use crate::sources;
 use crate::tabs::prs::TabPr;
-use crate::tickets::{Standing, Ticket};
-use crate::ui::kit::Mark;
+use crate::tickets::Ticket;
 use crate::util;
+use crate::views::whole;
 
 /// How often the notes' files are looked at again.
 const NOTES_EVERY: Duration = Duration::from_secs(2);
@@ -160,15 +160,14 @@ pub(crate) fn ticket_of(ticket: &Ticket, copy: Option<&Value>, read: is::Read) -
             title: text("title").or_else(|| text("name")).unwrap_or_default(),
             url: said.url,
             line: line.unwrap_or_default(),
-            state: standing.map(|s| match s {
-                Standing::Open => is::TicketState::Open,
-                Standing::Working => is::TicketState::Working,
-                Standing::Done => is::TicketState::Done,
-                Standing::Dropped => is::TicketState::Dropped,
-            }),
+            state: standing.map(whole::state_of),
             read,
         },
-        text: said.body.or_else(|| is_read.then(String::new)),
+        text: said
+            .body
+            .map(|t| whole::ticket_text(ticket, t))
+            .or_else(|| is_read.then(String::new)),
+        about: copy.and_then(|c| whole::ticket_about(ticket, c)),
     }
 }
 
@@ -227,17 +226,6 @@ fn read_notes(notes: Vec<String>, was: &HashMap<String, NoteRead>) -> HashMap<St
         (note, read)
     };
     notes.into_iter().map(read).collect()
-}
-
-pub(crate) fn check_of((mark, name): (Mark, String)) -> is::Check {
-    is::Check {
-        name,
-        state: match mark {
-            Mark::Failed => is::CheckState::Failed,
-            Mark::Pending => is::CheckState::Running,
-            _ => is::CheckState::Passed,
-        },
-    }
 }
 
 /// A PR as the PR board has it.
@@ -309,6 +297,12 @@ impl Server {
         let named = Shown::pr_facts(self, tab, &pr)
             .and_then(|f| TabPr::parse(&format!("{}#{}", f.repo, f.number)));
         Some(named.unwrap_or(pr))
+    }
+
+    /// The PR a frontend on the computer shows for a tab.
+    pub(in crate::mux) fn frontend_pr_of(&self, tab: TabId) -> Option<wire::PrId> {
+        self.pr_of_tab(Audience::Full, tab)
+            .map(|pr| wire::PrId(pr.key()))
     }
 
     pub(super) fn ticket_of_tab(&self, audience: Audience, tab: TabId) -> Option<Ticket> {
@@ -597,12 +591,15 @@ impl Server {
             let board = board.filter(|_| !is_read);
             let known = is_read || board.is_some();
             let said = board.unwrap_or_else(|| tab_views::read_pr(facts.as_ref(), copy.as_ref()));
-            let checks = tab_views::checks_named(&said, copy.as_ref());
+            let agrees = !tab_views::checks_named(&said, copy.as_ref()).is_empty();
+            let checks = copy.as_ref().filter(|_| agrees).map(whole::checks);
+            let about = copy.as_ref().filter(|_| audience == Audience::Full);
             let text = copy.as_ref().and_then(|c| c["body"].as_str());
             Ok(Reply::Pr {
                 pr: is::WholePr {
                     text: text.map(str::to_string).or(body),
-                    checks: checks.into_iter().map(check_of).collect(),
+                    checks: checks.unwrap_or_default(),
+                    about: about.map(whole::pr_about),
                     pr: pr_of(id, &said, known, read),
                 },
             })
@@ -630,7 +627,8 @@ impl Server {
             if copy != file_copy {
                 read.at = None;
             }
-            let whole = ticket_of(&ticket, copy.as_ref(), read);
+            let mut whole = ticket_of(&ticket, copy.as_ref(), read);
+            whole.about = whole.about.filter(|_| audience == Audience::Full);
             read_from(&tx, &ticket.arg(), &file, Some(whole.ticket.clone()));
             Ok(Reply::Ticket { ticket: whole })
         });

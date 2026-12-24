@@ -90,7 +90,7 @@ fn state_mark(issue: &Value) -> Mark {
     }
 }
 
-static PR_LINK: LazyLock<Regex> =
+pub(super) static PR_LINK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^https://github\.com/[^/]+/[^/]+/pull/(\d+)").unwrap());
 
 /// The ticket as board 14 draws it: its title and who opened it, the
@@ -419,7 +419,7 @@ pub fn main_at(id: Option<String>, url: Option<String>) -> ExitCode {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -435,7 +435,7 @@ mod tests {
         assert!(!view.menu_open(), "m stays Vim's mark");
     }
 
-    fn issue() -> Value {
+    pub(in crate::views) fn issue() -> Value {
         json!({
             "identifier": "AB-1", "title": "Make it faster", "url": "https://linear.app/x/issue/AB-1",
             "description": "It is slow. See https://linear.app/x/issue/AB-2/slow-thing for more.",

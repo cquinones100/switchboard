@@ -193,6 +193,11 @@ impl Ctx for Server {
         self.panes.remove(&id)
     }
 
+    fn app_view_shown(&self, client: ClientId) -> Option<(&'static str, bool)> {
+        let view = self.app_view(client)?;
+        Some((view.shown.view(), self.app_view_has_keys(client)))
+    }
+
     fn clients(&self) -> &BTreeMap<ClientId, Client> {
         &self.clients
     }
@@ -763,6 +768,14 @@ impl Ctx for Server {
         fn take_out(pane: PaneId) -> Option<TabId>;
         fn tool_beside(client: ClientId, beside: bool);
         fn act(id: ClientId, action: crate::mux::keys::Action);
+        fn open_app_view(
+            client: ClientId,
+            tab: TabId,
+            pane: PaneId,
+            ticket: Option<String>,
+        ) -> bool;
+        fn close_app_view(client: ClientId, tab: TabId, named: Option<&str>) -> bool;
+        fn app_view_runs(client: ClientId, offer: &str);
         fn mission_redraw();
         fn open_mission(client: ClientId, how: crate::mission::serve::Opening);
         fn press(pane: PaneId, presses: Vec<crate::agent::screen::Press>);

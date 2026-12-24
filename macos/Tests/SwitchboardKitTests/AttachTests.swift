@@ -259,7 +259,7 @@ final class AttachTests: XCTestCase {
             case .takeDown(let id): questions.removeAll { $0.id == id }
             case .done(let now): done.append(now)
             case .refused(let why): refused.append(why)
-            case .changed, .show, .copy: break
+            case .changed, .show, .copy, .read: break
             }
         }
 

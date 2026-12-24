@@ -1,0 +1,342 @@
+//! A tab's PR and its ticket in a view the native client draws itself
+//! (boards 251 to 253), where M-v and M-i open the PR and ticket views' panes
+//! in a terminal. The client reads the PR or the ticket whole over the core
+//! protocol and moves around in it by keys of its own; what is here is which
+//! tabs have one open, where it goes and what the workspace's keys do with
+//! it, so M-v closes the view it opened and a palette's command reaches it.
+//!
+//! It takes the place its pane would: the side panel beside a narrow lone
+//! pane, closing what is there, else the place of the pane under it, whose
+//! program goes on. It has no pane, so a terminal showing the same tab shows
+//! none of it, and it goes once the pane under it does, or the panel it is in
+//! is taken.
+//!
+//! In a pane's place it has the keys while that pane is the tab's current
+//! one. Beside one, the keys are the pane's or the view's (`OpenView::keys`),
+//! moved from one to the other as between two panes. While it has them, none
+//! that nothing is bound to reaches the pane under it.
+
+use ratatui::layout::Rect;
+use serde::{Deserialize, Serialize};
+use switchboard_protocol::PrId;
+
+use super::wire::{ToNative, ViewArea, ViewSaid, Viewed};
+use crate::mux::keys::Action;
+use crate::mux::layout::Layout;
+use crate::mux::proto::ServerMsg;
+use crate::mux::server::{Client, ClientId, Server};
+use crate::mux::{Direction, PaneId, TabId};
+use crate::notes::socket::{InFront, Listed};
+use crate::ui::palette::{Answered, Front};
+
+/// A view open in a tab, by the client that shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenView {
+    pub shown: Viewed,
+    /// The pane it is over, or beside.
+    over: PaneId,
+    beside: bool,
+    /// Beside a pane, whether it has the keys.
+    keys: bool,
+    /// What its menu can do now, by the views' names for it.
+    offers: Vec<String>,
+}
+
+impl Viewed {
+    /// The view it is, by the name its commands start with.
+    pub fn view(&self) -> &'static str {
+        match self {
+            Viewed::Pr { .. } => crate::views::commands::PR_VIEW,
+            Viewed::Ticket(_) => crate::views::commands::TICKET_VIEW,
+        }
+    }
+}
+
+impl Client {
+    fn view_in(&self, tab: TabId) -> Option<&OpenView> {
+        self.native.as_ref()?.views.get(&tab)
+    }
+
+    /// Whether the view beside a tab's pane has the keys its pane would.
+    pub(in crate::mux) fn view_beside_has_keys(&self, tab: TabId) -> bool {
+        self.view_in(tab).is_some_and(|v| v.beside && v.keys)
+    }
+
+    pub(crate) fn has_view_beside(&self, tab: TabId) -> bool {
+        self.view_in(tab).is_some_and(|v| v.beside)
+    }
+}
+
+impl Server {
+    /// Opens a client's own view of a tab's PR, or of `ticket`, where a pane
+    /// of it opened from `pane` would go; whether the client draws one.
+    pub(crate) fn open_app_view(
+        &mut self,
+        id: ClientId,
+        tab: TabId,
+        pane: PaneId,
+        ticket: Option<String>,
+    ) -> bool {
+        if !self.is_native(id) {
+            return false;
+        }
+        let shown = match ticket {
+            Some(ticket) => Viewed::Ticket(ticket),
+            None => match self.viewed_pr(tab) {
+                Some(pr) => pr,
+                None => return false,
+            },
+        };
+        self.beside_done(tab);
+        // Closed in every client's, whose panel it is too.
+        self.clear_beside(tab);
+        let beside = self.spare_beside(tab).is_some();
+        self.focus_pane(pane);
+        let view = OpenView {
+            shown: shown.clone(),
+            over: pane,
+            beside,
+            keys: beside,
+            offers: Vec::new(),
+        };
+        self.tell_view(id, tab, Some(view));
+        true
+    }
+
+    fn viewed_pr(&self, tab: TabId) -> Option<Viewed> {
+        let PrId(pr) = self.frontend_pr_of(tab)?;
+        Some(Viewed::Pr {
+            pr,
+            several: self.tab_prs(tab).len() > 1,
+            own: self.tab_current_pr_elsewhere(tab).is_none(),
+        })
+    }
+
+    /// Has the PR view a client has open in a tab show the PR current there
+    /// now; whether it has one.
+    pub(crate) fn app_view_on_current_pr(&mut self, id: ClientId, tab: TabId) -> bool {
+        let open = self.clients.get(&id).and_then(|c| c.view_in(tab)).cloned();
+        let Some(mut view) = open.filter(|v| matches!(v.shown, Viewed::Pr { .. })) else {
+            return false;
+        };
+        if let Some(pr) = self.viewed_pr(tab) {
+            view.shown = pr;
+            self.tell_view(id, tab, Some(view));
+        }
+        true
+    }
+
+    /// Closes the view a client has open in a tab, the one named or any;
+    /// whether there was one.
+    pub(crate) fn close_app_view(&mut self, id: ClientId, tab: TabId, named: Option<&str>) -> bool {
+        let open = self.clients.get(&id).and_then(|c| c.view_in(tab));
+        let is_it = open.is_some_and(|v| named.is_none_or(|n| v.shown.view() == n));
+        if is_it {
+            self.tell_view(id, tab, None);
+        }
+        is_it
+    }
+
+    fn tell_view(&mut self, id: ClientId, tab: TabId, view: Option<OpenView>) {
+        let Some(c) = self.clients.get_mut(&id) else {
+            return;
+        };
+        let Some(n) = c.native.as_mut() else {
+            return;
+        };
+        let shown = view.as_ref().map(|v| v.shown.clone());
+        match view {
+            Some(view) => n.views.insert(tab, view),
+            None => n.views.remove(&tab),
+        };
+        let said = ToNative::View { tab, shown };
+        let _ = c.tx.send(ServerMsg::Native(said));
+        c.dirty = true;
+    }
+
+    /// What a client said of the view it has open in a tab.
+    pub(super) fn native_view_said(&mut self, id: ClientId, tab: TabId, said: ViewSaid) {
+        if said == ViewSaid::Clicked {
+            // In use, and the window's own, as with a pane clicked.
+            let over = self.clients.get(&id).and_then(|c| c.view_in(tab));
+            if let Some(over) = over.map(|v| v.over) {
+                self.native_pane(id, over);
+            }
+        }
+        let Some(c) = self.clients.get_mut(&id) else {
+            return;
+        };
+        let Some(n) = c.native.as_mut() else {
+            return;
+        };
+        let Some(view) = n.views.get_mut(&tab) else {
+            return;
+        };
+        match said {
+            ViewSaid::Closed => {
+                n.views.remove(&tab);
+            }
+            ViewSaid::Clicked => view.keys = view.beside,
+            ViewSaid::Offers(offers) => view.offers = offers,
+        }
+        c.dirty = true;
+    }
+
+    /// A press on the pane beside a client's view gives the pane the keys.
+    pub(super) fn native_pressed(&mut self, id: ClientId, at: (u16, u16)) {
+        let area = self.clients.get(&id).and_then(|c| {
+            let session = self.session(&c.session)?;
+            Some(session.area_for(self.tabs.get(&session.current)?))
+        });
+        if area.is_some_and(|area| area.contains(at.into())) {
+            self.native_view_left(id);
+        }
+    }
+
+    fn native_view_left(&mut self, id: ClientId) {
+        let tab = self.tab_before(id);
+        if let Some(c) = self.clients.get_mut(&id)
+            && let Some(n) = c.native.as_mut()
+            && let Some(view) = tab.and_then(|t| n.views.get_mut(&t))
+        {
+            c.dirty |= std::mem::take(&mut view.keys);
+        }
+    }
+
+    fn tab_before(&self, id: ClientId) -> Option<TabId> {
+        let c = self.clients.get(&id)?;
+        Some(self.session(&c.session)?.current)
+    }
+
+    /// The view a client has open in the tab in front of it.
+    pub(crate) fn app_view(&self, id: ClientId) -> Option<&OpenView> {
+        let tab = self.tab_before(id)?;
+        self.clients.get(&id)?.view_in(tab)
+    }
+
+    /// Whether what is typed goes to a client's own view.
+    pub(crate) fn app_view_has_keys(&self, id: ClientId) -> bool {
+        let Some(view) = self.app_view(id) else {
+            return false;
+        };
+        let is_elsewhere = self.mission_in_front(id)
+            || self
+                .clients
+                .get(&id)
+                .is_some_and(|c| self.sidebar_focused(&c.session));
+        !is_elsewhere
+            && if view.beside {
+                view.keys
+            } else {
+                self.current_pane(id) == Some(view.over)
+            }
+    }
+
+    /// What a client's view in front offers the palette, as the view's
+    /// program answers on its socket, which this has none of.
+    pub(super) fn app_view_answer(&self, id: ClientId) -> Option<Answered> {
+        let view = self.app_view(id).filter(|_| self.app_view_has_keys(id))?;
+        let commands = view.offers.iter().map(|name| Listed {
+            name: name.clone(),
+            key: String::new(),
+            tag: String::new(),
+        });
+        let front = InFront {
+            commands: commands.collect(),
+            ..InFront::default()
+        };
+        Some((
+            Front::View(view.shown.view()),
+            front,
+            std::path::PathBuf::new(),
+        ))
+    }
+
+    /// Has a client's view in front do something of its own: read itself
+    /// again, or open its page.
+    pub(crate) fn app_view_runs(&mut self, id: ClientId, offer: &str) {
+        let Some(tab) = self.tab_before(id) else {
+            return;
+        };
+        if let Some(c) = self.clients.get(&id) {
+            let offer = offer.to_string();
+            let said = ToNative::ViewRun { tab, offer };
+            let _ = c.tx.send(ServerMsg::Native(said));
+        }
+    }
+
+    /// An action on the tab's current pane while a client's view is over it
+    /// or beside it: done here when it is the view's.
+    pub(in crate::mux) fn app_view_takes(&mut self, id: ClientId, action: &Action) -> bool {
+        let Some((tab, beside)) = self.tab_before(id).zip(self.app_view(id).map(|v| v.beside))
+        else {
+            return false;
+        };
+        let has_keys = self.app_view_has_keys(id);
+        match action {
+            Action::ClosePane | Action::CloseHere if has_keys => self.tell_view(id, tab, None),
+            // Which goes on to give the tab's Claude the keys, if it has one.
+            Action::FocusClaude => {
+                self.tell_view(id, tab, None);
+                return self.tab_claude_pane(tab).is_none();
+            }
+            Action::SelectPane(Direction::Left) if beside && has_keys => self.native_view_left(id),
+            Action::SelectPane(Direction::Right) if beside && !has_keys => {
+                self.native_view_said(id, tab, ViewSaid::Clicked);
+            }
+            Action::NextPane | Action::LastPane if beside => {
+                if has_keys {
+                    self.native_view_left(id);
+                } else {
+                    self.native_view_said(id, tab, ViewSaid::Clicked);
+                }
+            }
+            // Of the program under it.
+            Action::CopyMode | Action::SendPrefix if has_keys => {}
+            _ => return false,
+        }
+        true
+    }
+
+    /// Where a client's view in front goes, from the panes drawn for it;
+    /// closes the views whose place has gone.
+    pub(super) fn native_view(
+        &mut self,
+        id: ClientId,
+        panes: &[(PaneId, Rect)],
+    ) -> Option<ViewArea> {
+        let open = self.clients.get(&id)?.native.as_ref()?.views.iter();
+        let gone: Vec<TabId> = open
+            .filter(|(tab, v)| {
+                !self.tabs.get(*tab).is_some_and(|t| {
+                    let is_lone = matches!(t.layout, Layout::Pane(_));
+                    t.layout.contains(v.over) && (is_lone || !v.beside)
+                })
+            })
+            .map(|(tab, _)| *tab)
+            .collect();
+        for tab in gone {
+            self.tell_view(id, tab, None);
+        }
+        let tab = self.tab_before(id)?;
+        let view = self.app_view(id)?;
+        let spare = view.beside.then(|| self.spare_beside(tab)).flatten();
+        // Over the pane once the window is too narrow for both.
+        let over = panes.iter().find(|(p, _)| *p == view.over);
+        let at = spare
+            .map(|(_, spare)| spare)
+            .or(over.map(|(_, area)| *area))?;
+        let boxed = self
+            .clients
+            .get(&id)
+            .is_some_and(|c| c.overlays.main().iter().any(|l| !l.overlay.lets_through()));
+        Some(ViewArea {
+            x: at.x,
+            y: at.y,
+            cols: at.width,
+            rows: at.height,
+            covered: false,
+            focused: self.app_view_has_keys(id) && !boxed,
+        })
+    }
+}

@@ -3477,7 +3477,7 @@ impl Server {
                 {
                     return;
                 }
-                if self.sidebar_paste(id, &text) {
+                if self.sidebar_paste(id, &text) || self.app_view_has_keys(id) {
                     return;
                 }
                 if let Some(pane) = self.current_pane(id) {
@@ -3586,6 +3586,10 @@ impl Server {
             self.act(id, action);
             return;
         }
+        // Nor one a native client's own view has no use for.
+        if self.app_view_has_keys(id) {
+            return;
+        }
         // While a box holds the keys (a picture chosen beside the pane,
         // src/ui/pictures.rs), a key it passed on reaches the workspace's
         // bindings alone, never the pane behind it.
@@ -3643,6 +3647,9 @@ impl Server {
         // The sidebar's part first: M-s, and a key pressed in it (src/sidebar).
         let (done, side_focused) = self.sidebar_before_action(id, &action);
         if done {
+            return;
+        }
+        if self.app_view_takes(id, &action) {
             return;
         }
         // A command of a service turned off in Settings does nothing but
@@ -4801,7 +4808,8 @@ impl Server {
                 let Some(slot) = self.panes.get(pid) else {
                     continue;
                 };
-                let active = *pid == tab.active && !side_focused;
+                let active =
+                    *pid == tab.active && !side_focused && !c.view_beside_has_keys(s.current);
                 let focused = active && c.overlays.lets_through();
                 // The Notifications window's pane is drawn over with its
                 // list (src/sidebar/notices.rs).
@@ -4891,7 +4899,8 @@ impl Server {
                 compose::draw_spare(&mut frame.buf, spread, area, &theme);
                 // A box about the tab hides them, since it opens in these
                 // columns as a pane.
-                let boxed = c.overlays.main().iter().any(|l| l.about.is_some());
+                let boxed = c.overlays.main().iter().any(|l| l.about.is_some())
+                    || c.has_view_beside(s.current);
                 // So do pictures shown there (`switchboard look`).
                 let boxed = boxed
                     || c.overlays.main().iter().any(|l| {

@@ -71,6 +71,8 @@ public struct Typed: Decodable, Equatable {
     public let text: String
     public let cursor: Int
 
+    public init(text: String, cursor: Int) { (self.text, self.cursor) = (text, cursor) }
+
     /// What is before the cursor and after it.
     public var parts: (before: String, after: String) {
         // The server counts Unicode scalars, as Rust's `chars` does.

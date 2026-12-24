@@ -295,10 +295,10 @@ pub fn main(repo: Repo, number: u64) -> ExitCode {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    fn issue() -> Value {
+    pub(in crate::views) fn issue() -> Value {
         json!({
             "number": 12, "title": "Make the widget blue", "state": "open",
             "body": "It is red.", "user": { "login": "sam" },

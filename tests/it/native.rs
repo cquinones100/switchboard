@@ -14,7 +14,7 @@ use switchboard::mux::input::{Key, Mouse, MouseButton, MouseKind};
 use switchboard::mux::native::VERSION;
 use switchboard::mux::native::wire::{
     Boxes, Color, Command, Data, FromNative, History, Keys, Meta, Mission, Notice, Page, Row,
-    Screen, ToNative, Viewing, Waiting, What, Window,
+    Screen, ToNative, Viewed, Viewing, Waiting, What, Window,
 };
 use switchboard::mux::proto::{self, ClientMsg, ServerMsg};
 use switchboard_ui::describe::Described;
@@ -27,7 +27,7 @@ pub struct NativeClient {
     pub screen: Screen,
     pub notices: Vec<Notice>,
     pub waiting: Option<Waiting>,
-    hellos: Vec<u32>,
+    pub hellos: Vec<u32>,
     /// Each picture sent, by its key, in order.
     pub pictures: Vec<(u64, u32, u32, Vec<u8>)>,
     /// Each PDF sent, by its key.
@@ -38,7 +38,7 @@ pub struct NativeClient {
     pages_told: usize,
     history: Option<History>,
     keys: Option<Keys>,
-    commands: Vec<Command>,
+    pub commands: Vec<Command>,
     /// How many times it was told to open its palette.
     pub palettes: usize,
     /// The colors of the ⊞ on the top line, its text's and its background's.
@@ -55,6 +55,10 @@ pub struct NativeClient {
     /// many times to close it.
     pub opened: Vec<Viewing>,
     pub closed: usize,
+    /// Each view of its own it was told to open or close, and what one was
+    /// told to do.
+    pub views: Vec<Option<Viewed>>,
+    pub view_runs: Vec<String>,
 }
 
 impl NativeClient {
@@ -126,6 +130,8 @@ impl NativeClient {
             tabs_changed: 0,
             opened: Vec::new(),
             closed: 0,
+            views: Vec::new(),
+            view_runs: Vec::new(),
         }
     }
 
@@ -180,6 +186,8 @@ impl NativeClient {
             ServerMsg::Native(ToNative::Mission(mission)) => self.mission = mission,
             ServerMsg::Native(ToNative::OpenView(viewing)) => self.opened.push(viewing),
             ServerMsg::Native(ToNative::CloseViews {}) => self.closed += 1,
+            ServerMsg::Native(ToNative::View { shown, .. }) => self.views.push(shown),
+            ServerMsg::Native(ToNative::ViewRun { offer, .. }) => self.view_runs.push(offer),
             ServerMsg::Native(_) => {}
             ServerMsg::NativeData { what, bytes } => match what {
                 Data::Picture { key, width, height } => {

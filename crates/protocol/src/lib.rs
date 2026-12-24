@@ -40,6 +40,7 @@
 //! - `frontend`: what a frontend sends.
 //! - `server`: what the server sends.
 //! - `state`: the parts of the server's state.
+//! - `whole`: a PR and a ticket read whole.
 //! - `grid`: a pane's screen.
 //! - `action`: actions, what they need, their outcomes, questions and jobs.
 //! - `input`: what is typed to a pane's program.
@@ -50,6 +51,7 @@ pub mod grid;
 pub mod input;
 pub mod server;
 pub mod state;
+pub mod whole;
 
 use serde::{Deserialize, Serialize};
 
@@ -59,7 +61,7 @@ pub use server::ServerMessage;
 /// The protocol's version. Both sides speak exactly the same one, so any
 /// change to a message bumps it and no field needs a default, but for what
 /// says the version itself (`Speaks`).
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 /// The first byte of every message's frame.
 pub const TAG: u8 = 4;

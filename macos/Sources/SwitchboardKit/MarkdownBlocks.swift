@@ -13,6 +13,17 @@ public enum MarkdownBlock: Equatable {
     case table([[String]])
     case rule
 
+    /// What it says, for a search to look in.
+    var words: String {
+        switch self {
+        case .heading(_, let words), .paragraph(let words), .item(_, _, let words), .quote(let words),
+            .code(_, let words):
+            words
+        case .table(let rows): rows.map { $0.joined(separator: " ") }.joined(separator: "\n")
+        case .rule: ""
+        }
+    }
+
     public static func parse(_ text: String) -> [MarkdownBlock] {
         var blocks: [MarkdownBlock] = []
         var words: [String] = []
