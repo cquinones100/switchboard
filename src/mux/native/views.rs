@@ -61,6 +61,25 @@ pub struct OpenView {
     held: Holds,
 }
 
+impl OpenView {
+    /// It with this in place of what it shows, the pictures of another let
+    /// go of, and those on their way stopped.
+    fn showing(mut self, shown: Viewed, known: Option<String>) -> OpenView {
+        let is_another = match (&self.shown, &shown) {
+            (Viewed::Pr { pr, .. }, Viewed::Pr { pr: now, .. }) => pr != now,
+            (last, now) => last != now,
+        };
+        if is_another {
+            (self.pictures, self.held) = (Vec::new(), Holds::default());
+        }
+        OpenView {
+            shown,
+            known,
+            ..self
+        }
+    }
+}
+
 /// What a view's pictures hold, which no two views are told apart by.
 #[derive(Clone, Debug, Default)]
 struct Holds(Held);
@@ -177,7 +196,7 @@ impl Server {
     /// now; whether it has one.
     pub(crate) fn app_view_on_current_pr(&mut self, id: ClientId, tab: TabId) -> bool {
         let open = self.clients.get(&id).and_then(|c| c.view_in(tab)).cloned();
-        let Some(mut view) = open.filter(|v| matches!(v.shown, Viewed::Pr { .. })) else {
+        let Some(view) = open.filter(|v| matches!(v.shown, Viewed::Pr { .. })) else {
             return false;
         };
         let now = self.viewed_pr(tab).unwrap_or_else(|| {
@@ -190,9 +209,8 @@ impl Server {
             last
         });
         if now != view.shown {
-            view.known = self.view_known(tab, &now);
-            view.shown = now;
-            self.tell_view(id, tab, Some(view));
+            let known = self.view_known(tab, &now);
+            self.tell_view(id, tab, Some(view.showing(now, known)));
         }
         true
     }
@@ -293,12 +311,9 @@ impl Server {
         let had = open.iter().map(|(client, _)| *client).collect();
         for (client, view) in open {
             let shown = ticket.map(|t| Viewed::Ticket(t.to_string()));
-            let now = shown.map(|shown| OpenView {
-                known: self.view_known(tab, &shown),
-                shown,
-                pictures: Vec::new(),
-                held: Holds::default(),
-                ..view
+            let now = shown.map(|shown| {
+                let known = self.view_known(tab, &shown);
+                view.showing(shown, known)
             });
             self.tell_view(client, tab, now);
         }
@@ -639,5 +654,35 @@ impl Server {
             covered: false,
             focused: self.app_view_has_keys(id) && !boxed,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_pr_shown_lets_go_of_the_last_ones_pictures() {
+        let pr = |pr: &str, own| Viewed::Pr {
+            pr: pr.into(),
+            several: true,
+            own,
+        };
+        let view = OpenView {
+            shown: pr("acme/web#1", true),
+            over: PaneId(1),
+            beside: false,
+            keys: false,
+            offers: Vec::new(),
+            known: None,
+            pictures: vec![7],
+            held: Holds::default(),
+        };
+        let held = Arc::downgrade(&view.held.0);
+        let view = view.showing(pr("acme/web#1", false), None);
+        assert_eq!(view.pictures, [7]);
+        assert!(held.upgrade().is_some());
+        let view = view.showing(pr("acme/web#2", true), None);
+        assert!(view.pictures.is_empty() && held.upgrade().is_none());
     }
 }
