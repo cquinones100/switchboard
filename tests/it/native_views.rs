@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
+use crate::agent::{hook, session_file};
 use crate::common;
 
 use crate::common::frontend::TestFrontend;
@@ -439,6 +440,27 @@ fn m_d_brings_back_the_diff_under_the_apps_view() {
     app.wait("it closed again", is_closed);
     let after = wait_until(&server, "the diff", &|p| diff(p).is_some());
     assert_eq!(diff(&after), diff(&panes));
+}
+
+#[test]
+fn the_next_tab_that_needs_you_shows_the_claude_under_the_apps_view() {
+    let fake = github(true);
+    let (server, mut app, pane) = on_the_pr(&fake, "off");
+    let panes = wait_until(&server, "its pane", &|p| p.iter().any(|p| p["id"] == *pane));
+    let pid = panes.iter().find(|p| p["id"] == *pane).unwrap()["pid"]
+        .as_u64()
+        .unwrap();
+    session_file(&server.home, pid, json!({ "sessionId": "s" }));
+    let tab = tab_of(&app);
+    app.send(key("M-v"));
+    app.wait("the PR over Claude", is_open);
+    server.ok(&["new-tab", "-n", "other"]);
+    app.wait("another tab", |c| c.screen.tab != Some(tab));
+    let asks = json!({ "tool_name": "Bash", "tool_input": { "command": "git push" } });
+    hook(&server, &pane, "PermissionRequest", asks);
+    app.send(key("M-a"));
+    app.wait("the waiting tab", |c| c.screen.tab == Some(tab));
+    app.wait("its Claude shown", is_closed);
 }
 
 #[test]
