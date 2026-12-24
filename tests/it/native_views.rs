@@ -98,6 +98,13 @@ fn m_v_opens_the_apps_own_view_and_the_pane_view_in_a_terminal() {
     assert!(lists(&app, "pr-view-failing-checks") && !lists(&app, "pr-view-resolve-conflicts"));
     app.send(FromNative::Run("pr-view-read-again".into()));
     app.wait("the command", |c| c.view_runs == ["read-again"]);
+    // With no Claude to type it into, the view stays.
+    let views = app.views.len();
+    server.ok(&["press", "resolve-conflicts"]);
+    app.settle();
+    assert!(is_open(&app) && app.views.len() == views);
+    app.send(key("Escape"));
+    app.settle();
 
     app.send(key("M-v"));
     app.wait("it closed", is_closed);

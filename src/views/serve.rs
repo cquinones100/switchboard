@@ -1438,7 +1438,6 @@ impl Views {
             );
             return;
         }
-        ctx.close_app_view(client, tab, None);
         // Claude parked behind the PR view (in its place) is
         // given its place back first, as M-c would.
         let claude = ctx
@@ -1446,6 +1445,7 @@ impl Views {
             .into_iter()
             .find(|p| ctx.runs_claude(*p));
         if let Some(pane) = claude {
+            ctx.close_app_view(client, tab, None);
             for _ in 0..ctx.panes().len() {
                 match ctx.in_front_of(pane).filter(|_| ctx.parked(pane)) {
                     Some(tool) => ctx.kill_pane(tool),
