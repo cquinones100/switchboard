@@ -111,9 +111,21 @@ const loadChromium = () => {
   }
 };
 
+// What Playwright starts a headless Chrome with: the program Switchboard
+// gives for it, a copy of the app on macOS, where your own Chrome wouldn't
+// open while one ran from the installed app; the system Chrome where the
+// `switchboard` on the PATH doesn't know the command.
+const headlessChrome = () => {
+  try {
+    return { executablePath: execFileSync("switchboard", ["platform", "headless-chrome"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() };
+  } catch {
+    return { channel: "chrome" };
+  }
+};
+
 (async () => {
   const chromium = loadChromium();
-  const browser = await chromium.launch({ channel: "chrome" });
+  const browser = await chromium.launch(headlessChrome());
   // A page per scale, since a page's scale is fixed when it is opened.
   const tabs = {};
   const pageAt = async (scale) => (tabs[scale] ??= await browser.newPage({ viewport: { width: VIEWPORT_WIDTH, height: 900 }, deviceScaleFactor: scale }));

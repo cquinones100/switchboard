@@ -22,21 +22,17 @@
 //! two of one identifier by which it listed first, so an update to yours
 //! could leave the copy first and links opening in it. The copy is taken off
 //! that list once it runs (`HeadlessApp`'s drop), which leaves it running,
-//! and a new copy again a little later, since macOS may list it only a
-//! moment after its first run has started.
+//! and a new copy again over the next minute, since macOS lists it only some
+//! seconds after its first run has started, by when the view that started it
+//! may have closed (so a process of its own does it, `platform::macos`).
 //!
 //! On Linux a program is run by its path alone, so it is run as it is.
 
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
 
 use crate::mux::procinfo;
-
-/// How long after a new copy's first run it is taken off macOS's list again,
-/// each wait after the one before.
-const UNLISTED_AGAIN: [Duration; 2] = [Duration::from_secs(3), Duration::from_secs(12)];
 
 /// A Chrome to run headless. Keep it until that Chrome has started, or
 /// ended: dropping it takes its copy off macOS's list of apps.
@@ -64,19 +60,30 @@ impl HeadlessApp {
     }
 }
 
+impl HeadlessApp {
+    /// The copy's version, from its `Info.plist`: a new copy's first run,
+    /// even one that only prints its version, waits several seconds on
+    /// macOS assessing it.
+    pub fn version(&self) -> Option<String> {
+        version_of(&self.copy.as_ref()?.app)
+    }
+}
+
+/// The version an app's `Info.plist` gives, where it is kept as XML.
+fn version_of(app: &Path) -> Option<String> {
+    let plist = std::fs::read_to_string(app.join("Contents/Info.plist")).ok()?;
+    let (_, after) = plist.split_once("<key>CFBundleShortVersionString</key>")?;
+    let (version, _) = after
+        .trim_start()
+        .strip_prefix("<string>")?
+        .split_once("</string>")?;
+    Some(version.to_string())
+}
+
 impl Drop for HeadlessApp {
     fn drop(&mut self) {
-        let Some(Copied { app, new, .. }) = self.copy.take() else {
-            return;
-        };
-        super::os::unlist_app(&app);
-        if new {
-            std::thread::spawn(move || {
-                for wait in UNLISTED_AGAIN {
-                    std::thread::sleep(wait);
-                    super::os::unlist_app(&app);
-                }
-            });
+        if let Some(copy) = &self.copy {
+            super::os::unlist_app(&copy.app, copy.new);
         }
     }
 }
@@ -267,6 +274,18 @@ mod tests {
         assert!(app.symlink_metadata().unwrap().is_dir());
         std::fs::remove_file(program).unwrap();
         assert!(chrome.program().is_file());
+    }
+
+    #[test]
+    fn the_version_is_read_from_the_app() {
+        let chrome = Installed::new("version");
+        assert_eq!(version_of(&chrome.app()), None);
+        std::fs::write(
+            chrome.app().join("Contents/Info.plist"),
+            "<dict>\n\t<key>CFBundleShortVersionString</key>\n\t<string>159.0.8154.113</string>\n</dict>",
+        )
+        .unwrap();
+        assert_eq!(version_of(&chrome.app()).unwrap(), "159.0.8154.113");
     }
 
     #[test]

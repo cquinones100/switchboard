@@ -194,7 +194,7 @@ pub fn launch(chrome: &Path, profile: &Path, size: (u32, u32)) -> Result<Launche
         .arg("--force-device-scale-factor=1")
         // Every frame the page holds says it is Chrome, the bot check's own
         // among them, which the page's override alone doesn't reach.
-        .args(agent_of(&app.program).map(|a| format!("--user-agent={a}")))
+        .args(agent_of(&app).map(|a| format!("--user-agent={a}")))
         .arg(format!("--user-data-dir={}", profile.display()))
         .arg(format!("--window-size={},{}", size.0.max(1), size.1.max(1)))
         .arg("about:blank")
@@ -819,12 +819,15 @@ const QUALITY: u32 = 85;
 /// frames a second at most.
 pub const FRAME_GAP: Duration = Duration::from_millis(16);
 
-/// The user agent a Chrome with a window sends, from the version
-/// `chrome --version` prints (`Google Chrome 159.0.8154.108`).
+/// The user agent a Chrome with a window sends, from its copy's version, else
+/// what `chrome --version` prints (`Google Chrome 159.0.8154.108`).
 /// Waits two seconds at most, so a Chrome that doesn't answer starts with
 /// its own user agent rather than holding the view.
-fn agent_of(chrome: &Path) -> Option<String> {
-    let mut child = Command::new(chrome)
+fn agent_of(app: &HeadlessApp) -> Option<String> {
+    if let Some(agent) = app.version().as_deref().and_then(agent_for) {
+        return Some(agent);
+    }
+    let mut child = Command::new(&app.program)
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

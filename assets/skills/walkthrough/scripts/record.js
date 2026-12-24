@@ -253,7 +253,7 @@ const record = async () => {
   const log = [];
   const demo = pace === "demo";
   const context = await chromium.launchPersistentContext(profile, {
-    channel: "chrome",
+    ...video.headlessChrome(),
     headless: true,
     viewport: size,
     recordVideo: { dir: raw, size },

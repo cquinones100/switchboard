@@ -525,7 +525,7 @@ pub fn sealed_build() -> (Vec<PathBuf>, Vec<(String, String)>) {
 
 pub const APPS_RUN_ONCE: bool = false;
 
-pub fn unlist_app(_app: &std::path::Path) {}
+pub fn unlist_app(_app: &std::path::Path, _again: bool) {}
 
 pub fn clone_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
     // Made here first, so a failure removes only what this call made.

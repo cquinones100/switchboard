@@ -24,7 +24,8 @@ const vm = require('node:vm');
 const zlib = require('node:zlib');
 const { spawnSync } = require('node:child_process');
 
-const CHROME = process.env.CHROME || ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium'].find((p) => fs.existsSync(p));
+// Switchboard's own answer first: a copy of the app on macOS, so your own Chrome still opens while a board is drawn.
+const CHROME = process.env.CHROME || spawnSync('switchboard', ['platform', 'headless-chrome'], { encoding: 'utf8' }).stdout?.trim().split('\n').find((p) => fs.existsSync(p)) || ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium'].find((p) => fs.existsSync(p));
 const SITE = 'https://cquinones100.github.io/switchboard/design/';
 // Where the sources are on GitHub, which the README links to, since the site leaves them out (docs/_config.yml).
 const SOURCES = 'https://github.com/cquinones100/switchboard/tree/main/docs/design/src';
