@@ -130,30 +130,6 @@ impl Server {
         }
     }
 
-    /// What an item's menu offers away from mission control, `pane_of`
-    /// giving the pane going to a tab goes to.
-    pub(crate) fn item_options_away(
-        &self,
-        view: &View,
-        item: &Item,
-        pane_of: &dyn Fn(crate::mux::TabId) -> Option<String>,
-    ) -> Vec<(Offered, Do)> {
-        self.menu_away(view, item)
-            .0
-            .into_iter()
-            .filter_map(|c| {
-                let kind = views::kind_of(&c.act, &c.label, pane_of)?;
-                Some((
-                    Offered {
-                        label: c.label,
-                        kind,
-                    },
-                    c.act,
-                ))
-            })
-            .collect()
-    }
-
     /// An item's mission control menu, and the notification a pick from it
     /// puts away: a notification's as mission control opens its row
     /// (`notice_row_menu`), none for a row it opens no menu for.
@@ -169,8 +145,25 @@ impl Server {
     /// Pause or Resume first while autopilot works, as mission control's
     /// menu lists it, then what `view_acts` gives that needs no screen.
     pub(crate) fn view_options_away(&self, view: &View) -> Vec<(Offered, ViewOption)> {
+        let facts = view_acts::Facts {
+            github: settings::is_on(settings::Key::GITHUB),
+            linear: settings::is_on(settings::Key::LINEAR),
+            sources: crate::tickets::Set::of(|s| s.is_on()),
+            ..view_acts::Facts::default()
+        };
+        let items = &view.data.items;
+        let whole = view_acts::of(Some(&view.id), items, items, &facts);
+        let whole = whole.into_iter().filter_map(|(label, act)| {
+            let kind = views::whole_kind(&act, &label)?;
+            Some((Offered { label, kind }, ViewOption::Whole(act)))
+        });
+        self.pilots_pause(view).into_iter().chain(whole).collect()
+    }
+
+    /// The Autopilot view's Pause or Resume, while autopilot works.
+    pub(crate) fn pilots_pause(&self, view: &View) -> Option<(Offered, ViewOption)> {
         let mode = &self.autopilot_mode();
-        let pilot = (view.id == crate::autopilot::mission_view::ID
+        (view.id == crate::autopilot::mission_view::ID
             && settings::is_on(settings::Key::AUTOPILOT)
             && mode.on)
             .then(|| {
@@ -183,25 +176,7 @@ impl Server {
                     },
                     ViewOption::Pause(pause),
                 )
-            });
-        let facts = view_acts::Facts {
-            github: settings::is_on(settings::Key::GITHUB),
-            linear: settings::is_on(settings::Key::LINEAR),
-            sources: crate::tickets::Set::of(|s| s.is_on()),
-            ..view_acts::Facts::default()
-        };
-        let items = &view.data.items;
-        pilot
-            .into_iter()
-            .chain(
-                view_acts::of(Some(&view.id), items, items, &facts)
-                    .into_iter()
-                    .filter_map(|(label, act)| {
-                        let kind = views::whole_kind(&act, &label)?;
-                        Some((Offered { label, kind }, ViewOption::Whole(act)))
-                    }),
-            )
-            .collect()
+            })
     }
 
     /// An item's option run away from mission control. A notification is put

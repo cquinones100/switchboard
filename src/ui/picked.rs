@@ -116,6 +116,9 @@ impl Server {
                 run(server, client);
             });
         }
+        if closes && self.close_own_views(client) {
+            self.leaves_own_view(client);
+        }
         run(self, client);
     }
 }

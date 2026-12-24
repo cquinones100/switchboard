@@ -1,0 +1,660 @@
+import Foundation
+
+/// Mission control as the app draws it (boards 249 and 250), from the core
+/// protocol's views and tabs: what is listed, what is chosen in each view and
+/// what has the keys, and what each key of the guide's table does to them.
+/// What a key asks of the rest of the app comes back as an `Effect`.
+public struct MissionControl: Equatable {
+    /// The view the app makes itself, of the tabs.
+    public static let tabs: Core.ViewId = "tabs"
+    static let settings: Core.ViewId = "settings"
+    /// The boards what is chosen is read beside, whose items no filter hides.
+    private static let boards: Set<Core.ViewId> = ["prs", "tickets"]
+
+    /// What has the keys; Tab goes round them in this order.
+    public enum Focus: Int, CaseIterable {
+        case views, filter, list, beside, menu
+    }
+
+    public enum Effect: Equatable {
+        case close
+        /// A key of the workspace's, which the server does.
+        case send(Key)
+        case itemMenu, viewMenu
+        /// The list of these keys.
+        case keys
+    }
+
+    /// Several views shown at once.
+    public struct Several: Codable, Equatable {
+        public enum Layout: String, Codable, CaseIterable {
+            case grid, oneTwo, side
+
+            public var words: String {
+                switch self {
+                case .grid: "2 × 2"
+                case .oneTwo: "1 + 2"
+                case .side: "Side by side"
+                }
+            }
+        }
+
+        public static let most = 4
+        public static let usual = Several(views: ["slack", "inbox", "usage", "calendar"], layout: .grid)
+
+        public var views: [Core.ViewId]
+        public var layout: Layout
+
+        public init(views: [Core.ViewId], layout: Layout) { (self.views, self.layout) = (views, layout) }
+
+        /// The columns they stand in, each its views from the top.
+        public var columns: [[Core.ViewId]] {
+            if layout == .side || views.count < 3 { return views.map { [$0] } }
+            if layout == .oneTwo { return [[views[0]], Array(views.dropFirst())] }
+            let isLeft = { (at: Int) in at % 2 == 0 }
+            let numbered = Array(views.enumerated())
+            return [
+                numbered.filter { isLeft($0.offset) }.map(\.element),
+                numbered.filter { !isLeft($0.offset) }.map(\.element),
+            ]
+        }
+    }
+
+    public struct Row: Equatable, Identifiable {
+        public let id: String
+        public let title: String
+        public let under: [String]
+        /// What stands at its right, and how that reads.
+        public let right: String
+        public let rightState: Core.ItemState?
+        public let state: Core.ItemState
+        /// The tab's number.
+        public let number: Int?
+        /// What its menu acts on.
+        public let target: Core.Target
+        /// What is read beside it.
+        public let whole: Core.Target?
+        let words: String
+    }
+
+    public struct Section: Equatable {
+        public let title: String
+        public let state: Core.ItemState
+        public let rows: [Row]
+    }
+
+    /// A view as the list of views names it.
+    public struct Named: Equatable, Identifiable {
+        public let id: Core.ViewId
+        public let title: String
+        public let needsYou: Int
+        public let hasFailed: Bool
+    }
+
+    public struct Heading: Equatable {
+        public let title: String
+        public let views: [Named]
+    }
+
+    private struct Place: Equatable {
+        let id: String
+        let at: Int
+    }
+
+    /// How far the pane beside is scrolled, in lines, and how far it goes.
+    public struct Scroll: Equatable {
+        public private(set) var top = 0
+        public private(set) var last = 0
+        private var rows = 1
+
+        mutating func move(by lines: Int) { top = min(max(top + lines, 0), last) }
+        mutating func moveHalf(_ way: Int) { move(by: way * max(1, rows / 2)) }
+        mutating func fits(last: Int, rows: Int) {
+            (self.last, self.rows) = (last, rows)
+            top = min(top, last)
+        }
+    }
+
+    public private(set) var parts = Core.Parts()
+    public private(set) var front: Core.ViewId = MissionControl.tabs
+    public private(set) var several: Several?
+    public private(set) var focus = Focus.list
+    /// What is typed to filter the view in front, and whether it is being.
+    public private(set) var filter: TypedLine?
+    public private(set) var isFiltering = false
+    /// What is typed to go to a view by its name.
+    public private(set) var naming: TypedLine?
+    public private(set) var beside = Scroll()
+    /// `C-w` waits for a direction.
+    public private(set) var isChoosingPane = false
+    /// How many rows, or lines, of the list its window shows.
+    public var shownRows = 16
+    /// Points: the list of views, and the list beside each pane.
+    public private(set) var widths: Widths
+    private var places: [Core.ViewId: Place] = [:]
+    private var read: Core.Target?
+
+    public struct Widths: Codable, Equatable {
+        public private(set) var views = 212.0
+        private var lists: [Core.ViewId: Double] = [:]
+
+        public init() {}
+        public func list(_ view: Core.ViewId) -> Double { lists[view] ?? 372 }
+
+        mutating func resizeViews(to width: Double) { views = min(max(width, 150), 360) }
+        mutating func resizeList(of view: Core.ViewId, to width: Double) {
+            lists[view] = min(max(width, 240), 720)
+        }
+    }
+
+    public init(widths: Widths = Widths()) { self.widths = widths }
+
+    // MARK: What it shows
+
+    /// Each heading and its views, Tabs first under Work.
+    public var headings: [Heading] {
+        let tabs = Named(id: Self.tabs, title: "Tabs", needsYou: parts.needy.count, hasFailed: false)
+        var headings = [Heading(title: "Work", views: [tabs])]
+        for view in parts.shown {
+            let named = Named(
+                id: view.id, title: view.title, needsYou: view.needsYou, hasFailed: view.state == .failed)
+            if let at = headings.firstIndex(where: { $0.title == view.heading }) {
+                headings[at] = Heading(title: view.heading, views: headings[at].views + [named])
+            } else {
+                headings.append(Heading(title: view.heading, views: [named]))
+            }
+        }
+        return headings
+    }
+
+    private var listed: [Named] { headings.flatMap(\.views) }
+
+    public func title(of view: Core.ViewId) -> String {
+        listed.first { $0.id == view }?.title ?? view.prefix(1).uppercased() + view.dropFirst()
+    }
+
+    /// The line under a view's title.
+    public func line(of view: Core.ViewId) -> String {
+        guard view == Self.tabs else { return parts.views[view]?.line ?? "" }
+        let open = "\(parts.tabs.count) open"
+        return switch parts.needy.count {
+        case 0: open
+        case 1: "\(open) · 1 needs you"
+        case let n: "\(open) · \(n) need you"
+        }
+    }
+
+    /// What a view says in place of its items, or over the ones from before.
+    public func says(_ view: Core.ViewId) -> String? {
+        if view == Self.tabs { return parts.tabs.isEmpty ? "No tab is open." : nil }
+        guard let shown = parts.views[view] else {
+            return parts.hasViews ? "Nothing to show now." : "Loading…"
+        }
+        return switch shown.standing.type {
+        case .loading: "Loading…"
+        case .loaded: nil
+        case .empty, .needsSetup, .failed: shown.standing.words
+        }
+    }
+
+    public func isBoard(_ view: Core.ViewId) -> Bool { view == Self.tabs && several == nil }
+    public var isAlone: Bool { several == nil }
+    public func canFilter(_ view: Core.ViewId) -> Bool { !Self.boards.contains(view) }
+
+    /// A view's rows under their headings, those the filter finds in the one
+    /// in front.
+    public func sections(of view: Core.ViewId) -> [Section] {
+        let all = view == Self.tabs ? tabSections : itemSections(of: view)
+        let terms = view == front ? (filter?.text ?? "").lowercased().split(whereSeparator: \.isWhitespace) : []
+        if terms.isEmpty { return all }
+        return all.compactMap { section in
+            let found = section.rows.filter { row in terms.allSatisfy { row.words.contains($0) } }
+            return found.isEmpty ? nil : Section(title: section.title, state: section.state, rows: found)
+        }
+    }
+
+    private var tabSections: [Section] {
+        parts.groups.compactMap { group in
+            let rows = parts.tabs(in: group.key).map(row(of:))
+            if rows.isEmpty { return nil }
+            let state: Core.ItemState =
+                switch group.key {
+                case Core.Parts.needs: .needsYou
+                case "landing", "queue": .landing
+                case "failing": .failed
+                default: .idle
+                }
+            return Section(title: group.name, state: state, rows: rows)
+        }
+    }
+
+    private func row(of tab: Core.Tab) -> Row {
+        let pr = tab.pr.flatMap { parts.prs[$0] }
+        let asks = parts.asks(tab).map { "Asks: \($0)" }
+        let about = [
+            tab.repository, tab.pr.map(\.numbered), pr?.status.words, tab.since.map { Core.when($0) },
+        ]
+        let under = [asks ?? tab.says, about.compactMap { $0 }.joined(separator: " · ")]
+        let words = [
+            "\(tab.number)", tab.name, tab.pr ?? "", tab.pr?.numbered ?? "", tab.directory ?? "",
+        ]
+        return Row(
+            id: "\(tab.id)", title: tab.name, under: under.filter { !$0.isEmpty }, right: "",
+            rightState: nil, state: tab.group == Core.Parts.needs ? .needsYou : .idle, number: tab.number,
+            target: .tab(tab.id), whole: nil, words: words.joined(separator: " ").lowercased())
+    }
+
+    private func itemSections(of view: Core.ViewId) -> [Section] {
+        if case .usage(let usage) = parts.views[view]?.holds {
+            let rows = usage.tabs.enumerated().map { at, one in row(of: one, at: at) }
+            return rows.isEmpty ? [] : [Section(title: "Today, by tab", state: .idle, rows: rows)]
+        }
+        return grouped(view)
+    }
+
+    private func row(of spender: Core.Spender, at place: Int) -> Row {
+        let open = spender.tab.flatMap { parts.tabs[$0] }
+        return Row(
+            id: spender.tab.map { "\($0)" } ?? "closed \(place)", title: spender.name, under: [],
+            right: Core.dollars(spender.spent), rightState: nil, state: .idle, number: spender.number,
+            target: open.map { .tab($0.id) } ?? .nothing, whole: nil,
+            words: "\(spender.number.map(String.init) ?? "") \(spender.name)".lowercased())
+    }
+
+    private func grouped(_ view: Core.ViewId) -> [Section] {
+        (parts.views[view]?.groups ?? []).filter { !$0.items.isEmpty }.map { group in
+            Section(
+                title: group.title, state: group.items[0].state,
+                rows: group.items.map { row(of: $0, in: view) })
+        }
+    }
+
+    private func row(of item: Core.Item, in view: Core.ViewId) -> Row {
+        let pr = view == "prs" ? item.pr.flatMap { parts.prs[$0] } : nil
+        let words = [item.title, item.detail, item.searchText].joined(separator: " ").lowercased()
+        let whole = item.pr.map(Core.Target.pr) ?? item.ticket.map(Core.Target.ticket)
+        // A setting's own actions are on the setting, its row only showing it.
+        let setting = view == Self.settings ? Self.setting(item.id) : nil
+        var value: String?
+        if case .setting(let name) = setting { value = parts.settings[name]?.words }
+        return Row(
+            id: item.id, title: pr?.title ?? item.title,
+            under: [pr.map { "\($0.id.numbered) · \($0.id.repository)" } ?? item.detail].filter { !$0.isEmpty },
+            right: pr?.status.words ?? value ?? item.time.map { Core.when($0) } ?? "", rightState: pr?.status.state,
+            state: item.state, number: nil, target: setting ?? .item(view: view, item: item.id),
+            whole: Self.boards.contains(view) ? whole : nil, words: words)
+    }
+
+    private static func setting(_ id: Core.ItemId) -> Core.Target? {
+        let parts = id.split(separator: ":", maxSplits: 1)
+        guard parts.count == 2, ["setting", "computer"].contains(parts[0]) else { return nil }
+        return .setting(String(parts[1]))
+    }
+
+    public func chosen(in view: Core.ViewId) -> Row? {
+        let rows = sections(of: view).flatMap(\.rows)
+        guard let place = places[view] else { return rows.first }
+        // One that has gone leaves its place to what came there.
+        return rows.first { $0.id == place.id } ?? (rows.isEmpty ? nil : rows[min(place.at, rows.count - 1)])
+    }
+
+    /// What is read beside the view in front.
+    public var reading: Core.Target? { isAlone ? chosen(in: front)?.whole : nil }
+
+    /// The view that what is typed goes to.
+    public var named: Core.ViewId? {
+        guard let typed = naming?.text.lowercased(), !typed.isEmpty else { return nil }
+        let starts = listed.first { $0.title.lowercased().hasPrefix(typed) }
+        return (starts ?? listed.first { $0.title.lowercased().contains(typed) })?.id
+    }
+
+    /// What the server is told the app has in front.
+    public var viewing: Viewing {
+        let typed = filter?.text ?? ""
+        return Viewing(
+            view: front, item: chosen(in: front)?.id, filter: typed.isEmpty ? nil : typed,
+            others: several?.views.filter { $0 != front } ?? [])
+    }
+
+    // MARK: What changes it
+
+    public mutating func hold(_ now: Core.Parts) {
+        // What is chosen stays so while others come and go around it.
+        for view in Set(shownViews) { chosen(in: view).map { choose($0.id, in: view) } }
+        parts = now
+        settle()
+    }
+
+    private var shownViews: [Core.ViewId] { several?.views ?? [front] }
+
+    /// Opens on a view, on one of its items.
+    public mutating func open(_ wanted: Viewing) {
+        // One with nothing in it is sent only once it is in front.
+        show(wanted.view)
+        (filter, isFiltering) = (nil, false)
+        if let typed = wanted.filter, !typed.isEmpty, canFilter(front) { filter = TypedLine(typed) }
+        if let item = wanted.item { places[front] = Place(id: item, at: place(of: item)) }
+        settle()
+    }
+
+    /// Brings a view to the front, alone unless it is one of several shown.
+    public mutating func show(_ view: Core.ViewId) {
+        if several?.views.contains(view) == false { several = nil }
+        if view != front { (filter, isFiltering) = (nil, false) }
+        (front, naming) = (view, nil)
+        if focus != .views { focus = .list }
+        settle()
+    }
+
+    public mutating func showSeveral(_ now: Several) {
+        guard let first = now.views.first else { return }
+        if now.views.count == 1 {
+            several = nil
+            return show(first)
+        }
+        (several, front, filter, isFiltering, focus) = (now, first, nil, false, .list)
+        settle()
+    }
+
+    public mutating func choose(_ row: String, in view: Core.ViewId) {
+        places[view] = Place(id: row, at: place(of: row, in: view))
+        settle()
+    }
+
+    /// A row pressed with the mouse: its view has the keys, and it is chosen.
+    public mutating func press(_ row: String, in view: Core.ViewId) {
+        if view != front { show(view) }
+        (focus, isFiltering) = (.list, false)
+        choose(row, in: view)
+    }
+
+    public mutating func give(keysTo now: Focus) {
+        (focus, isFiltering) = (now, false)
+        settle()
+    }
+
+    public mutating func startFilter() {
+        guard canFilter(front) else { return }
+        filter = filter ?? TypedLine()
+        (isFiltering, focus) = (true, .list)
+    }
+
+    public mutating func scrollBeside(by lines: Int) { beside.move(by: lines) }
+    public mutating func besideFits(last: Int, rows: Int) { beside.fits(last: last, rows: rows) }
+    public mutating func resizeViews(to width: Double) { widths.resizeViews(to: width) }
+    public mutating func resizeList(to width: Double) { widths.resizeList(of: front, to: width) }
+
+    private func place(of row: String, in view: Core.ViewId? = nil) -> Int {
+        sections(of: view ?? front).flatMap(\.rows).firstIndex { $0.id == row } ?? 0
+    }
+
+    private mutating func settle() {
+        let now = reading
+        if now != read { (read, beside) = (now, Scroll()) }
+        if !stops.contains(focus) { focus = .list }
+    }
+
+    private var stops: [Focus] {
+        Focus.allCases.filter {
+            switch $0 {
+            case .filter: canFilter(front)
+            case .beside: reading != nil
+            case .views, .list, .menu: true
+            }
+        }
+    }
+
+    // MARK: Keys
+
+    /// Does what a key does here; the rest of the app does the `Effect`.
+    /// `edges` are the pane resize keys, as `KeyTable` has them.
+    public mutating func press(_ pressed: Key, edges: [Key: Int] = [:]) -> Effect? {
+        let key = pressed.normalized
+        defer { settle() }
+        if naming != nil { return pressNaming(key) }
+        if isFiltering, let done = pressFilter(key) { return done.effect }
+        if isChoosingPane {
+            isChoosingPane = false
+            if goToPane(key) { return nil }
+        }
+        if let columns = edges[key], hasEdge(for: key) {
+            resize(columns)
+            return nil
+        }
+        if key.mods.alt { return pressMeta(key) }
+        return pressPlain(key)
+    }
+
+    /// Whether a line being typed took a key, and what comes of it.
+    private struct Taken { var effect: Effect? }
+
+    private mutating func pressNaming(_ key: Key) -> Effect? {
+        switch key {
+        case Key(.named("Esc")): naming = nil
+        case Key(.named("Enter")):
+            guard let named else { return nil }
+            show(named)
+            focus = .list
+        case let key:
+            if naming?.take(key) != true, key.mods.alt {
+                naming = nil
+                return pressMeta(key)
+            }
+        }
+        return nil
+    }
+
+    private mutating func pressFilter(_ key: Key) -> Taken? {
+        switch key {
+        case Key(.named("Esc")): (filter, isFiltering) = (nil, false)
+        case Key(.named("Enter")):
+            isFiltering = false
+            if filter?.text.isEmpty == true { filter = nil }
+        case Key(.named("Down")), Key(.char("n"), Mods(ctrl: true)): step(1)
+        case Key(.named("Up")), Key(.char("p"), Mods(ctrl: true)): step(-1)
+        case let key:
+            let before = filter?.text
+            guard filter?.take(key) == true else {
+                isFiltering = false
+                return nil
+            }
+            // What is found is chosen from its top.
+            if filter?.text != before { places[front] = nil }
+        }
+        return Taken()
+    }
+
+    /// The keys with `M-`: mission control's own, and else the workspace's.
+    private mutating func pressMeta(_ key: Key) -> Effect? {
+        switch key {
+        case Key(.char(" "), Mods(alt: true)), Key(.char("w"), Mods(alt: true)): return .close
+        case Key(.char("]"), Mods(alt: true)): goToHeading(1)
+        case Key(.char("["), Mods(alt: true)): goToHeading(-1)
+        default: return .send(key)
+        }
+        return nil
+    }
+
+    private mutating func pressPlain(_ key: Key) -> Effect? {
+        if key.mods == Mods(ctrl: true) {
+            switch key.code {
+            case .char("n"): move(1)
+            case .char("p"): move(-1)
+            case .char("d"): half(1)
+            case .char("u"): half(-1)
+            case .char("w"): isChoosingPane = true
+            case .char("c"): return .close
+            default: break
+            }
+            return nil
+        }
+        switch key.code {
+        case .char("j"), .named("Down"): move(1)
+        case .char("k"), .named("Up"): move(-1)
+        case .char("h"), .named("Left"): sideways(-1)
+        case .char("l"), .named("Right"): sideways(1)
+        case .char("g"): end(-1)
+        case .char("G"): end(1)
+        case .char("J"): beside.move(by: 1)
+        case .char("K"): beside.move(by: -1)
+        case .char("]"): goToView(1)
+        case .char("["): goToView(-1)
+        case .char("v"): naming = TypedLine()
+        case .char("/"): startFilter()
+        case .char("m"): return .viewMenu
+        case .char("?"): return .keys
+        case .char("q"): return .close
+        case .char(let digit) where ("1"..."9").contains(digit) && front == Self.tabs:
+            let number = Int(String(Character(digit)))
+            let row = sections(of: front).flatMap(\.rows).first { $0.number == number }
+            if let row { choose(row.id, in: front) }
+        case .named("Tab"): tab(1)
+        case .named("BackTab"): tab(-1)
+        case .named("Enter"), .char(" "): return enter()
+        case .function(10) where key.mods.shift:
+            return chosen(in: front) == nil ? .viewMenu : .itemMenu
+        case .named("Esc"):
+            if filter != nil {
+                filter = nil
+            } else if several != nil {
+                several = nil
+            } else {
+                return .close
+            }
+        default: break
+        }
+        return nil
+    }
+
+    private mutating func enter() -> Effect? {
+        switch focus {
+        case .views: focus = .list
+        case .filter: startFilter()
+        case .menu: return .viewMenu
+        case .list, .beside: return chosen(in: front) == nil ? nil : .itemMenu
+        }
+        return nil
+    }
+
+    private mutating func move(_ by: Int) {
+        switch focus {
+        case .views: goToView(by, isRound: false, inHeading: false)
+        case .beside: beside.move(by: by)
+        case .filter, .list, .menu:
+            focus = .list
+            step(by)
+        }
+    }
+
+    /// Chooses the row this many on, a board's within its column.
+    private mutating func step(_ by: Int) {
+        let rows = isBoard(front) ? column(by: 0)?.rows : sections(of: front).flatMap(\.rows)
+        guard let rows, let now = chosen(in: front), let at = rows.firstIndex(where: { $0.id == now.id })
+        else { return }
+        choose(rows[min(max(at + by, 0), rows.count - 1)].id, in: front)
+    }
+
+    /// The section this many on from the chosen row's.
+    private func column(by: Int) -> Section? {
+        let sections = sections(of: front)
+        guard let now = chosen(in: front),
+            let at = sections.firstIndex(where: { $0.rows.contains { $0.id == now.id } }),
+            sections.indices.contains(at + by)
+        else { return nil }
+        return sections[at + by]
+    }
+
+    private mutating func sideways(_ by: Int) {
+        guard focus == .list, isBoard(front), let now = chosen(in: front),
+            let at = column(by: 0)?.rows.firstIndex(where: { $0.id == now.id }), let next = column(by: by)
+        else { return }
+        choose(next.rows[min(at, next.rows.count - 1)].id, in: front)
+    }
+
+    private mutating func end(_ way: Int) {
+        switch focus {
+        case .views: listed.last.map { show(way > 0 ? $0.id : Self.tabs) }
+        case .beside: beside.move(by: way > 0 ? beside.last : -beside.top)
+        case .filter, .list, .menu:
+            let rows = sections(of: front).flatMap(\.rows)
+            if let row = way > 0 ? rows.last : rows.first { choose(row.id, in: front) }
+        }
+    }
+
+    /// Half a page: of the pane beside while it has the keys or is longer
+    /// than it shows, else of the list.
+    private mutating func half(_ way: Int) {
+        if focus == .views { return }
+        if focus == .beside || reading != nil && beside.last > 0 { return beside.moveHalf(way) }
+        step(way * max(1, shownRows / 2))
+    }
+
+    private mutating func tab(_ way: Int) {
+        if let several, let at = several.views.firstIndex(of: front) {
+            return show(several.views[(at + way + several.views.count) % several.views.count])
+        }
+        // Each section of the list is a stop of its own.
+        if focus == .list, let next = column(by: way), let first = next.rows.first {
+            return choose(first.id, in: front)
+        }
+        let at = stops.firstIndex(of: focus) ?? 0
+        focus = stops[(at + way + stops.count) % stops.count]
+        let sections = sections(of: front)
+        if focus == .list, let row = (way > 0 ? sections.first : sections.last)?.rows.first {
+            choose(row.id, in: front)
+        }
+    }
+
+    /// The second key of `C-w`: whether it was one.
+    private mutating func goToPane(_ key: Key) -> Bool {
+        guard case .char(let char) = key.code, !key.mods.alt else { return false }
+        let panes = [Focus.views, .list] + (reading == nil ? [] : [.beside])
+        let at = panes.firstIndex(of: focus) ?? 1
+        switch char {
+        case "h": focus = panes[max(at - 1, 0)]
+        case "l": focus = panes[min(at + 1, panes.count - 1)]
+        case "w": focus = panes[(at + 1) % panes.count]
+        case "W": focus = panes[(at + panes.count - 1) % panes.count]
+        case "j" where canSkipSections, "k" where canSkipSections:
+            if let row = column(by: char == "j" ? 1 : -1)?.rows.first { choose(row.id, in: front) }
+        default: return false
+        }
+        return true
+    }
+
+    /// Whether the view in front stacks more than one section in its list.
+    private var canSkipSections: Bool { !isBoard(front) && sections(of: front).count > 1 }
+
+    private mutating func goToView(_ by: Int, isRound: Bool = true, inHeading: Bool = true) {
+        let its = headings.first { $0.views.contains { $0.id == front } }?.views ?? []
+        let views = inHeading ? its : listed
+        guard let at = views.firstIndex(where: { $0.id == front }) else { return }
+        let to = at + by
+        guard isRound || views.indices.contains(to) else { return }
+        show(views[(to + views.count) % views.count].id)
+    }
+
+    private mutating func goToHeading(_ by: Int) {
+        let headings = headings
+        let at = headings.firstIndex { $0.views.contains { $0.id == front } } ?? 0
+        show(headings[(at + by + headings.count) % headings.count].views[0].id)
+    }
+
+    /// Whether a resize key has an edge to move: the list of views keeps the
+    /// keys it moves by, whatever is bound to them.
+    private func hasEdge(for key: Key) -> Bool {
+        if focus != .views { return reading != nil }
+        if case .function = key.code { return true }
+        return key.mods.alt
+    }
+
+    /// As many of a terminal's columns as a pane resize key moves an edge.
+    private mutating func resize(_ columns: Int) {
+        let by = Double(columns) * 7
+        if focus == .views {
+            resizeViews(to: widths.views + by)
+        } else if reading != nil {
+            resizeList(to: widths.list(front) + by)
+        }
+    }
+}

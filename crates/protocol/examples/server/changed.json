@@ -415,6 +415,7 @@
       "type": "view",
       "view": {
         "id": "prs",
+        "heading": "Code",
         "title": "PRs",
         "line": "1 changes asked",
         "needs_you": 1,
@@ -429,6 +430,9 @@
                 "detail": "web · changes asked",
                 "time": 1790000000000,
                 "state": "needs_you",
+                "pr": "acme/web#41",
+                "ticket": null,
+                "search_text": "retry-failed-webhook",
                 "offers": [
                   {
                     "action": "open",

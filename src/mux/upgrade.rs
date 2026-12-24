@@ -246,7 +246,7 @@ pub fn take_up(file: &Path) -> Result<Handover> {
 
 /// An attached terminal handed over: its connection by descriptor, where it
 /// was in the stream of frames, and what it was showing.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HandedClient {
     pub id: u32,
     pub fd: RawFd,
@@ -1551,6 +1551,7 @@ mod tests {
                     notices: true,
                     behind: true,
                     quick_look: true,
+                    own_views: crate::mux::native::own_views::OwnViews::new(true),
                 }),
             }],
             next_pane: 9,

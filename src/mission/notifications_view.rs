@@ -241,6 +241,10 @@ impl MissionView for NotificationsView {
         )]
     }
 
+    fn acts_in_the_app(&self, act: &str) -> bool {
+        act == DISMISS_SHOWN
+    }
+
     fn view_act(&self, s: &mut Server, client: ClientId, act: &str) {
         if act == DISMISS_SHOWN {
             dismiss_shown(s, client);

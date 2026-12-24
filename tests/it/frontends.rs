@@ -7,10 +7,13 @@ use crate::common;
 
 use std::time::{Duration, Instant};
 
+use crate::mission::{inbox_of_two, slack_with_a_message};
+use crate::native::NativeClient;
 use common::TestServer;
 use common::frontend::{TestFrontend, Wire, refused};
 use serde_json::json;
-use switchboard_protocol::action::{Answer, Asked, Go, Outcome, Target, names};
+use switchboard::mux::native::wire::{FromNative, Viewing};
+use switchboard_protocol::action::{Answer, Asked, Go, Offer, Outcome, Target, names};
 use switchboard_protocol::frontend::{Frontend, FrontendMessage, Last, Looking, OnScreen, Wanted};
 use switchboard_protocol::input::{Held, Input, KeyCode};
 use switchboard_protocol::server::{Change, Reply, ServerMessage};
@@ -772,6 +775,23 @@ fn a_claude_starts_in_any_directory_for_a_frontend_on_the_computer() {
     assert_eq!(done.go, Some(Go::Tab { tab }));
 }
 
+#[test]
+fn closing_every_merged_tab_says_why_it_cant_with_none_merged() {
+    let server = started();
+    let mut mac = TestFrontend::connect(&server, Frontend::Mac, &[]);
+    let offers = mac.ask(Wanted::Offers {
+        on: Target::Nothing,
+    });
+    let Reply::Offers { offers } = offers else {
+        panic!("{offers:?}");
+    };
+    let close = offers.iter().find(|o| o.action == names::CLOSE_MERGED_TABS);
+    let why = "No tab is merged.".to_string();
+    assert_eq!(close.unwrap().why_not.as_ref(), Some(&why));
+    let refused = mac.run(names::CLOSE_MERGED_TABS, Target::Nothing, &[]);
+    assert_eq!(refused, Outcome::Refused { why });
+}
+
 #[cfg(feature = "phone")]
 #[test]
 fn a_phone_is_paired_by_the_frontend_used_last_on_the_computer() {
@@ -1177,6 +1197,16 @@ fn a_tickets_line_follows_what_is_read_of_it() {
             .then_some(())
     });
 
+    // One with no description has been read all the same.
+    let issue = json!({ "number": 163, "title": "Time it", "body": null, "state": "closed" });
+    std::fs::write(issues.join("163.json"), issue.to_string()).unwrap();
+    match frontend.ask(Wanted::Ticket {
+        ticket: ticket.clone(),
+    }) {
+        Reply::Ticket { ticket } => assert_eq!(ticket.text.as_deref(), Some("")),
+        other => panic!("{other:?}"),
+    }
+
     // Its line goes on in a new build, where nothing has read it.
     frontend.read.clear();
     let (code, out, err) = server.run(&["upgrade"]);
@@ -1532,4 +1562,272 @@ fn a_page_a_frontend_opens_is_counted_once() {
     std::thread::sleep(Duration::from_millis(500) * common::patience());
     assert_eq!(counted("told.example.com"), 1);
     assert_eq!(counted("itself.example.com"), 1);
+}
+
+fn offered(app: &mut TestFrontend, on: &Target) -> Vec<Offer> {
+    match app.ask(Wanted::Offers { on: on.clone() }) {
+        Reply::Offers { offers } => offers,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn an_on_off_setting_offers_both() {
+    let server = started();
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[]);
+    let on = Target::Setting {
+        setting: "photos".into(),
+    };
+    let set = offered(&mut app, &on).remove(0);
+    let values: Vec<&str> = set.choices["value"].iter().map(|c| &*c.value).collect();
+    assert_eq!(values, ["true", "false"]);
+}
+
+#[test]
+fn a_closed_tab_is_reopened_or_forgotten_from_the_apps_menu() {
+    let mut server = started();
+    let at = switchboard::util::now_ms() - 60_000;
+    let dir = server.home.join("work");
+    std::fs::create_dir_all(&dir).unwrap();
+    let closing = json!({"at": at, "id": "@9", "index": 3, "name": "Old work", "tabName": "Old work",
+        "kind": "closed", "path": dir, "lived": 60_000});
+    std::fs::write(server.state.join("closed.jsonl"), format!("{closing}\n")).unwrap();
+    // The server reads them as it starts.
+    server.restart();
+    server.attach(100, 30).wait_text("$");
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
+    let item = app.item("reopen", "Old work");
+    let on = Target::Item {
+        view: ViewId("reopen".into()),
+        item,
+    };
+    let names =
+        |offers: Vec<Offer>| -> Vec<String> { offers.into_iter().map(|o| o.action).collect() };
+    // What needs the app's window is offered once it is there.
+    assert_eq!(names(offered(&mut app, &on)), ["copy"]);
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    let offers = names(offered(&mut app, &on));
+    assert_eq!(offers, ["reopen", "copy", "forget-closed"]);
+
+    let asked = app.run("forget-closed", on.clone(), &[]);
+    let Outcome::Asks { question } = asked else {
+        panic!("{asked:?}");
+    };
+    assert_eq!(question.list, ["Old work"]);
+
+    let before = tabs_of(&server).len();
+    let done = app.run("reopen", on, &[]);
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    assert_eq!(tabs_of(&server).len(), before + 1);
+}
+
+#[test]
+fn a_views_own_menu_in_the_app_is_the_terminals_over_what_the_filter_leaves() {
+    let server = slack_with_a_message();
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
+    app.item("slack", "deploy");
+    let on = |view: &str| Target::View {
+        view: ViewId(view.into()),
+    };
+    let names =
+        |offers: Vec<Offer>| -> Vec<String> { offers.into_iter().map(|o| o.action).collect() };
+    let mut showing = |filter: &str| {
+        native.send(FromNative::Viewing(Some(Viewing {
+            view: "slack".into(),
+            item: None,
+            filter: Some(filter.into()),
+            others: Vec::new(),
+        })));
+        native.settle();
+    };
+    showing("nothing has this");
+    assert!(names(offered(&mut app, &on("slack"))).is_empty());
+    showing("deploy");
+    assert_eq!(names(offered(&mut app, &on("slack"))), ["dismiss-all"]);
+    let dismiss = names(offered(&mut app, &on("notifications")));
+    assert_eq!(dismiss, ["act-on-view"]);
+
+    // Autopilot's own, its Pause an action of the protocol's.
+    let settings = offered(&mut app, &on("autopilot"));
+    assert_eq!(settings[0].choices["act"][0].value, "settings");
+
+    // The settings file, opened in a tab of its own.
+    let file = offered(&mut app, &on("settings"));
+    assert_eq!(
+        file[0].choices["act"][0].words,
+        "Open settings.json in your editor"
+    );
+    let before = tabs_of(&server).len();
+    let done = app.run("act-on-view", on("settings"), &[("act", "edit-file")]);
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    assert_eq!(tabs_of(&server).len(), before + 1);
+}
+
+// Its part closes the window as it runs, when Slack beside it is left.
+#[test]
+fn a_routines_session_opens_from_the_app_with_slack_beside_it() {
+    let server = slack_with_a_message();
+    let routines = server.state.join("routines");
+    std::fs::create_dir_all(&routines).unwrap();
+    let routine = json!({ "id": "r1", "name": "Daily check", "dir": server.home, "when": "",
+        "schedule": { "kind": "once", "at": 4_000_000_000_i64 }, "whenMissed": "onWaking",
+        "prompt": "Check the build.", "model": "", "tools": ["Read"], "paused": false, "session": "sess-1", "sessionDir": server.home, "handled": 0 });
+    std::fs::write(routines.join("r1.json"), routine.to_string()).unwrap();
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
+    let on = Target::Item {
+        view: ViewId("routines".into()),
+        item: app.item("routines", "Daily check"),
+    };
+    native.send(FromNative::Viewing(Some(Viewing {
+        view: "routines".into(),
+        item: None,
+        filter: None,
+        others: vec!["slack".into()],
+    })));
+    native.settle();
+    let before = tabs_of(&server).len();
+    let done = app.run("act-on-item", on, &[("act", "open-session")]);
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    assert_eq!(tabs_of(&server).len(), before + 1);
+}
+
+// Two weeks of notifications: all are listed, and an old one's menu is had
+// by asking.
+#[test]
+fn the_app_lists_every_notification_kept() {
+    let mut server = started();
+    let dir = server.state.join("notifications");
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = switchboard::util::now_ms();
+    let day = jiff::Zoned::now().strftime("%Y-%m-%d").to_string();
+    let kept = |n: i64| {
+        let at = now - n;
+        let item = json!({ "id": format!("n{n}"), "title": format!("Notice number {n}."), "time": at,
+            "target": { "url": "https://example.com/n" } });
+        json!({ "source": "inbox", "id": format!("n{n}"), "at": at, "item": item, "sidebar": "older" })
+    };
+    let entries: Vec<_> = (0..45).rev().map(kept).collect();
+    std::fs::write(dir.join(format!("{day}.json")), json!(entries).to_string()).unwrap();
+    server.restart();
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
+    let on = Target::Item {
+        view: ViewId("notifications".into()),
+        item: app.item("notifications", "Notice number 44."),
+    };
+    let menu = offered(&mut app, &on);
+    assert!(menu.iter().any(|o| o.action == "open-link"), "{menu:?}");
+}
+
+#[test]
+fn a_messages_two_replies_and_a_tabs_menu_in_the_app_are_each_their_own() {
+    let server = slack_with_a_message();
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
+    let on = Target::Item {
+        view: ViewId("slack".into()),
+        item: app.item("slack", "deploy"),
+    };
+    let replies = offered(&mut app, &on).into_iter();
+    let replies: Vec<Offer> = replies.filter(|o| o.action == "reply").collect();
+    assert_eq!(replies.len(), 2);
+    for reply in &replies {
+        let to = reply.choices["to"][0].value.as_str();
+        let done = app.run("reply", on.clone(), &[("to", to)]);
+        assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+        native.wait_text(&reply.words);
+        native.send(crate::native::key("Escape"));
+        native.settle();
+    }
+
+    let tab = Target::Tab {
+        tab: tabs_of(&server)[0].0.clone(),
+    };
+    let menu: Vec<String> = offered(&mut app, &tab)
+        .into_iter()
+        .map(|o| o.action)
+        .collect();
+    for name in ["open-diff", "open-lazygit", "rename-tab", "set-tab-status"] {
+        assert_eq!(menu.iter().filter(|m| *m == name).count(), 1, "{menu:?}");
+    }
+    let done = app.run("rename-tab", tab, &[]);
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    native.wait_text("Rename the tab");
+}
+
+#[test]
+fn a_reminders_menu_in_the_app_is_its_tabs() {
+    let server = TestServer::start_with_settings(r#"{"reminders": true}"#);
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
+    let tab = Target::Tab {
+        tab: tabs_of(&server)[0].0.clone(),
+    };
+    let done = app.run(names::REMIND, tab, &[("when", "2h")]);
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    let on = Target::Item {
+        view: ViewId("reminders".into()),
+        item: app.item("reminders", ""),
+    };
+    let menu: Vec<String> = offered(&mut app, &on)
+        .into_iter()
+        .map(|o| o.action)
+        .collect();
+    for name in ["go-to-tab", "remind-about-tab", "end-tab", "open-diff"] {
+        assert!(menu.iter().any(|m| m == name), "{name}: {menu:?}");
+    }
+}
+
+#[test]
+fn picking_from_an_inbox_menu_in_the_app_marks_it_read_but_dismissing_doesnt() {
+    let (server, linear) = inbox_of_two();
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
+    let on = |item| Target::Item {
+        view: ViewId("inbox".into()),
+        item,
+    };
+    let ben = app.item("inbox", "Ben");
+    let done = app.run("dismiss", on(ben), &[]);
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    let ana = app.item("inbox", "Ana");
+    let done = app.run("open-link", on(ana), &[]);
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    let told = |id: &str| {
+        let seen = linear.seen();
+        let mut updates = seen
+            .iter()
+            .filter(|r| r.query().contains("notificationUpdate"));
+        updates.any(|r| r.json()["variables"]["id"] == id)
+    };
+    let end = common::deadline(Duration::from_secs(10));
+    while !told("n2") {
+        assert!(Instant::now() < end, "marked read in Linear");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!told("n1"), "a dismissed one stays unread in Linear");
+}
+
+#[test]
+fn a_setting_of_your_own_files_is_changed_from_the_apps_menu() {
+    let server = started();
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
+    let on = Target::Item {
+        view: ViewId("settings".into()),
+        item: app.item("settings", "Paired phones"),
+    };
+    let done = app.run("change-setting", on, &[]);
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    native.wait("what it says", |c| !c.boxes.shown.is_empty());
 }

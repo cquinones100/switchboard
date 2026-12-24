@@ -22,6 +22,8 @@
 //!   shows in the side panel, its PDFs whole;
 //! - the address of the page a tab's browser view shows, which the client
 //!   opens in a view of its own: it gets none of the browser view's frames;
+//! - for one that draws mission control's views itself (`own_views`), which
+//!   to open its window on, M-j's and M-o's pickers still sent as above;
 //! - how the workspace's keys are pressed on a Mac (`mac_keys`), the
 //!   palette's commands for its menu bar and its own palette (`commands`), and
 //!   when to open that;
@@ -62,6 +64,7 @@ mod commands;
 mod in_protocol;
 mod mac_keys;
 pub mod notices;
+pub mod own_views;
 mod pictures;
 pub(crate) mod preview;
 pub(crate) mod spotlight;
@@ -174,10 +177,11 @@ pub struct Native {
     /// Whether it is to open its palette once it has the next screen, whose
     /// tab and pane the palette is for.
     opens_palette: bool,
+    own_views: own_views::OwnViews,
 }
 
 /// A native client as an upgrade hands it on.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Handed {
     /// The version it speaks.
     pub version: u32,
@@ -200,14 +204,19 @@ pub struct Handed {
     /// Whether it shows files in its Quick Look.
     #[serde(default)]
     pub quick_look: bool,
+    /// Whether it draws mission control's views itself, and the one it has
+    /// in front.
+    #[serde(default)]
+    pub own_views: own_views::OwnViews,
 }
 
 impl Handed {
     /// One attaching, holding nothing.
-    pub(super) fn new(version: u32, quick_look: bool) -> Handed {
+    pub(super) fn new(version: u32, quick_look: bool, own_views: bool) -> Handed {
         Handed {
             version,
             quick_look,
+            own_views: own_views::OwnViews::new(own_views),
             ..Handed::default()
         }
     }
@@ -269,6 +278,7 @@ impl Native {
             notices: handed.notices,
             behind: handed.behind,
             quick_look: handed.quick_look,
+            own_views: handed.own_views,
             ..Native::default()
         }))
     }
@@ -294,6 +304,7 @@ impl Native {
             notices: self.notices,
             behind: self.behind,
             quick_look: self.quick_look,
+            own_views: self.own_views.clone(),
         }
     }
 
@@ -621,6 +632,9 @@ impl Server {
             return;
         }
         let input = match sent {
+            FromNative::Key(key) if self.own_views_take(id, key.normalized()) => return,
+            FromNative::Viewing(now) => return self.native_viewing(id, now),
+            FromNative::ClosedViews {} => return self.own_views_closed(id),
             FromNative::Key(key) => Input::Key(key.normalized()),
             FromNative::Program(key) => return self.native_program_key(id, key.normalized()),
             FromNative::Mouse(m) => return self.native_mouse(id, m),

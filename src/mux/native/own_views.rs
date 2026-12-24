@@ -1,0 +1,455 @@
+//! Mission control in a window the client draws itself, from the views the
+//! core protocol sends (src/mux/frontends/views.rs), for a native client that
+//! said it does as it attached: the macOS app. The server opens nothing of
+//! its own for it but M-j's and M-o's pickers. It tells the client which view
+//! to open on, wherever mission control opens, and the client says which view
+//! it has in front, so the session's places (src/mux/trail.rs) hold a view
+//! left there as they do one a terminal shows.
+//!
+//! What is typed in that window is the client's, but for the workspace's own
+//! keys, which come here (`own_views_take`) and do what they do in mission
+//! control: go to a tab, back and forward, the notifications.
+
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+
+use super::wire::{ToNative, Viewing};
+use crate::day::{calendar_view, slack_view};
+use crate::extras::commands::NOTIFICATIONS;
+use crate::items::Item;
+use crate::mission::grid::TABS;
+use crate::mission::mission_view::{self, MissionView};
+use crate::mission::slack_board;
+use crate::mission::views::{self, View};
+use crate::mission::{NoticeLook, Opening, ViewId, history};
+use crate::mux::input::Key;
+use crate::mux::keys::Action;
+use crate::mux::proto::ServerMsg;
+use crate::mux::server::{Client, ClientId, Server};
+use crate::mux::trail::Left;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct OwnViews {
+    draws: bool,
+    /// Its window is open, in front or behind the workspace's.
+    #[serde(default)]
+    open: bool,
+    /// What it has in front.
+    viewing: Option<Viewing>,
+    /// That view as a place of its session's: its slug, and how it stands.
+    #[serde(default)]
+    place: Option<(String, Left)>,
+    /// The Slack messages it has shown since it came to that view.
+    #[serde(skip)]
+    slack: HashMap<String, Item>,
+}
+
+impl OwnViews {
+    pub fn new(draws: bool) -> OwnViews {
+        OwnViews {
+            draws,
+            ..OwnViews::default()
+        }
+    }
+}
+
+impl Client {
+    /// The view a client that draws its own has in front, as a place of its
+    /// session's.
+    pub(in crate::mux) fn own_place(&self) -> Option<&(String, Left)> {
+        self.native.as_ref()?.own_views.place.as_ref()
+    }
+}
+
+impl Server {
+    fn own_views(&mut self, id: ClientId) -> Option<&mut OwnViews> {
+        let native = self.clients.get_mut(&id)?.native.as_mut()?;
+        Some(&mut native.own_views).filter(|v| v.draws)
+    }
+
+    fn tell_native(&self, id: ClientId, told: ToNative) {
+        if let Some(c) = self.clients.get(&id) {
+            let _ = c.tx.send(ServerMsg::Native(told));
+        }
+    }
+
+    /// Has a client that draws the views itself open its window on the one
+    /// asked for, as it was `left`; whether it is one, and this isn't a
+    /// picker. A view that is off opens the tabs, as in a terminal.
+    pub(crate) fn opens_own_view(&mut self, id: ClientId, how: &Opening, left: &Left) -> bool {
+        if self.own_views(id).is_none() {
+            return false;
+        }
+        let view = match how {
+            // The server's to draw, in a window that takes the keys from the
+            // client's own, which stays behind it.
+            Opening::Picker(_) => {
+                self.native_viewing(id, None);
+                return false;
+            }
+            Opening::Tabs => TABS.to_string(),
+            Opening::Settings => crate::mission::settings_view::ID.key().to_string(),
+            Opening::View(slug) => self.key_of_slug(slug),
+        };
+        let item = left.item.as_deref();
+        let item = item.map(|item| self.stands_for(&view, item, left.occurrence));
+        let filter = left.filter.clone();
+        let others = Vec::new();
+        let open = Viewing {
+            view,
+            item,
+            filter,
+            others,
+        };
+        self.tell_native(id, ToNative::OpenView(open.clone()));
+        self.native_viewing(id, Some(open));
+        true
+    }
+
+    /// Closes the window of a client that has a view of its own in front;
+    /// whether it had.
+    pub(crate) fn close_own_views(&mut self, id: ClientId) -> bool {
+        let Some(own) = self.own_views(id) else {
+            return false;
+        };
+        let Some(was) = own.viewing.take() else {
+            return false;
+        };
+        own.place = None;
+        self.left_own_views(id, &was, None);
+        self.own_views_closed(id);
+        self.tell_native(id, ToNative::CloseViews {});
+        true
+    }
+
+    /// A client that draws its own views, the one last used.
+    pub(in crate::mux) fn draws_own_views(&self) -> Option<ClientId> {
+        let clients = self.clients.values();
+        let draws = |c: &&Client| c.native.as_ref().is_some_and(|n| n.own_views.draws);
+        clients
+            .filter(draws)
+            .max_by_key(|c| c.activity)
+            .map(|c| c.id)
+    }
+
+    /// Whether a client that draws its own views has its window open, in
+    /// front or behind the workspace's, which the ⊞ there shows.
+    pub(crate) fn own_views_open(&self, id: ClientId) -> bool {
+        let native = self.clients.get(&id).and_then(|c| c.native.as_ref());
+        native.is_some_and(|n| n.own_views.open)
+    }
+
+    fn own_views_are(&mut self, id: ClientId, open: bool) {
+        let Some(own) = self.own_views(id).filter(|own| own.open != open) else {
+            return;
+        };
+        own.open = open;
+        if let Some(c) = self.clients.get_mut(&id) {
+            c.dirty = true;
+        }
+    }
+
+    pub(super) fn own_views_closed(&mut self, id: ClientId) {
+        self.own_views_are(id, false);
+    }
+
+    /// The view a client that draws its own has in front, none on the
+    /// workspace's window.
+    pub(crate) fn own_view_in_front(&self, id: ClientId) -> Option<&str> {
+        let native = self.clients.get(&id)?.native.as_ref()?;
+        Some(&native.own_views.viewing.as_ref()?.view)
+    }
+
+    /// That view as the client shows it, unless it is the tabs, with the
+    /// chosen row's place: for the commands that read the view in front.
+    pub(crate) fn own_view_shown(&mut self, id: ClientId) -> Option<(View, Option<usize>)> {
+        let now = self.own_views(id)?.viewing.clone()?;
+        let shown = self.view_now(&now.view)?;
+        let view = self.as_filtered(id, &shown);
+        let mut items = view.data.items.iter();
+        let chosen = items.position(|i| Some(history::own_id(i)) == now.item);
+        Some((view, chosen))
+    }
+
+    /// The filter a client that draws its own views has on one, none when it
+    /// isn't the one in front there.
+    fn filter_on(&self, id: ClientId, view: &View) -> &str {
+        let native = self.clients.get(&id).and_then(|c| c.native.as_ref());
+        let now = native.and_then(|n| n.own_views.viewing.as_ref());
+        let now = now.filter(|now| now.view == view.key());
+        now.and_then(|now| now.filter.as_deref())
+            .unwrap_or_default()
+    }
+
+    pub(in crate::mux) fn is_filtered(&self, id: ClientId, view: &View) -> bool {
+        !self.filter_on(id, view).trim().is_empty()
+    }
+
+    /// A view as a client that draws its own has it filtered.
+    pub(in crate::mux) fn as_filtered(&self, id: ClientId, view: &View) -> View {
+        views::shown(view, self.filter_on(id, view), None, &Default::default())
+    }
+
+    /// Keeps up to date what the clients that draw their own views show, as
+    /// drawing a view does.
+    pub(in crate::mux) fn own_views_kept(&mut self) {
+        let natives = self.clients.values().filter_map(|c| c.native.as_ref());
+        let shown: Vec<&'static dyn MissionView> = natives
+            .filter_map(|n| n.own_views.viewing.as_ref())
+            .flat_map(Viewing::views)
+            .filter_map(own_of)
+            .collect();
+        for view in shown {
+            view.while_shown(self);
+        }
+        let ids: Vec<ClientId> = self.clients.keys().copied().collect();
+        for id in ids {
+            self.slack_shown(id);
+        }
+    }
+
+    /// What a client showed is seen once it shows something else: Slack's
+    /// messages as the view is left, and the Calendar whole, as a key moves
+    /// in it or leaves it.
+    fn left_own_views(&mut self, id: ClientId, was: &Viewing, now: Option<&Viewing>) {
+        let is_whole = was.others.is_empty() && was.filter.is_none();
+        let has_left = now.is_none_or(|now| now.view != was.view);
+        let used = has_left || was.item.is_some();
+        if was.view == calendar_view::ID.key() && is_whole && used {
+            calendar_view::looked_at(self);
+        }
+        let slack = slack_view::ID.key();
+        let shows = |v: &Viewing| v.views().any(|view| view == slack);
+        if shows(was) && !now.is_some_and(shows) {
+            let own = self.own_views(id);
+            let seen = own.map(|own| std::mem::take(&mut own.slack));
+            let seen = seen.unwrap_or_default();
+            // Those a filter hid, or that came since, are still new.
+            let all = self.slack_messages("");
+            let has_seen_all = !all.is_empty() && all.iter().all(|m| seen.contains_key(&m.id));
+            let only = (!has_seen_all).then(|| seen.into_values().collect());
+            self.with(|p: &mut crate::day::Day, ctx| p.slack_left(ctx, only));
+        }
+    }
+
+    /// Keeps which of Slack's messages a client that shows its view has
+    /// shown.
+    fn slack_shown(&mut self, id: ClientId) {
+        let own = self.own_views(id);
+        let Some(now) = own.and_then(|own| own.viewing.clone()) else {
+            return;
+        };
+        let slack = slack_view::ID.key();
+        if !now.views().any(|view| view == slack) {
+            return;
+        }
+        // The filter is the view in front's alone.
+        let filter = now.filter.filter(|_| now.view == slack);
+        let shown = self.slack_messages(&filter.unwrap_or_default());
+        if let Some(own) = self.own_views(id) {
+            own.slack
+                .extend(shown.into_iter().map(|m| (m.id.clone(), m)));
+        }
+    }
+
+    /// The messages of the Slack view's rows that a filter leaves.
+    fn slack_messages(&mut self, filter: &str) -> Vec<Item> {
+        let Some(slack) = self.view_now(slack_view::ID.key()) else {
+            return Vec::new();
+        };
+        let shown = views::shown(&slack, filter, None, &Default::default());
+        let rows = shown.data.items.iter().filter(|i| !views::is_header(i));
+        rows.flat_map(slack_board::members).collect()
+    }
+
+    /// A client an upgrade handed over is still on the view it had in
+    /// front, which its session's trail comes without: no visit.
+    pub(in crate::mux) fn own_place_taken_up(&mut self, id: ClientId) {
+        let Some(c) = self.clients.get_mut(&id) else {
+            return;
+        };
+        let Some((view, left)) = c.own_place().cloned() else {
+            return;
+        };
+        c.trail_view = Some(view.clone());
+        let session = c.session.clone();
+        if let Some(s) = self.session_mut(&session) {
+            s.trail.set_view(Some(view.clone()));
+            s.trail.keep_left(&view, Some(left));
+        }
+    }
+
+    /// The views that stay while shown with nothing in them
+    /// (`MissionView::stays_while_shown`), of those the clients show.
+    pub(in crate::mux) fn own_views_staying(&self) -> Vec<ViewId> {
+        let natives = self.clients.values().filter_map(|c| c.native.as_ref());
+        natives
+            .filter_map(|n| n.own_views.viewing.as_ref())
+            .flat_map(Viewing::views)
+            .filter_map(own_of)
+            .filter(|own| own.stays_while_shown())
+            .map(|own| own.id())
+            .collect()
+    }
+
+    /// What the client has in front now: a view is a place of its session's
+    /// while it is, and going to one asks its source again.
+    pub(super) fn native_viewing(&mut self, id: ClientId, now: Option<Viewing>) {
+        let Some(own) = self.own_views(id) else {
+            return;
+        };
+        if own.viewing == now {
+            return;
+        }
+        let was = std::mem::replace(&mut own.viewing, now.clone());
+        if now.is_some() {
+            self.own_views_are(id, true);
+        }
+        if let Some(was) = &was {
+            self.left_own_views(id, was, now.as_ref());
+        }
+        let had: Vec<&str> = was.iter().flat_map(Viewing::views).collect();
+        let shows = now.iter().flat_map(Viewing::views);
+        for view in shows.filter(|v| !had.contains(v)).filter_map(own_of) {
+            view.came_to(self);
+        }
+        if let Some(now) = &now
+            && was.is_none_or(|was| was.view != now.view)
+        {
+            let title = own_of(&now.view).map_or("Tabs", |own| own.title());
+            self.part_mut::<crate::usage::Usage>().count_view(title);
+        }
+        self.slack_shown(id);
+        let place = now.map(|now| {
+            let (item, occurrence) = now.item.as_deref().map(history::item_of).unzip();
+            let left = Left {
+                item: item.map(str::to_string),
+                occurrence: occurrence.flatten(),
+                filter: now.filter,
+                ..Left::default()
+            };
+            (self.slug_of_key(&now.view), left)
+        });
+        if let Some(own) = self.own_views(id) {
+            own.place = place;
+        }
+        self.trail_sync(id);
+    }
+
+    /// Takes a key typed over a view the client draws, whose own keys never
+    /// come; whether there is one. What isn't one of the workspace's was
+    /// typed in a box over its window, when one is there.
+    pub(super) fn own_views_take(&mut self, id: ClientId, key: Key) -> bool {
+        if self.own_view_in_front(id).is_none() {
+            return false;
+        }
+        let boxes = self.clients.get(&id).map(|c| c.overlays.main());
+        let has_box = boxes.is_some_and(|boxes| !boxes.is_empty());
+        let bound = self.bindings.root.get(&key).cloned();
+        match bound {
+            Some(Action::SelectTab(n)) => {
+                self.close_own_views(id);
+                self.select_tab_key(id, n);
+                self.leaves_own_view(id);
+            }
+            Some(a @ (Action::TabBack | Action::TabForward | Action::LastTab)) => self.act(id, a),
+            Some(a @ (Action::MissionControl | Action::Palette)) => self.act(id, a),
+            Some(a) if a == Action::part(NOTIFICATIONS) => {
+                self.part_mut::<crate::usage::Usage>()
+                    .count_key(&key.notation());
+                self.close_own_views(id);
+                self.leaves_own_view(id);
+                self.act(id, a);
+            }
+            _ => return !has_box,
+        }
+        true
+    }
+
+    /// The session is on its tab again, where going to it changed nothing.
+    pub(crate) fn leaves_own_view(&mut self, id: ClientId) {
+        if let Some(session) = self.clients.get(&id).map(|c| c.session.clone()) {
+            self.trail_view_is(&session, None, false);
+        }
+    }
+
+    /// One view, when it is on; one that stays while shown too, which opens
+    /// with nothing in it. No other view is read, since a part may close or
+    /// open the window as it runs, when its own view can't be.
+    fn view_now(&mut self, key: &str) -> Option<View> {
+        let Some(own) = own_of(key) else {
+            return self.plugins_view(|v| v.key() == key);
+        };
+        let kept = [own.id()];
+        let asking = mission_view::Asking {
+            picker: false,
+            kept: &kept,
+            look: &NoticeLook::every(usize::MAX),
+            landing: Default::default(),
+            work_map: Default::default(),
+        };
+        let data = own.data(self, &asking)?;
+        Some(View {
+            id: own.id(),
+            title: own.title().to_string(),
+            loaded: views::loaded(&data),
+            data,
+        })
+    }
+
+    fn plugins_view(&self, is_it: impl Fn(&View) -> bool) -> Option<View> {
+        let plugins = self.part::<crate::usage::Usage>().plugin_views();
+        let views = plugins.into_iter().map(|p| View {
+            id: ViewId::plugin(&p.name),
+            title: p.title,
+            data: p.data,
+            loaded: p.loaded,
+        });
+        views.into_iter().find(is_it)
+    }
+
+    fn key_of_slug(&mut self, slug: &str) -> String {
+        let mut all = mission_view::all().iter();
+        let shown = match all.find(|own| own.id().slug() == slug) {
+            Some(own) => self.view_now(own.id().key()),
+            None => self.plugins_view(|v| v.slug() == slug),
+        };
+        shown.map_or_else(|| TABS.to_string(), |v| v.key())
+    }
+
+    /// A plugin's view is named by what it answers, so it is looked for
+    /// among those shown.
+    fn slug_of_key(&mut self, key: &str) -> String {
+        if let Some(own) = own_of(key) {
+            return own.id().slug();
+        }
+        let shown = self.plugins_view(|v| v.key() == key);
+        shown.map_or_else(|| key.to_string(), |v| v.slug())
+    }
+
+    /// The row of a view that stands for an item, by the id the client has
+    /// it by: a Slack message's is its thread's.
+    fn stands_for(&mut self, view: &str, item: &str, occurrence: Option<i64>) -> String {
+        let shown = self.view_now(view);
+        let items = shown.map(|v| v.data.items).unwrap_or_default();
+        let is_it = |i: &&Item| own_of(view).map_or(i.id == item, |own| own.stands_for(i, item));
+        let same = |i: &&Item| is_it(i) && history::occurrence_of(i) == occurrence;
+        let row = items.iter().find(same).or_else(|| items.iter().find(is_it));
+        row.map_or_else(|| item.to_string(), history::own_id)
+    }
+}
+
+impl Viewing {
+    /// The views shown, the one in front first.
+    fn views(&self) -> impl Iterator<Item = &str> {
+        let others = self.others.iter().map(String::as_str);
+        std::iter::once(self.view.as_str()).chain(others)
+    }
+}
+
+/// A view but a plugin's, by its key.
+fn own_of(key: &str) -> Option<&'static dyn MissionView> {
+    let mut all = mission_view::all().iter().copied();
+    all.find(|own| own.id().key() == key)
+}

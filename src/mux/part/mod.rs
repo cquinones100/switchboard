@@ -532,6 +532,15 @@ pub trait Ctx {
     fn calendar_needs_tab(&mut self) -> bool;
     /// The current pane of a client's session.
     fn current_pane(&self, id: ClientId) -> Option<PaneId>;
+    /// The view a client that draws mission control itself has in front
+    /// (src/mux/native/own_views.rs).
+    fn own_view_in_front(&self, client: ClientId) -> Option<&str>;
+    /// That view as it is shown there, but for the tabs, and the chosen
+    /// row's place.
+    fn own_view_shown(
+        &mut self,
+        client: ClientId,
+    ) -> Option<(crate::mission::views::View, Option<usize>)>;
     /// What the last action did, in mission control's footer when it is
     /// open, else in a box.
     fn mission_note(&mut self, client: ClientId, note: String);

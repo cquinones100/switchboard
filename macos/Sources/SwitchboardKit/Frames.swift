@@ -91,6 +91,8 @@ public enum Frames {
         if let preview = native.Preview { return .preview(files: preview.files) }
         if let spotlight = native.Spotlight { return .spotlight(on: spotlight.on) }
         if native.TabsChanged != nil { return .tabsChanged }
+        if let viewing = native.OpenView { return .openView(viewing) }
+        if native.CloseViews != nil { return .closeViews }
         if let boxes = native.Boxes { return .boxes(boxes) }
         if let mission = native.Mission { return .mission(mission) }
         return .other
@@ -123,6 +125,8 @@ public enum Frames {
             let Preview: Preview?
             let Spotlight: Spotlight?
             let TabsChanged: Empty?
+            let OpenView: Viewing?
+            let CloseViews: Empty?
             let Boxes: SwitchboardKit.Boxes?
             let Mission: SwitchboardKit.Mission?
         }

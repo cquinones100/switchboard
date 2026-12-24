@@ -26,6 +26,10 @@ final class Actions {
         let welcomed: () -> Void
         /// The server speaks another version.
         let end: (Connection.End) -> Void
+        /// Mission control closes: something goes to a tab.
+        let leaveMission: () -> Void
+        /// What mission control shows has changed.
+        let partsChanged: (Core.Parts) -> Void
     }
 
     private let outside: Outside
@@ -97,6 +101,10 @@ final class Actions {
         if isLost { say(CoreClient.lost, isWrong: true) }
     }
 
+    /// How many times the server has answered, each on a connection of its own.
+    private(set) var connections = 0
+    private weak var welcomed: CoreClient?
+
     private func open() {
         guard let server else { return }
         client = CoreClient(
@@ -144,10 +152,12 @@ final class Actions {
                 said.jobs = client?.underWay ?? []
                 drawSaid()
             }
-            if client?.welcome != nil {
+            if let client, client.welcome != nil {
+                if client !== welcomed { (welcomed, connections) = (client, connections + 1) }
                 delay = Self.shortest
                 outside.welcomed()
             }
+            if let parts = client?.parts, parts.hasViews { outside.partsChanged(parts) }
             updatePalette()
             askOffers()
         case .ask(let question):
@@ -168,6 +178,7 @@ final class Actions {
     private func take(_ done: Core.Done) {
         if let text = done.copy { copy(text) }
         if let words = done.say ?? (done.copy == nil ? nil : "Copied") { say(words, isWrong: false) }
+        if done.go != nil { outside.leaveMission() }
         switch done.go {
         case .tab(let tab): outside.send(.open(tab: tab))
         case .pane(let pane):
@@ -183,7 +194,7 @@ final class Actions {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
-    private func say(_ words: String, isWrong: Bool) {
+    func say(_ words: String, isWrong: Bool) {
         let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
         if words.isEmpty { return }
         said.line = Said.Line(words: words, isWrong: isWrong)
@@ -390,6 +401,44 @@ final class Actions {
             }
         case .command(let command): run(command, at: now.place)
         }
+    }
+
+    // MARK: What mission control asks for
+
+    /// What can be done to each of these now, in their order; nothing while
+    /// the server isn't answering.
+    func offers(on targets: [Core.Target], _ answer: @escaping ([OptionsMenu.Option]) -> Void) {
+        guard let client, client.welcome != nil else { return answer([]) }
+        var known: [Core.Target: [Core.Offer]] = [:]
+        if targets.isEmpty { return answer([]) }
+        for target in targets {
+            client.offers(on: target) { offers in
+                known[target] = offers
+                guard known.count == targets.count else { return }
+                answer(targets.flatMap { OptionsMenu.Option.offered(known[$0] ?? [], on: $0) })
+            }
+        }
+    }
+
+    /// Asks for a PR or a ticket whole.
+    func whole(_ target: Core.Target, _ answer: @escaping (Core.Reply) -> Void) {
+        switch target {
+        case .pr(let pr): client?.whole(.pr(pr), answer)
+        case .ticket(let ticket): client?.whole(.ticket(ticket), answer)
+        default: break
+        }
+    }
+
+    /// Does what was offered, asking first for what it needs.
+    func take(_ offer: Core.Offer, on target: Core.Target) {
+        guard let client else { return say(Self.notAnswering, isWrong: true) }
+        let action = client.actions.first { $0.name == offer.action && $0.on == target.kind }
+        guard let action, !action.needs.isEmpty else {
+            // A menu's option is told from another of its name by its choice.
+            let given = offer.choices.mapValues { $0.prefix(1).map(\.value) }
+            return client.run(offer.action, on: target, given: given)
+        }
+        show(ActionForm(action, on: target, choices: offer.choices), for: nil)
     }
 
     /// Says which of the server's commands runs, just before it does.

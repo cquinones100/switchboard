@@ -5,7 +5,8 @@ import SwitchboardKit
 
 /// The app: a window attached to the workspace's server, which it starts
 /// when none runs, or saying why it isn't, and mission control's window while
-/// it is open. Closing the first quits the app and leaves the server running.
+/// it is open (`missionControl`; `mission` is the one the server draws for
+/// M-j's and M-o's pickers). Closing the first quits the app and leaves the server running.
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 1232, height: 826),
@@ -18,15 +19,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         pictures: pictures, typing: workspace.typing,
         painter: { [unowned self] in workspace.cellPainter },
         open: { [weak self] in if WebLink.url($0.absoluteString) != nil { self?.server?.open($0, from: nil) } })
+    private lazy var missionControl: MissionControlWindow = MissionControlWindow(
+        MissionControlWindow.Outside(
+            send: { [weak self] in self?.connection?.send($0) }, actions: actions,
+            keys: { [unowned self] in workspace.typing.keys() },
+            showWorkspace: { [weak self] in self?.window.makeKeyAndOrderFront(nil) },
+            openLink: { [weak self] in if WebLink.url($0.absoluteString) != nil { self?.server?.open($0, from: nil) } }),
+        pictures: pictures)
     /// What goes over the core protocol.
-    private lazy var actions = Actions(
+    private lazy var actions: Actions = Actions(
         Actions.Outside(
-            send: { [weak self] in self?.connection?.send($0) },
+            send: { [weak self] in self?.send($0) },
             openLink: { [weak self] in if WebLink.url($0.absoluteString) != nil { self?.server?.open($0, from: nil) } },
             show: { [weak self] in self?.preview($0) },
             window: { [unowned self] in overWindow },
             welcomed: { [weak self] in self?.welcomed() },
-            end: { [weak self] in self?.end($0) }))
+            end: { [weak self] in self?.end($0) },
+            leaveMission: { [weak self] in self?.missionControl.close() },
+            partsChanged: { [weak self] in self?.missionControl.hold($0) }))
+    /// When a command was last run.
+    private var lastRun = Date.distantPast
     /// The boxes up, and mission control, as last said.
     private var boxes: Boxes?
     private var shownMission: Mission?
@@ -61,9 +73,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         UserDefaults.standard.register(defaults: ["ApplePressAndHoldEnabled": false])
         NSApp.mainMenu = menuBar.menu
         NSApp.helpMenu = menuBar.helpMenu
-        menuBar.run = { [weak self] in self?.connection?.send(.run($0)) }
+        menuBar.run = { [weak self] in self?.send(.run($0)) }
         menuBar.openPalette = { [weak self] in self?.actions.openPalette() }
         mission.resized = { [weak self] in self?.actions.layOut() }
+        mission.tookKeys = { [weak self] in self?.missionControl.leave() }
         mission.closing = { [weak self] in self?.actions.leave($0) }
         menuBar.opening = { [weak self] in self?.connection?.send(.commands) }
         window.title = "Switchboard"
@@ -126,6 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func open(tab: Int) {
+        missionControl.close()
         bringForward()
         connection?.send(.open(tab: tab))
     }
@@ -183,6 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationWillTerminate(_ notification: Notification) { notifications.letGo() }
 
     func windowDidBecomeKey(_ notification: Notification) {
+        missionControl.leave()
         if window.contentView === workspace { connection?.send(.front(.main)) }
     }
 
@@ -190,7 +205,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// The window what the app opens itself goes over.
     private var overWindow: NSWindow {
-        guard let mission = mission.shown, !window.isKeyWindow else { return window }
+        if window.isKeyWindow { return window }
+        if let own = missionControl.inFront { return own }
+        guard let mission = mission.shown else { return window }
         return mission.isKeyWindow || boxes?.front == .mission ? mission : window
     }
 
@@ -223,6 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         take(.off)
         (boxes, shownMission) = (nil, nil)
         mission.close()
+        missionControl.closed()
         // Which may have a last word to say, over the window left.
         actions.stop()
         // A question's sheet would cover the button.
@@ -286,6 +304,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case .commands(let commands):
             actions.commands = commands
             return menuBar.show(commands, keys: KeyTable.current)
+        case .openView(let viewing): return missionControl.open(viewing)
+        case .closeViews: return missionControl.closed()
         case .notice(let notice): return notifications.show(notice)
         case .waiting(let now): return take(now)
         case .mission(let now):
@@ -296,7 +316,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             boxes = now
             workspace.take(message)
             showMission()
-            if now.front != before { bringToFront(now.front) }
+            // One a command or an option just run opened is over the workspace.
+            let asked = max(lastRun, missionControl.lastTaken)
+            let isNew = !now.shown.isEmpty && asked.timeIntervalSinceNow > -2
+            if now.front != before || (isNew && missionControl.inFront != nil) {
+                bringToFront(now.front)
+            }
             return
         case .keys:
             workspace.take(message)
@@ -334,6 +359,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func showMission() {
         mission.show(shownMission, theme: workspace.cellPainter.theme)
         mission.show(boxes)
+    }
+
+    private func send(_ message: ToServer) {
+        // The menu of what is chosen in the app's own window is the app's.
+        if case .run("context-menu") = message, missionControl.inFront != nil {
+            return missionControl.press(Key(.function(10), Mods(shift: true)))
+        }
+        if case .run = message { lastRun = .now }
+        connection?.send(message)
     }
 
     private func bringToFront(_ name: WindowName) {

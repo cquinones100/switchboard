@@ -149,13 +149,11 @@ impl MissionView for CalendarView {
     /// looked at: what it shows is seen. Its cell among several views
     /// leaves events out, so isn't the whole day looked at.
     fn keyed(&self, s: &mut Server, m: &Mission) {
-        let looked = m.grid.is_none()
+        let is_whole = m.grid.is_none()
             && m.calendar_day.is_none()
-            && m.filter.as_ref().is_none_or(|f| f.typed().is_empty())
-            && settings::is_on(settings::Key::CALENDAR_CHANGES)
-            && s.part::<Notices>().list.contains_key("calendar");
-        if looked {
-            s.with(|p: &mut Day, ctx| p.calendar_looked_at(ctx));
+            && m.filter.as_ref().is_none_or(|f| f.typed().is_empty());
+        if is_whole {
+            looked_at(s);
         }
     }
 
@@ -299,6 +297,15 @@ impl MissionView for CalendarView {
         };
         step_day(s, client, m, by);
         true
+    }
+}
+
+/// It was looked at whole, on today: its changes are seen.
+pub(crate) fn looked_at(s: &mut Server) {
+    let looked = settings::is_on(settings::Key::CALENDAR_CHANGES)
+        && s.part::<Notices>().list.contains_key("calendar");
+    if looked {
+        s.with(|p: &mut Day, ctx| p.calendar_looked_at(ctx));
     }
 }
 

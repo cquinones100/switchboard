@@ -141,6 +141,10 @@ impl MissionView for CiView {
         }
     }
 
+    fn menu_in_the_app(&self, s: &Server, item: &Item, list: Vec<Choice>) -> Vec<Choice> {
+        every_check(item, list, &|item| s.item_choices(&ID, item, &[]))
+    }
+
     fn item_choices(&self, item: &Item, ctx: &Ctx<'_>) -> Vec<Choice> {
         let mut out = Vec::new();
         let ci = &item.data["ci"];
@@ -259,6 +263,46 @@ impl MissionView for CiView {
     fn key(&self, _s: &mut Server, _client: ClientId, m: &mut Mission, k: Key) -> bool {
         ci_key(m, k)
     }
+}
+
+/// A PR's menu with each failed check's log and page, named, where a terminal
+/// has `j` and `k` choose the check first: `list` its menu for the first,
+/// `menu_of` the menu of the item for one of them.
+fn every_check(
+    item: &Item,
+    mut list: Vec<Choice>,
+    menu_of: &dyn Fn(&Item) -> Vec<Choice>,
+) -> Vec<Choice> {
+    let checks = views::ci_checks(item).len();
+    if checks < 2 {
+        return list;
+    }
+    let about = |item: &Item, path: &str| text(&item.data["ci"], path).to_string();
+    let is_a_checks = |c: &Choice, page: &str| match &c.act {
+        Do::ReadLog { .. } => true,
+        Do::Open(url) => url == page,
+        _ => false,
+    };
+    let first = about(&with_check(item.clone(), 0), "/check/url");
+    let at = list.iter().position(|c| is_a_checks(c, &first));
+    let at = at.unwrap_or(list.len());
+    list.retain(|c| !is_a_checks(c, &first));
+    let mut each = Vec::new();
+    for n in 0..checks {
+        let item = with_check(item.clone(), n);
+        let (page, name) = (about(&item, "/check/url"), about(&item, "/jobName"));
+        for mut c in menu_of(&item) {
+            if !is_a_checks(&c, &page) {
+                continue;
+            }
+            if matches!(c.act, Do::Open(_)) {
+                c.label = format!("Open the failing check ({name}) in the browser");
+            }
+            each.push(c);
+        }
+    }
+    list.splice(at..at, each);
+    list
 }
 
 /// Chooses the chosen CI item's failed check `n`, or its own row with
@@ -995,6 +1039,14 @@ pub(crate) mod tests {
         let second = acts(with_check(item, 1));
         assert!(!second.iter().any(|a| matches!(a, Do::ReadLog { .. })));
         assert!(second.contains(&Do::Open("https://ci.example/2".into())));
+
+        // The app, which chooses no check, offers each one's.
+        let menu_of = |item: &Item| choices::item_choices(&ID, item, &[], &ctx);
+        let item = m.snap.views[0].data.items[1].clone();
+        let menu = every_check(&item, menu_of(&with_check(item.clone(), 0)), &menu_of);
+        for act in first.iter().chain(&second) {
+            assert_eq!(menu.iter().filter(|c| c.act == *act).count(), 1, "{act:?}");
+        }
     }
 
     /// The CI view as the source and `views::ci_sections` give it: #27

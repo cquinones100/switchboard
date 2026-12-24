@@ -181,6 +181,11 @@ impl MissionView for SettingsView {
         vec![(format!("Open {file} in your editor"), EDIT_FILE)]
     }
 
+    // The settings file there: a row kept in another has its own menu's.
+    fn acts_in_the_app(&self, act: &str) -> bool {
+        act == EDIT_FILE
+    }
+
     fn view_act(&self, s: &mut Server, client: ClientId, act: &str) {
         if act != EDIT_FILE {
             return;

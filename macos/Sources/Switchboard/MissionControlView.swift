@@ -1,0 +1,612 @@
+import SwiftUI
+import SwitchboardKit
+
+/// Mission control (boards 249 and 250): the list of views, and the view in
+/// front, or several at once. It says what the mouse does; what is chosen and
+/// what has the keys are the model's.
+struct MissionControlView: View {
+    enum Act {
+        case show(Core.ViewId)
+        case press(row: String, in: Core.ViewId)
+        case rowMenu(row: String, in: Core.ViewId)
+        case itemMenu
+        case viewMenu(Core.ViewId)
+        case filter, read
+        case scroll(Int)
+        case fits(last: Int, rows: Int)
+        /// How many rows the list has room for.
+        case rows(Int)
+        case views(Double)
+        case list(Double)
+        case open(URL)
+    }
+
+    @ObservedObject var model: MissionControlModel
+    let pictures: Pictures
+    let act: (Act) -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let control = model.control
+        // How long ago each thing was goes on by itself.
+        TimelineView(.everyMinute) { _ in
+            HStack(spacing: 0) {
+                SourceList(control: control, act: act).frame(width: control.widths.views)
+                Edge(width: control.widths.views) { act(.views($0)) }
+                VStack(spacing: 0) {
+                    ViewBar(control: control, act: act)
+                    Divider()
+                    if let several = control.several { cells(several) } else { alone }
+                    Divider()
+                    foot
+                }
+            }
+        }
+        .font(.system(size: 13))
+        .background(Color(nsColor: .windowBackgroundColor))
+        .environment(\.look, Look(theme: scheme == .dark ? .dark : .light))
+        .environment(\.openURL, OpenURLAction { url in
+            act(.open(url))
+            return .handled
+        })
+        .ignoresSafeArea()
+    }
+
+    @ViewBuilder private var alone: some View {
+        let (control, view) = (model.control, model.control.front)
+        if control.canFilter(view) {
+            ViewItems(control: control, view: view, act: act)
+        } else {
+            HStack(spacing: 0) {
+                ViewItems(control: control, view: view, act: act)
+                    .frame(width: control.reading == nil ? nil : control.widths.list(view))
+                if control.reading != nil {
+                    Edge(width: control.widths.list(view)) { act(.list($0)) }
+                    ReadingPane(
+                        reply: model.read, scroll: control.beside, hasKeys: control.focus == .beside,
+                        pictures: pictures, act: act
+                    )
+                    .id(control.reading)
+                }
+            }
+        }
+    }
+
+    private func cells(_ several: MissionControl.Several) -> some View {
+        HStack(spacing: 1) {
+            ForEach(several.columns, id: \.self) { column in
+                VStack(spacing: 1) { ForEach(column, id: \.self) { cell($0) } }
+            }
+        }
+        .background(.separator)
+    }
+
+    private func cell(_ view: Core.ViewId) -> some View {
+        let control = model.control
+        let isFront = control.front == view
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(control.title(of: view)).fontWeight(.semibold)
+                    .foregroundStyle(isFront ? Color.accentColor : .primary)
+                Spacer(minLength: 8)
+                Text(control.line(of: view)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .padding(.horizontal, 16).padding(.top, 10)
+            .contentShape(Rectangle()).onTapGesture { act(.show(view)) }
+            ViewItems(control: control, view: view, act: act)
+        }
+        .opacity(isFront ? 1 : 0.7)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private var foot: some View {
+        let isTabs = model.control.front == MissionControl.tabs
+        let keys = ["Actions ↩", isTabs ? "Go to a tab M-1–9" : nil, "The view's menu m", "Keys ?"]
+        return Text(
+            (model.control.isChoosingPane ? ["⌃W, then h l w: panes · j k: sections"] : keys.compactMap { $0 })
+                .joined(separator: " · ").replacingOccurrences(of: "M-1", with: "M-1".withMacKeys)
+        )
+        .font(.system(size: 11)).foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18).frame(height: 30)
+    }
+}
+
+extension Core.ItemState {
+    /// The accent marks only what is chosen, so nothing is told by it.
+    var color: Color {
+        switch self {
+        case .needsYou: Color(nsColor: .systemOrange)
+        case .landing: Color(nsColor: .systemPurple)
+        case .passed: Color(nsColor: .systemGreen)
+        case .failed: Color(nsColor: .systemRed)
+        case .working, .idle: .secondary
+        }
+    }
+}
+
+/// An edge dragged to give what is at its left another width.
+private struct Edge: View {
+    let width: Double
+    let resize: (Double) -> Void
+    @State private var from: Double?
+
+    var body: some View {
+        Rectangle().fill(.separator).frame(width: 1).padding(.horizontal, 2).contentShape(Rectangle())
+            .onHover { ($0 ? NSCursor.resizeLeftRight : .arrow).set() }
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { drag in
+                        let start = from ?? width
+                        from = start
+                        resize(start + drag.translation.width)
+                    }
+                    .onEnded { _ in from = nil })
+    }
+}
+
+private struct SourceList: View {
+    let control: MissionControl
+    let act: (MissionControlView.Act) -> Void
+
+    var body: some View {
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(control.headings, id: \.title) { heading in
+                        Text(heading.title).font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 10).frame(height: 26).padding(.top, 8)
+                        ForEach(heading.views) { row($0) }
+                    }
+                }
+                .padding(.horizontal, 10).padding(.top, 44).padding(.bottom, 10)
+            }
+            .onChange(of: control.front) { _, now in scroll.scrollTo(now) }
+        }
+        .background(.bar)
+    }
+
+    private func row(_ view: MissionControl.Named) -> some View {
+        let isLit = view.id == (control.named ?? control.front)
+        let hasKeys = isLit && control.focus == .views
+        let count: Color = view.hasFailed ? Core.ItemState.failed.color : Core.ItemState.needsYou.color
+        return HStack {
+            Text(view.title).fontWeight(.medium).lineLimit(1)
+            Spacer(minLength: 6)
+            if view.needsYou > 0 {
+                Text("\(view.needsYou)").font(.system(size: 12)).foregroundStyle(hasKeys ? .white : count)
+            }
+        }
+        .foregroundStyle(hasKeys ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+        .padding(.horizontal, 10).frame(height: 30)
+        .background(
+            hasKeys ? AnyShapeStyle(Color.accentColor) : isLit ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear),
+            in: RoundedRectangle(cornerRadius: 8))
+        .contentShape(Rectangle()).lit()
+        .onTapGesture { act(.show(view.id)) }
+        .onRightClick { act(.viewMenu(view.id)) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isLit ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+private struct ViewBar: View {
+    let control: MissionControl
+    let act: (MissionControlView.Act) -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(control.title(of: control.front)).font(.system(size: 14, weight: .semibold))
+                let line = control.line(of: control.front)
+                if !line.isEmpty, line != control.says(control.front) { Text(line).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1) }
+            }
+            Spacer(minLength: 12)
+            if let naming = control.naming {
+                HStack(spacing: 6) {
+                    Text("Go to").foregroundStyle(.secondary)
+                    TypedText(typed: naming.typed, placeholder: "a view's name")
+                }
+                .frame(width: 220)
+            }
+            if control.canFilter(control.front) { filter }
+            Button { act(.viewMenu(control.front)) } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "ellipsis")
+                    Text("m").font(.system(size: 11, weight: .medium)).opacity(0.7)
+                }
+                .foregroundStyle(.secondary).padding(.horizontal, 8).frame(height: 28)
+                .modifier(Ring(isOn: control.focus == .menu, radius: 7))
+            }
+            .buttonStyle(Bare()).focusable(false).lit().accessibilityLabel("What to do with this view")
+        }
+        .padding(.leading, 18).padding(.trailing, 12).frame(height: 52)
+    }
+
+    private var filter: some View {
+        HStack {
+            TypedText(typed: control.filter?.typed, placeholder: "Filter", hasKeys: control.isFiltering)
+            if control.filter == nil {
+                Text("/").font(.system(size: 11, weight: .medium)).foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.horizontal, 9).frame(width: 220, height: 28)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
+        .modifier(Ring(isOn: control.isFiltering || control.focus == .filter, radius: 7))
+        .contentShape(Rectangle()).onTapGesture { act(.filter) }
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
+    }
+}
+
+private struct Ring: ViewModifier {
+    let isOn: Bool
+    let radius: Double
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            RoundedRectangle(cornerRadius: radius)
+                .strokeBorder(Color.accentColor.opacity(isOn ? 1 : 0), lineWidth: 2.5)
+        }
+    }
+}
+
+/// A view's items under its headings, over them what it holds, and in their
+/// place what it says while it has none.
+private struct ViewItems: View {
+    let control: MissionControl
+    let view: Core.ViewId
+    let act: (MissionControlView.Act) -> Void
+
+    private var sections: [MissionControl.Section] { control.sections(of: view) }
+
+    var body: some View {
+        let sections = sections
+        let isBoard = control.isBoard(view)
+        GeometryReader { room in
+            ScrollViewReader { scroll in
+                ScrollView(isBoard ? [.horizontal, .vertical] : .vertical) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if let says = control.says(view) {
+                            Text(says.withMacKeys).foregroundStyle(.secondary).textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: 520, alignment: .leading).padding(10)
+                        }
+                        if let holds = control.parts.views[view]?.holds {
+                            HoldsView(holds: holds, tabs: control.parts.tabs)
+                        }
+                        if sections.isEmpty, view == control.front, control.filter != nil {
+                            Text("Nothing matches").foregroundStyle(.secondary).padding(10)
+                        }
+                        if isBoard { board(sections, in: room.size.width) } else { list(sections) }
+                    }
+                    .padding(isBoard ? 18 : 10)
+                    .frame(
+                        minWidth: room.size.width, minHeight: room.size.height, alignment: .topLeading)
+                    .background(RightClick { act(.viewMenu(view)) })
+                }
+                .onChange(of: control.chosen(in: view)?.id, initial: true) { _, now in
+                    if let now { scroll.scrollTo(now) }
+                }
+            }
+            .onChange(of: rows(room.size.height, isBoard), initial: true) { _, now in
+                if view == control.front { act(.rows(now)) }
+            }
+        }
+    }
+
+    private func rows(_ height: Double, _ isBoard: Bool) -> Int { max(1, Int(height / (isBoard ? 98 : 46))) }
+
+    private func board(_ sections: [MissionControl.Section], in room: Double) -> some View {
+        let count = Double(max(1, sections.count))
+        let width = max(210, (room - 36 - 18 * (count - 1)) / count)
+        return HStack(alignment: .top, spacing: 18) {
+            ForEach(sections, id: \.title) { section in
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionTitle(section: section).padding(.horizontal, 4)
+                    ForEach(section.rows) { row in
+                        TabCard(row: row, isChosen: isChosen(row)).modifier(item(row))
+                    }
+                }
+                .frame(width: width)
+            }
+        }
+    }
+
+    private func list(_ sections: [MissionControl.Section]) -> some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
+                if !section.title.isEmpty {
+                    SectionTitle(section: section).padding(.horizontal, 10).frame(height: 26).padding(.top, 8)
+                }
+                ForEach(section.rows) { row in
+                    ItemRow(row: row, isChosen: isChosen(row), hasKeys: hasKeys).modifier(item(row))
+                }
+            }
+        }
+    }
+
+    private var hasKeys: Bool { view == control.front && control.focus == .list }
+
+    private func isChosen(_ row: MissionControl.Row) -> Bool {
+        view == control.front && control.chosen(in: view)?.id == row.id
+    }
+
+    private func item(_ row: MissionControl.Row) -> ItemMouse {
+        ItemMouse(
+            id: row.id, isChosen: isChosen(row), press: { act(.press(row: row.id, in: view)) },
+            menu: { act(.rowMenu(row: row.id, in: view)) })
+    }
+}
+
+private struct ItemMouse: ViewModifier {
+    let id: String
+    let isChosen: Bool
+    let press: () -> Void
+    let menu: () -> Void
+
+    func body(content: Content) -> some View {
+        content.contentShape(Rectangle()).lit().onTapGesture(perform: press).onRightClick(menu).id(id)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(isChosen ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+private struct SectionTitle: View {
+    let section: MissionControl.Section
+
+    var body: some View {
+        HStack {
+            Text(section.title).fontWeight(.semibold)
+            Spacer(minLength: 6)
+            Text("\(section.rows.count)").fontWeight(.medium)
+        }
+        .foregroundStyle(section.state.color)
+    }
+}
+
+private struct TabCard: View {
+    let row: MissionControl.Row
+    let isChosen: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(row.title).fontWeight(.semibold).lineLimit(1)
+                Spacer(minLength: 6)
+                if let number = row.number {
+                    Text(number < 10 ? "M-\(number)".withMacKeys : "\(number)")
+                        .font(.system(size: 11, weight: .medium)).foregroundStyle(.tertiary)
+                }
+            }
+            ForEach(Array(row.under.enumerated()), id: \.offset) { _, line in
+                Text(line).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12).frame(height: 88)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 11))
+        .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(.separator) }
+        .modifier(Ring(isOn: isChosen, radius: 11))
+    }
+}
+
+private struct ItemRow: View {
+    let row: MissionControl.Row
+    let isChosen: Bool
+    let hasKeys: Bool
+
+    var body: some View {
+        let isLit = isChosen && hasKeys
+        HStack(spacing: 10) {
+            if let number = row.number { Text("\(number)").monospacedDigit().opacity(0.6) }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(row.title.withMacKeys).fontWeight(.medium).lineLimit(1)
+                ForEach(row.under, id: \.self) { line in
+                    Text(line.withMacKeys).font(.system(size: 11)).opacity(isLit ? 0.85 : 0.6)
+                        .lineLimit(isChosen ? 6 : 1).fixedSize(horizontal: false, vertical: isChosen)
+                }
+            }
+            Spacer(minLength: 8)
+            Text(row.right).font(.system(size: 11, weight: .medium)).monospacedDigit()
+                .foregroundStyle(isLit ? .white : row.rightState?.color ?? .secondary)
+        }
+        .foregroundStyle(isLit ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+        .padding(.horizontal, 10).padding(.vertical, 5).frame(minHeight: row.under.isEmpty ? 32 : 46)
+        .background(
+            isLit ? AnyShapeStyle(Color.accentColor) : isChosen ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear),
+            in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// The chosen PR or ticket, whole.
+private struct ReadingPane: View {
+    @Environment(\.look) private var look
+    @Environment(\.openURL) private var openURL
+    let reply: Core.Reply?
+    let scroll: MissionControl.Scroll
+    let hasKeys: Bool
+    let pictures: Pictures
+    let act: (MissionControlView.Act) -> Void
+
+    private var shown: (title: String, facts: String, text: String?)? {
+        switch reply {
+        case .pr(let whole): (whole.pr.title, whole.pr.facts, whole.text)
+        case .ticket(let whole): (whole.ticket.title, "\(whole.ticket.id) · \(whole.ticket.line)", whole.text)
+        default: nil
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let shown {
+                Text(shown.title).font(.system(size: 20, weight: .bold)).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(shown.facts).foregroundStyle(.secondary).padding(.top, 4).padding(.bottom, 14)
+                if let failing { Text(failing).foregroundStyle(Core.ItemState.failed.color).padding(.bottom, 14) }
+                text(shown.text)
+                Button { act(.itemMenu) } label: {
+                    HStack(spacing: 8) {
+                        Text("Actions…").fontWeight(.medium)
+                        Text("↩").opacity(0.7)
+                    }
+                    .padding(.horizontal, 16).frame(height: 28)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
+                }
+                .buttonStyle(Bare()).focusable(false).lit().padding(.top, 14)
+            } else if case .refused(let why) = reply {
+                Text(why).foregroundStyle(.secondary).textSelection(.enabled)
+            } else {
+                Text("Loading…").foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 28).padding(.vertical, 22)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .modifier(Ring(isOn: hasKeys, radius: 0))
+        .contentShape(Rectangle()).onTapGesture { act(.read) }
+    }
+
+    /// The checks that failed, by name.
+    private var failing: String? {
+        guard case .pr(let whole) = reply else { return nil }
+        let failed = whole.checks.filter { $0.state == .failed }.map(\.name)
+        return failed.isEmpty ? nil : "Failing: \(failed.joined(separator: ", "))"
+    }
+
+    /// Why there is no text yet.
+    private var unread: String {
+        let read: Core.Read? =
+            switch reply {
+            case .pr(let whole): whole.pr.read
+            case .ticket(let whole): whole.ticket.read
+            default: nil
+            }
+        if read?.reading == true { return "Reading its description…" }
+        return read?.failed ?? "Its description hasn't been read yet."
+    }
+
+    @ViewBuilder private func text(_ text: String?) -> some View {
+        if let text, !text.isEmpty {
+            GeometryReader { room in
+                ScrolledText(
+                    top: scroll.top, last: scroll.last, moved: { act(.scroll($0)) },
+                    fits: { act(.fits(last: $0, rows: $1)) }
+                ) {
+                    MarkdownView(text: text, diagrams: [], pictures: pictures)
+                        // A hosting view of its own, which takes none of these.
+                        .environment(\.look, look).environment(\.openURL, openURL)
+                        .padding(.trailing, 12)
+                        .frame(width: room.size.width, alignment: .topLeading)
+                }
+            }
+        } else {
+            Text(text == nil ? unread : "No description")
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+/// What Usage and Autopilot hold beside their items.
+private struct HoldsView: View {
+    let holds: Core.ViewHolds
+    let tabs: [Core.TabId: Core.Tab]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            switch holds {
+            case .usage(let usage): show(usage)
+            case .autopilot(let run?): show(run)
+            case .autopilot(nil): EmptyView()
+            }
+        }
+        .padding(10).frame(maxWidth: 620, alignment: .leading)
+    }
+
+    @ViewBuilder private func show(_ usage: Core.Usage) -> some View {
+        ForEach(usage.limits, id: \.key) { limit in
+            let state: Core.ItemState =
+                switch limit.state {
+                case .fine: .passed
+                case .near: .needsYou
+                case .reached: .failed
+                }
+            Meter(
+                name: limit.name, used: limit.used, color: state.color,
+                line: [
+                    "\(Int(limit.used.rounded()))% used",
+                    limit.pace.map { "\(Int($0.rounded()))% by its reset at this pace" },
+                    limit.resetsAt.map { "resets \(Core.when($0))" },
+                ])
+        }
+        Fact(name: "Spent today", words: Core.dollars(usage.spentToday))
+        Fact(name: "Spent this week", words: Core.dollars(usage.spentThisWeek))
+    }
+
+    @ViewBuilder private func show(_ run: Core.AutopilotRun) -> some View {
+        let state =
+            run.paused ? "Paused\(run.pausedAt.map { " · \(Core.when($0))" } ?? "")" : run.away ? "Away" : "Running"
+        Fact(name: state, words: run.note)
+        if let held = run.held { Text(held).foregroundStyle(Core.ItemState.failed.color) }
+        if !run.said.isEmpty { Text(run.said).foregroundStyle(.secondary).textSelection(.enabled) }
+        if let limit = run.spendLimit {
+            Meter(
+                name: "Spent today", used: run.spent / limit * 100,
+                color: (run.spent < limit ? Core.ItemState.passed : .failed).color,
+                line: ["\(Core.dollars(run.spent)) of \(Core.dollars(limit))"])
+        } else {
+            Fact(name: "Spent today", words: Core.dollars(run.spent))
+        }
+        if let weekly = run.weekly {
+            Meter(
+                name: "The week's limit", used: weekly.used, color: Core.ItemState.failed.color,
+                line: [
+                    "\(Int(weekly.used.rounded()))% used, stops at \(Int(weekly.limit.rounded()))%",
+                    "resets \(Core.when(weekly.resetsAt))",
+                ])
+        }
+        Fact(name: "Landed today", words: "\(run.landedToday)")
+        if !run.doneBy.isEmpty { Fact(name: "Done by", words: run.doneBy) }
+        Fact(name: "Tabs open", words: "\(run.tabs.count) of \(run.tabsAtOnce) at once")
+        ForEach(run.tabs, id: \.tab) { one in
+            let name = tabs[one.tab].map { "\($0.number) \($0.name)" } ?? "A tab"
+            let started = one.started.map { Core.when($0) }
+            Fact(name: name, words: [one.group, started].compactMap { $0 }.joined(separator: " · "))
+                .padding(.leading, 14).font(.system(size: 12))
+        }
+    }
+}
+
+private struct Fact: View {
+    let name: String
+    let words: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(name).fontWeight(.medium).lineLimit(1)
+            Spacer(minLength: 12)
+            Text(words).foregroundStyle(.secondary).monospacedDigit().lineLimit(2)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct Meter: View {
+    let name: String
+    /// In percent.
+    let used: Double
+    let color: Color
+    let line: [String?]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Fact(name: name, words: line.compactMap { $0 }.joined(separator: " · "))
+            GeometryReader { room in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.quaternary)
+                    Capsule().fill(color).frame(width: room.size.width * min(max(used / 100, 0), 1))
+                }
+            }
+            .frame(height: 6)
+        }
+    }
+}

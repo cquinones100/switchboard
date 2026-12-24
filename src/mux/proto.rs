@@ -82,6 +82,10 @@ pub enum ClientMsg {
         /// (`ToNative::Preview`), as an app from before it can't.
         #[serde(default)]
         quick_look: bool,
+        /// Whether that client draws mission control's views itself, from
+        /// the core protocol (src/mux/native/own_views.rs).
+        #[serde(default)]
+        own_views: bool,
     },
     /// What a native client does: a key, the mouse, a scroll, a page moved.
     Native(FromNative),
@@ -489,6 +493,7 @@ mod tests {
                 cwd: Some("/home/jo/code".into()),
                 native: Some(1),
                 quick_look: true,
+                own_views: true,
             },
             ClientMsg::Native(FromNative::Key(
                 crate::mux::input::Key::parse("C-M-a").unwrap(),
@@ -508,6 +513,7 @@ mod tests {
                 cwd: None,
                 native: None,
                 quick_look: false,
+                own_views: false,
             },
             ClientMsg::Input(b"\x1b[A\x00\xffhi".to_vec()),
             ClientMsg::Input(Vec::new()),

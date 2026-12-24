@@ -80,6 +80,9 @@ final class AttachTests: XCTestCase {
         var keys: KeyTable?
         var commands: [Command] = []
         var palettes = 0
+        /// The views mission control was to open on, and how often to close.
+        var opened: [Viewing] = []
+        var closes = 0
         var boxes: Boxes?
         var mission: Mission?
         var end: Connection.End?
@@ -102,6 +105,8 @@ final class AttachTests: XCTestCase {
             case .keys(let keys): self.keys = keys
             case .commands(let commands): self.commands = commands
             case .palette: palettes += 1
+            case .openView(let viewing): opened.append(viewing)
+            case .closeViews: closes += 1
             case .preview(let files): previewed = files
             case .spotlight(let on): isSpotlightOn = on
             case .boxes(let boxes): self.boxes = boxes
@@ -207,7 +212,7 @@ final class AttachTests: XCTestCase {
         XCTAssertEqual(given, Array(given[0]..<given[0] + given.count))
     }
 
-    func testABoxAndMissionControlAreDescribedAndTakeTheMouse() throws {
+    func testABoxIsDescribedAndMissionControlIsTheAppsToOpen() throws {
         let server = try startServer()
         let window = Window(server, home: home)
         try wait("a prompt") { window.shows("$") }
@@ -224,16 +229,14 @@ final class AttachTests: XCTestCase {
         try wait("it closed") { window.boxes?.shown.isEmpty == true }
 
         window.connection?.send(.key(Key(.char(" "), Mods(alt: true))))
-        try wait("mission control in front") {
-            window.boxes?.front == .mission && window.mission?.title == "Tabs"
-        }
-        XCTAssertEqual(window.mission?.groups.isEmpty, false)
-        window.connection?.send(.mission(.row(0)))
-        try wait("the tab's menu") {
-            if case .menu = window.boxes?.shown.first?.what { true } else { false }
-        }
-        window.connection?.send(.mission(.close))
-        try wait("it closed") { window.mission == nil && window.boxes?.front == .main }
+        try wait("mission control asked for") { window.opened == [Viewing(view: "tabs")] }
+        window.connection?.send(.viewing(Viewing(view: "settings", filter: "sidebar")))
+        window.connection?.send(.key(Key(.char(" "), Mods(alt: true))))
+        try wait("it closed") { window.closes == 1 }
+        XCTAssertNil(window.mission)
+        window.connection?.send(.closedViews)
+        window.connection?.send(.key(Key(.char(" "), Mods(alt: true))))
+        try wait("it opened again, the connection still there") { window.opened.count == 2 }
     }
 
     /// The app's side of the core protocol, as a window attached holds it.

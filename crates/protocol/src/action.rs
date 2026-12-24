@@ -45,6 +45,8 @@ pub mod names {
     /// Open a tab running Claude: `place`, one of its choices or, where the
     /// connection may, any directory, and `words` to start it with.
     pub const NEW_CLAUDE: &str = "new-claude";
+    /// Close every merged tab and remove their worktrees, asked first.
+    pub const CLOSE_MERGED_TABS: &str = "close-merged-tabs";
     /// Read a PR or a ticket again now.
     pub const READ_AGAIN: &str = "read-again";
     /// Pause or resume autopilot.

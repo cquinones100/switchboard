@@ -7,7 +7,7 @@
 //! so a view comes and goes with its module, a plugin's included. A
 //! plugin's sidebar view, which has none, is drawn as the plain list.
 
-use super::choices::{Choice, Ctx};
+use super::choices::{Choice, Ctx, Do};
 use super::views::{Group, View, ViewId};
 use super::{HitBox, Mission};
 use crate::items::{Item, ViewData};
@@ -452,6 +452,15 @@ pub trait MissionView: Sync {
     /// What an item's menu offers beyond `item_choices` from what the
     /// server holds.
     fn menu_more(&self, _s: &Server, _item: &Item, _list: &mut Vec<Choice>) {}
+    /// What Enter on an item opens in the macOS app, which draws the view
+    /// itself, where a terminal's Enter opens more than `list`, its
+    /// `item_choices`, or the item has parts to choose there.
+    fn menu_in_the_app(&self, _s: &Server, _item: &Item, list: Vec<Choice>) -> Vec<Choice> {
+        list
+    }
+    /// What an item's menu does once closed in the macOS app with `act`
+    /// picked.
+    fn picked_in_the_app(&self, _s: &mut Server, _client: ClientId, _item: &Item, _act: &Do) {}
     /// Whether column `col` is its panel, where the wheel walks the panel.
     fn panel_at(&self, _m: &Mission, _col: u16) -> bool {
         false
@@ -507,6 +516,13 @@ pub trait MissionView: Sync {
     /// What an option of its `m` menu does (`view_acts`), mission control
     /// taking the view again after.
     fn view_act(&self, _s: &mut Server, _client: ClientId, _act: &str) {}
+
+    /// Whether an option of its menus (`act`, `view_act`) does its work
+    /// without mission control's own state, so the macOS app, which draws
+    /// the view itself, offers it too.
+    fn acts_in_the_app(&self, _act: &str) -> bool {
+        false
+    }
 
     /// A key of its own while it is in front; true when it took it.
     fn key(&self, _s: &mut Server, _client: ClientId, _m: &mut Mission, _k: Key) -> bool {

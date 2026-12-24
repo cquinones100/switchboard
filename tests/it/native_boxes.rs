@@ -3,7 +3,10 @@
 //! pane, and mission control in a window of its own, each choice doing what
 //! its key does in a terminal.
 
-use crate::common::TestServer;
+use std::time::{Duration, Instant};
+
+use crate::common::frontend::TestFrontend;
+use crate::common::{self, TestServer};
 #[cfg(feature = "net")]
 use crate::mission::all_settings;
 use crate::mission::{ask_where_to_send_held, slack_connector, slack_with, slack_with_a_message};
@@ -11,7 +14,8 @@ use crate::native::NativeClient;
 use crate::tabs::git;
 use switchboard::mission::described::{Act, Entry, Mission};
 use switchboard::mux::input::{Key, Mouse, MouseButton, MouseKind};
-use switchboard::mux::native::wire::{FromNative, Looks, Shown, What, Window};
+use switchboard::mux::native::wire::{FromNative, Looks, Shown, Viewing, What, Window};
+use switchboard_protocol::{frontend::Frontend, state::Part};
 use switchboard_ui::describe::{self, Described, List, Menu, Question};
 
 fn top(c: &NativeClient, window: Window) -> Option<&Shown> {
@@ -362,6 +366,191 @@ fn mission_control_has_a_window_of_its_own_beside_the_workspaces() {
     native.wait("the workspace in front", |c| c.boxes.front == Window::Main);
     native.type_text("echo typed''-again\n");
     native.wait_text("typed-again");
+}
+
+#[test]
+fn a_client_that_draws_the_views_is_told_which_to_open_and_says_what_it_shows() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    let showing = |view: &str, item: Option<&str>, filter: Option<&str>| Viewing {
+        view: view.into(),
+        item: item.map(str::to_string),
+        filter: filter.map(str::to_string),
+        others: Vec::new(),
+    };
+    server.ok(&["press", "mission-control"]);
+    native.wait("its window opened", |c| c.opened.len() == 1);
+    assert_eq!(native.opened[0], showing("tabs", None, None));
+    // Its own keys aren't the workspace's, and M-Space closes it.
+    native.type_text("q");
+    key(&mut native, "M-Space");
+    native.wait("it closed", |c| c.closed == 1);
+    assert!(native.mission.is_none());
+
+    // A view in front long enough is a place M-{ comes back to, as it was
+    // left.
+    server.ok(&["press", "mission-control"]);
+    native.wait("its window again", |c| c.opened.len() == 2);
+    let left = showing("notifications", None, Some("deploy"));
+    native.send(FromNative::Viewing(Some(left.clone())));
+    std::thread::sleep(common::deadline(Duration::from_secs(2)) - Instant::now());
+    native.send(FromNative::Viewing(None));
+    native.type_text("echo still''-here\n");
+    native.wait_text("still-here");
+    std::thread::sleep(common::deadline(Duration::from_secs(2)) - Instant::now());
+    key(&mut native, "M-{");
+    native.wait("the view again", |c| c.opened.len() == 3);
+    assert_eq!(native.opened[2], left);
+
+    // A tab's key goes to the tab, closing it.
+    key(&mut native, "M-1");
+    native.wait("it closed", |c| c.closed == 2);
+    native.type_text("echo typed''-again\n");
+    native.wait_text("typed-again");
+}
+
+#[test]
+fn a_command_run_over_a_view_the_client_draws_reads_it_or_closes_it() {
+    let server = slack_with_a_message();
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    native.send(FromNative::Run("mission-slack".into()));
+    native.wait("its window on Slack", |c| c.opened.len() == 1);
+    assert_eq!(native.opened[0].view, "slack");
+    native.settle();
+    assert!(native.boxes.shown.is_empty(), "{:?}", native.boxes.shown);
+
+    // Reading a link reads the view, which stays.
+    native.send(FromNative::Run("copy-link".into()));
+    native.wait("what it says", |c| !c.boxes.shown.is_empty());
+    let said = format!("{:?}", native.boxes.shown);
+    assert!(!said.contains("this pane"), "{said}");
+    assert_eq!(native.closed, 0);
+    // The box over the workspace has the keys.
+    key(&mut native, "Escape");
+    native.wait("no box", |c| c.boxes.shown.is_empty());
+
+    native.send(FromNative::Run("search-everything".into()));
+    native.wait_text("Search");
+    assert_eq!(native.closed, 1);
+}
+
+/// What the app's Tabs menu runs for the next tab that needs you.
+#[test]
+fn going_to_the_next_tab_that_needs_you_says_when_none_does() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    native.send(FromNative::Run("next-needs-you".into()));
+    native.wait("what it says", |c| !c.boxes.shown.is_empty());
+}
+
+#[test]
+fn the_button_of_mission_control_is_lit_while_the_clients_own_window_is_open() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("⊞");
+    native.settle();
+    let unlit = native.mission_button;
+    native.send(FromNative::Run("mission-control".into()));
+    native.wait("it lit", |c| c.mission_button != unlit);
+    let lit = native.mission_button;
+    // Behind the workspace's window it is still open.
+    native.send(FromNative::Viewing(None));
+    native.settle();
+    assert_eq!(native.mission_button, lit);
+    native.send(FromNative::ClosedViews {});
+    native.wait("it unlit", |c| c.mission_button == unlit);
+}
+
+#[test]
+fn a_view_with_nothing_in_it_opens_by_name_and_what_was_shown_is_seen() {
+    let server = slack_with_a_message();
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
+    app.item("slack", "deploy");
+    native.send(FromNative::Run("mission-landing".into()));
+    native.wait("its window", |c| c.opened.len() == 1);
+    assert_eq!(native.opened[0].view, "landing");
+    native.settle();
+    assert!(native.boxes.shown.is_empty(), "{:?}", native.boxes.shown);
+
+    native.send(FromNative::Run("mission-slack".into()));
+    native.wait("Slack", |c| c.opened.len() == 2);
+    let seen = server.state.join("slack-seen");
+    assert!(!seen.exists());
+    key(&mut native, "M-1");
+    native.wait("it closed", |c| c.closed == 1);
+    native.wait("its messages seen", |_| seen.exists());
+}
+
+#[test]
+fn a_view_the_client_draws_is_still_its_place_after_a_tab_opens_or_a_terminal_leaves() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    let mut terminal = server.attach(100, 30);
+    terminal.wait_text("$");
+    native.send(FromNative::Run("mission-settings".into()));
+    native.wait("its window", |c| c.opened.len() == 1);
+    drop(terminal);
+    std::thread::sleep(common::deadline(Duration::from_secs(2)) - Instant::now());
+    native.settle();
+    // Back goes from the view to the tab under it.
+    key(&mut native, "M-{");
+    native.wait("it closed", |c| c.closed == 1);
+    key(&mut native, "M-}");
+    native.wait("the view again", |c| c.opened.len() == 2);
+    assert_eq!(native.opened[1].view, "settings");
+}
+
+#[test]
+fn slacks_messages_a_filter_hid_are_still_new() {
+    let server = slack_with_a_message();
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
+    app.item("slack", "deploy");
+    let slack = |filter: &str| Viewing {
+        view: "slack".into(),
+        item: None,
+        filter: Some(filter.into()),
+        others: Vec::new(),
+    };
+    let seen = |name: &str| server.state.join(name).exists();
+    native.send(FromNative::Viewing(Some(slack("nothing has this"))));
+    native.send(FromNative::Viewing(None));
+    native.settle();
+    assert!(!seen("slack-seen"), "taken whole");
+    assert!(!seen("slack-seen-items.json"), "some taken");
+    native.send(FromNative::Viewing(Some(slack("deploy"))));
+    native.send(FromNative::Viewing(None));
+    native.wait("the message seen", |_| seen("slack-seen"));
+}
+
+#[test]
+fn a_picker_is_still_the_servers_to_draw_for_a_client_that_draws_the_views() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    key(&mut native, "M-j");
+    native.wait("the picker", mission_in_front);
+    assert!(native.opened.is_empty());
+}
+
+#[test]
+fn a_picker_opened_over_the_clients_own_view_takes_the_keys() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    server.ok(&["press", "mission-control"]);
+    native.wait("its own", |c| !c.opened.is_empty());
+    native.send(FromNative::Run("find-tab".into()));
+    native.wait("the picker", mission_in_front);
+    key(&mut native, "Escape");
+    native.wait("it closed", |c| c.mission.is_none());
 }
 
 #[test]

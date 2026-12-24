@@ -3135,14 +3135,9 @@ fn a_key_found_with_a_question_mark_is_not_pressed_and_enter_shows_it_in_the_lis
     });
 }
 
-/// With UX 2.0 the Inbox is a board: each notification by who acted, the
-/// chosen one in its ticket beside the list with its own comment marked
-/// new. Enter offers the Tickets board's menu without "Mark it read",
-/// marking it read in Linear as the menu closes, but for its last choice,
-/// which takes it out of the view and leaves it unread there; `o` and `x`
-/// are no keys of the view's.
-#[test]
-fn the_inbox_shows_each_in_its_ticket_and_its_menu_acts_on_it() {
+/// A server whose Inbox has two notifications, Ben's comment on ABC-7 (n1) and
+/// ABC-8 assigned to you by Ana (n2), and its Linear.
+pub(crate) fn inbox_of_two() -> (TestServer, common::http::Fake) {
     use common::http::{Fake, Reply};
     let at = |minutes: i64| {
         (jiff::Timestamp::now() - jiff::SignedDuration::from_mins(minutes)).to_string()
@@ -3196,6 +3191,18 @@ fn the_inbox_shows_each_in_its_ticket_and_its_menu_acts_on_it() {
         &server,
         json!({"linear": true, "view_inbox": true, "photos": false}),
     );
+    (server, linear)
+}
+
+/// With UX 2.0 the Inbox is a board: each notification by who acted, the
+/// chosen one in its ticket beside the list with its own comment marked
+/// new. Enter offers the Tickets board's menu without "Mark it read",
+/// marking it read in Linear as the menu closes, but for its last choice,
+/// which takes it out of the view and leaves it unread there; `o` and `x`
+/// are no keys of the view's.
+#[test]
+fn the_inbox_shows_each_in_its_ticket_and_its_menu_acts_on_it() {
+    let (server, linear) = inbox_of_two();
     let mut client = server.attach(194, 40);
     client.wait_text("$");
     open(&mut client);

@@ -533,6 +533,7 @@ pub(crate) fn make_session(socket: &Path, cwd: Option<&Path>) -> Result<()> {
         cwd: cwd.map(|d| d.to_string_lossy().into_owned()),
         native: None,
         quick_look: false,
+        own_views: false,
     }))?;
     // The first thing drawn says the session is there.
     match proto::read_server(&mut stream) {

@@ -63,6 +63,7 @@ final class CommandsTests: XCTestCase {
         var meta = "cmd"
         var kept: [Key] = []
         let bound: [[Key]]
+        let edges: [String] = []
         let palette = ["written": ""]
     }
 }

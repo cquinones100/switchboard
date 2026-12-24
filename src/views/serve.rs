@@ -1877,12 +1877,16 @@ impl Views {
     /// The mission control view in front of `client`, when one after the
     /// tabs is: what it shows as text (`mission::view_text`), its chosen
     /// row's Slack thread after the row, and its rows in that order.
-    fn in_front(ctx: &dyn Ctx, client: ClientId) -> Option<InFront> {
-        let m = ctx.clients().get(&client)?.overlays.mission()?;
-        let view = m.current()?;
-        let chosen = m.chosen_item().map(|_| m.cursor as usize);
-        let beside = m
-            .chosen_item()
+    fn in_front(ctx: &mut dyn Ctx, client: ClientId) -> Option<InFront> {
+        let (view, chosen) = match ctx.clients().get(&client)?.overlays.mission() {
+            Some(m) => (
+                m.current()?.clone(),
+                m.chosen_item().map(|_| m.cursor as usize),
+            ),
+            None => ctx.own_view_shown(client)?,
+        };
+        let beside = chosen
+            .and_then(|at| view.data.items.get(at))
             .filter(|_| view.id == crate::day::slack_view::ID)
             .map(|item| ctx.part::<crate::day::Day>().slack_thread_texts(item))
             .unwrap_or_default();
@@ -1924,10 +1928,11 @@ impl Views {
 
     /// Whether mission control shows `client` a view after the tabs.
     pub(crate) fn shown_in_mission(ctx: &dyn Ctx, client: ClientId) -> bool {
-        ctx.clients()
-            .get(&client)
-            .and_then(|c| c.overlays.mission())
-            .is_some_and(|m| m.current().is_some())
+        let own = ctx.own_view_in_front(client);
+        own.is_some_and(|view| view != crate::mission::grid::TABS)
+            || (ctx.clients().get(&client))
+                .and_then(|c| c.overlays.mission())
+                .is_some_and(|m| m.current().is_some())
     }
 
     /// A box about the tab in front (`about_tab`), unless mission control
@@ -2082,7 +2087,7 @@ impl Views {
             && !copy
         {
             let n = ctx.tab_number(tab);
-            if ctx.mission_in_front(client) {
+            if ctx.mission_in_front(client) || ctx.own_view_in_front(client).is_some() {
                 ctx.mission_close(client);
             }
             ctx.go_to_tab(client, tab);
@@ -2133,7 +2138,8 @@ impl Views {
                     server.to_clipboard(Some(client), &n);
                     server.say(Some(client), &format!("Copied tab {n}"));
                 } else {
-                    if server.mission_in_front(client) {
+                    if server.mission_in_front(client) || server.own_view_in_front(client).is_some()
+                    {
                         server.mission_close(client);
                     }
                     server.go_to_tab(client, tab);
@@ -2168,7 +2174,7 @@ impl Views {
             return;
         }
         // Read beside the tab's pane, which mission control would cover.
-        if ctx.mission_in_front(client) {
+        if ctx.mission_in_front(client) || ctx.own_view_in_front(client).is_some() {
             ctx.mission_close(client);
         }
         let pane = Some(pane)

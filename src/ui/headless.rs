@@ -765,6 +765,7 @@ impl Client {
             cwd: None,
             native: None,
             quick_look: false,
+            own_views: false,
         }))?;
         let shared = Arc::new(Mutex::new(Shared {
             screen: Screen::new(cols, rows),
