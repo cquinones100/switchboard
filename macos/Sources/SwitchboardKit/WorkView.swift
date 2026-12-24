@@ -95,6 +95,7 @@ public struct WorkView: Equatable {
     /// What a key or a click comes to that isn't the view's own to change.
     public enum Do: Equatable {
         case offer(Offer)
+        case find(Find)
         case open(String)
         case copy(String)
         case close
@@ -102,6 +103,10 @@ public struct WorkView: Equatable {
         /// Brings a place into sight.
         case show(String)
     }
+
+    /// A step of its search, which goes back to it (`find`): what is typed asked for,
+    /// looked for or left, and a match after or before the one it is at.
+    public enum Find: Equatable { case ask, look, leave, next, last }
 
     /// By lines, by parts of what is in sight, or to an end.
     public enum Scroll: Equatable { case lines(Int), pages(Double), top, end }
@@ -176,9 +181,14 @@ public struct WorkView: Equatable {
     }
 
     public mutating func openMenu(at: CGPoint? = nil) {
-        let choices = offers.map { offer in
+        var choices = offers.map { offer in
             let key = offer == .again ? "R" : offer == .open ? "O" : ""
             return Choice(words: words(offer), key: key, does: .offer(offer))
+        }
+        if page != nil { choices.append(Choice(words: "Find in it", key: "/", does: .find(.ask))) }
+        if !matches.isEmpty {
+            choices.append(Choice(words: "Go to the next match", key: "N", does: .find(.next)))
+            choices.append(Choice(words: "Go to the match before", key: "⇧N", does: .find(.last)))
         }
         if !choices.isEmpty { menu = Menu(choices: choices, at: at) }
     }
@@ -225,9 +235,9 @@ public struct WorkView: Equatable {
         case (.char(" "), false), (.char("f"), _), (.named("PageDown"), false):
             return [.scroll(.pages(key.mods.shift ? -1 : 1))]
         case (.char("b"), _), (.named("PageUp"), false): return [.scroll(.pages(-1))]
-        case (.char("/"), false): typing = ""
-        case (.char("n"), false): return seek(1)
-        case (.char("N"), false): return seek(-1)
+        case (.char("/"), false): return find(.ask)
+        case (.char("n"), false): return find(.next)
+        case (.char("N"), false): return find(.last)
         case (.named("Tab"), false): return step(1)
         case (.named("BackTab"), false): return step(-1)
         case (.named("Enter"), false): return chosen.map { act(on: $0) } ?? []
@@ -268,14 +278,25 @@ public struct WorkView: Equatable {
 
     // MARK: Searching
 
+    public mutating func find(_ step: Find) -> [Do] {
+        switch step {
+        case .ask: typing = ""
+        case .leave: typing = nil
+        case .next: return seek(1)
+        case .last: return seek(-1)
+        case .look:
+            if let typed = typing, !typed.isEmpty { (sought, found) = (typed, nil) }
+            typing = nil
+            return seek(1)
+        }
+        return []
+    }
+
     private mutating func type(_ key: Key) -> [Do] {
         guard let typed = typing else { return [] }
         switch key.code {
-        case .named("Esc"): typing = nil
-        case .named("Enter"):
-            typing = nil
-            if !typed.isEmpty { (sought, found) = (typed, nil) }
-            return seek(1)
+        case .named("Esc"): return find(.leave)
+        case .named("Enter"): return find(.look)
         // Backspace past its start leaves it, as in the pane views.
         case .named("Backspace"): typing = typed.isEmpty ? nil : String(typed.dropLast())
         case .char("u") where key.mods.ctrl: typing = ""

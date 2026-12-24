@@ -80,6 +80,9 @@ struct WorkPageView: View {
         HStack(spacing: 6) {
             Text("/").foregroundStyle(look.dim)
             TypedText(typed: Typed(text: typed, cursor: typed.unicodeScalars.count), placeholder: "Find in it", hasKeys: model.hasKeys)
+            Spacer(minLength: 0)
+            button("↩", "Find it") { change { $0.find(.look) } }
+            button("✕", "Leave the search") { change { $0.find(.leave) } }
         }
         .padding(.horizontal, 12).frame(height: 30).background(look.field)
     }

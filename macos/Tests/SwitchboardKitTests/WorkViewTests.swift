@@ -139,6 +139,19 @@ final class WorkViewTests: XCTestCase {
         XCTAssertEqual(view.press(key("n")), [.show(thread)])
         XCTAssertEqual(view.press(key("n")), [.show("description#0")])
         XCTAssertEqual(view.press(key("N")), [.show(thread)])
+        // And by the mouse: its menu, and the buttons of what is typed.
+        let pick = { (words: String, view: inout WorkView) -> [WorkView.Do] in
+            view.openMenu()
+            let does = view.choose(view.menu?.choices.firstIndex { $0.words == words } ?? -1)
+            guard case .find(let step)? = does.first else { return does }
+            return view.find(step)
+        }
+        XCTAssertEqual(pick("Go to the next match", &view), [.show("description#0")])
+        XCTAssertEqual(pick("Go to the match before", &view), [.show(thread)])
+        XCTAssertEqual(pick("Find in it", &view), [])
+        XCTAssertEqual(view.typing, "")
+        XCTAssertEqual(view.find(.leave), [])
+        XCTAssertNil(view.typing)
     }
 
     func testAPictureAloneOnItsLineIsOneToGet() {

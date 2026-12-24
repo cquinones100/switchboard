@@ -278,6 +278,7 @@ final class WorkViews {
             case .copy(let text):
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
+            case .find(let step): change(tab) { $0.find(step) }
             case .close:
                 close(tab)
                 typing.send(.view(tab: tab, .closed))
