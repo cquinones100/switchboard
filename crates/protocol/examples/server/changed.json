@@ -438,6 +438,8 @@
                 "pr": "acme/web#41",
                 "ticket": null,
                 "search_text": "retry-failed-webhook",
+                "part": null,
+                "notice": null,
                 "offers": [
                   {
                     "action": "open",

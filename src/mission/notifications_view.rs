@@ -418,9 +418,11 @@ pub struct NoticeLook {
 }
 
 impl NoticeLook {
-    /// The rows its own filter finds, all of them with none on.
+    /// The rows its own filter finds, all of them with none on. Those of a
+    /// frontend's look, which filters them itself, say what one finds them
+    /// by too.
     fn matches(&self, mut rows: Vec<Item>) -> Vec<Item> {
-        if !self.whole || self.text.trim().is_empty() {
+        if !self.whole {
             return rows;
         }
         // What a sub-heading names it by (a repository's whole name, a
@@ -449,6 +451,9 @@ impl NoticeLook {
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or("");
             row.data["search"] = serde_json::Value::String(format!("{had} {part}"));
+        }
+        if self.text.trim().is_empty() {
+            return rows;
         }
         let words = views::Words::new(&self.text.trim().to_lowercase());
         rows.into_iter()
@@ -1107,5 +1112,26 @@ fn notice_when(item: &Item, now: &jiff::Zoned, dated: bool) -> String {
         }
     } else {
         crate::ui::when::notice(ms, now)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_frontends_rows_say_the_repository_a_filter_finds_them_by() {
+        let row = Item::new("prs\tmerged:41", "PR 41 merged, web")
+            .data(serde_json::json!({ "pr": { "number": 41, "repo": "acme/web" } }));
+        let rows = NoticeLook::every(usize::MAX).matches(vec![row]);
+        assert!(views::search_text(&rows[0]).contains("acme/web"));
+        let filtered = |text: &str| {
+            let look = NoticeLook {
+                text: text.into(),
+                ..NoticeLook::every(usize::MAX)
+            };
+            look.matches(rows.clone()).len()
+        };
+        assert_eq!((filtered("acme/web"), filtered("acme/api")), (1, 0));
     }
 }

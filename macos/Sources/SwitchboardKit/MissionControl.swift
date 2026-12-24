@@ -8,6 +8,7 @@ public struct MissionControl: Equatable {
     /// The view the app makes itself, of the tabs.
     public static let tabs: Core.ViewId = "tabs"
     static let settings: Core.ViewId = "settings"
+    static let notifications: Core.ViewId = "notifications"
     /// The boards what is chosen is read beside, whose items no filter hides.
     private static let boards: Set<Core.ViewId> = ["prs", "tickets"]
 
@@ -78,13 +79,32 @@ public struct MissionControl: Equatable {
         public let target: Core.Target
         /// What is read beside it.
         public let whole: Core.Target?
+        /// The sub-heading it is under.
+        public var part: String?
+        /// A notification the sidebar no longer shows.
+        public var isDimmed = false
+        var time: Core.Millis?
         let words: String
+    }
+
+    /// The rows under one sub-heading, or under none.
+    public struct Part: Equatable {
+        public let title: String?
+        public let rows: [Row]
     }
 
     public struct Section: Equatable {
         public let title: String
         public let state: Core.ItemState
         public let rows: [Row]
+
+        /// Its rows by the sub-headings they stand under.
+        public var parts: [Part] {
+            let starts = rows.indices.filter { $0 == 0 || rows[$0].part != rows[$0 - 1].part }
+            return zip(starts, starts.dropFirst() + [rows.count]).map { start, end in
+                Part(title: rows[start].part, rows: Array(rows[start..<end]))
+            }
+        }
     }
 
     /// A view as the list of views names it.
@@ -281,12 +301,15 @@ public struct MissionControl: Equatable {
         let setting = view == Self.settings ? Self.setting(item.id) : nil
         var value: String?
         if case .setting(let name) = setting { value = parts.settings[name]?.words }
+        let detail = pr.map { "\($0.id.numbered) · \($0.id.repository)" } ?? item.detail
+        let stands = [item.notice?.sidebar.rawValue, item.time.map { Core.when($0) }].compactMap { $0 }
         return Row(
             id: item.id, title: pr?.title ?? item.title,
-            under: [pr.map { "\($0.id.numbered) · \($0.id.repository)" } ?? item.detail].filter { !$0.isEmpty },
-            right: pr?.status.words ?? value ?? item.time.map { Core.when($0) } ?? "", rightState: pr?.status.state,
+            under: [detail, item.notice?.ledTo ?? ""].filter { !$0.isEmpty },
+            right: pr?.status.words ?? value ?? stands.joined(separator: " · "), rightState: pr?.status.state,
             state: item.state, number: nil, target: setting ?? .item(view: view, item: item.id),
-            whole: Self.boards.contains(view) ? whole : nil, words: words)
+            whole: Self.boards.contains(view) ? whole : nil, part: item.part,
+            isDimmed: item.notice.map { $0.sidebar != .shown } ?? false, time: item.time, words: words)
     }
 
     private static func setting(_ id: Core.ItemId) -> Core.Target? {
@@ -297,9 +320,20 @@ public struct MissionControl: Equatable {
 
     public func chosen(in view: Core.ViewId) -> Row? {
         let rows = sections(of: view).flatMap(\.rows)
-        guard let place = places[view] else { return rows.first }
+        guard let place = places[view] else {
+            // A split source lists its parts first, which may hold older ones.
+            return view == Self.notifications ? Self.newest(of: rows) : rows.first
+        }
         // One that has gone leaves its place to what came there.
         return rows.first { $0.id == place.id } ?? (rows.isEmpty ? nil : rows[min(place.at, rows.count - 1)])
+    }
+
+    /// The newest row, the first listed of equal ones.
+    private static func newest(of rows: [Row]) -> Row? {
+        rows.reduce(nil) { newest, row in
+            guard let newest else { return row }
+            return (row.time ?? .min) > (newest.time ?? .min) ? row : newest
+        }
     }
 
     /// What is read beside the view in front.
@@ -337,17 +371,27 @@ public struct MissionControl: Equatable {
         show(wanted.view)
         (filter, isFiltering) = (nil, false)
         if let typed = wanted.filter, !typed.isEmpty, canFilter(front) { filter = TypedLine(typed) }
+        // Whichever of several is in front.
+        places[Self.notifications] = nil
         if let item = wanted.item { places[front] = Place(id: item, at: place(of: item)) }
         settle()
     }
 
     /// Brings a view to the front, alone unless it is one of several shown.
     public mutating func show(_ view: Core.ViewId) {
+        startsAfresh([view])
         if several?.views.contains(view) == false { several = nil }
         if view != front { (filter, isFiltering) = (nil, false) }
         (front, naming) = (view, nil)
         if focus != .views { focus = .list }
         settle()
+    }
+
+    /// Notifications starts on its newest each time it comes to be shown, where
+    /// the other views stay on what was chosen in them.
+    private mutating func startsAfresh(_ views: [Core.ViewId]) {
+        let isNew = views.contains(Self.notifications) && !shownViews.contains(Self.notifications)
+        if isNew { places[Self.notifications] = nil }
     }
 
     public mutating func showSeveral(_ now: Several) {
@@ -356,6 +400,7 @@ public struct MissionControl: Equatable {
             several = nil
             return show(first)
         }
+        startsAfresh(now.views)
         (several, front, filter, isFiltering, focus) = (now, first, nil, false, .list)
         settle()
     }

@@ -20,8 +20,8 @@ extension Core.Parts {
 
     /// A line for each source with a notification the terminal's sidebar
     /// shows, by their newest. The view also keeps two weeks of the ones dealt
-    /// with and doesn't mark them, so which those are is the `notifications`
-    /// part's to say.
+    /// with, marked only while their history is kept, so which those are is
+    /// the `notifications` part's to say.
     public var noticeLines: [NoticeLine] {
         guard showsNotifications, let view = views["notifications"] else { return [] }
         let lines = view.groups.compactMap { group -> (line: NoticeLine, at: Core.Millis)? in

@@ -15,6 +15,7 @@ use super::state::{Now, pane_id, prompt_id, prompt_named, tab_id};
 use super::{Frontends, FrontendsEvent};
 use crate::items::{Item, State, Target};
 use crate::mission::board_view::PRS;
+use crate::mission::history;
 use crate::mission::views::{self as mission_views, View};
 use crate::mux::native::wire::Notice;
 use crate::mux::part::Ctx;
@@ -22,6 +23,7 @@ use crate::mux::server::{Event, Server};
 use crate::mux::{PaneId, TabId};
 use crate::remote::views;
 use crate::settings::{self, Setting};
+use crate::sidebar::history::Sidebar;
 use crate::sidebar::serve::Notices;
 use crate::tabs::prs::TabPr;
 use crate::tickets::Ticket;
@@ -305,6 +307,40 @@ fn setting_of(setting: &Setting) -> is::Setting {
     }
 }
 
+/// What became of a notification, none for any other item.
+fn notice_about(item: &Item) -> Option<is::Notice> {
+    let (sidebar, led_to) = history::notice_of(item)?;
+    let sidebar = match Sidebar::of_word(sidebar)? {
+        Sidebar::Shown => is::InSidebar::Shown,
+        Sidebar::Dismissed => is::InSidebar::Dismissed,
+        Sidebar::Read => is::InSidebar::Read,
+        Sidebar::Older => is::InSidebar::Older,
+    };
+    let led_to = Some(led_to).filter(|w| !w.is_empty());
+    Some(is::Notice {
+        sidebar,
+        led_to: led_to.map(str::to_string),
+    })
+}
+
+/// A group's items, each with the sub-heading it is under: a source of many
+/// notifications split as mission control splits it, but on the phone, whose
+/// list has no sub-headings.
+fn parts_of(is_split: bool, items: Vec<&Item>) -> Vec<(Option<String>, &Item)> {
+    let parts = if is_split {
+        history::split(items)
+    } else {
+        vec![(None, items)]
+    };
+    let parts = parts.into_iter();
+    parts
+        .flat_map(|(part, held)| {
+            let label = part.map(|(_, label)| label);
+            held.into_iter().map(move |item| (label.clone(), item))
+        })
+        .collect()
+}
+
 /// A view with what can be done to it and to each of its items, given each
 /// by its place among them. The PRs are listed by what each waits on, but on
 /// the phone, whose list has mission control's own columns.
@@ -376,10 +412,10 @@ pub(crate) fn view_of(
             .into_iter()
             .map(|(title, stands, items)| is::ItemGroup {
                 title,
-                items: items
+                items: parts_of(is_notifications && audience == Audience::Full, items)
                     .into_iter()
-                    .map(|item| is::Item {
-                        id: wire::ItemId(crate::mission::history::own_id(item)),
+                    .map(|(part, item)| is::Item {
+                        id: wire::ItemId(history::own_id(item)),
                         title: item.title.clone(),
                         detail: item.detail.clone(),
                         time: item.time,
@@ -387,6 +423,8 @@ pub(crate) fn view_of(
                         pr: pr_about(item),
                         ticket: ticket_about(item),
                         search_text: item.data["search"].as_str().unwrap_or_default().into(),
+                        part,
+                        notice: notice_about(item),
                         offers: places
                             .next()
                             .map_or_else(Vec::new, |at| item_offers(at, item)),
@@ -458,7 +496,7 @@ impl Server {
         };
         let acted_on = self.view_acted_on(audience, view);
         // Two weeks of notifications are a long list to build menus for at
-        // each change: the newest have theirs, and the app asks an older one's
+        // each change: the first listed have theirs, and the app asks an older one's
         // as it opens.
         let is_long =
             audience == Audience::Full && view.id == crate::mission::notifications_view::ID;
@@ -725,6 +763,67 @@ mod tests {
         read.data.items.drain(..2);
         assert_eq!(sent(&read).needs_you, 0);
         assert_eq!(sent(&read).state, is::ItemState::Idle);
+    }
+
+    #[test]
+    fn a_notification_says_what_became_of_it_as_the_terminals_row_does() {
+        let states = [
+            (Sidebar::Shown, is::InSidebar::Shown),
+            (Sidebar::Dismissed, is::InSidebar::Dismissed),
+            (Sidebar::Read, is::InSidebar::Read),
+            (Sidebar::Older, is::InSidebar::Older),
+        ];
+        let row = |at: usize, sidebar: Sidebar| {
+            let place = if at.is_multiple_of(2) {
+                "#general"
+            } else {
+                "#ops"
+            };
+            let item = Item::new(format!("m{at}"), format!("Message {at}"));
+            history::row_of(&crate::sidebar::history::Entry {
+                source: "slack".into(),
+                id: format!("m{at}"),
+                at: 100 - at as i64,
+                item: item.data(serde_json::json!({ "where": place })),
+                sidebar,
+                led_to: (at == 0).then(|| ("you went to tab 5".to_string(), 200)),
+                replaced: false,
+            })
+        };
+        let rows = (0..6).map(|at| row(at, states[at % 4].0)).collect();
+        let view = View {
+            id: crate::mission::notifications_view::ID,
+            title: "Notifications".into(),
+            data: crate::items::ViewData {
+                items: history::grouped(rows, &Default::default(), true),
+                ..Default::default()
+            },
+            loaded: true,
+        };
+        let sent = |audience| view_of(audience, &view, None, Vec::new(), &|_, _| Vec::new());
+        for audience in [Audience::Full, Audience::Phone] {
+            let sent = sent(audience);
+            for (at, (_, stands)) in states.iter().enumerate() {
+                let title = format!("Message {at}");
+                let mut items = sent.groups[0].items.iter();
+                let item = items.find(|i| i.title == title).unwrap();
+                let notice = item.notice.as_ref().unwrap();
+                assert_eq!(notice.sidebar, *stands);
+                let led_to = (at == 0).then_some("you went to tab 5");
+                assert_eq!(notice.led_to.as_deref(), led_to);
+            }
+        }
+        // More than five are split by their channels, but on the phone.
+        let parts = |audience| -> Vec<Option<String>> {
+            let items = sent(audience).groups.remove(0).items;
+            items.into_iter().map(|i| i.part).collect()
+        };
+        let (general, ops) = (Some("#general".to_string()), Some("#ops".to_string()));
+        assert_eq!(
+            parts(Audience::Full),
+            [vec![general; 3], vec![ops; 3]].concat()
+        );
+        assert_eq!(parts(Audience::Phone), vec![None; 6]);
     }
 
     #[test]

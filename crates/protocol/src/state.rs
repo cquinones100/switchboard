@@ -591,9 +591,33 @@ pub struct Item {
     pub ticket: Option<TicketId>,
     /// Words a filter finds it by beside its title and detail.
     pub search_text: String,
-    /// What can be done to it. None for one past the newest of a long list
+    /// What a long group is split by, as its sub-heading says it (a Slack
+    /// channel, a repository, a routine): the items of one stand together.
+    /// None in a group that isn't split.
+    pub part: Option<String>,
+    /// What became of a notification, while their history is kept.
+    pub notice: Option<Notice>,
+    /// What can be done to it. None for one past the first of a long list
     /// (the notifications), whose offers are asked for (`Wanted::Offers`).
     pub offers: Vec<Offer>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notice {
+    pub sidebar: InSidebar,
+    /// What it led to ("you went to tab 5").
+    pub led_to: Option<String>,
+}
+
+/// Whether the sidebar still shows a notification, or why not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InSidebar {
+    Shown,
+    Dismissed,
+    Read,
+    /// Gone from its source's list by itself.
+    Older,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

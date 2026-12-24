@@ -429,7 +429,19 @@ extension Core {
         public let ticket: TicketId?
         /// Words a filter finds it by beside its title and detail.
         public let searchText: String
+        /// The sub-heading it is under in a long group split by channel,
+        /// repository or routine.
+        public let part: String?
+        /// What became of a notification, while their history is kept.
+        public let notice: Notice?
         public let offers: [Offer]
+    }
+
+    public struct Notice: Codable, Equatable {
+        public enum InSidebar: String, Codable { case shown, dismissed, read, older }
+        public let sidebar: InSidebar
+        /// What it led to ("you went to tab 5").
+        public let ledTo: String?
     }
 
     public enum ItemState: String, Codable {

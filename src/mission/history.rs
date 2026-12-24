@@ -10,7 +10,7 @@
 //! `<source>\t<id>` and its data its source's, with the history's own
 //! under `notice` (`sidebar`, `led_to`, `kind`).
 
-use std::borrow::Cow;
+use std::borrow::{Borrow, Cow};
 use std::collections::HashSet;
 
 use serde_json::{Value, json};
@@ -88,7 +88,6 @@ pub fn group_of_row(item: &Item) -> &'static str {
 /// filter's text is on) folds and splits nothing, so the filter finds every
 /// row and leaves out the headings with none.
 pub fn grouped(mut rows: Vec<Item>, folded: &HashSet<String>, whole: bool) -> Vec<Item> {
-    use crate::sidebar::notices::{SPLIT_OVER, part_label, part_name, part_of};
     rows.sort_by_key(|r| std::cmp::Reverse(r.time.unwrap_or(0)));
     let mut groups: Vec<(&'static str, Vec<Item>)> = Vec::new();
     for row in rows {
@@ -117,71 +116,77 @@ pub fn grouped(mut rows: Vec<Item>, folded: &HashSet<String>, whole: bool) -> Ve
         for row in &mut list {
             row.group = Some(name.to_string());
         }
-        let part = |row: &Item| {
-            let source = row.id.split_once('\t').map_or("", |(source, _)| source);
-            part_of(source, row)
-        };
-        // Split only where two or more parts are named (those naming none
-        // under Other, last); else the rows stay newest first as they are.
-        let mut parts: Vec<(String, Vec<Item>)> = Vec::new();
-        let named: Vec<String> = {
-            let mut seen: Vec<String> = Vec::new();
-            for p in list.iter().filter_map(part) {
-                if !seen.contains(&p) {
-                    seen.push(p);
-                }
-            }
-            seen
-        };
-        if !whole && list.len() > SPLIT_OVER && named.len() >= 2 {
-            let mut other: Vec<Item> = Vec::new();
-            for row in list.drain(..) {
-                match part(&row) {
-                    Some(name) => match parts.iter_mut().find(|(p, _)| *p == name) {
-                        Some((_, held)) => held.push(row),
-                        None => parts.push((name, vec![row])),
-                    },
-                    None => other.push(row),
-                }
-            }
-            if !other.is_empty() {
-                parts.push((OTHER.to_string(), other));
-            }
+        if whole {
+            out.extend(list);
+            continue;
         }
-        // Each part named as its newest row names it.
-        let source_of = |row: &Item| {
-            row.id
-                .split_once('\t')
-                .map_or("", |(source, _)| source)
-                .to_string()
-        };
-        let names: Vec<String> = parts
-            .iter()
-            .map(|(key, held)| {
-                if key == OTHER {
-                    return "Other".to_string();
-                }
-                held.first()
-                    .and_then(|r| part_name(&source_of(r), r))
-                    .unwrap_or_else(|| key.clone())
-            })
-            .collect();
-        let all: Vec<&str> = names.iter().map(String::as_str).collect();
-        for ((part, held), called) in parts.into_iter().zip(&names) {
-            let source = match held.first() {
-                Some(row) => source_of(row),
-                None => String::new(),
-            };
-            let label = part_label(&source, called, &all);
-            let mut sub = Item::new(format!("{PART}{name}:{part}"), label);
-            sub.group = Some(name.to_string());
-            sub.data = json!({ "part": true, "count": held.len() });
-            out.push(sub);
+        for (label, held) in split(list) {
+            if let Some((key, label)) = label {
+                let mut sub = Item::new(format!("{PART}{name}:{key}"), label);
+                sub.group = Some(name.to_string());
+                sub.data = json!({ "part": true, "count": held.len() });
+                out.push(sub);
+            }
             out.extend(held);
         }
-        out.extend(list);
     }
     out
+}
+
+/// A part of a source's rows: what it is split by and the sub-heading that
+/// names it (none for rows left unsplit), and its rows.
+type Part<T> = (Option<(String, String)>, Vec<T>);
+
+/// A source's rows, newest first, by their channel, repository or routine
+/// (`notices::part_of`) where there are more than `SPLIT_OVER` and two parts
+/// or more are named, those naming none under Other, last; else as they are.
+pub fn split<T: Borrow<Item>>(list: Vec<T>) -> Vec<Part<T>> {
+    use crate::sidebar::notices::{SPLIT_OVER, part_label, part_name, part_of};
+    let source_of = |row: &T| {
+        let id = &row.borrow().id;
+        id.split_once('\t').map_or("", |(s, _)| s).to_string()
+    };
+    let part = |row: &T| part_of(&source_of(row), row.borrow());
+    let named: HashSet<String> = list.iter().filter_map(part).collect();
+    if list.len() <= SPLIT_OVER || named.len() < 2 {
+        return vec![(None, list)];
+    }
+    let mut parts: Vec<(String, Vec<T>)> = Vec::new();
+    let mut other: Vec<T> = Vec::new();
+    for row in list {
+        match part(&row) {
+            Some(name) => match parts.iter_mut().find(|(p, _)| *p == name) {
+                Some((_, held)) => held.push(row),
+                None => parts.push((name, vec![row])),
+            },
+            None => other.push(row),
+        }
+    }
+    if !other.is_empty() {
+        parts.push((OTHER.to_string(), other));
+    }
+    // Each part named as its newest row names it.
+    let names: Vec<String> = parts
+        .iter()
+        .map(|(key, held)| {
+            if key == OTHER {
+                return "Other".to_string();
+            }
+            held.first()
+                .and_then(|r| part_name(&source_of(r), r.borrow()))
+                .unwrap_or_else(|| key.clone())
+        })
+        .collect();
+    let all: Vec<&str> = names.iter().map(String::as_str).collect();
+    parts
+        .into_iter()
+        .zip(&names)
+        .map(|((key, held), called)| {
+            let source = held.first().map(source_of).unwrap_or_default();
+            let label = part_label(&source, called, &all);
+            (Some((key, label)), held)
+        })
+        .collect()
 }
 
 /// A row's history: whether the sidebar shows it, what it led to, and its
