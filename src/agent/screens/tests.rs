@@ -406,6 +406,14 @@ fn enter_follows_words_only_where_they_are_taken() {
     let trust = "Do you trust this folder?\n\n ❯ Yes, proceed\n   No, exit\n\n Enter to confirm · Esc to exit\n";
     assert!(dialog_in(trust).is_some());
     assert!(holds(trust, "no"));
+    for footer in [
+        "Enter to select · ↑/↓ to navigate · Esc to cancel",
+        "↑/↓ to navigate · enter to confirm · esc to cancel",
+    ] {
+        let unread = format!("Pick one\n\n ❯ Yes, proceed\n   No, exit\n\n {footer}\n");
+        assert!(options_in(&unread).is_none());
+        assert!(holds(&unread, "no"), "{footer}");
+    }
     assert!(!holds("❯ \n", "how we looking"));
 }
 

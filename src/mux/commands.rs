@@ -345,7 +345,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "claude-keys",
-        "claude-keys [-t pane] [-s from] [-u until] [-l [-e]] key: a key pressed in a pane running Claude by its name (Escape, BTab, Up, C-c), one an ask, refusing a word that names none, or with -l the words typed as they are, with no control character and no Enter, or with -e Enter once Claude has taken them in, answered after it, but none where it would choose an option they didn't name (after a number at a numbered menu, or words at a menu or dialog with nowhere to type them); refused for a pane not running Claude, while phone_screen is off, typed in a pane and past -u (milliseconds since the epoch, when the asker gave up); -s names who asked, written in the server's log without what was typed",
+        "claude-keys [-t pane] [-s from] [-u until] [-l [-e]] key: a key pressed in a pane running Claude by its name (Escape, BTab, Up, C-c), one an ask, refusing a word that names none, or with -l the words typed as they are, with no control character and no Enter, or with -e Enter once Claude has taken them in, answered after it, but none where it would choose an option they didn't name (after a number at a numbered menu, or words at a prompt, menu or dialog but on a question's option for your own words); refused for a pane not running Claude, while phone_screen is off, typed in a pane and past -u (milliseconds since the epoch, when the asker gave up); -s names who asked, written in the server's log without what was typed",
     ),
     (
         "claude-tab",

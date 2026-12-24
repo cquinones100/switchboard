@@ -789,17 +789,20 @@ fn numbered_menu_shown(text: &str) -> bool {
 /// `text` didn't name. `found` is the prompt read off it, if any. A menu
 /// takes a number at once, so the Enter would answer whatever comes next;
 /// words do nothing in a menu or dialog, so it would confirm the option
-/// highlighted (a permission's Yes), but on a question's option for your
-/// own words, which takes them.
+/// highlighted (a permission's Yes), but on the option for your own words
+/// of a question that takes one answer, which they answer. A prompt that
+/// can't be read is known by Claude Code's footer under it, a form's typed
+/// field not told from a menu there.
 pub fn enter_would_choose(found: Option<&Prompt>, text: &str, typed: &str) -> bool {
     let typed = typed.trim();
     let is_number = !typed.is_empty() && typed.chars().all(|c| c.is_ascii_digit());
     match found {
         Some(p) => {
-            let takes_words = p.free.is_some_and(|n| p.cursor == Some(Cursor::Option(n)));
+            let on_free = p.free.is_some_and(|n| p.cursor == Some(Cursor::Option(n)));
+            let takes_words = on_free && !p.multi;
             is_number || !takes_words
         }
-        None => numbered_menu_shown(text) || dialog_in(text).is_some(),
+        None => footer_shown(text) || numbered_menu_shown(text) || dialog_in(text).is_some(),
     }
 }
 
