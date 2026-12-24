@@ -1446,7 +1446,8 @@ impl Server {
         client: ClientId,
     ) -> Option<(palette::Front, std::path::PathBuf)> {
         let session = self.clients.get(&client).map(|c| c.session.clone())?;
-        if self.sidebar_focused(&session) || self.mission_in_front(client) {
+        let has_mission = self.mission_in_front(client) || self.own_view_in_front(client).is_some();
+        if self.sidebar_focused(&session) || has_mission {
             return None;
         }
         let here = self.current_pane(client)?;

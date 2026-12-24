@@ -24,7 +24,7 @@ use crate::settings::{self, Key};
 
 /// Who a part is worked out for: the frontends that may see the same.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(super) enum Audience {
+pub(crate) enum Audience {
     /// A terminal's and the macOS app's.
     Full,
     Phone,

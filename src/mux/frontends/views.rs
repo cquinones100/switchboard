@@ -306,8 +306,10 @@ fn setting_of(setting: &Setting) -> is::Setting {
 }
 
 /// A view with what can be done to it and to each of its items, given each
-/// by its place among them.
+/// by its place among them. The PRs are listed by what each waits on, but on
+/// the phone, whose list has mission control's own columns.
 pub(crate) fn view_of(
+    audience: Audience,
     view: &View,
     holds: Option<is::ViewHolds>,
     offers: Vec<Offer>,
@@ -322,7 +324,7 @@ pub(crate) fn view_of(
     let mut needing = Server::needing_you(view);
     let groups: Vec<(String, Option<PrStands>, Vec<&Item>)> = if is_usage {
         Vec::new()
-    } else if view.id == PRS {
+    } else if view.id == PRS && audience == Audience::Full {
         let groups = pr_groups(view);
         if !groups.is_empty() {
             line = pr_line(&groups);
@@ -458,13 +460,19 @@ impl Server {
         } else {
             usize::MAX
         };
-        view_of(view, holds, self.view_offers(view), &|at, item| {
-            if at < most {
-                self.item_offers(audience, &acted_on, item, goes_to)
-            } else {
-                Vec::new()
-            }
-        })
+        view_of(
+            audience,
+            view,
+            holds,
+            self.view_offers(view),
+            &|at, item| {
+                if at < most {
+                    self.item_offers(audience, &acted_on, item, goes_to)
+                } else {
+                    Vec::new()
+                }
+            },
+        )
     }
 
     // ── Notifications ───────────────────────────────────────────────────────
@@ -673,6 +681,9 @@ mod tests {
         ];
         assert_eq!(listed, expected);
         assert_eq!(pr_line(&groups), "7 open · 4 need you");
+        // The phone's keeps mission control's columns.
+        let phones = view_of(Audience::Phone, &view, None, Vec::new(), &|_, _| Vec::new());
+        assert_eq!(phones.groups[0].title, "Draft");
     }
 
     #[test]

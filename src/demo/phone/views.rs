@@ -347,7 +347,7 @@ pub fn views(now_ms: i64) -> Vec<is::View> {
             let options = row.into_iter().flat_map(|(_, options)| options);
             options.map(|(words, act)| offer(words, act)).collect()
         };
-        making::view_of(&view, holds, acts, &offers)
+        making::view_of(making::Audience::Phone, &view, holds, acts, &offers)
     };
     let run = is::ViewHolds::Autopilot {
         run: making::run_of(&autopilot_run(now_ms, false)),
@@ -494,5 +494,11 @@ fn usage(now_ms: i64) -> is::View {
         loaded: true,
     };
     let holds = making::usage_of(&view).map(is::ViewHolds::Usage);
-    making::view_of(&view, holds, Vec::new(), &|_, _| Vec::new())
+    making::view_of(
+        making::Audience::Phone,
+        &view,
+        holds,
+        Vec::new(),
+        &|_, _| Vec::new(),
+    )
 }

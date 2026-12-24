@@ -306,6 +306,12 @@ impl Server {
         if now.is_some() {
             self.own_views_are(id, true);
         }
+        // The menu bar's commands are of what is in front.
+        if now.is_some() != was.is_some()
+            && let Some(c) = self.clients.get_mut(&id)
+        {
+            c.dirty = true;
+        }
         if let Some(was) = &was {
             self.left_own_views(id, was, now.as_ref());
         }

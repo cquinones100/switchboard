@@ -530,6 +530,27 @@ fn the_app_in_fronts_commands_are_listed_while_it_is_in_front() {
 }
 
 #[test]
+fn an_app_behind_the_clients_own_view_has_no_commands_listed() {
+    let server = TestServer::start();
+    std::fs::create_dir_all(server.home.join("Notes")).unwrap();
+    let mut native = NativeClient::attach_drawing_views(&server, 200, 40);
+    native.wait_text("$");
+    let of_notes = |c: &NativeClient| c.commands.iter().any(|c| c.words == "Notes: New note");
+    server.ok(&["new-tab", "-n", "notes", "--", common::BIN, "notes"]);
+    native.wait("Notes' own commands", of_notes);
+    let viewing = |view: &str| Viewing {
+        view: view.into(),
+        item: None,
+        filter: None,
+        others: Vec::new(),
+    };
+    native.send(FromNative::Viewing(Some(viewing("tabs"))));
+    native.wait("Notes' commands gone", |c| !of_notes(c));
+    native.send(FromNative::Viewing(None));
+    native.wait("Notes' commands again", of_notes);
+}
+
+#[test]
 fn a_pane_that_takes_easy_modes_keys_is_said_and_gets_them_as_ghostty_sends_them() {
     let server = TestServer::start();
     let mut native = NativeClient::attach(&server, 100, 24);
