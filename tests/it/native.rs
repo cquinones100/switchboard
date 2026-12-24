@@ -12,9 +12,11 @@ use std::time::{Duration, Instant};
 use crate::common::{self, TestServer};
 use switchboard::mux::input::Key;
 use switchboard::mux::native::VERSION;
+#[cfg(feature = "net")]
+use switchboard::mux::native::wire::ViewSaid;
 use switchboard::mux::native::wire::{
     AppView, Boxes, Command, Data, FromNative, Keys, Look, Meta, Mission, Notice, On, Place,
-    ToNative, ViewSaid, Viewed, Viewing, Waiting, What, Window,
+    ToNative, Viewed, Viewing, Waiting, What, Window,
 };
 use switchboard::mux::proto::{self, ClientMsg, ServerMsg};
 use switchboard::mux::{Direction, PaneId, TabId};
@@ -333,11 +335,13 @@ impl NativeClient {
     }
 
     /// The view of its own open in its tab.
+    #[cfg(feature = "net")]
     pub fn view(&self) -> Option<&AppView> {
         self.open.get(&self.tab?)
     }
 
     /// Whether that one has the keys.
+    #[cfg(feature = "net")]
     pub fn view_has_keys(&self) -> bool {
         self.view()
             .is_some_and(|v| v.keys && self.pane == Some(v.over))
