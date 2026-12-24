@@ -498,19 +498,26 @@ mod tests {
     #[test]
     fn a_linear_ticket_whole_has_its_threads_and_what_it_is_tied_to() {
         let ticket = Ticket::Linear("AB-1".into());
-        let about = ticket_about(&ticket, &super::super::ticket::tests::issue()).unwrap();
-        // Everything it is tied to that opens is among its links.
-        let said = ticket_texts(Some("Slow"), &about);
-        for name in [
-            "AB-0",
-            &about.sub_issues[0].name,
-            &about.related[0].ticket.name,
+        let mut copy = super::super::ticket::tests::issue();
+        for at in [
+            "/parent",
+            "/children/nodes/0",
+            "/relations/nodes/0/relatedIssue",
         ] {
-            let named = said.iter().find(|t| t.from.starts_with(name));
-            assert!(
-                named.is_some_and(|t| t.text.starts_with("https://")),
-                "{said:?}"
-            );
+            let other = copy.pointer_mut(at).unwrap();
+            let name = other["identifier"].as_str().unwrap();
+            other["url"] = format!("https://linear.app/x/issue/{name}").into();
+        }
+        let about = ticket_about(&ticket, &copy).unwrap();
+        // What it is tied to is among its links.
+        let said = ticket_texts(Some("Slow"), &about);
+        for other in [
+            about.parent.as_ref().unwrap(),
+            &about.sub_issues[0],
+            &about.related[0].ticket,
+        ] {
+            let named = said.iter().find(|t| t.from.starts_with(&other.name));
+            assert_eq!(named.map(|t| &t.text), other.url.as_ref(), "{said:?}");
         }
         assert_eq!(about.assignees, ["Jo"]);
         assert_eq!(about.priority.as_deref(), Some("High"));

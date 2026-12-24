@@ -30,8 +30,8 @@ final class WorkViews {
         /// shows has changed since.
         var left: Date?
         var isBehind = false
-        /// The pictures asked for, and when, drawn for a light workspace or a
-        /// dark one.
+        /// The pictures asked for, and when, the diagrams for a light workspace
+        /// or a dark one.
         var asked: [String: Date] = [:]
         var isLight: Bool?
 
@@ -179,7 +179,8 @@ final class WorkViews {
             if its.isLight != look.theme.isLight {
                 // A diagram is drawn in the workspace's colors.
                 if its.isLight != nil {
-                    its.asked = [:]
+                    let drawn = its.model.view.page(at: now())?.pictures.diagrams ?? []
+                    drawn.forEach { its.asked[$0] = nil }
                     ask(its, in: tab)
                 }
                 its.isLight = look.theme.isLight

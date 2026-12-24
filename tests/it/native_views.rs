@@ -160,6 +160,18 @@ fn beside_a_narrow_pane_the_apps_view_takes_the_side_panel_and_the_keys_move_to_
     app.wait("the pane's keys", |c| !has_keys(c));
     app.type_text("echo in''-pane\n");
     app.wait_text("in-pane");
+    // In a window with no room for both it covers the pane, so it has them.
+    app.resize(100, 36);
+    app.wait("the view over the pane", |c| {
+        has_keys(c) && c.screen.view.as_ref().is_some_and(|v| v.x < 80)
+    });
+    app.resize(240, 36);
+    app.wait("the view beside", |c| {
+        c.screen.view.as_ref().is_some_and(|v| v.x > 80)
+    });
+    app.send(key("C-w"));
+    app.send(key("h"));
+    app.wait("the pane's keys", |c| !has_keys(c));
     app.send(key("C-w"));
     app.send(key("l"));
     app.wait("the view's keys", has_keys);

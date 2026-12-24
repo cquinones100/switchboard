@@ -37,7 +37,7 @@ use crate::remote::shown::Shown;
 use crate::settings;
 use crate::tickets::Ticket;
 use crate::ui::palette::{Answered, Front};
-use crate::views::pictures;
+use crate::views::pictures::{self, Held};
 
 /// A view open in a tab, by the client that shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,10 +55,23 @@ pub struct OpenView {
     known: Option<String>,
     /// The keys of the pictures in it, for the client to keep them.
     pictures: Vec<u64>,
-    /// Gone with the view, for the work on its pictures to stop by.
+    /// What they hold together, gone with the view, for the work on them to
+    /// stop by.
     #[serde(skip)]
-    is_open: Arc<()>,
+    held: Holds,
 }
+
+/// What a view's pictures hold, which no two views are told apart by.
+#[derive(Clone, Debug, Default)]
+struct Holds(Held);
+
+impl PartialEq for Holds {
+    fn eq(&self, _: &Holds) -> bool {
+        true
+    }
+}
+
+impl Eq for Holds {}
 
 /// A picture a client's view asked for, had off the server's task.
 pub struct Drawn {
@@ -145,7 +158,7 @@ impl Server {
             offers: Vec::new(),
             known: self.view_known(tab, &shown),
             pictures: Vec::new(),
-            is_open: Arc::default(),
+            held: Holds::default(),
         };
         self.tell_view(id, tab, Some(view));
         true
@@ -283,6 +296,8 @@ impl Server {
             let now = shown.map(|shown| OpenView {
                 known: self.view_known(tab, &shown),
                 shown,
+                pictures: Vec::new(),
+                held: Holds::default(),
                 ..view
             });
             self.tell_view(client, tab, now);
@@ -369,7 +384,7 @@ impl Server {
         mut links: Vec<String>,
     ) {
         let view = self.clients.get(&client).and_then(|c| c.view_in(tab));
-        let Some(is_open) = view.map(|v| Arc::downgrade(&v.is_open)) else {
+        let Some(held) = view.map(|v| Arc::downgrade(&v.held.0)) else {
             return;
         };
         if !settings::is_on(settings::Key::VIEW_IMAGES) {
@@ -393,18 +408,22 @@ impl Server {
             let _ = tx.send(Event::to::<NativeClients>(NativeEvent::ViewPicture(drawn)));
         };
         if !links.is_empty() {
-            let (send, is_open) = (send.clone(), is_open.clone());
+            let (send, held) = (send.clone(), held.clone());
             tokio::task::spawn_blocking(move || {
-                let is_open = || is_open.strong_count() > 0;
-                pictures::fetch_each(&links, is_open, |link, image| send(link, Some(image)));
+                pictures::fetch_each(&links, &held, |link, image| send(link, Some(image)));
             });
         }
         if !diagrams.is_empty() {
             tokio::task::spawn_blocking(move || {
-                let is_open = || is_open.strong_count() > 0;
+                let is_open = || held.strong_count() > 0;
                 let light = crate::status::theme::light();
                 pictures::draw_diagrams(&diagrams, light, is_open, |source, drawn| {
-                    send(source, drawn.ok());
+                    let held = held.upgrade();
+                    let image = drawn.ok().zip(held);
+                    send(
+                        source,
+                        image.and_then(|(i, held)| pictures::reserve(&held, i).ok()),
+                    );
                 });
             });
         }
@@ -598,8 +617,13 @@ impl Server {
         let tab = self.tab_before(id)?;
         let view = self.app_view(id)?;
         let spare = view.beside.then(|| self.spare_beside(tab)).flatten();
-        // Over the pane once the window is too narrow for both.
+        // Over the pane once the window is too narrow for both, with the
+        // keys, which the pane can't be seen to take.
         let over = panes.iter().find(|(p, _)| *p == view.over);
+        if view.beside && spare.is_none() {
+            let native = self.clients.get_mut(&id)?.native.as_mut()?;
+            native.views.get_mut(&tab)?.keys = true;
+        }
         let at = spare
             .map(|(_, spare)| spare)
             .or(over.map(|(_, area)| *area))?;

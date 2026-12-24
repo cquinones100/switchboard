@@ -37,7 +37,7 @@ pub const PLACE: &str = "M-l in Linear";
 const QUERY: &str = "query($id: String!) { issue(id: $id) { \
     identifier title url description createdAt updatedAt priorityLabel estimate \
     state { name type } assignee { name } creator { id name } project { name } cycle { number name } \
-    labels { nodes { name } } parent { identifier title } \
+    labels { nodes { name } } parent { identifier title url } \
     children { nodes { identifier title url state { name type } } } \
     relations { nodes { type relatedIssue { identifier title url state { name type } } } } \
     attachments { nodes { title url metadata } } \

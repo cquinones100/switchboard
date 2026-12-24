@@ -142,6 +142,17 @@ impl NativeClient {
         self.stream.write_all(&msg).unwrap();
     }
 
+    pub fn resize(&mut self, cols: u16, rows: u16) {
+        let msg = proto::encode_client(&ClientMsg::Resize {
+            cols,
+            rows,
+            xpixel: cols * 10,
+            ypixel: rows * 20,
+            scale: None,
+        });
+        self.stream.write_all(&msg).unwrap();
+    }
+
     pub fn type_text(&mut self, text: &str) {
         for c in text.chars() {
             let name = match c {

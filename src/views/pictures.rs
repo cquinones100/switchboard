@@ -42,7 +42,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use image::RgbaImage;
@@ -217,11 +217,11 @@ fn decode(bytes: &[u8]) -> Result<RgbaImage, String> {
 
 /// The bytes a view's pictures hold together, reserved by the worker that
 /// decodes one before it hands it over, so pictures on their way count too.
-type Held = Arc<std::sync::atomic::AtomicUsize>;
+pub type Held = Arc<std::sync::atomic::AtomicUsize>;
 
 /// A picture with its bytes reserved, or refused when they would take the
 /// view's pictures past `HELD`.
-fn reserve(held: &Held, img: RgbaImage) -> Result<RgbaImage, String> {
+pub fn reserve(held: &Held, img: RgbaImage) -> Result<RgbaImage, String> {
     use std::sync::atomic::Ordering;
     let size = img.as_raw().len();
     let before = held.fetch_add(size, Ordering::Relaxed);
@@ -434,22 +434,29 @@ pub fn draw_diagrams(
 }
 
 /// The pictures at `links`, for the views the macOS app draws itself, fetched
-/// as a view's own are, `WORKERS` at a time: each handed to `got` by its link
-/// as it is had, one that can't be left out, until none is `wanted` any more.
-/// Never on the server's own task.
+/// as a view's own are, `WORKERS` at a time and within the memory they may
+/// hold (`held`): each handed to `got` by its link as it is had, one that
+/// can't be left out, until the view has gone and `held` with it. Never on
+/// the server's own task.
 pub fn fetch_each(
     links: &[String],
-    wanted: impl Fn() -> bool + Sync,
+    held: &Weak<std::sync::atomic::AtomicUsize>,
     got: impl Fn(&str, RgbaImage) + Sync,
 ) {
     let kept = settings::is_on(Key::IMAGE_CACHE).then(Cache::here);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let work = || {
-        while wanted()
+        while let Some(held) = held.upgrade()
             && let Some(link) = links.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
         {
-            if let Ok(image) = picture(link, kept.as_ref()) {
-                got(link, shrunk(image));
+            // Not kept from going meanwhile.
+            let gone = Arc::downgrade(&held);
+            drop(held);
+            let image = picture(link, kept.as_ref()).map(shrunk);
+            if let Some((image, held)) = image.ok().zip(gone.upgrade())
+                && let Ok(image) = reserve(&held, image)
+            {
+                got(link, image);
             }
         }
     };
