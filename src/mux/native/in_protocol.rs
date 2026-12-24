@@ -122,6 +122,7 @@ const NATIVE: &[(&str, Covered)] = &[
         "ToNative.ViewRun",
         Instead("the frontend's own view, whose keys and menu are its own"),
     ),
+    ("ToNative.ViewPicture", At("Reply.Picture")),
     ("Data.Picture", At("Reply.Picture")),
     ("Data.Pdf", At("Reply.Picture")),
 ];

@@ -6,6 +6,8 @@ import SwitchboardKit
 final class WorkModel: ObservableObject {
     @Published var view: WorkView
     @Published var hasKeys = false
+    /// The pictures in its text the server has sent.
+    @Published var pictures: [Mission.Diagram] = []
     /// The place to bring into sight, counted so the same one is again.
     @Published private(set) var wanted: (id: String, times: Int) = ("", 0)
 
@@ -28,6 +30,9 @@ final class WorkViews {
         /// shows has changed since.
         var left: Date?
         var isBehind = false
+        /// The pictures asked for, drawn for a light workspace or a dark one.
+        var asked: Set<String> = []
+        var isLight: Bool?
 
         init(_ shown: Viewed, _ typing: Typing) {
             model = WorkModel(WorkView(shown))
@@ -112,7 +117,23 @@ final class WorkViews {
             case .failure(let refusal): its.model.view.fail(refusal.why)
             }
             offer(its, in: tab)
+            ask(its, in: tab)
         }
+    }
+
+    /// Asks for the pictures of what it shows that it hasn't asked for.
+    private func ask(_ its: Open, in tab: Int) {
+        guard let (diagrams, links) = its.model.view.page(at: now())?.pictures else { return }
+        let isNew = { (of: String) in its.asked.insert(of).inserted }
+        let (drawn, fetched) = (diagrams.filter(isNew), links.filter(isNew))
+        if drawn.isEmpty && fetched.isEmpty { return }
+        typing.send(.view(tab: tab, .pictures(diagrams: drawn, links: fetched)))
+    }
+
+    func drew(_ of: String, _ key: UInt64, in tab: Int) {
+        guard let model = open[tab]?.model else { return }
+        model.pictures.removeAll { $0.source == of }
+        model.pictures.append(Mission.Diagram(source: of, key: key))
     }
 
     private func offer(_ its: Open, in tab: Int) {
@@ -131,6 +152,14 @@ final class WorkViews {
             if its.host.superview == nil {
                 // Under the boxes.
                 workspace.addSubview(its.host, positioned: .below, relativeTo: nil)
+            }
+            if its.isLight != look.theme.isLight {
+                // A diagram is drawn in the workspace's colors.
+                if its.isLight != nil {
+                    its.asked = []
+                    ask(its, in: tab)
+                }
+                its.isLight = look.theme.isLight
             }
             if its.model.hasKeys != hasKeys { its.model.hasKeys = hasKeys }
             its.host.show(
@@ -161,6 +190,9 @@ final class WorkViews {
     }
 
     // MARK: Its keys and the mouse
+
+    /// Whether what is typed goes in its search.
+    var isTyping: Bool { front.flatMap { open[$0] }?.model.view.typing != nil }
 
     func press(_ key: Key) {
         guard let front else { return }

@@ -535,7 +535,8 @@ impl Server {
             });
         }
         let listed = self.prs_part(audience, &mut Now::default());
-        let is_listed = listed.iter().any(|p| p.id == *id);
+        let is_listed = listed.iter().any(|p| p.id == *id)
+            || audience == Audience::Full && self.is_in_an_app_view(&id.0);
         let pr = TabPr::parse(&id.0).filter(|_| is_listed);
         let pr = pr.ok_or("That PR isn't one of yours or a tab's.")?;
         let repo = pr.repo.clone();
@@ -548,7 +549,8 @@ impl Server {
 
     fn ticket_seen(&mut self, audience: Audience, id: &wire::TicketId) -> Result<Ticket, String> {
         let listed = self.tickets_part(audience, &mut Now::default());
-        let is_listed = listed.iter().any(|t| t.id == *id);
+        let is_listed = listed.iter().any(|t| t.id == *id)
+            || audience == Audience::Full && self.is_in_an_app_view(&id.0);
         Ticket::parse(&id.0)
             .filter(|_| is_listed)
             .ok_or_else(|| "That ticket isn't one of yours or a tab's.".into())

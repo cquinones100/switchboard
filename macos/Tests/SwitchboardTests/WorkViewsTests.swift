@@ -12,13 +12,13 @@ final class WorkViewsTests: XCTestCase {
     private var again: [Core.Target] = []
     private var now = Date(timeIntervalSince1970: 1_790_000_000)
 
-    private func pr(_ id: Core.PrId, title: String) throws -> WorkView.Whole {
+    private func pr(_ id: Core.PrId, title: String, text: String = "Why.") throws -> WorkView.Whole {
         let number = id.split(separator: "#")[1]
         let json = """
             {"pr":{"id":"\(id)","title":"\(title)","url":"https://github.com/acme/web/pull/\(number)",
              "line":"","state":"open","in_merge_queue":false,"review":null,
              "checks":{"passed":0,"failed":0,"running":0},
-             "read":{"at":1790000000000,"reading":false,"failed":null}},"checks":[],"text":"Why.","about":null}
+             "read":{"at":1790000000000,"reading":false,"failed":null}},"checks":[],"text":"\(text)","about":null}
             """
         return .pr(try Core.decoder.decode(Core.WholePr.self, from: Data(json.utf8)))
     }
@@ -84,6 +84,22 @@ final class WorkViewsTests: XCTestCase {
         XCTAssertEqual(again, [.pr("acme/web#42")])
     }
 
+    func testThePicturesInItsTextAreAskedForOnceAndShown() throws {
+        let view = workspace { _ in "It" }
+        view.work.whole = { target, answer in
+            guard case .pr(let id) = target, let whole = try? self.pr(id, title: "It", text: "```mermaid\\npie\\n```")
+            else { return }
+            answer(.success(whole))
+        }
+        view.take(.view(tab: 1, .pr("acme/web#41", several: false, own: true)))
+        view.take(try screen(tab: 1, view: area))
+        view.work.changed(.pr("acme/web#41"))
+        let asks = sent.filter { $0 == .view(tab: 1, .pictures(diagrams: ["pie"], links: [])) }
+        XCTAssertEqual(asks.count, 1)
+        view.take(.viewPicture(tab: 1, of: "pie", key: 9))
+        XCTAssertEqual(view.work.model(in: 1)?.pictures, [Mission.Diagram(source: "pie", key: 9)])
+    }
+
     func testOneBackAfterFiveMinutesAwayIsReadAgain() throws {
         let view = workspace { _ in "It" }
         view.take(.view(tab: 1, .pr("acme/web#41", several: false, own: true)))
@@ -125,9 +141,10 @@ final class WorkViewsTests: XCTestCase {
         view.take(try screen(tab: 1, view: area))
         sent = []
         let window = Key(.char("w"), Mods(ctrl: true)), menu = Key(.char("v"), Mods(alt: true))
-        for key in [Key(.char("x")), window, Key(.char("h")), Key(.char("h")), menu] { view.sendKey(.key(key)) }
+        for key in [Key(.char("x")), Key(.char("6")), window, Key(.char("h")), Key(.char("h")), menu] { view.sendKey(.key(key)) }
         view.paste(nil)
-        XCTAssertEqual(sent, [.key(window), .key(Key(.char("h"))), .key(menu)])
+        // A digit may be the rest of a tab's number.
+        XCTAssertEqual(sent, [.key(Key(.char("6"))), .key(window), .key(Key(.char("h"))), .key(menu)])
         // Closed by a key of its own, which the server is told.
         sent = []
         view.sendKey(.key(Key(.char("q"))))

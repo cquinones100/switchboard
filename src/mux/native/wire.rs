@@ -139,6 +139,12 @@ pub enum ViewSaid {
     /// What its menu can do now, by the names the views have for it
     /// (`read-again`), for the palette to list.
     Offers(Vec<String>),
+    /// The pictures its text shows that it hasn't: Mermaid diagrams by their
+    /// source, and pictures by their links. Each comes as `ViewPicture`.
+    Pictures {
+        diagrams: Vec<String>,
+        links: Vec<String>,
+    },
 }
 
 /// What the server sends a native client.
@@ -204,6 +210,9 @@ pub enum ToNative {
     /// Something of its menu's for the view open in a tab to do itself, by
     /// its name.
     ViewRun { tab: TabId, offer: String },
+    /// A picture the view open in a tab asked for, by its source or its
+    /// link, and the key its pixels are sent by.
+    ViewPicture { tab: TabId, of: String, key: u64 },
 }
 
 /// The key the app takes as `M-`, the values of Settings' `mac_meta_key`.

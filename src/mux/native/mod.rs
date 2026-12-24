@@ -537,6 +537,8 @@ pub enum NativeEvent {
     Later(notices::Later),
     /// A file to show in a client's Quick Look.
     Preview(preview::Asked),
+    /// A picture for a view the client draws itself (src/mux/native/views.rs).
+    ViewPicture(views::Drawn),
 }
 
 impl Part for NativeClients {
@@ -613,6 +615,9 @@ impl Part for NativeClients {
                 ctx.when_back::<NativeClients>(move |ctx| ctx.native_later(event));
             }
             NativeEvent::Preview(asked) => asked.send(ctx),
+            NativeEvent::ViewPicture(drawn) => {
+                ctx.when_back::<NativeClients>(move |ctx| ctx.native_view_drawn(drawn));
+            }
             NativeEvent::Pictures(event) => {
                 self.pictures.event(event);
                 for c in ctx.clients_mut().values_mut() {
@@ -835,7 +840,8 @@ impl Server {
             }
         });
         let pictures = self.native_pictures(id, &mut frame, &drawn.unwrap_or_default());
-        let more = self.draw_boxes(id);
+        let mut more = self.draw_boxes(id);
+        more.extend(self.view_pictures(id));
         self.pictures_let_go(id, pictures.iter().map(|p| p.key).chain(more));
         let tab = self
             .clients

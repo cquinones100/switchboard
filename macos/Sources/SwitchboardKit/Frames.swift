@@ -95,6 +95,7 @@ public enum Frames {
         if native.CloseViews != nil { return .closeViews }
         if let view = native.View { return .view(tab: view.tab, view.shown) }
         if let run = native.ViewRun { return .viewRun(tab: run.tab, offer: run.offer) }
+        if let of = native.ViewPicture { return .viewPicture(tab: of.tab, of: of.of, key: of.key) }
         if let boxes = native.Boxes { return .boxes(boxes) }
         if let mission = native.Mission { return .mission(mission) }
         return .other
@@ -122,7 +123,13 @@ public enum Frames {
             }
             let Hello: Hello?
             let View: View?
+            struct ViewPicture: Decodable {
+                let tab: Int
+                let of: String
+                let key: UInt64
+            }
             let ViewRun: ViewRun?
+            let ViewPicture: ViewPicture?
             let Frame: Screen?
             let History: SwitchboardKit.History?
             let Page: Shown?

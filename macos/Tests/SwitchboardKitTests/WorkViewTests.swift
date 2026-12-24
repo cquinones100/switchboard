@@ -117,6 +117,19 @@ final class WorkViewTests: XCTestCase {
         XCTAssertEqual(view.press(key("N")), [.show(thread)])
     }
 
+    func testAPictureAloneOnItsLineIsOneToGet() {
+        let text = """
+            Before ![in](https://x.test/in.png) words
+
+            ![A shot](https://x.test/a.png)
+            <img width="800" alt="b" src="https://x.test/b?c=1&amp;d=2" />
+            ![Not one](file:///etc/hosts)
+            """
+        XCTAssertEqual(
+            MarkdownBlock.parse(text).compactMap { if case .picture(let link, _) = $0 { link } else { nil } },
+            ["https://x.test/a.png", "https://x.test/b?c=1&d=2"])
+    }
+
     func testTheKeysThatMoveScroll() {
         var view = WorkView(.ticket("ABC-121"))
         for (name, by) in [
@@ -137,9 +150,12 @@ final class WorkViewTests: XCTestCase {
         XCTAssertEqual(try read(#"{"Native":{"View":{"tab":3,"shown":null}}}"#), .view(tab: 3, nil))
         XCTAssertEqual(
             try read(#"{"Native":{"ViewRun":{"tab":3,"offer":"open"}}}"#), .viewRun(tab: 3, offer: "open"))
+        XCTAssertEqual(
+            try read(#"{"Native":{"ViewPicture":{"tab":3,"of":"pie","key":9}}}"#), .viewPicture(tab: 3, of: "pie", key: 9))
         for (said, json) in [
             (ToServer.ViewSaid.closed, #""Closed""#), (.clicked, #""Clicked""#),
             (.offers(["open"]), #"{"Offers":["open"]}"#),
+            (.pictures(diagrams: ["pie"], links: []), #"{"Pictures":{"diagrams":["pie"],"links":[]}}"#),
         ] {
             let frame = try Frames.encode(.view(tab: 3, said)).dropFirst(Frames.header)
             let written = try JSONSerialization.jsonObject(with: frame) as? NSDictionary

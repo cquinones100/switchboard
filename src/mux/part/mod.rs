@@ -323,6 +323,7 @@ pub trait Ctx {
     fn unprompted_tick(&mut self);
     fn agent_seen(&mut self, tab: TabId);
     fn native_later(&mut self, event: crate::mux::native::notices::Later);
+    fn native_view_drawn(&mut self, drawn: crate::mux::native::views::Drawn);
     fn ui_event(&mut self, event: crate::ui::UiEvent);
     fn respawn_checked(
         &mut self,

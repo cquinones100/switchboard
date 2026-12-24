@@ -426,6 +426,28 @@ pub fn draw_diagrams(
     prune(renderer.cache.as_ref());
 }
 
+/// The pictures at `links` and the drawings of `diagrams`, for the views the
+/// macOS app draws itself: each handed to `got` by its link or its source as
+/// it is had, one that can't be left out. As `draw_diagrams`, never on the
+/// server's own task.
+pub fn draw_all(diagrams: &[String], links: &[String], mut got: impl FnMut(&str, RgbaImage)) {
+    let kept = settings::is_on(Key::IMAGE_CACHE).then(Cache::here);
+    for link in links {
+        if let Ok(image) = picture(link, kept.as_ref()) {
+            got(link, shrunk(image));
+        }
+    }
+    prune(kept.as_ref());
+    if diagrams.is_empty() {
+        return;
+    }
+    draw_diagrams(diagrams, crate::status::theme::light(), |source, drawn| {
+        if let Ok(image) = drawn {
+            got(source, image);
+        }
+    });
+}
+
 /// A picture had, or why not, by its key.
 pub type Got = (String, Result<RgbaImage, String>);
 

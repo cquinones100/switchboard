@@ -11,13 +11,15 @@ public enum MarkdownBlock: Equatable {
     /// A code block, by its language.
     case code(String, String)
     case table([[String]])
+    /// A picture on a line of its own, by its link, and the line.
+    case picture(String, String)
     case rule
 
     /// What it says, for a search to look in.
     var words: String {
         switch self {
         case .heading(_, let words), .paragraph(let words), .item(_, _, let words), .quote(let words),
-            .code(_, let words):
+            .code(_, let words), .picture(_, let words):
             words
         case .table(let rows): rows.map { $0.joined(separator: " ") }.joined(separator: "\n")
         case .rule: ""
@@ -55,6 +57,9 @@ public enum MarkdownBlock: Equatable {
             } else if let heading = heading(bare) {
                 end()
                 blocks.append(heading)
+            } else if let link = picture(bare) {
+                end()
+                blocks.append(.picture(link, bare))
             } else if isRule(bare) {
                 end()
                 blocks.append(.rule)
@@ -102,6 +107,15 @@ public enum MarkdownBlock: Equatable {
         let rest = line.dropFirst(level)
         guard (1...6).contains(level), rest.first == " " else { return nil }
         return .heading(level, rest.trimmingCharacters(in: .whitespaces))
+    }
+
+    /// The link of a picture that is all a line has, as Markdown or as the
+    /// `<img>` GitHub writes for one pasted.
+    private static func picture(_ line: String) -> String? {
+        let written = #/!\[[^\]]*\]\((https:[^\s)]+)(?:\s+"[^"]*")?\)/#
+        let tag = #/<img\s[^>]*?src="(https:[^"]+)"[^>]*>/#
+        let link = line.wholeMatch(of: written)?.1 ?? line.wholeMatch(of: tag)?.1
+        return link.map { String($0).replacingOccurrences(of: "&amp;", with: "&") }
     }
 
     private static func isRule(_ line: String) -> Bool {

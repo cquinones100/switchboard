@@ -118,6 +118,21 @@ public struct WorkPage: Equatable {
         return [(Self.top, title)] + blocks + rows.map { ($0.id, $0.words) }
     }
 
+    /// The Mermaid diagrams its texts have, by their source, and the
+    /// pictures, by their link.
+    public var pictures: (diagrams: [String], links: [String]) {
+        let texts = cards.flatMap { [$0.text] + $0.replies.map(\.text) }
+        var (diagrams, links): ([String], [String]) = ([], [])
+        for block in texts.flatMap(MarkdownBlock.parse) {
+            switch block {
+            case .code("mermaid", let source): diagrams.append(source)
+            case .picture(let link, _): links.append(link)
+            default: break
+            }
+        }
+        return (diagrams, links)
+    }
+
     /// The title's place, and a block's of a text.
     public static let top = "top"
     public static func block(_ text: String, _ at: Int) -> String { "\(text)#\(at)" }

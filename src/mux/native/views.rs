@@ -16,19 +16,24 @@
 //! moved from one to the other as between two panes. While it has them, none
 //! that nothing is bound to reaches the pane under it.
 
+use std::sync::Arc;
+
+use image::RgbaImage;
 use ratatui::layout::Rect;
 use serde::{Deserialize, Serialize};
 use switchboard_protocol::{PrId, TicketId, action::Target};
 
 use super::wire::{ToNative, ViewArea, ViewSaid, Viewed};
+use super::{NativeClients, NativeEvent};
 use crate::mux::header;
 use crate::mux::keys::Action;
 use crate::mux::layout::Layout;
 use crate::mux::proto::ServerMsg;
-use crate::mux::server::{Client, ClientId, Server};
+use crate::mux::server::{Client, ClientId, Event, Server};
 use crate::mux::{Direction, PaneId, TabId};
 use crate::notes::socket::{InFront, Listed};
 use crate::remote::shown::Shown;
+use crate::settings;
 use crate::tickets::Ticket;
 use crate::ui::palette::{Answered, Front};
 
@@ -46,7 +51,22 @@ pub struct OpenView {
     /// What the lookups last knew of it (`Server::views_follow`), None until
     /// they know it.
     known: Option<String>,
+    /// The keys of the pictures in it, for the client to keep them.
+    pictures: Vec<u64>,
 }
+
+/// A picture a client's view asked for, had off the server's task.
+pub struct Drawn {
+    client: ClientId,
+    tab: TabId,
+    of: String,
+    image: Arc<RgbaImage>,
+    /// Made of its pixels, off the task.
+    content: u64,
+}
+
+/// The most pictures got for a view at one ask.
+const AT_ONE_ASK: usize = 48;
 
 impl Viewed {
     /// The view it is, by the name its commands start with.
@@ -119,6 +139,7 @@ impl Server {
             keys: beside,
             offers: Vec::new(),
             known: self.view_known(tab, &shown),
+            pictures: Vec::new(),
         };
         self.tell_view(id, tab, Some(view));
         true
@@ -273,6 +294,9 @@ impl Server {
 
     /// What a client said of the view it has open in a tab.
     pub(super) fn native_view_said(&mut self, id: ClientId, tab: TabId, said: ViewSaid) {
+        if let ViewSaid::Pictures { diagrams, links } = said {
+            return self.view_draws(id, tab, diagrams, links);
+        }
         if said == ViewSaid::Clicked {
             // In use, and the window's own, as with a pane clicked.
             let over = self.clients.get(&id).and_then(|c| c.view_in(tab));
@@ -295,8 +319,92 @@ impl Server {
             }
             ViewSaid::Clicked => view.keys = view.beside,
             ViewSaid::Offers(offers) => view.offers = offers,
+            ViewSaid::Pictures { .. } => {}
         }
         c.dirty = true;
+    }
+
+    /// Gets a view the pictures it asked for, off this task, while Settings'
+    /// "Pictures and diagrams in the views" is on.
+    fn view_draws(
+        &mut self,
+        client: ClientId,
+        tab: TabId,
+        mut diagrams: Vec<String>,
+        mut links: Vec<String>,
+    ) {
+        /// Held by the one task at it, since each diagram is a run of Chrome.
+        static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let is_open = self
+            .clients
+            .get(&client)
+            .is_some_and(|c| c.view_in(tab).is_some());
+        if !is_open || !settings::is_on(settings::Key::VIEW_IMAGES) {
+            return;
+        }
+        diagrams.truncate(AT_ONE_ASK);
+        links.truncate(AT_ONE_ASK);
+        let tx = self.tx.clone();
+        tokio::task::spawn_blocking(move || {
+            let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+            crate::views::pictures::draw_all(&diagrams, &links, |of, image| {
+                let drawn = Drawn {
+                    client,
+                    tab,
+                    of: of.to_string(),
+                    content: crate::ui::images::picture_key(&image),
+                    image: Arc::new(image),
+                };
+                let _ = tx.send(Event::to::<NativeClients>(NativeEvent::ViewPicture(drawn)));
+            });
+        });
+    }
+
+    /// Sends a client's view a picture it asked for, if it is still open.
+    pub(crate) fn native_view_drawn(&mut self, drawn: Drawn) {
+        let Drawn {
+            client,
+            tab,
+            of,
+            image,
+            content,
+        } = drawn;
+        let is_open = self
+            .clients
+            .get(&client)
+            .is_some_and(|c| c.view_in(tab).is_some());
+        if !is_open {
+            return;
+        }
+        // `draw_all` gives none larger than is sent.
+        let key = self.send_picture(client, content, &image, true);
+        if let Some(c) = self.clients.get_mut(&client)
+            && let Some(n) = c.native.as_mut()
+            && let Some(view) = n.views.get_mut(&tab)
+        {
+            view.pictures.push(key);
+            let said = ToNative::ViewPicture { tab, of, key };
+            let _ = c.tx.send(ServerMsg::Native(said));
+        }
+    }
+
+    /// The pictures in a client's views, which it is to keep.
+    pub(super) fn view_pictures(&self, id: ClientId) -> Vec<u64> {
+        let native = self.clients.get(&id).and_then(|c| c.native.as_ref());
+        let views = native.into_iter().flat_map(|n| n.views.values());
+        views.flat_map(|v| v.pictures.iter().copied()).collect()
+    }
+
+    /// Whether a client has a view of this open, which reads it though no
+    /// tab is on it any more.
+    pub(in crate::mux) fn is_in_an_app_view(&self, id: &str) -> bool {
+        let natives = self.clients.values().filter_map(|c| c.native.as_ref());
+        natives
+            .flat_map(|n| n.views.values())
+            .any(|v| match &v.shown {
+                Viewed::Pr { pr, .. } => pr == id,
+                Viewed::Ticket(ticket) => ticket == id,
+            })
     }
 
     /// A press on the pane beside a client's view gives the pane the keys.

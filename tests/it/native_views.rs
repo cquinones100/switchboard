@@ -15,6 +15,7 @@ use crate::tab_beside::beside::{
 };
 use switchboard::mux::TabId;
 use switchboard::mux::native::wire::{FromNative, ViewSaid, Viewed};
+use switchboard::views::image::cache::Cache;
 
 const PR: &str = "acme/widgets#41";
 
@@ -231,8 +232,38 @@ fn a_view_follows_the_branch_its_tab_checks_out() {
     server.ok(&["send-keys", "-t", &pane, "git switch -c other", "Enter"]);
     // With no PR of its own, the last stays, with nothing offered on what is
     // checked out.
-    app.wait("the other branch", |c| {
-        matches!(c.views.last(), Some(Some(Viewed::Pr { pr, own: false, .. })) if pr == PR)
-    });
+    app.wait(
+        "the other branch",
+        |c| matches!(c.views.last(), Some(Some(Viewed::Pr { pr, own: false, .. })) if pr == PR),
+    );
     assert!(app.screen.view.is_some());
+}
+
+#[test]
+fn a_view_is_sent_the_pictures_it_asks_for_by_their_link() {
+    let fake = github(true);
+    let (server, mut app, _) = on_the_pr(&fake, "off");
+    let link = "https://pictures.test/a.png";
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(4, 2, image::Rgba([9, 8, 7, 255]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let cache = Cache::at(server.home.join(".cache/switchboard"));
+    cache.keep_asset(link, "png", png.get_ref()).unwrap();
+    app.send(key("M-v"));
+    app.wait("its view", is_open);
+    let tab = tab_of(&app);
+    app.send(FromNative::View {
+        tab,
+        said: ViewSaid::Pictures {
+            diagrams: vec![],
+            links: vec!["file:///etc/hosts".into(), link.into()],
+        },
+    });
+    app.wait("the picture", |c| {
+        c.view_pictures.first().is_some_and(|(of, key)| {
+            of == link && c.pictures.iter().any(|p| (p.0, p.1, p.2) == (*key, 4, 2))
+        })
+    });
+    assert_eq!(app.view_pictures.len(), 1);
 }

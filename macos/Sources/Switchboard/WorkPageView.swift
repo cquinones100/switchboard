@@ -200,7 +200,7 @@ struct WorkPageView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(look.window, in: RoundedRectangle(cornerRadius: 6))
             }
-            MarkdownView(text: card.text, diagrams: [], pictures: pictures, place: card.id)
+            MarkdownView(text: card.text, diagrams: model.pictures, pictures: pictures, place: card.id)
             if card.earlier > 0 {
                 Text(card.earlier == 1 ? "1 earlier reply" : "\(card.earlier) earlier replies")
                     .foregroundStyle(look.dim)
@@ -208,7 +208,8 @@ struct WorkPageView: View {
             ForEach(Array(card.replies.enumerated()), id: \.offset) { at, reply in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 7) { by(reply.name, reply.said) }
-                    MarkdownView(text: reply.text, diagrams: [], pictures: pictures, place: "\(card.id)/\(at)")
+                    MarkdownView(
+                        text: reply.text, diagrams: model.pictures, pictures: pictures, place: "\(card.id)/\(at)")
                 }
                 .padding(.leading, 11)
                 .overlay(alignment: .leading) { Rectangle().fill(look.line).frame(width: 2) }

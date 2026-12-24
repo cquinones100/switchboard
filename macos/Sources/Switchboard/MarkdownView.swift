@@ -1,8 +1,8 @@
 import SwiftUI
 import SwitchboardKit
 
-/// A description's Markdown, its Mermaid diagrams as the pictures the server
-/// drew of them.
+/// A description's Markdown, its Mermaid diagrams and its pictures as the
+/// server had them, by their source and their link.
 struct MarkdownView: View {
     @Environment(\.look) private var look
     let text: String
@@ -77,6 +77,15 @@ struct MarkdownView: View {
                         }
                     }
                 }
+            }
+        case .picture(let link, let line):
+            if let image = diagram(link) {
+                Image(decorative: image, scale: 1).resizable().interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: CGFloat(image.width) / 2)
+                    .accessibilityLabel("Picture")
+            } else {
+                inline(line).fixedSize(horizontal: false, vertical: true)
             }
         case .rule: Divider()
         }

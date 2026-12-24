@@ -79,8 +79,8 @@ public struct Mission: Decodable, Equatable {
     public struct Diagram: Decodable, Equatable {
         public let source: String
         public let key: UInt64
-        public let width: Int
-        public let height: Int
+
+        public init(source: String, key: UInt64) { (self.source, self.key) = (source, key) }
     }
     public enum Text: Equatable {
         case markdown(String, [Diagram])

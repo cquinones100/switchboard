@@ -152,16 +152,26 @@ public enum ToServer: Encodable, Equatable {
         case closed, clicked
         /// What its menu can do now, for the palette.
         case offers([String])
+        /// The pictures it hasn't, by their source and their link.
+        case pictures(diagrams: [String], links: [String])
 
-        private enum Kind: String, CodingKey { case Offers }
+        private enum Kind: String, CodingKey { case Offers, Pictures }
+        private enum Inside: String, CodingKey { case diagrams, links }
 
         public func encode(to encoder: Encoder) throws {
-            if case .offers(let offers) = self {
+            switch self {
+            case .closed, .clicked:
+                var plain = encoder.singleValueContainer()
+                try plain.encode(self == .closed ? "Closed" : "Clicked")
+            case .offers(let offers):
                 var of = encoder.container(keyedBy: Kind.self)
-                return try of.encode(offers, forKey: .Offers)
+                try of.encode(offers, forKey: .Offers)
+            case .pictures(let diagrams, let links):
+                var of = encoder.container(keyedBy: Kind.self)
+                var inside = of.nestedContainer(keyedBy: Inside.self, forKey: .Pictures)
+                try inside.encode(diagrams, forKey: .diagrams)
+                try inside.encode(links, forKey: .links)
             }
-            var plain = encoder.singleValueContainer()
-            try plain.encode(self == .closed ? "Closed" : "Clicked")
         }
     }
 
@@ -333,6 +343,8 @@ public enum FromServer: Equatable {
     case view(tab: Int, Viewed?)
     /// Something of its menu's for that view to do, by its name.
     case viewRun(tab: Int, offer: String)
+    /// A picture that view asked for, and the key of its pixels.
+    case viewPicture(tab: Int, of: String, key: UInt64)
     /// One the app has no use for, or a later server's.
     case other
 }

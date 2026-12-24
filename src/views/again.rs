@@ -117,11 +117,24 @@ impl Views {
         Some((view, service(&ctx.pane(view)?.opts)))
     }
 
+    /// Whether it is the view the client draws itself that is acted on: one
+    /// with the keys, or in front of a focused pane that is no such view.
+    fn is_the_apps(ctx: &dyn Ctx, client: ClientId) -> bool {
+        let here = ctx.current_pane(client).and_then(|p| ctx.pane(p));
+        let in_pane = here.is_some_and(|slot| follows(&slot.opts));
+        ctx.app_view_shown(client)
+            .is_some_and(|(_, has_keys)| has_keys || !in_pane)
+    }
+
     /// Whether the palette lists "Read this view again" for `client`: a
     /// view to act on, whose service Settings has on.
     pub(crate) fn again_listed(ctx: &dyn Ctx, client: ClientId) -> bool {
-        if ctx.app_view_shown(client).is_some() {
-            return true;
+        if Self::is_the_apps(ctx, client) {
+            // A ticket's service is said, off, as it is refused.
+            let is_pr = ctx
+                .app_view_shown(client)
+                .is_some_and(|(v, _)| v == super::commands::PR_VIEW);
+            return !is_pr || settings::is_on(Key::GITHUB);
         }
         Self::again_view(ctx, client)
             .is_some_and(|(_, service)| service.is_none_or(settings::is_on))
@@ -198,7 +211,7 @@ impl Views {
 
     /// M-p's "Read this view again", the focus staying where it is.
     pub(crate) fn read_again(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
-        if ctx.app_view_shown(client).is_some() {
+        if Self::is_the_apps(ctx, client) {
             return ctx.app_view_runs(client, READ_AGAIN);
         }
         let Some((view, service)) = Self::again_view(ctx, client) else {

@@ -59,6 +59,7 @@ pub struct NativeClient {
     /// told to do.
     pub views: Vec<Option<Viewed>>,
     pub view_runs: Vec<String>,
+    pub view_pictures: Vec<(String, u64)>,
 }
 
 impl NativeClient {
@@ -132,6 +133,7 @@ impl NativeClient {
             closed: 0,
             views: Vec::new(),
             view_runs: Vec::new(),
+            view_pictures: Vec::new(),
         }
     }
 
@@ -188,6 +190,9 @@ impl NativeClient {
             ServerMsg::Native(ToNative::CloseViews {}) => self.closed += 1,
             ServerMsg::Native(ToNative::View { shown, .. }) => self.views.push(shown),
             ServerMsg::Native(ToNative::ViewRun { offer, .. }) => self.view_runs.push(offer),
+            ServerMsg::Native(ToNative::ViewPicture { of, key, .. }) => {
+                self.view_pictures.push((of, key))
+            }
             ServerMsg::Native(_) => {}
             ServerMsg::NativeData { what, bytes } => match what {
                 Data::Picture { key, width, height } => {

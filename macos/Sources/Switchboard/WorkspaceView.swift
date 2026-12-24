@@ -128,6 +128,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
             work.show(shown, in: tab)
             placeWork()
         case .viewRun(let tab, let offer): work.run(offer, in: tab)
+        case .viewPicture(let tab, let of, let key): work.drew(of, key, in: tab)
         case .commands, .palette, .output, .exit, .hello, .mission, .openView, .closeViews, .notice, .waiting, .preview, .spotlight,
             .tabsChanged, .other:
             break
@@ -583,7 +584,10 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
     override func takes(_ key: Key) -> Bool {
         if scrollsPDF(key) { return true }
         guard screen?.view?.focused == true, let keys else { return false }
-        let isWorkspaces = isKeyAwaited || keys.isWorkspaces(key)
+        // A digit may end a tab's number (`M-1` then `6`), which only the
+        // server knows; one that doesn't it lets go.
+        let isDigit = if case .char("0"..."9") = key.code { key.mods == Mods() && !work.isTyping } else { false }
+        let isWorkspaces = isKeyAwaited || isDigit || keys.isWorkspaces(key)
         isKeyAwaited = !isKeyAwaited && keys.starts.contains(key.normalized)
         if !isWorkspaces { work.press(key) }
         return !isWorkspaces
