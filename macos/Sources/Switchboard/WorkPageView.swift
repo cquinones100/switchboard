@@ -92,6 +92,7 @@ struct WorkPageView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         head(page, isWide: isWide)
+                        if let missing = page.missing { Text(missing).foregroundStyle(look.dim) }
                         ForEach(page.cards) { card($0).id($0.id) }
                         if let left = page.left { Text(left).foregroundStyle(look.dim) }
                         ForEach(page.under) { part($0) }
@@ -186,6 +187,7 @@ struct WorkPageView: View {
             HStack(spacing: 7) {
                 by(card.name, card.said)
                 if card.isAuthor { chip("Author", .plain) }
+                if card.isBot { chip("Bot", .dim) }
                 Spacer(minLength: 0)
                 Button { click(card.id) } label: {
                     Text(isChosen ? "↩" : "•••").font(.system(size: 11)).foregroundStyle(look.dim)

@@ -223,6 +223,10 @@ final class WorkViews {
         change(front) { $0.press(key) }
     }
 
+    func paste(_ text: String) {
+        if let front { open[front]?.model.view.paste(text) }
+    }
+
     private func change(_ tab: Int, _ act: (inout WorkView) -> [WorkView.Do]) {
         guard let its = open[tab] else { return }
         perform(act(&its.model.view), in: tab)

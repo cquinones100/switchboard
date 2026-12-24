@@ -602,7 +602,10 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
 
     override func paste(_ sender: Any?) {
         // Which the server would take for the pane's under the view.
-        if screen?.view?.focused == true, boxes?.isBlocking != true { return }
+        if screen?.view?.focused == true, boxes?.isBlocking != true {
+            NSPasteboard.general.string(forType: .string).map(work.paste)
+            return
+        }
         super.paste(sender)
     }
 

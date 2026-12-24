@@ -37,6 +37,7 @@ final class WorkViewTests: XCTestCase {
         XCTAssertEqual(page.cards[0].said, "opened this 2 hours ago")
         XCTAssertTrue(page.cards[0].isAuthor)
         XCTAssertEqual(page.cards[2].said, "on src/webhooks.rs, line 21 · 1 hour ago")
+        XCTAssertEqual(page.cards.map(\.isBot), [false, true, false])
         XCTAssertEqual(page.cards[2].earlier, 1)
         XCTAssertEqual(page.cards[2].replies.map(\.text), ["It is what the docs say."])
         XCTAssertEqual(page.facts.map(\.title), ["Checks", "Reviewers", "Files"])
@@ -74,6 +75,8 @@ final class WorkViewTests: XCTestCase {
         view.take(.pr(whole))
         view.take(.pr(unread))
         XCTAssertEqual(view.page(at: now)?.cards.count, 3)
+        XCTAssertNil(view.page(at: now)?.missing)
+        XCTAssertEqual(WorkPage(unread, now: now).missing, "Couldn't read it again.")
         guard case .pr(let shown) = view.whole else { return XCTFail("no PR") }
         XCTAssertEqual(shown.pr.read.failed, "Couldn't read it again.")
     }
@@ -128,6 +131,9 @@ final class WorkViewTests: XCTestCase {
         for letter in ["f", "I", "v", "e", "x"] { XCTAssertEqual(view.press(key(letter)), []) }
         _ = view.press(key("Backspace"))
         XCTAssertEqual(view.typing, "fIve")
+        view.paste(" of\nthem")
+        XCTAssertEqual(view.typing, "fIve of them")
+        for _ in " of them" { _ = view.press(key("Backspace")) }
         let thread = "https://github.com/acme/web/pull/41#discussion_r1#0"
         XCTAssertEqual(view.press(key("Enter")), [.show("description#0")])
         XCTAssertEqual(view.press(key("n")), [.show(thread)])

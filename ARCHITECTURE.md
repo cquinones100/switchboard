@@ -53,6 +53,7 @@ switchboard <command>     ──┘            ├─ background tasks: GitHub, 
   | `Mission` | client | what the mouse did in mission control |
   | `Viewing` | client | the view in front in mission control's window of the client's own (`own_views`), or none |
   | `ClosedViews` | client | that window has closed |
+  | `View` | client | what the app's own view of a PR or a ticket in a tab did: closed, clicked, what its menu can do, or which of its text's pictures it wants drawn |
   | `Hello` | server | the version it speaks |
   | `Keys` | server | the keys left to macOS, and each other as it is pressed |
   | `Commands` | server | the palette's commands |
@@ -63,6 +64,9 @@ switchboard <command>     ──┘            ├─ background tasks: GitHub, 
   | `Mission` | server | mission control's views, or none |
   | `OpenView` | server | a view to open the client's own mission control on |
   | `CloseViews` | server | that window is to close |
+  | `View` | server | a tab, and the PR or the ticket the app's own view there is to show, or none to close it |
+  | `ViewRun` | server | a tab and what its view's menu is to do, picked in the palette |
+  | `ViewPicture` | server | a picture of that view's drawn, by its key |
   | `Pointer`, `Clipboard` | server | the pointer's shape, text to copy |
   | `Picture`, `Pdf` (with bytes) | server | a picture's pixels, a PDF, by its key |
   | `Forget` | server | the keys of pictures to let go of |

@@ -285,6 +285,12 @@ public struct WorkView: Equatable {
         return []
     }
 
+    /// What is pasted goes in the search, on its one line, and nowhere else.
+    public mutating func paste(_ text: String) {
+        guard let typed = typing else { return }
+        typing = typed + text.split(whereSeparator: \.isNewline).joined(separator: " ")
+    }
+
     /// The places that have what is looked for.
     public var matches: [String] {
         if sought.isEmpty { return [] }

@@ -23,6 +23,7 @@ public struct WorkPage: Equatable {
         /// What they did and when ("commented 1 hour ago").
         public let said: String
         public let isAuthor: Bool
+        public let isBot: Bool
         public let code: String?
         public let text: String
         /// How many replies there are before the ones given.
@@ -133,6 +134,12 @@ public struct WorkPage: Equatable {
         return (diagrams, links)
     }
 
+    /// What stands where the conversation would, with none of it read yet.
+    public var missing: String? {
+        if !cards.isEmpty { return nil }
+        return read.reading ? "Reading…" : read.failed ?? "No description"
+    }
+
     /// The title's place, and a block's of a text.
     public static let top = "top"
     public static func block(_ text: String, _ at: Int) -> String { "\(text)#\(at)" }
@@ -178,6 +185,7 @@ extension WorkPage {
             } ?? after("commented", when)
         return Card(
             id: comment.id, name: person(comment.by), said: said, isAuthor: comment.byAuthor,
+            isBot: comment.by.isBot,
             code: comment.place?.code, text: comment.text,
             earlier: max(0, comment.repliesInAll - comment.replies.count),
             replies: comment.replies.map {
@@ -194,6 +202,7 @@ extension WorkPage {
             Card(
                 id: "description", name: by.map(person) ?? "Description",
                 said: by == nil ? "" : after("opened this", ago(at, now)), isAuthor: by != nil,
+                isBot: by?.isBot == true,
                 code: nil, text: text.isEmpty ? "*No description*" : text, earlier: 0, replies: [], url: url)
         ]
     }
@@ -270,6 +279,8 @@ extension WorkPage {
 
     private static func checks(_ checks: [Core.Check], inAll: Core.CheckCounts?) -> Part? {
         if checks.isEmpty { return nil }
+        // With none required, there is nothing for the rest to be told from.
+        let optional = checks.contains { $0.required == true } ? "Optional" : ""
         let rows = { (title: String, required: Bool?) -> Part.Rows? in
             let its = checks.enumerated().filter { $1.required == required }.map { at, check in
                 let mark: Row.Lead =
@@ -288,7 +299,7 @@ extension WorkPage {
         let (left, failing) = (all - checks.count, (inAll?.failed ?? 0) - count(.failed))
         return Part(
             title: "Checks", count: "\(passed) of \(all)",
-            groups: [rows("Required", true), rows("Optional", false), rows("", nil)].compactMap { $0 },
+            groups: [rows("Required", true), rows(optional, false), rows("", nil)].compactMap { $0 },
             more: left > 0 ? "\(left) more" + (failing > 0 ? ", \(failing) failing" : "") : nil)
     }
 
