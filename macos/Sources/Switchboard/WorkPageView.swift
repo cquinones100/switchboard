@@ -45,6 +45,12 @@ struct WorkPageView: View {
                 .allowsHitTesting(false)
         }
         .environment(\.sought, view.sought)
+        // Anyone may write a link in a comment, so it goes the way every
+        // link does, where only a web address opens.
+        .environment(\.openURL, OpenURLAction { url in
+            `do`(.open(url.absoluteString))
+            return .handled
+        })
     }
 
     // MARK: The bar
