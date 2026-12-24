@@ -1301,7 +1301,7 @@
     "key": "phone_screen",
     "category": "Phone app",
     "label": "A tab's screen on the phone",
-    "description": "A channel's ⋯ menu offers \"Show the screen\": the tab's Claude pane as it is drawn at the computer, in its colors, followed while it is open, with Esc, Ctrl, Tab, Shift-Tab, the arrows and Enter over the keyboard and a field that types into it and submits it, for a prompt or dialog the phone can't read; the channel offers it as a button too when the tab waits on a prompt or dialog the computer sees on its screen but can't read, and beside an answer or message refused. The pane keeps its size at the computer, and the server refuses both once Claude has left the pane. Off, neither the option nor the buttons show and the server refuses the screen and its keys",
+    "description": "A channel's ⋯ menu offers \"Show the screen\": the tab's Claude pane as it is drawn at the computer, in its colors, followed while it is open, with Esc, Ctrl, Tab, Shift-Tab, the arrows and Enter over the keyboard and a field that types into it, with Enter after a message but not at a menu or dialog, for a prompt or dialog the phone can't read; the channel offers it as a button too when the tab waits on a prompt or dialog the computer sees on its screen but can't read, and beside an answer or message refused. The pane keeps its size at the computer, and the server refuses both once Claude has left the pane. Off, neither the option nor the buttons show and the server refuses the screen and its keys",
     "default": true
   },
   {

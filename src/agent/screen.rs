@@ -787,7 +787,8 @@ fn numbered_menu_shown(text: &str) -> bool {
 
 /// Whether Enter after `text` typed on this screen would choose an option
 /// `text` didn't name. `found` is the prompt read off it, if any. A menu
-/// takes a number at once, so the Enter would answer whatever comes next;
+/// takes a number at once, so the Enter would answer whatever comes next,
+/// but where its options have previews, which only move to it;
 /// words do nothing in a menu or dialog, so it would confirm the option
 /// highlighted (a permission's Yes), but on the option for your own words
 /// of a question that takes one answer, which they answer. A prompt that
@@ -800,7 +801,8 @@ pub fn enter_would_choose(found: Option<&Prompt>, text: &str, typed: &str) -> bo
         Some(p) => {
             let on_free = p.free.is_some_and(|n| p.cursor == Some(Cursor::Option(n)));
             let takes_words = on_free && !p.multi;
-            is_number || !takes_words
+            let moves_to_it = p.preview && p.options.iter().any(|o| typed == o.n.to_string());
+            !moves_to_it && (is_number || !takes_words)
         }
         None => footer_shown(text) || numbered_menu_shown(text) || dialog_in(text).is_some(),
     }

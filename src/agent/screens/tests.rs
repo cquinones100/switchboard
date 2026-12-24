@@ -403,6 +403,12 @@ fn enter_follows_words_only_where_they_are_taken() {
         .replace("  4. Type", "❯ 4. Type");
     assert!(!holds(&on_its_own_words, "neither"), "taken as the answer");
     assert!(holds(&on_its_own_words, "2"));
+    let mut previewed = options_in(&question).unwrap();
+    previewed.preview = true;
+    let previews = |typed: &str| enter_would_choose(Some(&previewed), &question, typed);
+    assert!(!previews("2"), "the number only moves to it");
+    assert!(previews("9"), "none of its options");
+    assert!(previews("neither"));
     let trust = "Do you trust this folder?\n\n ❯ Yes, proceed\n   No, exit\n\n Enter to confirm · Esc to exit\n";
     assert!(dialog_in(trust).is_some());
     assert!(holds(trust, "no"));
