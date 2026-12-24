@@ -317,7 +317,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         (sentSize, sentOn, sentFocus, pageWithKeys) = (nil, nil, nil, nil)
         (panes.values.map { $0 as NSView } + pages.values.map { $0 as NSView } + dividers).forEach { $0.removeFromSuperview() }
         (panes, away, pages, cards, gone, dividers) = ([:], [:], [:], [:], [:], [])
-        sidebar = Sidebar(folded: sidebar.folded)
+        (sidebar, sidebarAsked) = (Sidebar(folded: sidebar.folded), nil)
         work.clear()
         desk = Desk(kept)
         forgetComposed()

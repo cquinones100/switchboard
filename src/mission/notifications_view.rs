@@ -411,8 +411,9 @@ pub struct NoticeLook {
     /// of before it orders the sources, so they stand by their newest
     /// match.
     text: String,
-    /// How many of the newest notifications the list by source holds: a
-    /// phone's screenful for the phone, every one in mission control.
+    /// How many of the newest notifications the list by source holds, and
+    /// every unread one besides: a phone's screenful for the phone, every one
+    /// in mission control.
     most: usize,
 }
 
@@ -504,7 +505,7 @@ impl NoticeLook {
         }
     }
 
-    /// The newest `screenful`, every source unfolded: how the phone looks.
+    /// The newest `screenful` and every unread one, every source unfolded: how the phone looks.
     pub(crate) fn every(screenful: usize) -> NoticeLook {
         NoticeLook {
             whole: true,
@@ -570,7 +571,9 @@ impl Server {
                         .iter()
                         // Every kind: by source, the headings take the
                         // kinds' place.
-                        .take(look.most)
+                        .enumerate()
+                        .filter(|(at, e)| *at < look.most || e.sidebar == Sidebar::Shown)
+                        .map(|(_, e)| e)
                         .map(|e| {
                             // A folded source's rows only counted, so
                             // not copied whole (a filter folds none).
