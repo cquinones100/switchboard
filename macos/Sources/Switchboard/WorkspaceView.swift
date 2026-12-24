@@ -775,15 +775,29 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         return keys.tabs[number - 1].written
     }
 
-    private func headerView(_ tab: Core.Tab?) -> TabHeader {
+    /// The header's buttons for what a tab can show.
+    func segments(of tab: Core.Tab?) -> [TabHeader.Segment] {
         let own = isOnWork ? workHere?.shown.command : nil
         let its = own == nil ? arrangement?.focused.flatMap { client?.panes[$0] } : nil
         let segment = { [self] (title: String, command: String, isLit: Bool) in
             TabHeader.Segment(
                 title: title, command: command, isLit: isLit,
-                isOffered: commands.first { $0.name == command }?.hidden != true, key: heldKey(command))
+                isOffered: commands.first { $0.name == command }?.hidden != true, key: key(command))
         }
         let runs = { (program: String) in its?.runsClaude == false && its?.program == program }
+        let hasPage = tab?.panes.contains { client?.panes[$0]?.page != nil } == true
+        let artifacts = segment("Artifacts", "browse-artifacts", hasPage)
+        return [
+            segment("Claude", "focus-claude", its?.runsClaude == true),
+            segment("Diff", "diff", runs("diff") || runs("uncommitted diff")),
+            segment("PR", "pr-view", runs("PR view") || own == "pr-view"),
+            segment("Ticket", "ticket-view", runs("ticket view") || own == "ticket-view"),
+            segment("Note", "notes-beside", runs("Notes")),
+            segment("History", "history", false),
+        ] + (client?.parts.settings["browser_view"] == .on(true) ? [artifacts] : [])
+    }
+
+    private func headerView(_ tab: Core.Tab?) -> TabHeader {
         let pr = tab?.pr.flatMap { client?.pr($0) }, ticket = tab?.ticket.flatMap { client?.ticket($0) }
         let links = [
             tab?.pr.map { id in
@@ -796,14 +810,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             name: tab?.name ?? "",
             place: [tab?.repository, tab?.branch].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "),
             links: links,
-            segments: [
-                segment("Claude", "focus-claude", its?.runsClaude == true),
-                segment("Diff", "diff", runs("diff") || runs("uncommitted diff")),
-                segment("PR", "pr-view", runs("PR view") || own == "pr-view"),
-                segment("Ticket", "ticket-view", runs("ticket view") || own == "ticket-view"),
-                segment("Note", "notes-beside", runs("Notes")),
-                segment("History", "history", false),
-            ],
+            segments: segments(of: tab),
             listKey: heldKey("toggle-sidebar"),
             paletteKey: isMetaHeld ? keys?.palette.written ?? "" : "",
             leading: isSidebarOn ? 0 : 72,
