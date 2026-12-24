@@ -43,13 +43,15 @@ impl Part for Shown {
         let Ok(event) = event.downcast::<ShownEvent>() else {
             return;
         };
-        if let ShownEvent::Looked { pane, kept } = *event
-            && ctx.pane(pane).is_some()
-        {
-            let all = self.looks.entry(pane).or_default();
-            all.push(kept);
-            let over = all.len().saturating_sub(looks::MOST);
-            all.drain(..over);
+        match *event {
+            ShownEvent::Looked { pane, kept } if ctx.pane(pane).is_some() => {
+                let all = self.looks.entry(pane).or_default();
+                all.push(kept);
+                let over = all.len().saturating_sub(looks::MOST);
+                all.drain(..over);
+            }
+            ShownEvent::Looked { .. } => {}
+            ShownEvent::Read => ctx.when_back::<Shown>(|ctx| ctx.app_views_read()),
         }
     }
 

@@ -330,7 +330,7 @@ impl Server {
 
     /// When a PR or a ticket read whole was read, and whether it is being
     /// read again.
-    fn read_now(&self, id: &str) -> Option<is::Read> {
+    pub(in crate::mux) fn read_now(&self, id: &str) -> Option<is::Read> {
         let file = self.part::<Frontends>().notes.files.get(id)?;
         Some(read_of(&self.part::<Shown>().read_said(file)))
     }

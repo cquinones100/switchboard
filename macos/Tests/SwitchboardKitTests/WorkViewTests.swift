@@ -60,6 +60,21 @@ final class WorkViewTests: XCTestCase {
         XCTAssertEqual(page.facts[2].groups[0].rows[0].words, "blocks ABC-130 Tell the owner")
     }
 
+    func testWhatIsShownStaysWhileAnotherCopyOfItIsFirstRead() throws {
+        let whole = try examples().pr
+        var json = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(whole)) as? [String: Any])
+        var pr = try XCTUnwrap(json["pr"] as? [String: Any])
+        pr["read"] = ["reading": true]
+        (json["pr"], json["about"], json["text"]) = (pr, nil, nil)
+        let unread = try Core.decoder.decode(
+            Core.WholePr.self, from: JSONSerialization.data(withJSONObject: json))
+        var view = WorkView(.pr("acme/web#41", several: false, own: true))
+        view.take(.pr(whole))
+        view.take(.pr(unread))
+        XCTAssertEqual(view.page(at: now)?.cards.count, 3)
+    }
+
     func testTabStepsThroughTheCardsAndEnterOpensTheirMenu() throws {
         var view = WorkView(.pr("acme/web#41", several: false, own: true))
         view.take(.pr(try examples().pr))

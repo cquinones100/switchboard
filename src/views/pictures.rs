@@ -426,26 +426,32 @@ pub fn draw_diagrams(
     prune(renderer.cache.as_ref());
 }
 
-/// The pictures at `links` and the drawings of `diagrams`, for the views the
-/// macOS app draws itself: each handed to `got` by its link or its source as
-/// it is had, one that can't be left out. As `draw_diagrams`, never on the
-/// server's own task.
-pub fn draw_all(diagrams: &[String], links: &[String], mut got: impl FnMut(&str, RgbaImage)) {
+/// The pictures at `links`, for the views the macOS app draws itself, fetched
+/// as a view's own are, `WORKERS` at a time: each handed to `got` by its link
+/// as it is had, one that can't be left out, until none is `wanted` any more.
+/// Never on the server's own task.
+pub fn fetch_each(
+    links: &[String],
+    wanted: impl Fn() -> bool + Sync,
+    got: impl Fn(&str, RgbaImage) + Sync,
+) {
     let kept = settings::is_on(Key::IMAGE_CACHE).then(Cache::here);
-    for link in links {
-        if let Ok(image) = picture(link, kept.as_ref()) {
-            got(link, shrunk(image));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let work = || {
+        while wanted()
+            && let Some(link) = links.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+        {
+            if let Ok(image) = picture(link, kept.as_ref()) {
+                got(link, shrunk(image));
+            }
         }
-    }
-    prune(kept.as_ref());
-    if diagrams.is_empty() {
-        return;
-    }
-    draw_diagrams(diagrams, crate::status::theme::light(), |source, drawn| {
-        if let Ok(image) = drawn {
-            got(source, image);
+    };
+    std::thread::scope(|s| {
+        for _ in 0..WORKERS.min(links.len()) {
+            s.spawn(work);
         }
     });
+    prune(kept.as_ref());
 }
 
 /// A picture had, or why not, by its key.

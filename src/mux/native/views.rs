@@ -21,7 +21,7 @@ use std::sync::Arc;
 use image::RgbaImage;
 use ratatui::layout::Rect;
 use serde::{Deserialize, Serialize};
-use switchboard_protocol::{PrId, TicketId, action::Target};
+use switchboard_protocol::{PrId, TicketId, action::Target, state::Read};
 
 use super::wire::{ToNative, ViewArea, ViewSaid, Viewed};
 use super::{NativeClients, NativeEvent};
@@ -36,6 +36,7 @@ use crate::remote::shown::Shown;
 use crate::settings;
 use crate::tickets::Ticket;
 use crate::ui::palette::{Answered, Front};
+use crate::views::pictures;
 
 /// A view open in a tab, by the client that shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,6 +54,11 @@ pub struct OpenView {
     known: Option<String>,
     /// The keys of the pictures in it, for the client to keep them.
     pictures: Vec<u64>,
+    /// How the last read of it went that the client was told of.
+    read: Option<Read>,
+    /// Gone with the view, for the work on its pictures to stop by.
+    #[serde(skip)]
+    is_open: Arc<()>,
 }
 
 /// A picture a client's view asked for, had off the server's task.
@@ -140,6 +146,8 @@ impl Server {
             offers: Vec::new(),
             known: self.view_known(tab, &shown),
             pictures: Vec::new(),
+            read: None,
+            is_open: Arc::default(),
         };
         self.tell_view(id, tab, Some(view));
         true
@@ -187,6 +195,27 @@ impl Server {
                 serde_json::to_string(Shown::pr_facts(self, tab, &pr)?).ok()
             }
             Viewed::Ticket(ticket) => self.ticket_known(&Ticket::parse(ticket)?.short()),
+        }
+    }
+
+    /// Has each client whose view shows something just read take it again:
+    /// one no tab is on is in no list that would say so.
+    pub(crate) fn app_views_read(&mut self) {
+        let open = self.clients.iter().filter_map(|(id, c)| {
+            let views = &c.native.as_ref()?.views;
+            Some(views.iter().map(|(tab, view)| (*id, *tab, view.clone())))
+        });
+        let open: Vec<(ClientId, TabId, OpenView)> = open.flatten().collect();
+        for (id, tab, mut view) in open {
+            let of = match &view.shown {
+                Viewed::Pr { pr, .. } => pr,
+                Viewed::Ticket(ticket) => ticket,
+            };
+            let read = self.read_now(of).filter(|r| !r.reading);
+            if read.is_some() && read != view.read {
+                view.read = read;
+                self.tell_view(id, tab, Some(view));
+            }
         }
     }
 
@@ -333,31 +362,48 @@ impl Server {
         mut diagrams: Vec<String>,
         mut links: Vec<String>,
     ) {
-        /// Held by the one task at it, since each diagram is a run of Chrome.
+        /// Held by the one task drawing, since each diagram is a run of Chrome.
         static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let is_open = self
-            .clients
-            .get(&client)
-            .is_some_and(|c| c.view_in(tab).is_some());
-        if !is_open || !settings::is_on(settings::Key::VIEW_IMAGES) {
+        let view = self.clients.get(&client).and_then(|c| c.view_in(tab));
+        let Some(is_open) = view.map(|v| Arc::downgrade(&v.is_open)) else {
+            return;
+        };
+        if !settings::is_on(settings::Key::VIEW_IMAGES) {
             return;
         }
         diagrams.truncate(AT_ONE_ASK);
         links.truncate(AT_ONE_ASK);
         let tx = self.tx.clone();
-        tokio::task::spawn_blocking(move || {
-            let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-            crate::views::pictures::draw_all(&diagrams, &links, |of, image| {
-                let drawn = Drawn {
-                    client,
-                    tab,
-                    of: of.to_string(),
-                    content: crate::ui::images::picture_key(&image),
-                    image: Arc::new(image),
-                };
-                let _ = tx.send(Event::to::<NativeClients>(NativeEvent::ViewPicture(drawn)));
+        let send = move |of: &str, image: RgbaImage| {
+            let drawn = Drawn {
+                client,
+                tab,
+                of: of.to_string(),
+                content: crate::ui::images::picture_key(&image),
+                image: Arc::new(image),
+            };
+            let _ = tx.send(Event::to::<NativeClients>(NativeEvent::ViewPicture(drawn)));
+        };
+        if !links.is_empty() {
+            let (send, is_open) = (send.clone(), is_open.clone());
+            tokio::task::spawn_blocking(move || {
+                pictures::fetch_each(&links, || is_open.strong_count() > 0, send);
             });
-        });
+        }
+        if !diagrams.is_empty() {
+            tokio::task::spawn_blocking(move || {
+                let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+                if is_open.strong_count() == 0 {
+                    return;
+                }
+                let light = crate::status::theme::light();
+                pictures::draw_diagrams(&diagrams, light, |source, drawn| {
+                    if let Ok(image) = drawn {
+                        send(source, image);
+                    }
+                });
+            });
+        }
     }
 
     /// Sends a client's view a picture it asked for, if it is still open.
@@ -376,7 +422,7 @@ impl Server {
         if !is_open {
             return;
         }
-        // `draw_all` gives none larger than is sent.
+        // None is larger than is sent (`pictures::LONGEST`).
         let key = self.send_picture(client, content, &image, true);
         if let Some(c) = self.clients.get_mut(&client)
             && let Some(n) = c.native.as_mut()

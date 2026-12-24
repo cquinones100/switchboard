@@ -8,6 +8,7 @@
 
 use serde_json::json;
 
+use crate::common::frontend::TestFrontend;
 use crate::common::{TestServer, http::Fake};
 use crate::native::{NativeClient, key};
 use crate::tab_beside::beside::{
@@ -16,6 +17,9 @@ use crate::tab_beside::beside::{
 use switchboard::mux::TabId;
 use switchboard::mux::native::wire::{FromNative, ViewSaid, Viewed};
 use switchboard::views::image::cache::Cache;
+use switchboard_protocol::PrId;
+use switchboard_protocol::frontend::{Frontend, Wanted};
+use switchboard_protocol::server::Reply;
 
 const PR: &str = "acme/widgets#41";
 
@@ -237,6 +241,17 @@ fn a_view_follows_the_branch_its_tab_checks_out() {
         |c| matches!(c.views.last(), Some(Some(Viewed::Pr { pr, own: false, .. })) if pr == PR),
     );
     assert!(app.screen.view.is_some());
+    // No tab is on it, so only the view hears that a read of it answered.
+    let told = app.views.len();
+    let mut core = TestFrontend::connect(&server, Frontend::Mac, &[]);
+    let wanted = Wanted::Pr {
+        pr: PrId(PR.into()),
+    };
+    let Reply::Pr { pr } = core.ask(wanted) else {
+        panic!("no PR");
+    };
+    assert!(pr.pr.read.reading);
+    app.wait("the read's answer", |c| c.views.len() > told);
 }
 
 #[test]

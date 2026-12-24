@@ -54,6 +54,13 @@ public struct WorkView: Equatable {
     public enum Whole: Equatable {
         case pr(Core.WholePr)
         case ticket(Core.WholeTicket)
+
+        var isYetToBeRead: Bool {
+            switch self {
+            case .pr(let pr): pr.about == nil && pr.pr.read.reading
+            case .ticket(let ticket): ticket.about == nil && ticket.ticket.read.reading
+            }
+        }
     }
 
     /// What a menu can do, by the pane views' names for it.
@@ -113,7 +120,11 @@ public struct WorkView: Equatable {
     }
 
     public mutating func take(_ now: Whole) {
-        (whole, failure) = (now, nil)
+        failure = nil
+        // Nothing of it yet, as when what it is read from changes: what is
+        // shown stays until the read answers.
+        if whole != nil, now.isYetToBeRead { return }
+        whole = now
         guard let page = page(at: .now) else { return }
         if let chosen, !page.stops.contains(chosen) { self.chosen = nil }
         if let found, !page.places.contains(where: { $0.id == found }) { self.found = nil }
