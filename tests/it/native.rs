@@ -57,7 +57,7 @@ pub struct NativeClient {
     said: Option<(On, Vec<PaneId>)>,
     /// Whether the app is in front of the others.
     has_focus: bool,
-    /// Whether its own mission control's window is the one with the keys.
+    /// Whether its own mission control is what has the keys.
     in_own_views: bool,
     asked: u64,
     replies: HashMap<u64, Reply>,
@@ -89,7 +89,7 @@ pub struct NativeClient {
     pub gone_to: Vec<On>,
     spotlight: Vec<bool>,
     tabs_changed: usize,
-    /// The views it was told to open its own window on, in order, and how
+    /// The views it was told to open its own mission control on, in order, and how
     /// many times to close it.
     pub opened: Vec<Viewing>,
     pub closed: usize,
@@ -269,7 +269,7 @@ impl NativeClient {
         self.send(FromNative::Key { on: self.on(), key });
     }
 
-    fn program_key(&mut self, notation: &str) {
+    pub fn program_key(&mut self, notation: &str) {
         let key = Key::parse(notation).unwrap();
         self.send(FromNative::Program { on: self.on(), key });
     }
@@ -1741,6 +1741,65 @@ fn an_app_behind_the_clients_own_view_has_no_commands_listed() {
     native.wait("Notes' commands gone", |c| !of_notes(c));
     native.send(FromNative::Viewing(None));
     native.wait("Notes' commands again", of_notes);
+}
+
+#[test]
+fn a_box_over_the_clients_own_view_passes_nothing_to_the_pane_under_it() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach_drawing_views(&server, 100, 24);
+    native.wait_text("$");
+    native.key("M-Space");
+    native.wait("mission control", |c| !c.opened.is_empty());
+    let tip = |native: &mut NativeClient, name: &str| {
+        server.ok(&["tip", name]);
+        native.wait("the tip", |c| !c.boxes.shown.is_empty());
+    };
+    tip(&mut native, "pinned");
+    native.key("x");
+    native.wait("the tip gone", |c| c.boxes.shown.is_empty());
+    tip(&mut native, "waiting");
+    native.send(FromNative::Paste {
+        on: None,
+        text: "pasted".into(),
+    });
+    native.wait("the tip gone", |c| c.boxes.shown.is_empty());
+    // A box that keeps the keys has the workspace's own too.
+    server.ok(&["press", "rename-tab"]);
+    native.wait("the name asked for", |c| !c.boxes.shown.is_empty());
+    native.key("M-1");
+    native.key("M-Space");
+    native.key("M-O");
+    native.settle();
+    assert_eq!((native.closed, native.opened.len()), (0, 1));
+    assert_eq!(native.boxes.shown.len(), 1, "the box stays");
+    native.key("Escape");
+    native.wait("no box", |c| c.boxes.shown.is_empty());
+    // Pictures beside the pane stay up, and take none.
+    let picture = server.home.join("shot.png");
+    image::RgbaImage::new(20, 20).save(&picture).unwrap();
+    server.ok(&["look", picture.to_str().unwrap()]);
+    native.wait("the pictures", |c| !c.boxes.shown.is_empty());
+    native.key("M-y");
+    native.key("M-Escape");
+    native.program_key("z");
+    native.send(FromNative::Paste {
+        on: None,
+        text: "pasted".into(),
+    });
+    native.settle();
+    assert_eq!(native.boxes.shown.len(), 1, "the pictures stay");
+    native.key("M-Space");
+    native.wait("mission control closed", |c| c.closed == 1);
+    native.type_text("echo aft''er\n");
+    native.wait_text("$ echo aft''er");
+    // One that passes them on goes, and the key does what it does.
+    native.key("M-Escape");
+    native.wait("no pictures", |c| c.boxes.shown.is_empty());
+    native.key("M-Space");
+    native.wait("mission control again", |c| c.opened.len() == 2);
+    tip(&mut native, "jump");
+    native.key("M-1");
+    native.wait("both gone", |c| c.closed == 2 && c.boxes.shown.is_empty());
 }
 
 #[test]

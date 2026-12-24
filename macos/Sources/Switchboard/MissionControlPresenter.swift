@@ -18,12 +18,13 @@ final class MissionControlModel: ObservableObject {
     var read: Core.Reply? { whole?.of == control.reading ? whole?.reply : nil }
 }
 
-/// Mission control's window, drawn from the core protocol's views (boards 249
-/// and 250): the server says which view to open it on, and is told the one in
-/// front, a place of the workspace's to come back to. Its keys are its own
-/// (`MissionControl.press`), but for the workspace's `M-` ones, which go to
-/// the server.
-final class MissionControlWindow: NSObject, NSWindowDelegate {
+/// Mission control over the whole of the workspace's window, drawn from the
+/// core protocol's views (boards 249 and 250): the server says which view to
+/// open it on, and is told the one in front, a place of the workspace's to
+/// come back to. Its keys are its own (`MissionControl.press`), but for the
+/// workspace's `M-` ones, which go to the server, as every key does while one
+/// of the server's boxes is over it.
+final class MissionControlPresenter {
     /// What the rest of the app does for it.
     struct Outside {
         let send: (ToServer) -> Void
@@ -31,17 +32,17 @@ final class MissionControlWindow: NSObject, NSWindowDelegate {
         let on: () -> On?
         let actions: Actions
         let keys: () -> KeyTable?
-        let showWorkspace: () -> Void
         let openLink: (URL) -> Void
+        /// It opened or closed.
+        let changed: () -> Void
     }
 
-    private let window: NSWindow
+    private unowned let workspace: WorkspaceView
     private let outside: Outside
     let model: MissionControlModel
-    private var content: KeyView?
-    private var isOpen = false
-    /// Whether it was the last of the two windows to have the keys.
-    private var isInFront = false
+    let content: KeyView
+    private(set) var isOpen = false
+    private var appearance: NSKeyValueObservation?
     private var told: Viewing?
     /// What was asked for whole, as the list had it then.
     private var asked: Asked?
@@ -68,38 +69,24 @@ final class MissionControlWindow: NSObject, NSWindowDelegate {
     private static let several = "mission.several"
     private let kept: UserDefaults
 
-    static func newWindow() -> NSWindow {
-        NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1232, height: 820),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-            backing: .buffered, defer: true)
-    }
-
     init(
-        _ outside: Outside, pictures: Pictures, in window: NSWindow = newWindow(),
-        kept: UserDefaults = .standard
+        _ outside: Outside, pictures: Pictures, over workspace: WorkspaceView, kept: UserDefaults = .standard
     ) {
-        (self.outside, self.window, self.kept) = (outside, window, kept)
+        (self.outside, self.workspace, self.kept) = (outside, workspace, kept)
         let widths = kept.data(forKey: Self.widths)
             .flatMap { try? JSONDecoder().decode(MissionControl.Widths.self, from: $0) }
         model = MissionControlModel(MissionControl(widths: widths ?? MissionControl.Widths()))
-        super.init()
-        let typing = Typing(send: { [weak self] in self?.take($0) }, keys: outside.keys)
-        let content = KeyView(typing: typing)
+        content = KeyView(typing: Typing(keys: outside.keys, on: outside.on))
+        content.typing.send = { [weak self] in self?.take($0) }
+        content.boxes = workspace.boxes
         content.fills()
         content.show(
             MissionControlView(model: model, pictures: pictures) { [weak self] in self?.act($0) },
             look: Look(theme: .dark))
-        self.content = content
-        window.title = "Mission Control"
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        window.minSize = NSSize(width: 820, height: 420)
-        window.isReleasedWhenClosed = false
-        window.delegate = self
-        window.contentView = content
-        window.center()
-        window.setFrameAutosaveName("mission-control")
+        // macOS's light and dark, whatever theme the workspace has.
+        appearance = NSApp.observe(\.effectiveAppearance, options: .initial) { [weak content] app, _ in
+            content?.appearance = app.effectiveAppearance
+        }
     }
 
     // MARK: Opening and closing
@@ -122,14 +109,23 @@ final class MissionControlWindow: NSObject, NSWindowDelegate {
     }
 
     private func show(_ viewing: Viewing) {
-        (isOpen, isInFront) = (true, true)
+        isOpen = true
         closePanels()
         change { $0.open(viewing) }
-        window.makeKeyAndOrderFront(nil)
-        content.map { _ = window.makeFirstResponder($0) }
+        workspace.cover(with: content)
+        workspace.window?.makeKeyAndOrderFront(nil)
+        outside.changed()
     }
 
-    /// Closes it, and says so.
+    /// Closes it for a tab, which has the keys rather than the sidebar or what is
+    /// beside its panes.
+    func leave() {
+        guard isOpen else { return }
+        close()
+        workspace.leaveBeside()
+    }
+
+    /// Closes it, back to where the keys were, and says so.
     func close() {
         guard isOpen else { return }
         // Its menu first, which may do something as it closes.
@@ -141,32 +137,11 @@ final class MissionControlWindow: NSObject, NSWindowDelegate {
     /// The server has closed it, or has gone.
     func closed() {
         guard isOpen else { return }
-        (isOpen, isInFront, told, asked) = (false, false, nil, nil)
+        (isOpen, told, asked) = (false, nil, nil)
         closePanels()
-        window.orderOut(nil)
-        outside.actions.leave(window)
-        outside.showWorkspace()
-    }
-
-    /// The workspace's window has the keys.
-    func leave() {
-        isInFront = false
-        tell()
-    }
-
-    /// The window while it is the one of the two last used.
-    var inFront: NSWindow? { isOpen && isInFront ? window : nil }
-
-    func windowDidBecomeKey(_ notification: Notification) {
-        isInFront = isOpen
-        tell()
-    }
-
-    func windowDidResize(_ notification: Notification) { outside.actions.layOut() }
-
-    func windowShouldClose(_ sender: NSWindow) -> Bool {
-        close()
-        return false
+        content.forgetComposed()
+        workspace.uncover()
+        outside.changed()
     }
 
     // MARK: What changes it
@@ -185,7 +160,7 @@ final class MissionControlWindow: NSObject, NSWindowDelegate {
 
     /// Tells the server which view is in front, once it differs.
     private func tell() {
-        let now = isOpen && isInFront ? model.control.viewing : nil
+        let now = isOpen ? model.control.viewing : nil
         if now == told { return }
         told = now
         outside.send(.viewing(now))
@@ -210,6 +185,12 @@ final class MissionControlWindow: NSObject, NSWindowDelegate {
     }
 
     private func take(_ sent: ToServer) {
+        if let boxes = workspace.boxes, boxes.isBlocking {
+            if !boxes.passesKeys { return outside.send(sent) }
+            // The box sees it too, which closes a tip; an `M-` key goes to
+            // the server by itself.
+            if case .key(let key, _) = sent, key.mods.alt {} else { outside.send(sent) }
+        }
         switch sent {
         case .key(let key, _): press(key)
         case .paste(let text, _):
@@ -226,7 +207,9 @@ final class MissionControlWindow: NSObject, NSWindowDelegate {
         change { effect = $0.press(key, edges: edges) }
         switch effect {
         case .close: close()
-        case .send(let key): outside.send(.key(key, on: outside.on()))
+        case .send(let key):
+            workspace.willSend(key)
+            outside.send(.key(key, on: outside.on()))
         case .itemMenu: openItemMenu(at: nil)
         case .viewMenu: openViewMenu(at: nil)
         case .keys: openKeyList()
@@ -351,7 +334,7 @@ final class MissionControlWindow: NSObject, NSWindowDelegate {
         case .nextNeedy:
             // The server's walk, as its key's: the flagged tabs, those whose
             // build fails and the notifications come after.
-            close()
+            leave()
             outside.send(.run("next-needs-you", on: outside.on()))
         case .several: openPicker()
         // Only a tab's menu in the sidebar answers.
@@ -363,7 +346,7 @@ final class MissionControlWindow: NSObject, NSWindowDelegate {
     }
 
     private func go(to tab: Core.TabId) {
-        close()
+        leave()
         outside.send(.open(tab: tab))
     }
 
@@ -403,7 +386,10 @@ final class MissionControlWindow: NSObject, NSWindowDelegate {
     /// Gives a panel's key to `take`; whether it was one, Cmd's being the
     /// menu bar's.
     private func pressed(_ event: NSEvent, _ take: (Key) -> Void) -> Bool {
+        let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let isCommandW = held == .command && event.charactersIgnoringModifiers == "w"
         switch KeyMap.press(for: event, keys: outside.keys(), isEasy: false) {
+        case .mac where isCommandW: close()
         // It closes mission control, whatever is over it.
         case .key(Key(.char("w"), Mods(alt: true))): close()
         case .key(let key), .program(let key): take(key)
@@ -415,12 +401,14 @@ final class MissionControlWindow: NSObject, NSWindowDelegate {
 
     private func put(up panel: KeyPanel, at place: NSPoint?) {
         put(panel, at: place)
-        window.addChildWindow(panel, ordered: .above)
+        workspace.window?.addChildWindow(panel, ordered: .above)
         panel.makeKey()
         watch = panel.watchClicksElsewhere { [weak self] in self?.closePanels() }
     }
 
-    private func put(_ panel: KeyPanel, at place: NSPoint?) { panel.place(over: window, at: place) }
+    private func put(_ panel: KeyPanel, at place: NSPoint?) {
+        if let window = workspace.window { panel.place(over: window, at: place) }
+    }
 
     /// Closes what is over the window, a menu with nothing picked doing what
     /// closing it does.
@@ -437,7 +425,7 @@ final class MissionControlWindow: NSObject, NSWindowDelegate {
             let hadKeys = panel.isKeyWindow
             panel.parent?.removeChildWindow(panel)
             panel.orderOut(nil)
-            if hadKeys, isOpen { window.makeKeyAndOrderFront(nil) }
+            if hadKeys { workspace.window?.makeKeyAndOrderFront(nil) }
         }
     }
 }

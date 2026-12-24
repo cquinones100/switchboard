@@ -4994,6 +4994,11 @@ pub(crate) fn slack_with_a_message() -> TestServer {
 
 /// The same with the message of this kind, and the sidebar when asked.
 pub(crate) fn slack_with(kind: &str, sidebar: bool) -> TestServer {
+    slack_saying(kind, sidebar, "a deploy question")
+}
+
+/// The same with these words.
+pub(crate) fn slack_saying(kind: &str, sidebar: bool, text: &str) -> TestServer {
     // Set from the start, so no thread is read before they hold.
     let server = start(json!({ "view_slack": true, "slack_threads": false,
         "slack_background": false, "photos": false, "slack_reply": true,
@@ -5004,7 +5009,7 @@ pub(crate) fn slack_with(kind: &str, sidebar: bool) -> TestServer {
         server.state.join("slack.json"),
         json!({ "checked": secs * 1000, "items": [
             { "kind": kind, "channel": "C1", "from": "Ben", "where": "#dev",
-                "text": "a deploy question", "ts": format!("{}.000100", secs - 500),
+                "text": text, "ts": format!("{}.000100", secs - 500),
                 "link": "https://acme.slack.com/archives/C1/p1" },
         ] })
         .to_string(),

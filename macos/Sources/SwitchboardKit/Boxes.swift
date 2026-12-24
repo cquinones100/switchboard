@@ -29,6 +29,20 @@ public struct Box: Decodable, Equatable, Identifiable {
         /// A later server's.
         case other
     }
+
+    /// Whether what is typed goes on to what is under it.
+    public var passesKeys: Bool {
+        if case .cells(let cells) = what { cells.passesKeys == true } else { false }
+    }
+
+    /// Whether it has a place among the panes, rather than over them all.
+    public var isAmongPanes: Bool {
+        switch what {
+        case .looks: true
+        case .cells(let cells): cells.seat != nil
+        default: false
+        }
+    }
 }
 
 extension Box.What: Decodable {
@@ -160,6 +174,13 @@ public struct CellsBox: Decodable, Equatable {
     /// Its place among the panes; in the window's middle, over them all, with
     /// none.
     public let seat: Seat?
+    /// Whether what is typed goes on to what is under it: a tip, the
+    /// restart's steps. An older server doesn't say.
+    public let passesKeys: Bool?
+
+    private enum CodingKeys: String, CodingKey {
+        case cols, rows, lines, cursor, pictures, seat, passesKeys = "passes_keys"
+    }
 }
 
 /// The place of a box that leaves the panes around it to be used.

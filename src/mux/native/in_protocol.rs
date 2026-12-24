@@ -53,7 +53,7 @@ const NATIVE: &[(&str, Covered)] = &[
     ),
     (
         "FromNative.Viewing",
-        Instead("the frontend's own window: which view it shows is its own to know"),
+        Instead("the frontend's own mission control: which view it shows is its own to know"),
     ),
     (
         "FromNative.View",

@@ -272,7 +272,7 @@ impl Server {
 
     /// M-Space: mission control, or, when it is open, closed.
     pub fn toggle_mission(&mut self, client: ClientId) {
-        if self.close_own_views(client) {
+        if self.shut_own_views(client) {
             self.leaves_own_view(client);
         } else if self.mission_in_front(client) {
             self.leave_mission(client, |s, c| s.mission_close(c));
@@ -568,7 +568,7 @@ impl Server {
     }
 
     /// Closes mission control on a client, and whatever is open over it, or
-    /// the window of one that draws it itself.
+    /// that of one that draws it itself.
     pub fn mission_close(&mut self, client: ClientId) {
         let Some(c) = self.clients.get(&client) else {
             return;

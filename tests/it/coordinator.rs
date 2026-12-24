@@ -238,6 +238,87 @@ fn the_app_shows_it_beside_its_panes_and_types_in_them_once_it_gives_up_the_keys
     native.wait("the keys given back", |c| has_keys(c) == Some(false));
 }
 
+/// Mission control in the app closes back to it with the keys it had; going
+/// to a tab from there leaves it without them.
+#[test]
+fn it_has_the_keys_again_as_the_apps_mission_control_closes() {
+    let server = TestServer::start();
+    claude(&server);
+    turn_on(&server);
+    let pane = coordinator_pane(&server);
+    wait(
+        "Claude to start",
+        || screen(&server, &pane),
+        |s| s.contains("coordinator up:"),
+    );
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    let has_keys = |c: &NativeClient| {
+        c.boxes.shown.iter().find_map(|b| match &b.what {
+            What::Cells(cells) => cells.seat.filter(|s| s.pane.is_none()).map(|s| s.has_keys),
+            _ => None,
+        })
+    };
+    native.key("M-C");
+    native.wait("it with the keys", |c| has_keys(c) == Some(true));
+    native.key("M-Space");
+    native.wait("mission control", |c| c.opened.len() == 1);
+    native.program_key("z");
+    native.key("M-Space");
+    native.wait("mission control closed", |c| c.closed == 1);
+    native.type_text("back to it\n");
+    wait(
+        "it to be typed in",
+        || screen(&server, &pane),
+        |s| s.contains("back to it"),
+    );
+    assert!(!screen(&server, &pane).contains("zback"));
+    // One of its views, opened by a key of its own.
+    native.key("M-/");
+    native.wait("the keys' view", |c| c.opened.len() == 2);
+    native.send(FromNative::Viewing(None));
+    native.type_text("and once more\n");
+    wait(
+        "it to be typed in again",
+        || screen(&server, &pane),
+        |s| s.contains("and once more"),
+    );
+    // And one opened from another.
+    native.key("M-Space");
+    native.wait("mission control again", |c| c.opened.len() == 3);
+    native.key("M-O");
+    native.wait("the notifications", |c| c.opened.len() == 4);
+    native.send(FromNative::Viewing(None));
+    native.type_text("and a last time\n");
+    wait(
+        "it to be typed in a third time",
+        || screen(&server, &pane),
+        |s| s.contains("and a last time"),
+    );
+    let closed = native.closed;
+    native.key("M-Space");
+    native.wait("mission control for a tab", |c| c.opened.len() == 5);
+    native.key("M-1");
+    native.wait("the tab with the keys", |c| {
+        c.closed == closed + 1 && has_keys(c) == Some(false)
+    });
+    // The app's own menu closes it first, then gives the keys back for the
+    // tab it goes to.
+    native.key("M-C");
+    native.wait("it hidden", |c| has_keys(c).is_none());
+    native.key("M-C");
+    native.wait("it with the keys again", |c| has_keys(c) == Some(true));
+    native.key("M-Space");
+    native.wait("mission control once more", |c| c.opened.len() == 6);
+    let beside = native.boxes.shown[0].id;
+    native.send(FromNative::Viewing(None));
+    native.send(FromNative::Act {
+        id: beside,
+        act: Act::Close,
+    });
+    native.wait("the tab with the keys", |c| has_keys(c) == Some(false));
+}
+
 #[test]
 fn events_wait_while_it_works_and_are_typed_together_once_it_sleeps() {
     let server = TestServer::start();

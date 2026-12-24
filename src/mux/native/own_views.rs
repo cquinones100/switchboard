@@ -1,12 +1,12 @@
-//! Mission control in a window the client draws itself, from the views the
-//! core protocol sends (src/mux/frontends/views.rs), for a native client that
-//! said it does as it attached: the macOS app. The server opens nothing of
+//! Mission control as the client draws it itself, over its workspace, from
+//! the views the core protocol sends (src/mux/frontends/views.rs), for a
+//! native client that said it does as it attached: the macOS app. The server opens nothing of
 //! its own for it but M-j's and M-o's pickers. It tells the client which view
 //! to open on, wherever mission control opens, and the client says which view
 //! it has in front, so the session's places (src/mux/trail.rs) hold a view
 //! left there as they do one a terminal shows.
 //!
-//! What is typed in that window is the client's, but for the workspace's own
+//! What is typed over it is the client's, but for the workspace's own
 //! keys, which come here (`own_views_take`) and do what they do in mission
 //! control: go to a tab, back and forward, the notifications.
 
@@ -23,10 +23,13 @@ use crate::mission::mission_view::{self, MissionView};
 use crate::mission::slack_board;
 use crate::mission::views::{self, View};
 use crate::mission::{NoticeLook, Opening, ViewId, history};
-use crate::mux::input::Key;
+use crate::mux::input::{Input, Key, Parsed};
 use crate::mux::keys::Action;
 use crate::mux::server::{Client, ClientId, Server};
 use crate::mux::trail::Left;
+use crate::ui::Handed;
+use crate::ui::picture::Picture;
+use crate::ui::pictures::Pictures;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct OwnViews {
@@ -64,7 +67,7 @@ impl Server {
         Some(&mut native.own_views).filter(|v| v.draws)
     }
 
-    /// Has a client that draws the views itself open its window on the one
+    /// Has a client that draws the views itself open mission control on the one
     /// asked for, as it was `left`; whether it is one, and this isn't a
     /// picker. A view that is off opens the tabs, as in a terminal.
     pub(crate) fn opens_own_view(&mut self, id: ClientId, how: &Opening, left: &Left) -> bool {
@@ -72,8 +75,8 @@ impl Server {
             return false;
         }
         let view = match how {
-            // The server's to draw, in a window that takes the keys from the
-            // client's own, which stays behind it.
+            // The server's to draw, in a window of its own: the client closes
+            // its mission control as that takes the keys.
             Opening::Picker(_) => {
                 self.native_viewing(id, None);
                 return false;
@@ -92,14 +95,30 @@ impl Server {
             filter,
             others,
         };
+        // The tab's, which is out of sight, and passes on the keys it has no
+        // use for.
+        self.close_overlays(id, "history");
         self.tell_native(id, ToNative::OpenView(open.clone()));
         self.native_viewing(id, Some(open));
         true
     }
 
-    /// Closes the window of a client that has a view of its own in front;
-    /// whether it had.
+    /// Closes mission control on a client that has a view of its own in front,
+    /// for what it left it for, so the coordinator beside the tab has the keys
+    /// no more; whether it had one.
     pub(crate) fn close_own_views(&mut self, id: ClientId) -> bool {
+        let has_closed = self.shut_own_views(id);
+        if has_closed {
+            self.has_left_own_view(id);
+            #[cfg(feature = "coordinator")]
+            self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.unfocus(ctx, id));
+        }
+        has_closed
+    }
+
+    /// The same, back to the tab as it was left, with the keys where they
+    /// were.
+    pub(crate) fn shut_own_views(&mut self, id: ClientId) -> bool {
         let Some(own) = self.own_views(id) else {
             return false;
         };
@@ -123,7 +142,7 @@ impl Server {
     }
 
     /// The view a client that draws its own has in front, none on the
-    /// workspace's window.
+    /// workspace.
     pub(crate) fn own_view_in_front(&self, id: ClientId) -> Option<&str> {
         let native = self.clients.get(&id)?.native.as_ref()?;
         Some(&native.own_views.viewing.as_ref()?.view)
@@ -308,18 +327,34 @@ impl Server {
     }
 
     /// Takes a key typed over a view the client draws, whose own keys never
-    /// come; whether there is one. What isn't one of the workspace's was
-    /// typed in a box over its window, when one is there.
+    /// come; whether there is one. A box over it has each first
+    /// (`boxes_or_own_view`).
     pub(super) fn own_views_take(&mut self, id: ClientId, key: Key) -> bool {
-        if self.own_view_in_front(id).is_none() {
-            return false;
+        let is_the_views = self.own_view_in_front(id).is_some() && !self.has_box_in_sight(id);
+        if is_the_views {
+            self.own_view_key(id, key);
         }
-        let boxes = self.clients.get(&id).map(|c| c.overlays.main());
-        let has_box = boxes.is_some_and(|boxes| !boxes.is_empty());
+        is_the_views
+    }
+
+    /// Whether a box is over the view a client draws, where the pictures
+    /// beside a pane or over it are out of sight.
+    fn has_box_in_sight(&self, id: ClientId) -> bool {
+        let top = self.clients.get(&id).and_then(|c| c.overlays.main().last());
+        top.is_some_and(|l| {
+            let top = l.overlay.as_any();
+            !top.is::<Pictures>() && !top.is::<Picture>()
+        })
+    }
+
+    /// Does what one of the workspace's keys does over a view the client
+    /// draws; any other does nothing.
+    fn own_view_key(&mut self, id: ClientId, key: Key) {
         let bound = self.bindings.root.get(&key).cloned();
         match bound {
             Some(Action::SelectTab(n)) => {
                 self.close_own_views(id);
+                self.is_going_to_tab();
                 self.select_tab_key(id, n);
                 self.leaves_own_view(id);
             }
@@ -328,13 +363,59 @@ impl Server {
             Some(a) if a == Action::part(NOTIFICATIONS) => {
                 self.part_mut::<crate::usage::Usage>()
                     .count_key(&key.notation());
-                self.close_own_views(id);
+                self.shut_own_views(id);
                 self.leaves_own_view(id);
                 self.act(id, a);
+                // In the sidebar, rather than a view here.
+                #[cfg(feature = "coordinator")]
+                if self.own_view_in_front(id).is_none() {
+                    self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.unfocus(ctx, id));
+                }
             }
-            _ => return !has_box,
+            _ => {}
         }
-        true
+    }
+
+    /// Does what a workspace key is bound to, which takes the keys from the
+    /// coordinator, unless it opened a view the client draws: that closes
+    /// back to where they were.
+    pub(in crate::mux) fn act_on_key(&mut self, id: ClientId, action: Action) {
+        #[cfg(feature = "coordinator")]
+        let had_keys = {
+            use crate::coordinator::Coordinator;
+            let had_keys = self.part::<Coordinator>().focused(id);
+            self.with(|c: &mut Coordinator, ctx| c.action(ctx, id, &action));
+            had_keys && !self.part::<Coordinator>().focused(id)
+        };
+        match action {
+            Action::SelectTab(n) => self.select_tab_key(id, n),
+            action => self.act(id, action),
+        }
+        #[cfg(feature = "coordinator")]
+        if had_keys && self.own_view_in_front(id).is_some() {
+            self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.focus(ctx, id));
+        }
+    }
+
+    /// `overlay_input`, but that over a view the client draws a key no box took
+    /// is the view's, and a paste goes nowhere: the pane under it is out of
+    /// sight, and so are the pictures beside it or over it, which stay as they
+    /// are.
+    pub(in crate::mux) fn boxes_or_own_view(&mut self, id: ClientId, parsed: Parsed) -> Handed {
+        let is_typed = matches!(parsed.input, Input::Key(_) | Input::Paste(_));
+        let is_over_view = is_typed && self.own_view_in_front(id).is_some();
+        if is_over_view && !self.has_box_in_sight(id) {
+            return Handed::Took { only_itself: true };
+        }
+        match self.overlay_input(id, parsed) {
+            Handed::Left(left) | Handed::Held(left) if is_over_view => {
+                if let Input::Key(key) = left.input {
+                    self.own_view_key(id, key);
+                }
+                Handed::Took { only_itself: false }
+            }
+            handed => handed,
+        }
     }
 
     /// The session is on its tab again, where going to it changed nothing.
@@ -346,7 +427,7 @@ impl Server {
 
     /// One view, when it is on; one that stays while shown too, which opens
     /// with nothing in it. No other view is read, since a part may close or
-    /// open the window as it runs, when its own view can't be.
+    /// open mission control as it runs, when its own view can't be.
     fn view_now(&mut self, key: &str) -> Option<View> {
         let Some(own) = own_of(key) else {
             return self.plugins_view(|v| v.key() == key);

@@ -26,6 +26,7 @@ final class WorkspaceTests: XCTestCase {
     private var workspace: WorkspaceView!
     private var connection: Connection?
     private var actions: Actions!
+    private var mission: MissionControlPresenter!
     private var sent: [ToServer] = []
     private var told: [ToServer?] = []
     private var looking = Actions.InFront()
@@ -104,7 +105,8 @@ final class WorkspaceTests: XCTestCase {
             Actions.Outside(
                 send: { [weak self] in self?.connection?.send($0) }, openLink: { _ in }, show: { _ in },
                 window: { [window] in window! }, welcomed: {}, end: { XCTFail("\($0)") },
-                leaveMission: {}, partsChanged: { _ in },
+                leaveMission: { [weak self] in self?.mission.leave() },
+                partsChanged: { [weak self] in self?.mission.hold($0) },
                 changed: { [weak self] in
                     self?.workspace.client = $0
                     self?.workspace.changed()
@@ -123,6 +125,12 @@ final class WorkspaceTests: XCTestCase {
         workspace.outside.openTabMenu = { [weak self] in self?.actions.tabMenu.open(of: $0, toGo: $1, at: $2) }
         workspace.outside.say = { [weak self] in self?.saying.append($0) }
         workspace.outside.told = { [weak self] in self?.told.append(self?.sent.last) }
+        mission = MissionControlPresenter(
+            MissionControlPresenter.Outside(
+                send: { [weak self] in self?.workspace.outside.send($0) }, on: { [weak self] in self?.workspace.on },
+                actions: actions, keys: { [weak self] in self?.workspace.typing.keys() }, openLink: { _ in },
+                changed: { [weak self] in self?.workspace.focusChanged() }),
+            pictures: Pictures(), over: workspace, kept: defaults)
         window.contentView = workspace
         window.makeFirstResponder(workspace)
         connection = Connection(
@@ -131,6 +139,8 @@ final class WorkspaceTests: XCTestCase {
                 guard let self else { return }
                 if case .commands(let commands) = message { (workspace.commands, actions.commands) = (commands, commands) }
                 if case .boxes(let boxes) = message { boxesUp = boxes.shown.count }
+                if case .openView(let viewing) = message { mission.open(viewing) }
+                if case .closeViews = message { mission.closed() }
                 workspace.take(message)
                 if case .look = message, workspace.client == nil { actions.connect(to: server) }
             }, end: { _ in })
@@ -582,6 +592,178 @@ final class WorkspaceTests: XCTestCase {
         try wait("no Artifacts") { keys()["Artifacts"] == nil }
         run(server, ["setting", "browser_view", "on"])
         try wait("Artifacts again") { keys()["Artifacts"] == "⌥K" }
+    }
+
+    /// What is typed with the window's keys, whatever has them.
+    private func typed(_ key: Key) throws {
+        try XCTUnwrap(window.firstResponder as? TypingView).sendKey(.key(key))
+    }
+
+    func testMissionControlOpensOverTheTabAndGivesTheKeysBack() throws {
+        let server = try startServer()
+        try open(server)
+        let pane = try XCTUnwrap(panes().first), space = Key(.char(" "), Mods(alt: true))
+        let isUp = { self.window.firstResponder === self.mission.content }
+        type("echo bef''ore")
+        try wait("what was typed") { self.shows("before") }
+        try typed(space)
+        try wait("mission control") { isUp() }
+        XCTAssertTrue(mission.isOpen)
+        XCTAssertEqual(mission.content.frame, workspace.bounds)
+        XCTAssertTrue(mission.content.window === window)
+        XCTAssertTrue(pane.isHidden)
+        XCTAssertFalse(workspace.hasKeys)
+        try picture("mission-control")
+
+        // Its own keys are its, and the pane under it goes on.
+        try typed(Key(.char("/")))
+        XCTAssertTrue(mission.model.control.isFiltering)
+        try typed(Key(.named("Esc")))
+        XCTAssertTrue(mission.isOpen)
+        run(server, ["send-keys", "-t", "%\(pane.pane)", "echo und''er", "Enter"])
+        try wait("what came under it") { self.shows("under") }
+        XCTAssertTrue(isUp())
+
+        // Closed by its key, then by the server's word.
+        try typed(space)
+        XCTAssertFalse(mission.isOpen)
+        XCTAssertNil(mission.content.superview)
+        XCTAssertTrue(window.firstResponder === workspace)
+        XCTAssertTrue(panes().first === pane && !pane.isHidden)
+        type("echo aft''er")
+        try wait("typing in the pane") { self.shows("after") }
+        try typed(space)
+        try wait("mission control again") { isUp() }
+        workspace.outside.send(.run("mission-control", on: workspace.on))
+        try wait("it closed") { !self.mission.isOpen }
+        XCTAssertTrue(window.firstResponder === workspace)
+
+        // The workspace's keys are the server's: one goes to a tab.
+        let first = try XCTUnwrap(workspace.on?.tab)
+        run(server, ["new-tab", "-d", "-n", "second"])
+        try wait("two tabs") { self.workspace.client?.inOrder.count == 2 }
+        try typed(space)
+        try wait("mission control") { isUp() }
+        try typed(Key(.char("2"), Mods(alt: true)))
+        try wait("the second tab") { !self.mission.isOpen && self.workspace.on?.tab != first }
+        XCTAssertTrue(window.firstResponder === workspace)
+
+        // A box of the server's over it has the keys.
+        try typed(space)
+        try wait("mission control") { isUp() }
+        run(server, ["say", "Over it"])
+        try wait("the message") { self.workspace.boxes?.isBlocking == true }
+        let front = mission.model.control.front
+        try typed(Key(.char("]")))
+        XCTAssertEqual(mission.model.control.front, front)
+        try wait("the message gone") { self.workspace.boxes?.isBlocking == false }
+        try typed(Key(.char("]")))
+        XCTAssertNotEqual(mission.model.control.front, front)
+
+        // A tip passes them on, to mission control and never to the pane.
+        run(server, ["tip", "pinned"])
+        try wait("the tip") { self.workspace.boxes?.isBlocking == true }
+        XCTAssertEqual(workspace.boxes?.passesKeys, true)
+        try typed(Key(.char("[")))
+        XCTAssertEqual(mission.model.control.front, front)
+        try wait("the tip gone") { self.workspace.boxes?.isBlocking == false }
+        XCTAssertFalse(shows("["))
+
+        // What had the keys, a field say, has them again.
+        // Command-W closes it whatever menu of its own is up.
+        try typed(Key(.char("?")))
+        let commandW = try XCTUnwrap(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0,
+                context: nil, characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13))
+        XCTAssertEqual(mission.keyList?.press(commandW), true)
+        XCTAssertFalse(mission.isOpen)
+        let field = NSTextField(string: "words")
+        workspace.addSubview(field)
+        window.makeFirstResponder(field)
+        XCTAssertNotNil(field.currentEditor())
+        field.currentEditor()?.selectedRange = NSRange(location: 2, length: 1)
+        mission.open(Viewing(view: "tabs"))
+        XCTAssertTrue(isUp())
+        // As a page's bar does once it is left.
+        field.stringValue = "where it is"
+        mission.close()
+        XCTAssertEqual(field.currentEditor()?.string, "words")
+        XCTAssertEqual(field.currentEditor()?.selectedRange, NSRange(location: 2, length: 1))
+
+        // The coordinator beside the panes keeps the keys it had, but where
+        // mission control is left for a tab.
+        try showCoordinator(hasKeys: true)
+        let gaveBack = {
+            self.sent.contains { if case .act(box: 0, .close) = $0 { true } else { false } }
+        }
+        mission.open(Viewing(view: "tabs"))
+        mission.close()
+        XCTAssertFalse(gaveBack())
+        mission.open(Viewing(view: "tabs"))
+        mission.leave()
+        XCTAssertFalse(mission.isOpen)
+        XCTAssertTrue(gaveBack())
+        try showCoordinator(hasKeys: false)
+
+        // So does the sidebar.
+        workspace.take(.perform("focus-sidebar"))
+        XCTAssertNil(workspace.on?.pane)
+        mission.open(Viewing(view: "tabs"))
+        mission.close()
+        XCTAssertNil(workspace.on?.pane)
+        mission.open(Viewing(view: "tabs"))
+        mission.leave()
+        XCTAssertNotNil(workspace.on?.pane)
+
+        // And a tab's key, for the tab in front.
+        window.makeFirstResponder(workspace)
+        workspace.take(.perform("focus-sidebar"))
+        try typed(space)
+        try wait("mission control") { isUp() }
+        try typed(Key(.char("2"), Mods(alt: true)))
+        try wait("the keys in the tab") { !self.mission.isOpen && self.workspace.on?.pane != nil }
+
+        // One of two digits: the second is the server's, though what has the
+        // keys by then, copy mode here, would take it.
+        for number in 3...10 { run(server, ["new-tab", "-d", "-n", "tab-\(number)"]) }
+        try wait("ten tabs") { self.workspace.client?.inOrder.count == 10 }
+        let pane2 = try XCTUnwrap(workspace.on?.pane)
+        workspace.take(.perform("copy-mode"))
+        try typed(space)
+        try wait("mission control") { isUp() }
+        try typed(Key(.char("1"), Mods(alt: true)))
+        try wait("it closed") { !self.mission.isOpen }
+        try typed(Key(.char("0")))
+        try wait("the tenth tab") {
+            self.workspace.client?.inOrder.first { $0.number == 10 }?.id == self.workspace.on?.tab
+        }
+
+        // And where a page has them, which is typed no digit of it.
+        let digit = { (typed: String) in
+            try XCTUnwrap(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                    context: nil, characters: typed, charactersIgnoringModifiers: typed, isARepeat: false,
+                    keyCode: 29))
+        }
+        XCTAssertNil(workspace.tabsDigit(.text, try digit("0")))
+        try typed(Key(.char("2"), Mods(alt: true)))
+        try wait("the second tab") { self.workspace.on?.tab != first && self.workspace.on?.pane == pane2 }
+        try typed(space)
+        try wait("mission control") { isUp() }
+        try typed(Key(.char("1"), Mods(alt: true)))
+        try wait("it closed") { !self.mission.isOpen }
+        workspace.sendKey(.key(try XCTUnwrap(workspace.tabsDigit(.text, try digit("0")))))
+        try wait("the tenth tab again") {
+            self.workspace.client?.inOrder.first { $0.number == 10 }?.id == self.workspace.on?.tab
+        }
+
+        // Once the server has gone to the tab, a digit is the page's.
+        XCTAssertEqual(workspace.client?.parts.settings["tab_digit_delay"], .text("500"))
+        try typed(Key(.char("1"), Mods(alt: true)))
+        try wait("the first tab") { self.workspace.on?.tab == first }
+        XCTAssertNil(workspace.tabsDigit(.text, try digit("0")))
     }
 
     private func showCoordinator(hasKeys: Bool) throws {

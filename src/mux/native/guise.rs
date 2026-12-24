@@ -53,6 +53,10 @@ pub(crate) struct Guise {
     other_pane: Option<PaneId>,
     /// Whether it is to have a pane named to it.
     is_sent: bool,
+    /// Whether its mission control closed, and whether it went to a tab: with
+    /// both, the tab has the keys, the one it was over as well.
+    left_own_view: bool,
+    went_to_tab: bool,
     /// Whether the client's tab is to be laid out again as it is the
     /// session's again.
     lays_out: bool,
@@ -197,6 +201,8 @@ impl Server {
             other_tab: None,
             other_pane: None,
             is_sent: false,
+            left_own_view: false,
+            went_to_tab: false,
             lays_out: false,
             shows: Vec::new(),
             tx,
@@ -290,6 +296,10 @@ impl Server {
         // The one standing for none it named is news to it when gone to.
         let has_it = pane == Some(before) && (g.is_its_own || !g.is_sent);
         if front == tab && (has_it || has_closed) {
+            if g.left_own_view && g.went_to_tab {
+                let said = ToNative::Go { tab, pane: None };
+                self.tell_native(g.client, said);
+            }
             return;
         }
         self.front_moves(g.client, On { tab: front, pane }, true);
@@ -466,6 +476,7 @@ impl Server {
             return true;
         }
         g.other_tab = None;
+        g.went_to_tab = true;
         if let Some(s) = self.session_mut(session)
             && s.current != tab
             && s.tabs.contains(&tab)
@@ -480,6 +491,20 @@ impl Server {
         }
         self.refresh_name(tab);
         true
+    }
+
+    /// The client's mission control has closed, for something else.
+    pub(super) fn has_left_own_view(&mut self, id: ClientId) {
+        if let Some(g) = self.guise.as_mut().filter(|g| g.client == id) {
+            g.left_own_view = true;
+        }
+    }
+
+    /// A tab's number is being typed, which may go to it only later.
+    pub(super) fn is_going_to_tab(&mut self) {
+        if let Some(g) = self.guise.as_mut() {
+            g.went_to_tab = true;
+        }
     }
 
     /// `focus_pane` in the guise, for a pane of `tab`: whether it was.

@@ -87,7 +87,7 @@ pub enum FromNative {
     Mission(described::Act),
     /// What a client drawing mission control's views itself
     /// (`Attach`'s `own_views`) has in front there, as it changes: none
-    /// once the workspace's window has the keys or its own has closed.
+    /// once it has closed.
     /// While it is one, a `Key` is typed there.
     Viewing(Option<Viewing>),
     /// Of the view the client has open in a tab (`ToNative::View`).
@@ -449,6 +449,10 @@ pub struct Cells {
     /// Its place among the panes; in the window's middle, over them all, with
     /// none.
     pub seat: Option<Seat>,
+    /// Whether what is typed goes on to what is under it: a tip, the
+    /// restart's steps.
+    #[serde(default)]
+    pub passes_keys: bool,
 }
 
 /// The place of a box that leaves the panes around it to be used.

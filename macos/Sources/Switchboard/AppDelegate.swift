@@ -4,9 +4,9 @@ import QuickLookUI
 import SwitchboardKit
 
 /// The app: a window attached to the workspace's server, which it starts
-/// when none runs, or saying why it isn't, and mission control's window while
-/// it is open (`missionControl`; `mission` is the one the server draws for
-/// M-j's and M-o's pickers). Closing the first quits the app and leaves the server running.
+/// when none runs, or saying why it isn't, with mission control over it while
+/// that is open (`missionControl`; `mission` is a window of the server's, for
+/// M-j's and M-o's pickers). Closing it quits the app and leaves the server running.
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 1232, height: 826),
@@ -19,13 +19,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         pictures: pictures, typing: workspace.typing,
         painter: { [unowned self] in workspace.painter },
         open: { [weak self] in if WebLink.url($0.absoluteString) != nil { self?.server?.open($0, from: nil) } })
-    private lazy var missionControl: MissionControlWindow = MissionControlWindow(
-        MissionControlWindow.Outside(
+    private lazy var missionControl: MissionControlPresenter = MissionControlPresenter(
+        MissionControlPresenter.Outside(
             send: { [weak self] in self?.connection?.send($0) }, on: { [weak self] in self?.workspace.on }, actions: actions,
             keys: { [unowned self] in workspace.typing.keys() },
-            showWorkspace: { [weak self] in self?.window.makeKeyAndOrderFront(nil) },
-            openLink: { [weak self] in if WebLink.url($0.absoluteString) != nil { self?.server?.open($0, from: nil) } }),
-        pictures: pictures)
+            openLink: { [weak self] in if WebLink.url($0.absoluteString) != nil { self?.server?.open($0, from: nil) } },
+            changed: { [weak self] in self?.focusChanged() }),
+        pictures: pictures, over: workspace)
     /// What goes over the core protocol.
     private lazy var actions: Actions = Actions(
         Actions.Outside(
@@ -36,7 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             welcomed: { [weak self] in self?.welcomed() },
             read: { [weak self] in self?.workspace.work.changed($0) },
             end: { [weak self] in self?.end($0) },
-            leaveMission: { [weak self] in self?.missionControl.close() },
+            leaveMission: { [weak self] in self?.missionControl.leave() },
             partsChanged: { [weak self] in self?.missionControl.hold($0) },
             changed: { [weak self] in
                 self?.workspace.client = $0
@@ -83,8 +83,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menuBar.run = { [weak self] in self?.send(.run($0, on: self?.workspace.on)) }
         menuBar.openPalette = { [weak self] in self?.actions.openPalette() }
         mission.resized = { [weak self] in self?.actions.layOut() }
-        mission.tookKeys = { [weak self] in self?.missionControl.leave() }
+        mission.tookKeys = { [weak self] in self?.missionControl.close() }
         mission.closing = { [weak self] in self?.actions.leave($0) }
+        menuBar.closeView = { [weak self] in
+            guard let self, window.isKeyWindow, missionControl.isOpen else { return false }
+            missionControl.close()
+            return true
+        }
         menuBar.opening = { [weak self] in self?.connection?.send(.commands) }
         window.title = "Switchboard"
         window.titlebarAppearsTransparent = true
@@ -162,13 +167,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func open(tab: Int) {
-        missionControl.close()
         bringForward()
         unsent.append(.open(tab: tab))
         sendUnsent()
     }
 
+    /// To the workspace, out from under mission control.
     private func bringForward() {
+        missionControl.leave()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
@@ -188,7 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let chosen = Spotlight.Chosen(identifier: identifier)
         else { return false }
         self.chosen = chosen
-        window.makeKeyAndOrderFront(nil)
+        bringForward()
         openChosen()
         return true
     }
@@ -222,7 +228,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationWillTerminate(_ notification: Notification) { notifications.letGo() }
 
     func windowDidBecomeKey(_ notification: Notification) {
-        missionControl.leave()
         if window.contentView === workspace { connection?.send(.front(.main)) }
     }
 
@@ -231,7 +236,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// The window what the app opens itself goes over.
     private var overWindow: NSWindow {
         if window.isKeyWindow { return window }
-        if let own = missionControl.inFront { return own }
         guard let mission = mission.shown else { return window }
         return mission.isKeyWindow || boxes?.front == .mission ? mission : window
     }
@@ -250,11 +254,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func focusChanged() {
-        menuBar.isWorkspaceInFront = window.isKeyWindow
+        menuBar.isWorkspaceInFront = window.isKeyWindow && !missionControl.isOpen
         // What is up over a window has its keys.
         var keyed = NSApp.keyWindow
         while let over = keyed?.sheetParent ?? keyed?.parent { keyed = over }
-        actions.isWorkspaceInFront = keyed === window
+        actions.isWorkspaceInFront = keyed === window && !missionControl.isOpen
         if window.contentView === workspace { workspace.focusChanged() }
     }
 
@@ -339,15 +343,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             shownMission = now
             return showMission()
         case .boxes(let now):
-            let before = boxes?.front ?? .main
+            let (before, had) = (boxes?.front ?? .main, Set(boxes?.shown.map(\.id) ?? []))
             boxes = now
             workspace.take(message)
             showMission()
-            // One a command or an option just run opened is over the workspace.
+            if now.front != before { bringToFront(now.front) }
+            // One a command or an option just run opened beside the panes
+            // would be under mission control.
             let asked = max(lastRun, missionControl.lastTaken)
-            let isNew = !now.shown.isEmpty && asked.timeIntervalSinceNow > -2
-            if now.front != before || (isNew && missionControl.inFront != nil) {
-                bringToFront(now.front)
+            let isAsked = asked.timeIntervalSinceNow > -2
+            if isAsked, now.shown.contains(where: { $0.isAmongPanes && !had.contains($0.id) }) {
+                missionControl.close()
             }
             return
         case .keys:
@@ -384,8 +390,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func send(_ message: ToServer) {
-        // The menu of what is chosen in the app's own window is the app's.
-        if case .run("context-menu", _) = message, missionControl.inFront != nil {
+        // The menu of what is chosen in mission control is the app's.
+        if case .run("context-menu", _) = message, missionControl.isOpen {
             return missionControl.press(Key(.function(10), Mods(shift: true)))
         }
         if case .run = message { lastRun = .now }
