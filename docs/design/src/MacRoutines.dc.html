@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mission control: Routines</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.desk{--pop:rgba(50,50,56,.94);--sel:rgba(255,255,255,.13);--win:#1e1e21;--side:rgba(44,44,50,.86);--pane:#16161a;--line:rgba(255,255,255,.09);--t:rgba(255,255,255,.88);--d:rgba(255,255,255,.55);--f:rgba(255,255,255,.32);--fill:rgba(255,255,255,.08);--card:#2a2a2e;--seg:#5b5b61;--blue:#0a84ff;--orange:#ff9f0a;--green:#30d158;--purple:#bf5af2;--red:#ff453a;--code:#dcdce0;
+width:1280px;height:1102px;position:relative;overflow:hidden;background:radial-gradient(120% 90% at 20% 0%,#45507a 0%,#2b2f4b 45%,#17182a 100%);font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',Inter,system-ui,sans-serif;font-size:13px;line-height:18px;color:var(--t);-webkit-font-smoothing:antialiased}
+.desk.light{--pop:rgba(250,250,252,.95);--sel:rgba(0,0,0,.1);--win:#fff;--side:rgba(238,238,243,.9);--pane:#fbfbfc;--line:rgba(0,0,0,.1);--t:rgba(0,0,0,.86);--d:rgba(0,0,0,.54);--f:rgba(0,0,0,.34);--fill:rgba(0,0,0,.055);--card:#fff;--seg:#fff;--blue:#007aff;--orange:#c86a00;--green:#1f9d42;--purple:#8e3fc7;--red:#d70015;--code:#2b2b30;background:radial-gradient(120% 90% at 20% 0%,#cfdcf5 0%,#b8c3e4 45%,#98a3c8 100%)}
+.desk *{box-sizing:border-box}
+.index{position:absolute;top:2px;right:24px;font-size:11px;line-height:16px;color:var(--d);text-decoration:none}
+.window{position:absolute;left:24px;top:24px;width:1232px;height:820px;border-radius:12px;background:var(--win);box-shadow:0 0 0 .5px rgba(0,0,0,.5),inset 0 0 0 .5px var(--line),0 24px 60px rgba(0,0,0,.42);display:flex;overflow:hidden}
+.side{width:268px;flex:none;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column}
+.lights{height:52px;flex:none;display:flex;align-items:center;gap:8px;padding:0 14px 0 20px}
+.lights i{width:12px;height:12px;border-radius:50%}
+.icon{width:28px;height:28px;border-radius:7px;display:flex;align-items:center;justify-content:center;color:var(--d)}
+.find{margin:0 12px 6px;height:28px;border-radius:7px;background:var(--fill);display:flex;align-items:center;gap:7px;padding:0 9px;color:var(--d)}
+.find kbd{margin-left:auto}
+kbd{font:500 11px/16px -apple-system,BlinkMacSystemFont,'SF Pro Text',Inter,sans-serif;color:var(--f);white-space:nowrap}
+.list{padding:0 10px;flex:1;overflow:hidden}
+.group{display:flex;align-items:center;height:26px;margin-top:8px;padding:0 10px;font-size:11px;font-weight:600;color:var(--d)}
+.group span{margin-left:auto;font-weight:500}
+.row{display:flex;gap:9px;height:44px;align-items:center;padding:0 10px;border-radius:8px}
+.row .st{width:16px;flex:none;display:flex;justify-content:center}
+.row .w{min-width:0;flex:1}
+.row b{display:block;font-weight:500;line-height:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row small{display:block;font-size:11px;line-height:15px;color:var(--d);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.foot{height:40px;flex:none;border-top:1px solid var(--line);display:flex;align-items:center;gap:8px;padding:0 20px;font-size:11px;color:var(--d)}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.bar{height:52px;flex:none;display:flex;align-items:center;padding:0 12px 0 18px;border-bottom:1px solid var(--line);gap:12px}
+.title{width:252px;flex:none}
+.title b{display:block;font-size:14px;font-weight:600;line-height:18px}
+.title small{display:block;font-size:11px;line-height:14px;color:var(--d);white-space:nowrap}
+.pop{position:absolute;border-radius:14px;background:var(--pop);backdrop-filter:blur(40px) saturate(1.6);box-shadow:0 0 0 .5px rgba(0,0,0,.5),inset 0 0 0 .5px var(--line),0 24px 60px rgba(0,0,0,.45);overflow:hidden}
+.item{display:flex;align-items:center;gap:10px;height:32px;margin:0 8px;padding:0 10px;border-radius:7px;white-space:nowrap}
+.item kbd{margin-left:auto}.item em{font-style:normal;color:var(--d);font-size:12px}
+.item.on{background:var(--blue);color:#fff}.item.on kbd,.item.on em{color:rgba(255,255,255,.85)}
+.item.off{color:var(--f)}
+.sep{height:1px;background:var(--line);margin:6px 18px}
+.btn{height:28px;padding:0 16px;border-radius:7px;background:var(--fill);display:flex;align-items:center;gap:8px;font-weight:500}
+.btn.go{background:var(--blue);color:#fff}.btn.go kbd{color:rgba(255,255,255,.85)}
+.read{flex:1;min-height:0;display:flex;background:var(--win)}
+.col{flex:1;min-width:0;padding:20px 26px;overflow:hidden}
+.facts{width:264px;flex:none;border-left:1px solid var(--line);padding:18px 18px;overflow:hidden;font-size:12px}
+h2{margin:0;font-size:20px;line-height:26px;font-weight:700}
+.sub{color:var(--d);margin:4px 0 0}.sub b{font-weight:500;color:var(--t)}
+.state{display:flex;align-items:center;gap:8px;margin:12px 0 16px;flex-wrap:wrap}
+.chip{height:20px;padding:0 8px;border-radius:10px;display:inline-flex;align-items:center;font-size:11px;font-weight:600;background:var(--fill)}
+.green{color:var(--green)}.red{color:var(--red)}.orange{color:var(--orange)}.purple{color:var(--purple)}.dim{color:var(--d)}
+.said{border-radius:11px;background:var(--card);box-shadow:0 0 0 .5px var(--line);padding:12px 14px;margin-bottom:12px;line-height:20px}
+.said.on{box-shadow:0 0 0 2px var(--blue)}
+.by{display:flex;align-items:center;gap:7px;margin-bottom:6px;line-height:20px}.by b{font-weight:600}.by span{color:var(--d)}.by kbd{margin-left:auto}
+.face{width:20px;height:20px;flex:none;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#fff;font-style:normal}
+.a{background:#8e5bd0}.p{background:#c0567a}.y{background:#3f7fc4}.l{background:#3d8f6a}
+.at{display:block;font:11.5px/18px 'SF Mono','JetBrains Mono',monospace;background:var(--pane);border-radius:6px;padding:6px 9px;margin:2px 0 8px;color:var(--code);white-space:pre;overflow:hidden}
+.reply{border-left:2px solid var(--line);padding-left:11px;margin-top:9px}
+.said p{margin:0 0 8px}.said p:last-child{margin:0}
+.lab{display:flex;font-size:11px;font-weight:600;color:var(--d);margin:16px 0 5px}.lab:first-child{margin-top:0}.lab span{margin-left:auto;font-weight:500}
+.f{display:flex;align-items:center;gap:7px;height:24px;white-space:nowrap}.f>span:first-of-type{min-width:0;overflow:hidden;text-overflow:ellipsis}.f>.end{margin-left:auto;flex:none}
+.f .k{width:66px;flex:none;color:var(--d)}
+.m{width:12px;flex:none;text-align:center;font-weight:700}
+.row{height:30px}.row.on{background:var(--sel)}
+.split{flex:1;display:flex;min-height:0}
+.lst{flex:none;border-right:1px solid var(--line);padding:8px 12px;overflow:hidden}
+.det{flex:1;min-width:0;padding:20px 24px;overflow:hidden}
+.ring{box-shadow:0 0 0 2.5px var(--blue)!important}
+.kan{display:flex;gap:10px}.kan>div{flex:1;min-width:0}
+.kh{display:flex;font-weight:600;color:var(--d);padding:0 4px 9px;font-size:12px}.kh span{margin-left:auto;font-weight:500}
+.crd{border-radius:10px;background:var(--card);box-shadow:0 0 0 .5px var(--line),0 1px 3px rgba(0,0,0,.2);padding:10px 11px;margin-bottom:10px;font-size:12px;line-height:16px;color:var(--d)}
+.crd b{display:block;font-weight:600;color:var(--t);margin-bottom:3px}
+.top{display:flex;gap:6px;margin-bottom:3px;font-size:11px}.top>:last-child:not(:first-child){margin-left:auto}
+.prog{height:4px;border-radius:2px;background:var(--fill);margin-top:8px;overflow:hidden}.prog i{display:block;height:4px;border-radius:2px;background:var(--blue)}
+.ln{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:8px;margin-bottom:2px}
+.ln .w{flex:1;min-width:0}.ln b{display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ln small{display:block;font-size:11px;line-height:15px;color:var(--d);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ln .end{flex:none;font-size:11px;color:var(--d);text-align:right}
+.ln.ring{background:var(--sel)}
+.sym{width:18px;height:18px;flex:none;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#fff;font-style:normal}
+.app{width:28px;height:28px;flex:none;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;font-size:14px;font-weight:600;color:#fff;font-style:normal}
+table{border-collapse:separate;border-spacing:0;width:100%;table-layout:fixed}
+th{text-align:left;font-size:11px;font-weight:500;color:var(--d);height:26px;border-bottom:1px solid var(--line);padding:0 10px;white-space:nowrap}
+td{height:30px;padding:0 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12.5px}
+tr.alt td{background:rgba(255,255,255,.03)}
+tr.on td{background:var(--sel);box-shadow:inset 0 2.5px 0 var(--blue),inset 0 -2.5px 0 var(--blue)}
+tr.on td:first-child{box-shadow:inset 2.5px 2.5px 0 var(--blue),inset 0 -2.5px 0 var(--blue);border-radius:7px 0 0 7px}
+tr.on td:last-child{box-shadow:inset 0 2.5px 0 var(--blue),inset -2.5px -2.5px 0 var(--blue);border-radius:0 7px 7px 0}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.sw{width:32px;height:19px;border-radius:10px;background:var(--green);display:inline-block;position:relative;vertical-align:middle;flex:none}.sw:after{content:'';position:absolute;right:2px;top:2px;width:15px;height:15px;border-radius:50%;background:#fff}
+.sw.no{background:var(--seg)}.sw.no:after{right:auto;left:2px}
+.popup{height:22px;padding:0 6px 0 9px;border-radius:6px;background:var(--seg);display:inline-flex;align-items:center;gap:8px;font-size:12px;flex:none}.popup:after{content:'⌃⌄';font-size:8px;letter-spacing:-1px;color:var(--t)}
+.field{height:22px;border-radius:5px;background:var(--pane);box-shadow:0 0 0 1px var(--line);padding:0 8px;display:inline-flex;align-items:center;font-size:12px;color:var(--d);flex:none}
+.mono{font:11.5px/18px 'SF Mono','JetBrains Mono',ui-monospace,monospace;color:var(--code);white-space:pre;font-variant-ligatures:none}
+.mono .hot{margin:0 -16px;padding:0 16px;background:rgba(255,69,58,.18)}.mono div{min-height:18px}
+.panel{border-radius:10px;background:var(--card);box-shadow:0 0 0 .5px var(--line);padding:11px 14px;line-height:19px}
+.h{font-size:11px;font-weight:600;color:var(--d);margin:16px 0 6px;display:flex}.h span{margin-left:auto;font-weight:500}
+.blue{color:var(--blue)}.fnt{color:var(--f)}
+.g{background:#4a8f52}.b{background:#a86a2b}
+.under{position:absolute;top:866px;font-size:12px;font-weight:600;color:var(--d)}
+.under kbd{color:var(--d);margin-right:4px}
+.menu{padding:7px 0;top:892px;backdrop-filter:none}.menu .item{height:28px}
+.big{font-size:19px;line-height:25px;font-weight:700;margin:0}
+.btns{display:flex;gap:8px;margin-top:14px}
+</style>
+</helmet>
+<div class="desk {{mode}}">
+<a class="index" href="Index.dc.html">index</a>
+<div class="window">
+<div class="side" style="width:212px"><div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div><div class="list">
+<div class="group">Work</div><div class="row"><b style="flex:1">Tabs</b><span style="font-size:12px;color:var(--orange)">3</span></div><div class="row"><b style="flex:1">Landing</b><span style="font-size:12px;color:var(--d)">7</span></div><div class="row"><b style="flex:1">Autopilot</b><span style="font-size:12px;color:var(--d)">2</span></div><div class="row on"><b style="flex:1">Routines</b><span style="font-size:12px;color:var(--d)">2:30</span></div><div class="row"><b style="flex:1">Reopen</b><span style="font-size:12px;color:var(--d)"></span></div>
+<div class="group">Code</div><div class="row"><b style="flex:1">PRs</b><span style="font-size:12px;color:var(--orange)">2</span></div><div class="row"><b style="flex:1">Tickets</b><span style="font-size:12px;color:var(--d)">6</span></div><div class="row"><b style="flex:1">CI</b><span style="font-size:12px;color:var(--red)">1</span></div>
+<div class="group">Day</div><div class="row"><b style="flex:1">Calendar</b><span style="font-size:12px;color:var(--d)">3:00</span></div><div class="row"><b style="flex:1">Reminders</b><span style="font-size:12px;color:var(--orange)">1</span></div><div class="row"><b style="flex:1">Slack</b><span style="font-size:12px;color:var(--d)">2</span></div><div class="row"><b style="flex:1">Inbox</b><span style="font-size:12px;color:var(--d)">4</span></div><div class="row"><b style="flex:1">Notifications</b><span style="font-size:12px;color:var(--d)">9</span></div>
+<div class="group">System</div><div class="row"><b style="flex:1">Usage</b><span style="font-size:12px;color:var(--d)"></span></div><div class="row"><b style="flex:1">Resources</b><span style="font-size:12px;color:var(--d)"></span></div><div class="row"><b style="flex:1">Settings</b><span style="font-size:12px;color:var(--d)"></span></div><div class="row"><b style="flex:1">Keys</b><span style="font-size:12px;color:var(--d)"></span></div>
+</div>
+<div class="foot">Back to Tab 2<kbd style="margin-left:auto">⌥Space</kbd></div></div>
+<div class="main"><div class="bar"><div class="title" style="flex:1;width:auto;min-width:0"><b>Routines</b><small>5 routines · next at 2:30</small></div><div class="btn" style="padding:0 12px">New Routine…<kbd>N</kbd></div><div class="find" style="margin:0;width:200px"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="5" cy="5" r="3.6"></circle><path d="M8 8l3 3"></path></svg>Filter<kbd>/</kbd></div><div class="icon" style="width:auto;padding:0 8px;gap:7px">•••<kbd>M</kbd></div></div>
+<div class="split"><div style="flex:1;min-width:0;padding:8px 12px;overflow:hidden"><table><colgroup><col style="width:25%"><col style="width:29%"><col style="width:22%"><col style="width:14%"><col style="width:10%"></colgroup><tr><th>Name</th><th>Schedule</th><th>Last Run</th><th>Next Run</th><th style="text-align:right">On</th></tr><tr><td colspan="5" class="dim" style="font-size:11px;font-weight:600;height:34px;vertical-align:bottom;padding-bottom:4px">Recurring</td></tr><tr class=""><td><span class="dim" style="display:inline-block;width:12px;font-weight:700;text-align:center">↻</span><span style="margin-left:8px;font-weight:500">Oncall watch</span></td><td class="dim">Every 30m, 9–6 weekdays</td><td><span class="green">✓</span> 2:00</td><td class="dim">2:30</td><td style="text-align:right"><span class="sw"></span></td></tr><tr class="alt"><td><span class="dim" style="display:inline-block;width:12px;font-weight:700;text-align:center">↻</span><span style="margin-left:8px;font-weight:500">Morning triage</span></td><td class="dim">Weekdays at 8:45</td><td><span class="green">✓</span> 8:45</td><td class="dim">Mon 8:45</td><td style="text-align:right"><span class="sw"></span></td></tr><tr class="on"><td><span class="red" style="display:inline-block;width:12px;font-weight:700;text-align:center">!</span><span style="margin-left:8px;font-weight:500">Dependency check</span></td><td class="dim">Mondays at 10:00</td><td><span class="red">✕</span> Mon, needs Bash</td><td class="dim">Mon 10:00</td><td style="text-align:right"><span class="sw"></span></td></tr><tr class="alt"><td><span class="dim" style="display:inline-block;width:12px;font-weight:700;text-align:center">‖</span><span style="margin-left:8px;font-weight:500"><span class="dim">Retro prep</span></span></td><td class="dim">Fridays at 2:00</td><td><span class="dim">Oct 23</span></td><td class="dim">Paused</td><td style="text-align:right"><span class="sw no"></span></td></tr><tr><td colspan="5" class="dim" style="font-size:11px;font-weight:600;height:34px;vertical-align:bottom;padding-bottom:4px">Once</td></tr><tr class=""><td><span class="dim" style="display:inline-block;width:12px;font-weight:700;text-align:center">◷</span><span style="margin-left:8px;font-weight:500">PR 2031's deploy</span></td><td class="dim">Wed Nov 11 at 9:00</td><td><span class="dim">None yet</span></td><td class="dim">In 5 days</td><td style="text-align:right"><span class="sw"></span></td></tr></table><div class="h" style="padding:0 10px;margin-top:26px">This Week<span>Nov 2 – 8</span></div><div class="panel" style="padding:4px 4px 6px"><table><colgroup><col style="width:30%"></colgroup><tr><th></th><th style="text-align:center">Mon</th><th style="text-align:center">Tue</th><th style="text-align:center">Wed</th><th style="text-align:center">Thu</th><th style="text-align:center"><span class="red">Fri</span></th><th style="text-align:center">Sat</th><th style="text-align:center">Sun</th></tr><tr><td>Oncall watch</td><td style="text-align:center">18 <span class="green">✓</span></td><td style="text-align:center">18 <span class="green">✓</span></td><td style="text-align:center">17 <span class="green">✓</span></td><td style="text-align:center">18 <span class="green">✓</span></td><td style="text-align:center">11 <span class="green">✓</span></td><td style="text-align:center"></td><td style="text-align:center"></td></tr><tr><td>Morning triage</td><td style="text-align:center"><span class="green">✓</span></td><td style="text-align:center"><span class="dim">–</span></td><td style="text-align:center"><span class="orange">✓</span></td><td style="text-align:center"><span class="green">✓</span></td><td style="text-align:center"><span class="green">✓</span></td><td style="text-align:center"></td><td style="text-align:center"></td></tr><tr><td>Dependency check</td><td style="text-align:center"><span class="red">✕</span></td><td style="text-align:center"></td><td style="text-align:center"></td><td style="text-align:center"></td><td style="text-align:center"></td><td style="text-align:center"></td><td style="text-align:center"></td></tr><tr><td>Retro prep</td><td style="text-align:center"></td><td style="text-align:center"></td><td style="text-align:center"></td><td style="text-align:center"></td><td style="text-align:center"><span class="dim">‖</span></td><td style="text-align:center"></td><td style="text-align:center"></td></tr></table></div><div class="dim" style="font-size:11px;padding:9px 10px;line-height:17px"><span class="orange">✓</span> Ran late, on waking · – Missed, the Mac asleep · ‖ Paused</div></div>
+<div style="width:362px;flex:none;border-left:1px solid var(--line);padding:18px 20px;overflow:hidden"><p class="big">Dependency check</p><div class="sub">Mondays at 10:00 · ~/code/web-app</div><div class="btns"><div class="btn go" style="padding:0 12px">Allow Bash and Run Again…</div></div>
+<div class="h">Prompt<span></span></div><div class="panel">Run the audit for each package and list the failing ones, each with its advisory's link. Don't change anything.</div>
+<div class="h">Allowed Tools<span></span></div><div style="display:flex;gap:6px"><span class="chip">Read</span><span class="chip">Grep</span></div>
+<div class="h">Last Output<span>Mon 10:00 · 22s · $0.02</span></div><div class="panel mono" style="background:var(--pane);white-space:pre-wrap">I need Bash to run the audit, and this
+routine allows Read and Grep.
+
+<span class="red">✕ failed: needs Bash</span></div>
+<div class="h">Runs<span>1 this week</span></div><div class="f"><i class="m red" style="font-style:normal">✕</i><span>Mon 10:00, needs Bash</span><span class="end dim">22s · $0.02</span></div><div class="f"><i class="m green" style="font-style:normal">✓</i><span>Oct 26, nothing failing</span><span class="end dim">1m 12s · $0.07</span></div><div class="f"><i class="m green" style="font-style:normal">✓</i><span>Oct 19, 2 audits failing</span><span class="end dim">1m 40s · $0.09</span></div></div></div>
+<div class="foot" style="gap:18px"><span>Actions <kbd>↩</kbd></span><span>Move <kbd>J K</kbd></span><span>New routine <kbd>N</kbd></span><span>Pause or resume <kbd>P</kbd></span><span>Run now <kbd>R</kbd></span><span>The view's menu <kbd>M</kbd></span></div>
+</div>
+</div>
+<div class="under" style="left:36px"><kbd>↩</kbd>The chosen routine, whose last run needed a tool</div>
+<div class="pop menu" style="left:24px;width:380px"><div class="item on">Allow all of Bash and run it again…<kbd>↩</kbd></div><div class="item">Open its last session in a tab</div><div class="item">Run it now</div><div class="item">Edit it</div><div class="item">Pause it</div><div class="item">Delete it…</div></div>
+<div class="under" style="left:440px"><kbd>M</kbd>The view's menu</div>
+<div class="pop menu" style="left:428px;width:340px"><div class="item on">New routine…<kbd>↩</kbd></div></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1102}}'>
+class Component extends DCLogic {
+renderVals() {
+// A LOOK OF THE MAC'S OWN, as boards 249 and 250; under the window, the menus Return and M open, whole.
+const mode = 'dark';
+return { mode };
+}
+}
+</script>
+</body>
+</html>
