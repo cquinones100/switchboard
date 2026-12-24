@@ -111,6 +111,8 @@ final class KeyMapTests: XCTestCase {
         XCTAssertFalse(option.takesFromPage(backspace))
         XCTAssertTrue(command.takesFromPage(backspace))
         XCTAssertFalse(command.takesFromPage(Key(.char("d"))))
+        XCTAssertFalse(command.isBoundAsPressed(Key(.char(";"), cmd)))
+        XCTAssertTrue(command.isBoundAsPressed(Key(.char("d"), cmd)))
     }
 
     func testEasyModesKeysReachAPaneThatTakesThem() throws {

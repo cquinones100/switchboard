@@ -74,6 +74,9 @@ public struct KeyTable: Decodable, Equatable {
     /// pane.
     public func isBound(_ key: Key) -> Bool { alone.contains(key.normalized) }
 
+    /// Whether a key as pressed is bound.
+    public func isBoundAsPressed(_ key: Key) -> Bool { bound[key.normalized] != nil }
+
     /// Whether a key pressed is the palette's.
     public func opensPalette(_ press: KeyMap.Press) -> Bool {
         guard case .key(let pressed) = press, let its = palette.key?.normalized else { return false }
@@ -101,9 +104,11 @@ public struct KeyTable: Decodable, Equatable {
     }
 
     /// Whether a key typed in a web page is the workspace's: any `M-` key
-    /// with Cmd, but with Option, which types and edits there, a bound one.
+    /// with Cmd, but with Option, which types and edits there, a bound one;
+    /// and a bound one with neither, or that takes the next with it.
     public func takesFromPage(_ key: Key) -> Bool {
-        key.mods.alt && (meta == .cmd || bound[key.normalized] != nil)
+        if key.mods.alt { return meta == .cmd || isBoundAsPressed(key) }
+        return plain.contains(key.normalized) || leads(key)
     }
 }
 

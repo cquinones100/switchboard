@@ -14,7 +14,7 @@ public struct Server {
 
     let binary: URL
     let environment: [String: String]
-    let directory: URL
+    public let directory: URL
 
     /// How long a release may take to download, and a build to be made.
     private static let patience = 1800.0

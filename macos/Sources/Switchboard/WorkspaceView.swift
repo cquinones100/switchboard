@@ -39,6 +39,8 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     let pictures: Pictures
     /// Where what is copied goes.
     let pasteboard: NSPasteboard
+    /// Where the pages' zooms are kept, once there is a server.
+    var zooms: SiteZooms?
     private var desk: Desk
     private var kept: Desk.Kept
     private(set) var sidebar: Sidebar
@@ -601,7 +603,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
 
     private func page(in pane: Core.PaneId) -> PageView {
         let view = PageView(
-            pane: pane,
+            pane: pane, pasteboard: pasteboard, zooms: zooms,
             moved: { [weak self] in self?.client?.went(to: $0, in: pane) },
             typed: { [weak self] in self?.client?.run("go-to-page", on: .pane(pane), given: ["address": [$0]]) },
             openLink: { [weak self] in self?.outside.openLink($0, $1) },
@@ -974,7 +976,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     }
 
     /// What a page is typed or clicked that isn't the page's: the workspace's
-    /// `M-` keys, one that leads with the key after it, and the view's own. A
+    /// bound keys, one that leads with the key after it, and the view's own. A
     /// click gives its pane the keys on its way.
     func pageTakes(_ event: NSEvent) -> Bool {
         guard let window, event.window === window else { return false }
@@ -982,13 +984,15 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             let hit = window.contentView?.hitTest(event.locationInWindow)
             let page = panes.first { hit != nil && $0.value.page.map(hit!.isDescendant) == true }
             if page != nil { lead = nil }
+            page?.value.page?.clicked()
             if let page, on?.pane != page.key || isOnWork {
                 pageWithKeys = page.key
                 pressed(page.key)
             }
             return false
         }
-        guard event !== leadGivenToPage, let view = pages.values.first(where: \.hasKeys) else { return false }
+        guard event !== leadGivenToPage, let view = pages.values.first(where: \.hasKeys), !view.hasGiven(event)
+        else { return false }
         let press = typing.press(of: event)
         if let lead, lead.pane == view.pane {
             let isTaken = pageTakes(press, typing: event.characters ?? "", after: lead.key)
@@ -996,11 +1000,26 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             return isTaken
         }
         lead = nil
-        guard case .key(let key) = press else { return false }
-        if view.press(key) { return true }
-        guard keys?.takesFromPage(key) == true || keys?.leads(key) == true else { return false }
-        sendKey(press)
-        return true
+        if let digit = tabsDigit(press, event) {
+            sendKey(.key(digit))
+            return true
+        }
+        var (isWorkspaces, isBound) = (false, false)
+        if case .key(let key) = press {
+            (isWorkspaces, isBound) = (keys?.takesFromPage(key) == true, keys?.isBoundAsPressed(key) == true)
+        }
+        if view.takes(event, press, isWorkspaces: isWorkspaces, isBound: isBound) { return true }
+        if isWorkspaces { sendKey(press) }
+        return isWorkspaces
+    }
+
+    /// The next digit of a tab's number, while the server waits for one.
+    private func tabsDigit(_ press: KeyMap.Press, _ event: NSEvent) -> Key? {
+        guard press == .text, let until = tabDigits?.until, until > .now,
+            let key = KeyMap.keys(typing: event.characters ?? "").first,
+            case .char(let scalar) = key.code, "0"..."9" ~= scalar
+        else { return nil }
+        return key
     }
 
     /// The key after one that leads. `C-w` twice is the page's once, and the
