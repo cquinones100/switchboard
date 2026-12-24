@@ -3,8 +3,7 @@ import SwiftUI
 import SwitchboardKit
 
 /// A pane on the app's screen (board 242): its caption, its screen or its
-/// page under that, and what its Claude asks over it, ringed in the accent
-/// while it has the keys.
+/// page under that, ringed in the accent while it has the keys.
 final class PaneView: NSView {
     static let caption = 30.0
     private static let ring = 2.5
@@ -14,7 +13,6 @@ final class PaneView: NSView {
     let grid: PaneGridView
     private let bar = NSHostingView(rootView: AnyView(EmptyView()))
     private(set) var page: PageView?
-    private var card: (view: KeyView, held: PromptCard)?
     private let edge = Edge()
 
     init(pane: Core.PaneId, host: PaneHost) {
@@ -51,22 +49,6 @@ final class PaneView: NSView {
         needsLayout = true
     }
 
-    /// Shows what its Claude asks. `make` gives the view a card is drawn in.
-    func ask(_ now: PromptCard?, make: () -> KeyView, draw: (KeyView, PromptCard) -> Void) {
-        guard let now else {
-            card?.view.removeFromSuperview()
-            card = nil
-            return
-        }
-        let view = card?.view ?? make()
-        if card == nil { addSubview(view, positioned: .below, relativeTo: edge) }
-        card = (view, now)
-        draw(view, now)
-        needsLayout = true
-    }
-
-    var cardView: KeyView? { card?.view }
-
     override func layout() {
         super.layout()
         edge.frame = bounds
@@ -76,12 +58,6 @@ final class PaneView: NSView {
         page?.frame = under.insetBy(dx: Self.ring, dy: 0)
         grid.frame = under.insetBy(
             dx: min(Self.margin.width, under.width / 2), dy: min(Self.margin.height, under.height / 2))
-        if let card {
-            card.view.frame.size.width = bounds.width
-            let height = min(card.view.wanted.height, under.height)
-            card.view.frame = NSRect(
-                x: 0, y: bounds.height - height, width: bounds.width, height: height)
-        }
     }
 
     /// Its ring or its line, over all in it but taking none of its mouse.

@@ -534,7 +534,7 @@ final class WorkspaceTests: XCTestCase {
                 charactersIgnoringModifiers: "", isARepeat: false, keyCode: 58))
     }
 
-    func testAPromptIsAnsweredOnItsCardAndPicturesShowBesideThePane() throws {
+    func testAPromptIsAnsweredInItsPaneAndPicturesShowBesideIt() throws {
         let server = try startServer()
         try open(server)
         let pane = try XCTUnwrap(panes().first), id = "%\(pane.pane)"
@@ -564,13 +564,23 @@ final class WorkspaceTests: XCTestCase {
         type(#"printf "\033[H\033[2J%s\n" "$(<~/ask)"; while read -r l; do echo "got $l"; done"#)
         try wait("the question") { self.shows("Which layout") }
         run(server, ["set", "-t", id, "@agent_state", "waiting"])
-        try wait("its card") { pane.cardView != nil }
-        press("4")
-        for scalar in "a grid".unicodeScalars { press(scalar) }
+        try wait("its prompt") { self.workspace.client?.panes[pane.pane]?.prompt != nil }
+        try wait("its Claude found") { self.workspace.client?.panes[pane.pane]?.runsClaude == true }
+        try picture("prompt")
+        let on = try XCTUnwrap(workspace.on)
+        let keys = [Key(.named("Up")), Key(.named("Down")), Key(.named("Esc")), Key(.char("w")), Key(.char("3"))]
+        for key in keys {
+            workspace.sendKey(.key(key))
+            XCTAssertEqual(sent.last, .key(key, on: on))
+        }
+        XCTAssertFalse(workspace.takes(pasted: "a grid"))
+        workspace.setMarkedText(
+            "é", selectedRange: NSRange(location: 1, length: 0),
+            replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(workspace.composed(in: pane.pane), "é", "composed at the program's cursor")
+        workspace.unmarkText()
+        try wait("the keys in its program") { self.words(pane).contains { $0.contains("w3") } }
         let asked = sent.count
-        press("3")
-        XCTAssertEqual(sent.count, asked, "typed in the card alone")
-        try picture("card")
 
         let shown = home.appending(path: "a.png")
         let image = try XCTUnwrap(
@@ -588,7 +598,9 @@ final class WorkspaceTests: XCTestCase {
         workspace.takeFlags(try flags([]))
         XCTAssertFalse(workspace.isMetaHeld)
 
-        // What follows the prefix is the workspace's, not an answer.
+        // What follows the prefix is the workspace's, not copy mode's.
+        workspace.take(.perform("copy-mode"))
+        XCTAssertTrue(workspace.takes(Key(.char("0"))))
         press("b", Mods(alt: true))
         press("4")
         XCTAssertEqual(sent.count, asked + 2)
@@ -602,12 +614,9 @@ final class WorkspaceTests: XCTestCase {
         try wait("the tenth") { self.workspace.on?.pane != pane.pane && self.workspace.on != nil }
         press("1", Mods(alt: true))
         try wait("the first again") { self.workspace.on?.pane == pane.pane }
-        try wait("its Claude found") { self.workspace.client?.panes[pane.pane]?.runsClaude == true }
-        workspace.sendKey(.key(Key(.named("Up"))))
-        workspace.sendKey(.key(Key(.named("Enter"))))
-        try wait("the option pressed") { self.words(pane).contains { $0.hasPrefix("3 ") } }
+        XCTAssertTrue(workspace.takes(Key(.char("q"))))
 
-        // Answered from the tab's menu too, once it asks again.
+        // Answered from the tab's menu too.
         workspace.take(.perform("focus-sidebar"))
         press("m")
         let menu = try XCTUnwrap(actions.tabMenu.shown?.model.menu)

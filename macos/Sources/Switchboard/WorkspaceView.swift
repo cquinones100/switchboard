@@ -6,7 +6,7 @@ import SwitchboardKit
 /// one in front, and that tab's panes as the app has them arranged, each
 /// drawn from its own screen. It keeps the keys for all of them, so what is
 /// typed goes to the server with the tab and the pane it is for, but for what
-/// only this window has: the sidebar, a prompt's card and copy mode.
+/// only this window has: the sidebar and copy mode.
 final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, PaneHost {
     /// What the app does for it.
     struct Outside {
@@ -50,11 +50,6 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     private var panes: [Core.PaneId: PaneView] = [:]
     /// Each pane's page, kept as its tab goes behind.
     private var pages: [Core.PaneId: PageView] = [:]
-    /// Each pane's, with what is typed in it kept as its tab goes behind.
-    private var cards: [Core.PaneId: PromptCard] = [:]
-    /// The ones that just went: a Claude drawing its screen again, as it does
-    /// at another size, shows none for a moment.
-    private var gone: [Core.PaneId: (card: PromptCard, at: Date)] = [:]
     private var dividers: [DividerView] = []
     /// The panes off the window, as they were scrolled and selected in.
     private var away: [Core.PaneId: PaneView] = [:]
@@ -246,7 +241,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         }
     }
 
-    /// The tabs, the panes or what they ask changed.
+    /// The tabs or the panes changed.
     func changed() {
         if let client, client.isReady { desk.hold(client.inOrder, client.panes) }
         if desk.kept != kept {
@@ -321,7 +316,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         (client, commands, keys, easy, stopped) = (nil, [], nil, [], [])
         (sentSize, sentOn, sentFocus, pageWithKeys) = (nil, nil, nil, nil)
         (panes.values.map { $0 as NSView } + pages.values.map { $0 as NSView } + dividers).forEach { $0.removeFromSuperview() }
-        (panes, away, pages, cards, gone, dividers) = ([:], [:], [:], [:], [:], [])
+        (panes, away, pages, dividers) = ([:], [:], [:], [])
         (sidebar, sidebarAsked) = (Sidebar(folded: sidebar.folded), nil)
         work.clear()
         desk = Desk(kept)
@@ -600,30 +595,8 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
                 page.show(address)
                 view.show(page)
             }
-            if client?.isReady == true { take(prompt: client?.prompt(in: pane), in: pane) }
             view.layoutSubtreeIfNeeded()
         }
-        // Not on the screen, one keeps what is typed in it all the same. A
-        // client connecting again has yet to be told of any.
-        guard client?.isReady == true else { return }
-        for pane in Set(cards.keys).union(gone.keys) where places[pane] == nil {
-            take(prompt: client?.prompt(in: pane), in: pane)
-        }
-    }
-
-    private func take(prompt: Core.Prompt?, in pane: Core.PaneId) {
-        // One with previews beside its options, or longer than was read, is
-        // answered in the pane, which alone has all of it.
-        guard let prompt, !prompt.moreInPane else {
-            if let card = cards.removeValue(forKey: pane) { gone[pane] = (card, .now) }
-            gone = gone.filter { $0.value.at.timeIntervalSinceNow > -2 }
-            return
-        }
-        let wentJustNow = gone.removeValue(forKey: pane).flatMap { $0.at.timeIntervalSinceNow > -2 ? $0.card : nil }
-        var card = cards[pane] ?? wentJustNow ?? PromptCard(prompt)
-        card.take(prompt)
-        cards[pane] = card
-        goOn(in: pane)
     }
 
     private func page(in pane: Core.PaneId) -> PageView {
@@ -766,7 +739,6 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         let areKeysBeside = withKeys.map { $0.seat.pane == nil } ?? isOnWork
         for (pane, view) in panes {
             view.show(caption(pane, shown), look: look, isFocused: pane == focused && !areKeysBeside)
-            draw(card: pane, in: view)
         }
     }
 
@@ -861,68 +833,6 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             isMetaHeld = false
             drawAround()
         }
-    }
-
-    // MARK: What a Claude asks
-
-    private func draw(card pane: Core.PaneId, in view: PaneView) {
-        let hasKeys = pane == on?.pane && withKeys == nil && !isOnWork
-        let make = {
-            let view = KeyView(typing: self.typing, takesKeys: false)
-            view.pages = true
-            return view
-        }
-        view.ask(cards[pane], make: make) { [weak self] holder, card in
-            let (width, room) = (view.bounds.width, max(60, view.bounds.height - PaneView.caption))
-            holder.show(
-                AskCard(
-                    card: card, room: CGSize(width: width, height: room), hasKeys: hasKeys,
-                    choose: { self?.choose($0, in: pane) },
-                    step: { self?.do(card.step($0), in: pane) },
-                    cancel: { self?.press(Key(.named("Esc"), Mods()), in: pane) }),
-                look: self?.look ?? Look(theme: .dark))
-        }
-    }
-
-    private func choose(_ at: Int, in pane: Core.PaneId) {
-        pressed(pane)
-        if let does = cards[pane]?.choose(at) { `do`(does, in: pane) }
-    }
-
-    @discardableResult private func press(_ key: Key, in pane: Core.PaneId) -> Bool {
-        guard let does = cards[pane]?.press(key), does != .notIts else { return false }
-        `do`(does, in: pane)
-        return true
-    }
-
-    /// Does what the card left for once its words were taken.
-    private func goOn(in pane: Core.PaneId) {
-        if let does = cards[pane]?.next(), does != .nothing { `do`(does, in: pane) }
-    }
-
-    private func `do`(_ does: PromptCard.Does, in pane: Core.PaneId) {
-        if case .run(let action, let given) = does, let prompt = cards[pane]?.prompt.id {
-            let came = { [weak self] (outcome: Core.Outcome) in
-                guard let self else { return false }
-                if case .refused = outcome { cards[pane]?.came(false) } else { cards[pane]?.came(true) }
-                goOn(in: pane)
-                if let view = panes[pane] { draw(card: pane, in: view) }
-                return false
-            }
-            if let client {
-                client.run(action, on: .prompt(prompt), given: given, came: came)
-            } else {
-                _ = came(.refused(why: ""))
-                Beep.play()
-            }
-        }
-        if let view = panes[pane] { draw(card: pane, in: view) }
-    }
-
-    /// The card typed into, when its row takes words.
-    private var cardTypedInto: KeyView? {
-        guard let pane = on?.pane, cards[pane]?.isTyping == true, focused?.grid.copyMode == nil, withKeys == nil, !isOnWork else { return nil }
-        return panes[pane]?.cardView
     }
 
     // MARK: The boxes and the pictures beside a pane
@@ -1162,7 +1072,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
 
     func composed(in pane: Core.PaneId) -> String {
         let isTypedThere =
-            on?.pane == pane && boxes?.composedRect == nil && cardTypedInto == nil && withKeys == nil && !isOnWork
+            on?.pane == pane && boxes?.composedRect == nil && withKeys == nil && !isOnWork
         return isTypedThere ? composed : ""
     }
 
@@ -1170,7 +1080,6 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         if let inBox = boxes?.composedRect { return inBox }
         if let its = withKeys?.view { return convert(its.lentRect, from: its) }
         if sidebar.filter != nil { return convert(sidebarView.lentRect, from: sidebarView) }
-        if let card = cardTypedInto { return convert(card.lentRect, from: card) }
         if let inWork = work.composedRect { return inWork }
         guard let grid = focused?.grid else { return .zero }
         return convert(grid.composedRect, from: grid)
@@ -1181,7 +1090,6 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         let typedInto = boxes?.composedRect == nil ? withKeys?.id : nil
         for its in seated { its.view.lent = its.id == typedInto ? composed : "" }
         sidebarView.lent = sidebar.filter != nil && boxes?.composedRect == nil ? composed : ""
-        for view in panes.values { view.cardView?.lent = view.cardView === cardTypedInto ? composed : "" }
         work.compose(boxes?.composedRect == nil ? composed : "")
         focused?.grid.needsDisplay = true
     }
@@ -1241,8 +1149,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             work.press(key)
             return true
         }
-        guard let view = focused else { return false }
-        return view.grid.copyModeTakes(key) || view.cardView?.takes(key) == true || press(key, in: view.pane)
+        return focused?.grid.copyModeTakes(key) == true
     }
 
     override func takes(pasted text: String) -> Bool {
@@ -1257,11 +1164,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             return true
         }
         let line = text.split(whereSeparator: \.isNewline).joined(separator: " ")
-        if focused?.grid.copyModeTakes(pasted: line) == true { return true }
-        guard let pane = on?.pane, cardTypedInto != nil else { return false }
-        cards[pane]?.type(line)
-        `do`(.nothing, in: pane)
-        return true
+        return focused?.grid.copyModeTakes(pasted: line) == true
     }
 
     /// The chosen PDF's pages, which only the app has, move by its keys.

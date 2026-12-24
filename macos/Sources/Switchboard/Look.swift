@@ -41,6 +41,18 @@ struct Look: Equatable {
     func color(_ cell: CellColor) -> Color { Color(theme.rgb(cell, standard: theme.text)) }
 }
 
+/// The colors of the workspace's window (boards 242 and 243), the system's
+/// rather than the terminal's.
+extension Look {
+    var ring: Color { shade(0x0A84FF, 0x007AFF) }
+    var side: Color { shade(0x2A2A2C, 0xECECEE) }
+    var desk: Color { shade(0x1E1E20, 0xF6F6F7) }
+    /// The row or the segment in front.
+    var lit: Color { (theme.isLight ? Color.black : .white).opacity(theme.isLight ? 0.09 : 0.13) }
+    var edge: Color { (theme.isLight ? Color.black : .white).opacity(0.12) }
+    var quiet: Color { (theme.isLight ? Color.black : .white).opacity(0.55) }
+}
+
 extension Color {
     init(_ rgb: RGB) { self.init(cgColor: rgb.cgColor) }
 }
