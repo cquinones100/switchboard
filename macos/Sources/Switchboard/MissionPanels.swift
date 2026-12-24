@@ -29,9 +29,12 @@ struct OptionsView: View {
 
     var body: some View {
         let menu = model.menu
+        // What is answered here is shown whole.
+        let hasAnswers = menu.options?.contains(where: \.isAnswer) == true
         VStack(alignment: .leading, spacing: 4) {
             Text(menu.title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                .lineLimit(menu.detail.isEmpty ? 1 : 3).padding(.horizontal, 10).padding(.top, 4)
+                .lineLimit(hasAnswers ? nil : menu.note.isEmpty ? 1 : 3).fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 10).padding(.top, 4)
             if !menu.detail.isEmpty {
                 Text(menu.detail).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
                     .lineLimit(menu.note.isEmpty ? nil : 10).fixedSize(horizontal: false, vertical: true)
