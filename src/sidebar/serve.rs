@@ -3092,8 +3092,8 @@ impl Server {
         let Some(session) = self.clients.get(&client).map(|c| c.session.clone()) else {
             return;
         };
-        // The app's sidebar has a bell in their place, which opens the view
-        // with none in it too.
+        // The app lists them in mission control's view, which opens with
+        // none in it too.
         if self.is_native(client) && settings::is_on(settings::Key::SIDEBAR_NOTIFICATIONS) {
             let view = crate::mission::Opening::View("notifications".into());
             return self.open_mission(client, view);

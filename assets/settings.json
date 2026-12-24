@@ -123,7 +123,7 @@
     "key": "sidebar_notifications",
     "category": "Sidebar",
     "label": "Notifications",
-    "description": "The Notifications block at the bottom of the sidebar: new Slack messages and your Linear inbox, which a click opens in the Notifications window. The macOS app's sidebar has a bell with how many are unread in its place, which M-O or a click opens mission control's Notifications with. Off, neither is shown",
+    "description": "The Notifications block at the bottom of the sidebar: new Slack messages and your Linear inbox, which a click opens in the Notifications window. The macOS app's sidebar has the block too, opening mission control's Notifications, and a bell with how many are unread, which M-O or a click opens that view with. Off, none of them is shown",
     "default": true
   },
   {

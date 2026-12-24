@@ -111,7 +111,18 @@ final class MissionControlWindow: NSObject, NSWindowDelegate {
 
     /// Opens on a view, as the server asked.
     func open(_ viewing: Viewing) {
-        (isOpen, isInFront, told) = (true, true, viewing)
+        told = viewing
+        show(viewing)
+    }
+
+    /// Opens on a view the app chose, which the server is told of.
+    func goTo(_ viewing: Viewing) {
+        told = nil
+        show(viewing)
+    }
+
+    private func show(_ viewing: Viewing) {
+        (isOpen, isInFront) = (true, true)
         closePanels()
         change { $0.open(viewing) }
         window.makeKeyAndOrderFront(nil)

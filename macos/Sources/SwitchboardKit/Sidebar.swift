@@ -2,7 +2,8 @@ import Foundation
 
 /// The sidebar at the window's left (board 242): the tabs of the session in
 /// front in the server's groups, and under the one in front its panes, so one
-/// opened elsewhere can be put on the screen. While it has the keys one row is
+/// opened elsewhere can be put on the screen, then the notifications, a line a
+/// source. While it has the keys one row is
 /// lit, and it is moved through, searched and folded as the terminal's
 /// sidebar is.
 public struct Sidebar: Equatable {
@@ -20,17 +21,22 @@ public struct Sidebar: Equatable {
         case group(String)
         case tab(Core.TabId)
         case pane(Core.PaneId, of: Core.TabId)
+        /// The notifications of a source, by its name.
+        case notices(String)
     }
 
     public enum Does: Equatable {
         case notIts, moved, leave
         case go(Core.TabId, Core.PaneId?)
         case takeOff(Core.PaneId)
+        /// Opens mission control's Notifications on one of them.
+        case notifications(Core.ItemId)
         /// Opens the menu of a tab, going to it chosen or what comes first.
         case menu(Core.TabId, toGo: Bool)
     }
 
     public private(set) var sections: [Section] = []
+    public private(set) var notices: [Core.Parts.NoticeLine] = []
     public private(set) var rows: [Row] = []
     public private(set) var hasKeys = false
     /// The row lit, while it has the keys.
@@ -66,11 +72,14 @@ public struct Sidebar: Equatable {
             let isFolded = filter == nil && folded.contains(group.key)
             return tabs.isEmpty ? nil : Section(group: group, tabs: tabs, isFolded: isFolded)
         }
+        notices = parts.noticeLines
         rows = sections.flatMap { section -> [Row] in
             if filter != nil { return section.tabs.map { .tab($0.id) } }
             let tabs = section.isFolded ? [] : section.tabs
             return [.group(section.id)] + tabs.flatMap { tab in [.tab(tab.id)] + panes(of: tab).map { .pane($0, of: tab.id) } }
         }
+        // Finding a tab goes through the tabs alone.
+        if filter == nil { rows += notices.map { .notices($0.id) } }
         guard let chosen, !rows.contains(chosen) else { return }
         self.chosen = heading(over: chosen) ?? (rows.isEmpty ? nil : rows[min(at ?? 0, rows.count - 1)])
     }
@@ -93,7 +102,7 @@ public struct Sidebar: Equatable {
 
     private static func tab(of row: Row) -> Core.TabId? {
         switch row {
-        case .group: nil
+        case .group, .notices: nil
         case .tab(let tab), .pane(_, let tab): tab
         }
     }
@@ -147,7 +156,7 @@ public struct Sidebar: Equatable {
         switch chosen {
         case .tab(let tab): On(tab: tab, pane: nil)
         case .pane(let pane, let tab): On(tab: tab, pane: pane)
-        case .group, nil: nil
+        case .group, .notices, nil: nil
         }
     }
 
@@ -180,7 +189,7 @@ public struct Sidebar: Equatable {
             switch chosen {
             case .group(let group): fold(group)
             case .tab: return menu(toGo: true)
-            case .pane, nil: return chosen.map(go) ?? .moved
+            case .pane, .notices, nil: return chosen.map(go) ?? .moved
             }
         case (.char("l"), Mods()), (.named("Right"), Mods()):
             guard case .group(let group) = chosen else { return chosen.map(go) ?? .moved }
@@ -208,12 +217,13 @@ public struct Sidebar: Equatable {
 
     private func menu(toGo: Bool) -> Does { chosen.flatMap(Self.tab).map { .menu($0, toGo: toGo) } ?? .moved }
 
-    /// What a click on a tab's row or a pane's does.
+    /// What a click on a tab's row, a pane's or a source's does.
     public func go(_ row: Row) -> Does {
         switch row {
         case .group: .moved
         case .tab(let tab): .go(tab, nil)
         case .pane(let pane, let tab): .go(tab, pane)
+        case .notices(let source): notices.first { $0.id == source }.map { .notifications($0.newest) } ?? .moved
         }
     }
 

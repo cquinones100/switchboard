@@ -137,6 +137,74 @@ final class SidebarTests: XCTestCase {
         XCTAssertEqual(sidebar.rows.first, .group("needs"), "every tab again")
     }
 
+    /// The usual tabs, and a Notifications view of two sources: Slack's, whose
+    /// newest was dealt with, then the PRs'.
+    private func notified(isOn: Bool = true, more: (id: String, title: String, detail: String)? = nil) throws -> Core.Parts {
+        let item = { (id: String, title: String, detail: String, at: Int) in
+            #"{"id":"\#(id)\u001f\#(at)","title":"\#(title)","detail":"\#(detail)","time":\#(at),"state":"idle","search_text":"","offers":[]}"#
+        }
+        let told = { (id: String) in #"{"id":"\#(id)","title":"","text":"","at":0,"read":false}"# }
+        let slack = [
+            item(#"slack\tD1"#, "@ Cy · #ops", "Done", 90), item(#"slack\tD2"#, "@ Ada · #general", "Ship it?", 40),
+            item(#"slack\tD3"#, "DM Bo", "Hi", 30), item(#"slack\tD2"#, "@ Ada · #general", "Before", 20),
+        ]
+        let prs = [item(#"prs\tmerged:7"#, "PR 7 merged, web", "Keep IDs", 60)]
+        let notes = more.map { [item($0.id, $0.title, $0.detail, 99)] } ?? []
+        let ids = [#"slack\tD2"#, #"slack\tD3"#, #"prs\tmerged:7"#, "told:1"] + (more.map { [$0.id] } ?? [])
+        var parts = try usual()
+        for part in [
+            """
+            {"type":"views","views":[{"id":"notifications","heading":"Day","title":"Notifications","line":"","needs_you":3,
+             "state":"idle","groups":[{"title":"Slack","items":[\(slack.joined(separator: ","))]},
+             {"title":"PRs","items":[\(prs.joined(separator: ","))]},
+             {"title":"Notes","items":[\(notes.joined(separator: ","))]}],"offers":[],"standing":{"type":"loaded"}}]}
+            """,
+            #"{"type":"notifications","notifications":[\#(ids.map(told).joined(separator: ","))]}"#,
+            """
+            {"type":"settings","settings":[{"name":"sidebar_notifications","category":"","words":"","detail":"","kind":"on_off",
+             "choices":[],"value":\(isOn),"scope":"everywhere"}]}
+            """,
+        ] {
+            parts.hold(try Core.decoder.decode(Core.Holds.self, from: Data(part.utf8)))
+        }
+        return parts
+    }
+
+    func testTheNotificationsAreALineASourceByTheirNewest() throws {
+        var sidebar = Sidebar()
+        sidebar.hold(try notified(), front: 1)
+        XCTAssertEqual(sidebar.notices.map(\.title), ["PRs", "Slack"], "those dealt with order nothing")
+        XCTAssertEqual(sidebar.notices.map(\.count), [1, 2])
+        XCTAssertEqual(sidebar.notices.map(\.words), ["PR 7 merged, web · Keep IDs", "Ada · #general · Ship it?"])
+        let written = try notified(more: (#"new-notes\tn"#, "Standup", "Written from Fathom into ~/Notes/Standup.md"))
+        XCTAssertEqual(written.noticeLines.first?.words, "from Fathom · Standup")
+        sidebar.hold(try notified(isOn: false), front: 1)
+        XCTAssertEqual(sidebar.notices, [])
+        sidebar.hold(try usual(), front: 1)
+        XCTAssertEqual(sidebar.notices, [])
+        XCTAssertEqual(sidebar.rows.last, .tab(1))
+    }
+
+    func testItsKeysStepOntoTheNotificationsAfterTheLastTab() throws {
+        var sidebar = Sidebar()
+        sidebar.hold(try notified(), front: 1)
+        sidebar.takeKeys()
+        XCTAssertEqual(sidebar.chosen, .tab(1), "the last tab")
+        XCTAssertEqual(sidebar.press(Key(.char("j"))), .moved)
+        XCTAssertEqual(sidebar.chosen, .notices("PRs"))
+        XCTAssertNil(sidebar.on)
+        XCTAssertEqual(sidebar.press(Key(.char("j"))), .moved)
+        XCTAssertEqual(sidebar.press(Key(.named("Enter"))), .notifications("slack\tD2\u{1f}40"))
+        XCTAssertEqual(sidebar.go(.notices("PRs")), .notifications("prs\tmerged:7\u{1f}60"))
+        XCTAssertEqual(sidebar.press(Key(.char("m"))), .moved, "a tab's alone")
+        XCTAssertEqual(sidebar.press(Key(.char("k"))), .moved)
+        XCTAssertEqual(sidebar.press(Key(.char("k"))), .moved)
+        XCTAssertEqual(sidebar.chosen, .tab(1))
+        sidebar.find()
+        XCTAssertFalse(sidebar.rows.contains(.notices("PRs")), "a tab is what is found")
+        XCTAssertEqual(sidebar.notices.count, 2, "though they still show")
+    }
+
     func testATabsMenuAnswersWhatItsClaudeAsks() throws {
         let parts = try parts(
             [tab(1, "planning", in: "working"), tab(2, "note ids", in: "needs", panes: [5, 6])],

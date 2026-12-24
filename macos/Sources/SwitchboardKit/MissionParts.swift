@@ -9,6 +9,8 @@ extension Core {
         public internal(set) var prs: [PrId: Pr] = [:]
         public internal(set) var tickets: [TicketId: Ticket] = [:]
         public internal(set) var views: [ViewId: View] = [:]
+        /// The notifications told, and those a terminal's sidebar lists.
+        public internal(set) var notifications: [NotificationId: Notification] = [:]
         public internal(set) var settings: [String: SettingValue] = [:]
         /// The views the connection may see, in the order they are listed.
         public internal(set) var listed: [ViewId] = []
@@ -27,6 +29,7 @@ extension Core {
             case .prs(let prs): self.prs = byId(prs)
             case .tickets(let tickets): self.tickets = byId(tickets)
             case .views(let views): (self.views, hasViews) = (byId(views), true)
+            case .notifications(let notifications): self.notifications = byId(notifications)
             case .settings(let settings):
                 self.settings = Dictionary(settings.map { ($0.name, $0.value) }) { _, last in last }
             default: break
@@ -47,6 +50,8 @@ extension Core {
             case .ticketGone(let ticket): tickets[ticket] = nil
             case .view(let view): views[view.id] = view
             case .viewGone(let view): views[view] = nil
+            case .notification(let told): notifications[told.id] = told
+            case .notificationGone(let told): notifications[told] = nil
             case .setting(let setting): settings[setting.name] = setting.value
             default: break
             }

@@ -129,6 +129,12 @@ final class ActionsTests: XCTestCase {
         XCTAssertNil(window.menu)
         XCTAssertEqual(sent.suffix(2), [.viewing(nil), .open(tab: tab)])
 
+        // A view the app opens itself, which the server is told of.
+        window.goTo(Viewing(view: "settings"))
+        guard case .viewing(let now) = sent.last else { return XCTFail("\(sent)") }
+        XCTAssertEqual(now?.view, "settings")
+        window.close()
+
         // The next one that needs you is the server's to find.
         window.open(Viewing(view: "tabs"))
         window.press(Key(.char("m")))
