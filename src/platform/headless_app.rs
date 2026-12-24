@@ -160,8 +160,11 @@ fn copy_in(dir: &Path, program: &Path) -> Option<Copied> {
         app: copy,
     };
     if copied.program.is_file() {
+        remove_unused(dir, &key);
         return Some(copied);
     }
+    // One something else cleared part of, which a new one can't replace.
+    let _ = std::fs::remove_dir_all(&kept);
     // Made beside its place and renamed into it, so none is ever run half
     // made, and of two made at once one is kept.
     let nth = MADE.fetch_add(1, Ordering::Relaxed);
@@ -177,9 +180,7 @@ fn copy_in(dir: &Path, program: &Path) -> Option<Copied> {
     if !copied.program.is_file() {
         return None;
     }
-    if made {
-        remove_unused(dir, &key);
-    }
+    remove_unused(dir, &key);
     Some(copied)
 }
 
@@ -187,21 +188,31 @@ fn copy_in(dir: &Path, program: &Path) -> Option<Copied> {
 const NEW: &str = ".new-";
 
 /// Removes the copies in `dir` but `kept` that nothing runs from, and what a
-/// process that ended left half made.
+/// process that ended left half made. With no other there, the usual case, it
+/// looks at no process.
 fn remove_unused(dir: &Path, kept: &str) {
+    let others: Vec<_> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.file_name() != kept)
+        .collect();
+    if others.is_empty() {
+        return;
+    }
     let running: Vec<PathBuf> = procinfo::all_usage()
         .iter()
         .filter_map(|p| procinfo::args_of(p.pid)?.into_iter().next())
         .map(PathBuf::from)
         .collect();
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+    for entry in others {
         let name = entry.file_name().to_string_lossy().into_owned();
         let being_made = name
             .strip_prefix(NEW)
             .and_then(|n| n.split('-').next()?.parse().ok())
             .is_some_and(|pid| procinfo::started_at(pid).is_some());
         let in_use = running.iter().any(|r| r.starts_with(entry.path()));
-        if name != kept && !being_made && !in_use {
+        if !being_made && !in_use {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
@@ -275,15 +286,33 @@ mod tests {
     }
 
     #[test]
+    fn leftovers_go_and_a_copy_partly_cleared_is_made_again() {
+        let chrome = Installed::new("leftovers");
+        let Some(program) = chrome.copied() else {
+            return;
+        };
+        let old = chrome.copies().join("an-older-one");
+        std::fs::create_dir(&old).unwrap();
+        std::fs::remove_file(&program).unwrap();
+        assert_eq!(chrome.copied().unwrap(), program);
+        assert!(!old.exists());
+
+        std::fs::create_dir(&old).unwrap();
+        assert_eq!(chrome.copied().unwrap(), program);
+        assert!(!old.exists(), "with no copy made either");
+    }
+
+    #[test]
     fn an_app_that_is_a_link_is_copied_not_linked() {
         let chrome = Installed::new("link");
         let link = chrome.0.join("Linked.app");
         std::os::unix::fs::symlink(chrome.app(), &link).unwrap();
         let program = link.join("Contents/MacOS/Some Chrome");
-        let Some(Copied { app, program }) = copy_in(&chrome.copies(), &program) else {
-            assert!(!cfg!(target_os = "macos"));
+        let copied = copy_in(&chrome.copies(), &program);
+        if copied.is_none() && !cfg!(target_os = "macos") {
             return;
-        };
+        }
+        let Copied { app, program } = copied.unwrap();
         assert!(app.symlink_metadata().unwrap().is_dir());
         std::fs::remove_file(program).unwrap();
         assert!(chrome.program().is_file());
