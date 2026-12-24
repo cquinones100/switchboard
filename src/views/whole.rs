@@ -5,7 +5,9 @@
 
 use serde_json::Value;
 use switchboard_protocol::Millis;
-use switchboard_protocol::state::{Check, CheckCounts, CheckState, PrState, TicketState};
+use switchboard_protocol::state::{
+    Check, CheckCounts, CheckState, PrState, TicketState, WholePr, WholeTicket,
+};
 use switchboard_protocol::whole::{
     ChangedFile, CodePlace, Comment, CommentReply, Link, LinkedPr, Merge, MergeState, OtherTicket,
     Person, PrAbout, RelatedTicket, Relation, Reviewer, TicketAbout,
@@ -14,6 +16,7 @@ use switchboard_protocol::whole::{
 use super::pr::{self, THREADS, count, nodes, str_at};
 use super::ready;
 use super::ticket::{PR_LINK, tidy};
+use crate::mission::view_text::Text;
 use crate::tickets::{self, Standing, Ticket};
 use crate::ui::kit::Mark;
 use crate::util;
@@ -189,6 +192,47 @@ pub fn ticket_about(ticket: &Ticket, copy: &Value) -> Option<TicketAbout> {
         Ticket::Linear(_) => Some(linear_about(copy)),
         Ticket::Project(_) => None,
     }
+}
+
+/// What is written in a PR, for the commands that list what is in front.
+pub fn pr_texts(pr: &WholePr) -> Vec<Text> {
+    let about = pr.about.iter();
+    let said = about.flat_map(|a| a.comments.iter().chain(&a.threads));
+    texts(pr.text.as_deref(), said).collect()
+}
+
+/// `pr_texts` of a ticket, with what it links to.
+pub fn ticket_texts(ticket: &WholeTicket) -> Vec<Text> {
+    let about = ticket.about.iter();
+    let said = about.clone().flat_map(|a| &a.comments);
+    let links = about.flat_map(|a| {
+        let prs = a.prs.iter().map(|p| (&p.title, &p.url));
+        prs.chain(a.links.iter().map(|l| (&l.title, &l.url)))
+    });
+    let links = links.map(|(title, url)| Text {
+        from: title.clone(),
+        text: url.clone(),
+    });
+    texts(ticket.text.as_deref(), said).chain(links).collect()
+}
+
+fn texts<'a>(
+    description: Option<&'a str>,
+    said: impl Iterator<Item = &'a Comment>,
+) -> impl Iterator<Item = Text> {
+    let by = |who: &Person, text: &str| Text {
+        from: who.name.clone().unwrap_or_else(|| "a comment".into()),
+        text: text.into(),
+    };
+    let said = said.flat_map(move |c| {
+        let replies = c.replies.iter().map(move |r| by(&r.by, &r.text));
+        std::iter::once(by(&c.by, &c.text)).chain(replies)
+    });
+    let description = description.map(|text| Text {
+        from: "the description".into(),
+        text: text.into(),
+    });
+    description.into_iter().chain(said)
 }
 
 fn names(v: &Value, path: &str, field: &str) -> Vec<String> {

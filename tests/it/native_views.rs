@@ -6,7 +6,11 @@
 
 #![cfg(feature = "net")]
 
+use std::time::{Duration, Instant};
+
 use serde_json::json;
+
+use crate::common;
 
 use crate::common::frontend::TestFrontend;
 use crate::common::stand_in::{self, OPENERS};
@@ -333,4 +337,38 @@ fn m_l_opens_the_ticket_the_apps_view_shows_whatever_is_checked_out() {
     let said = || std::fs::read_to_string(&opened).unwrap_or_default();
     app.wait("its link opened", |_| said().contains("/issues/"));
     assert!(said().contains("/issues/12"), "{}", said());
+}
+
+#[test]
+fn m_u_lists_the_links_of_the_pr_in_the_apps_view_not_of_the_pane_under_it() {
+    let fake = github(true);
+    let (server, mut app, pane) = on_the_pr(&fake, "off");
+    server.ok(&[
+        "send-keys",
+        "-t",
+        &pane,
+        "echo https://under.test/a",
+        "Enter",
+    ]);
+    app.wait_text("https://under.test/a");
+    app.send(key("M-v"));
+    app.wait("its view", is_open);
+    // As the app asks for what its view shows, until it has been read.
+    let mut core = TestFrontend::connect(&server, Frontend::Mac, &[]);
+    let until = common::deadline(Duration::from_secs(10));
+    loop {
+        let wanted = Wanted::Pr {
+            pr: PrId(PR.into()),
+        };
+        if matches!(core.ask(wanted), Reply::Pr { pr } if pr.about.is_some()) {
+            break;
+        }
+        assert!(Instant::now() < until, "the PR was never read whole");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    app.send(key("M-u"));
+    app.wait("the link", |c| {
+        format!("{:?}", c.boxes).contains("https://docs.test/plan")
+    });
+    assert!(!format!("{:?}", app.boxes).contains("under.test"));
 }

@@ -23,6 +23,7 @@ use super::state::Now;
 use super::{ConnectionId, Frontends, FrontendsEvent, Later};
 use crate::facts::{PrFacts, PrState};
 use crate::items::Item;
+use crate::mission::view_text::Text;
 use crate::mux::TabId;
 use crate::mux::part::Ctx;
 use crate::mux::server::{Event, Server};
@@ -57,6 +58,9 @@ pub(super) struct NotesRead {
     files: HashMap<String, PathBuf>,
     /// A ticket as it was last read whole, for its line in the list.
     tickets: HashMap<wire::TicketId, is::Ticket>,
+    /// What is written in a PR or a ticket an app's own view shows, as it was
+    /// last read whole, for the commands that list what is in front.
+    texts: HashMap<String, Vec<Text>>,
     /// The tickets whose files are being taken again.
     taking: HashSet<String>,
 }
@@ -280,6 +284,25 @@ fn read_from(
         known.tickets.extend(ticket.map(|t| (t.id.clone(), t)));
     }));
     let _ = tx.send(Event::to::<Frontends>(FrontendsEvent::Later(keep)));
+}
+
+/// Keeps what is written in what an app's view shows, and nothing else's.
+fn texts_from(tx: &tokio::sync::mpsc::UnboundedSender<Event>, id: &str, texts: Vec<Text>) {
+    let id = id.to_string();
+    let keep = Later(Box::new(move |server: &mut Server| {
+        let mut held = std::mem::take(&mut server.part_mut::<Frontends>().notes.texts);
+        held.insert(id, texts);
+        held.retain(|id, _| server.is_in_an_app_view(id));
+        server.part_mut::<Frontends>().notes.texts = held;
+    }));
+    let _ = tx.send(Event::to::<Frontends>(FrontendsEvent::Later(keep)));
+}
+
+impl Frontends {
+    /// What is written in a PR or a ticket an app's own view shows.
+    pub(crate) fn texts_of(&self, id: &str) -> &[Text] {
+        self.notes.texts.get(id).map_or(&[], Vec::as_slice)
+    }
 }
 
 impl Server {
@@ -621,14 +644,16 @@ impl Server {
             let checks = copy.as_ref().filter(|_| agrees).map(whole::checks);
             let about = copy.as_ref().filter(|_| audience == Audience::Full);
             let text = copy.as_ref().and_then(|c| c["body"].as_str());
-            Ok(Reply::Pr {
-                pr: is::WholePr {
-                    text: text.map(str::to_string).or(body),
-                    checks: checks.unwrap_or_default(),
-                    about: about.map(whole::pr_about),
-                    pr: pr_of(id, &said, known, read),
-                },
-            })
+            let whole = is::WholePr {
+                text: text.map(str::to_string).or(body),
+                checks: checks.unwrap_or_default(),
+                about: about.map(whole::pr_about),
+                pr: pr_of(id.clone(), &said, known, read),
+            };
+            if whole.about.is_some() {
+                texts_from(&tx, &id, whole::pr_texts(&whole));
+            }
+            Ok(Reply::Pr { pr: whole })
         });
         Ok(None)
     }
@@ -661,6 +686,9 @@ impl Server {
                 ..ticket_of(&ticket, copy.as_ref(), read)
             };
             read_from(&tx, &ticket.arg(), &file, Some(whole.ticket.clone()));
+            if whole.about.is_some() {
+                texts_from(&tx, &ticket.arg(), whole::ticket_texts(&whole));
+            }
             Ok(Reply::Ticket { ticket: whole })
         });
         Ok(None)

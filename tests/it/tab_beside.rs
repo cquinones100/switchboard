@@ -53,7 +53,7 @@ pub mod beside {
                 "title": "Blue widgets", "state": "OPEN", "isDraft": false,
                 "baseRefName": "main", "headRefName": "issue/12-make-it-blue",
                 "headRepositoryOwner": {"login": "acme"}, "author": {"login": "jo"},
-                "commits": {"totalCount": 1}, "changedFiles": 0, "body": "Why.",
+                "commits": {"totalCount": 1}, "changedFiles": 0, "body": "Why. https://docs.test/plan",
                 "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "mergeQueueEntry": null
             });
             let nodes = if pr { vec![node.clone()] } else { vec![] };

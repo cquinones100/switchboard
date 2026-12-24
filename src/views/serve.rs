@@ -97,12 +97,12 @@ const CONVERSATION: &str = "from the conversation";
 
 /// The mission control view in front of a client, as the link, tab and
 /// media commands read it (`Views::in_front`).
-struct InFront {
-    title: String,
-    slack: bool,
-    texts: Vec<crate::mission::view_text::Text>,
+pub(super) struct InFront {
+    pub title: String,
+    pub slack: bool,
+    pub texts: Vec<crate::mission::view_text::Text>,
     /// Its rows, the chosen one first, then newest first.
-    rows: Vec<Item>,
+    pub rows: Vec<Item>,
 }
 
 /// The rows of a list of what a pane shows, each giving its address.
@@ -1901,14 +1901,18 @@ impl Views {
 
     /// The mission control view in front of `client`, when one after the
     /// tabs is: what it shows as text (`mission::view_text`), its chosen
-    /// row's Slack thread after the row, and its rows in that order.
+    /// row's Slack thread after the row, and its rows in that order. With
+    /// mission control closed, the client's own view of a PR or a ticket.
     fn in_front(ctx: &mut dyn Ctx, client: ClientId) -> Option<InFront> {
         let (view, chosen) = match ctx.clients().get(&client)?.overlays.mission() {
             Some(m) => (
                 m.current()?.clone(),
                 m.chosen_item().map(|_| m.cursor as usize),
             ),
-            None => ctx.own_view_shown(client)?,
+            None => match ctx.own_view_shown(client) {
+                Some(shown) => shown,
+                None => return Self::app_view_in_front(ctx, client),
+            },
         };
         let beside = chosen
             .and_then(|at| view.data.items.get(at))

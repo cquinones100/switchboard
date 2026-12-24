@@ -19,10 +19,11 @@ use super::follow;
 use super::image::{PR_TOOL, TICKET_TOOL};
 use super::page;
 use super::serve::{
-    CHECKS_VIEW, LINK_URL, LINK_VIEW, PR_VIEW, TICKET_ID, TICKET_VIEW, VIEW_FOLLOWS,
+    CHECKS_VIEW, InFront, LINK_URL, LINK_VIEW, PR_VIEW, TICKET_ID, TICKET_VIEW, VIEW_FOLLOWS,
 };
 use crate::diff::in_place::IN_PLACE;
 use crate::mux::PaneId;
+use crate::mux::frontends::Frontends;
 use crate::mux::native::wire::Viewed;
 use crate::mux::part::{Ctx, CtxExt};
 use crate::mux::server::ClientId;
@@ -127,6 +128,22 @@ impl Views {
         };
         let ticket = Ticket::parse(id).filter(|t| t.source().is_on());
         (ticket, has_keys)
+    }
+
+    /// The PR or ticket in the client's own view while that has the keys, as
+    /// `in_front` gives a mission control view: the pane is under it.
+    pub(super) fn app_view_in_front(ctx: &dyn Ctx, client: ClientId) -> Option<InFront> {
+        let (shown, _) = ctx.app_view_shown(client).filter(|(_, keys)| *keys)?;
+        let (title, id) = match shown {
+            Viewed::Pr { pr, .. } => ("PR", pr),
+            Viewed::Ticket(ticket) => ("ticket", ticket),
+        };
+        Some(InFront {
+            title: title.into(),
+            slack: false,
+            texts: ctx.part::<Frontends>().texts_of(id).to_vec(),
+            rows: Vec::new(),
+        })
     }
 
     /// Whether it is the view the client draws itself that is acted on: one
