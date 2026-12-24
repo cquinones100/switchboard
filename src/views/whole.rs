@@ -465,6 +465,26 @@ mod tests {
     }
 
     #[test]
+    fn a_bot_is_one_wherever_it_writes() {
+        let mut copy = pr::tests::rich();
+        let bot = serde_json::json!({ "login": "ci-notes", "__typename": "Bot" });
+        copy["author"] = bot.clone();
+        let threads = copy["reviewThreads"]["nodes"].as_array_mut().unwrap();
+        for thread in threads {
+            thread["comments"]["nodes"][0]["author"] = bot.clone();
+            thread["latest"]["nodes"][0]["author"] = bot.clone();
+        }
+        let about = pr_about(&copy);
+        let thread = &about.threads[0];
+        assert!(about.by.is_bot && thread.by.is_bot && thread.replies[0].by.is_bot);
+        // Which GitHub says only where it is asked.
+        for query in [pr::QUERY, pr::THREADS_QUERY] {
+            let words = query.split("author { login } ").skip(1);
+            assert!(words.clone().all(|w| w.starts_with("state")), "{query}");
+        }
+    }
+
+    #[test]
     fn a_prs_checks_say_which_are_required_and_whether_it_can_merge() {
         let mut copy = pr::tests::rich();
         copy["mergeStateStatus"] = "DIRTY".into();

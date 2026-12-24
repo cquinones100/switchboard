@@ -39,8 +39,8 @@ const SOURCE: &str = "M-v PR view";
 /// Where a diagram that can't be drawn here is shown properly.
 pub const PLACE: &str = "M-r on GitHub";
 
-const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { \
-    pullRequest(number: $number) { number title url state isDraft createdAt author { login } \
+pub(super) const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { \
+    pullRequest(number: $number) { number title url state isDraft createdAt author { login __typename } \
     baseRefName headRefName body additions deletions changedFiles commits { totalCount } \
     mergeable mergeStateStatus reviewDecision autoMergeRequest { enabledAt } mergeQueueEntry { state position } \
     last: commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { \
@@ -51,19 +51,19 @@ const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { rep
     reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } ... on Team { name } } } } \
     latestReviews(first: 20) { nodes { author { login } state } } \
     reviewThreads(first: 100) { pageInfo { hasNextPage endCursor } nodes { isResolved path line \
-      comments(first: 1) { totalCount nodes { author { login } body url createdAt diffHunk } } \
-      latest: comments(last: 1) { nodes { author { login } body createdAt } } } } \
+      comments(first: 1) { totalCount nodes { author { login __typename } body url createdAt diffHunk } } \
+      latest: comments(last: 1) { nodes { author { login __typename } body createdAt } } } } \
     files(first: 100) { nodes { path additions deletions } } \
     comments(first: 100) { nodes { author { login __typename } body createdAt url } } } } }";
 
 /// The PR's review threads after the first hundred, a page at a time, for
 /// the column to count the open ones among them all: GitHub can't be asked
 /// for only the unresolved ones.
-const THREADS_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!, $after: String) { \
+pub(super) const THREADS_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!, $after: String) { \
     repository(owner: $owner, name: $name) { pullRequest(number: $number) { \
     reviewThreads(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { isResolved path line \
-      comments(first: 1) { totalCount nodes { author { login } body url createdAt diffHunk } } \
-      latest: comments(last: 1) { nodes { author { login } body createdAt } } } } } } }";
+      comments(first: 1) { totalCount nodes { author { login __typename } body url createdAt diffHunk } } \
+      latest: comments(last: 1) { nodes { author { login __typename } body createdAt } } } } } } }";
 /// The most pages of review threads read, five hundred threads.
 const THREAD_PAGES: usize = 5;
 

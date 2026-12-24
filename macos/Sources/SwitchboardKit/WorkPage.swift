@@ -14,6 +14,7 @@ public struct WorkPage: Equatable {
     public struct Reply: Equatable {
         public let name: String
         public let said: String
+        public let isBot: Bool
         public let text: String
     }
 
@@ -189,7 +190,8 @@ extension WorkPage {
             code: comment.place?.code, text: comment.text,
             earlier: max(0, comment.repliesInAll - comment.replies.count),
             replies: comment.replies.map {
-                Reply(name: person($0.by), said: after("replied", ago($0.at, now)), text: $0.text)
+                Reply(
+                    name: person($0.by), said: after("replied", ago($0.at, now)), isBot: $0.by.isBot, text: $0.text)
             }, url: comment.url)
     }
 

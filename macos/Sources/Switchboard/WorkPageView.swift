@@ -209,7 +209,10 @@ struct WorkPageView: View {
             }
             ForEach(Array(card.replies.enumerated()), id: \.offset) { at, reply in
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 7) { by(reply.name, reply.said) }
+                    HStack(spacing: 7) {
+                        by(reply.name, reply.said)
+                        if reply.isBot { chip("Bot", .dim) }
+                    }
                     MarkdownView(
                         text: reply.text, diagrams: model.pictures, pictures: pictures, place: "\(card.id)/\(at)")
                 }
