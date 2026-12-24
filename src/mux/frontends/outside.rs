@@ -668,7 +668,9 @@ impl Server {
             if whole.about.is_some() {
                 texts_from(&tx, &id, whole::pr_texts(&whole));
             }
-            Ok(Reply::Pr { pr: whole })
+            Ok(Reply::Pr {
+                pr: Box::new(whole),
+            })
         });
         Ok(None)
     }
@@ -705,7 +707,9 @@ impl Server {
                 let texts = whole::ticket_texts(whole.text.as_deref(), about);
                 texts_from(&tx, &ticket.arg(), texts);
             }
-            Ok(Reply::Ticket { ticket: whole })
+            Ok(Reply::Ticket {
+                ticket: Box::new(whole),
+            })
         });
         Ok(None)
     }
