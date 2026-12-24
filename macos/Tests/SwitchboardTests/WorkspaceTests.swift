@@ -387,6 +387,7 @@ final class WorkspaceTests: XCTestCase {
         // sends one the page has no use for.
         let second = try keyDown(13, "w", .control)
         for event in [try keyDown(13, "w", .control), second, second] { NSApp.sendEvent(event) }
+        workspace.keyDown(with: second)
         XCTAssertEqual(sent.count, before + 4)
         XCTAssertFalse(try pageTakes(4, "h"))
 

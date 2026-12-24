@@ -1185,6 +1185,13 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
 
     // MARK: The keyboard
 
+    /// One a page has no use for comes here from the views in it, and was
+    /// the page's.
+    override func keyDown(with event: NSEvent) {
+        if pages.values.contains(where: \.hasKeys) { return }
+        super.keyDown(with: event)
+    }
+
     /// What goes to the pane's program brings it back to its live rows; a
     /// key of the workspace's leaves it where it is scrolled to.
     override func willType(_ key: Key?) {
