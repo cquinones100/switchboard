@@ -597,7 +597,7 @@ pub struct Item {
     pub part: Option<String>,
     /// What became of a notification, while their history is kept.
     pub notice: Option<Notice>,
-    /// What can be done to it. None for one past the newest of a long list
+    /// What can be done to it. None for one past the first of a long list
     /// (the notifications), whose offers are asked for (`Wanted::Offers`).
     pub offers: Vec<Offer>,
 }

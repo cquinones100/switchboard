@@ -313,6 +313,10 @@ final class MissionControlTests: XCTestCase {
         XCTAssertEqual(chosen(control), "Deployed")
         control.open(Viewing(view: "notifications", item: "a"))
         XCTAssertEqual(chosen(control), "Ship it?")
+        control.showSeveral(.init(views: ["tabs", "notifications"], layout: .side))
+        control.open(Viewing(view: "tabs"))
+        control.show("notifications")
+        XCTAssertEqual(chosen(control), "Deployed", "beside the one it opened on")
     }
 
     func testUsageListsWhatEachTabSpentAndAutopilotHoldsItsRun() throws {

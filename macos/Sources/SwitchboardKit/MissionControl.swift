@@ -371,11 +371,9 @@ public struct MissionControl: Equatable {
         show(wanted.view)
         (filter, isFiltering) = (nil, false)
         if let typed = wanted.filter, !typed.isEmpty, canFilter(front) { filter = TypedLine(typed) }
-        if let item = wanted.item {
-            places[front] = Place(id: item, at: place(of: item))
-        } else if front == Self.notifications {
-            places[front] = nil
-        }
+        // Whichever of several is in front.
+        places[Self.notifications] = nil
+        if let item = wanted.item { places[front] = Place(id: item, at: place(of: item)) }
         settle()
     }
 
