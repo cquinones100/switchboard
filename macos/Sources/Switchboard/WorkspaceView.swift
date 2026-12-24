@@ -58,9 +58,12 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     private var dividers: [DividerView] = []
     /// The panes off the window, as they were scrolled and selected in.
     private var away: [Core.PaneId: PaneView] = [:]
-    /// The prefix, or `C-w`, was pressed, and the next key is the
-    /// workspace's too.
-    private var isLed = false
+    /// The prefix, or `C-w`, when it was the last key pressed, and the pane
+    /// it was pressed in: the next is the workspace's too.
+    private var lead: (key: Key, pane: Core.PaneId?)?
+    /// The second `C-w` last given to a page, which WebKit sends through the
+    /// app again when the page has no use for it.
+    private var leadGivenToPage: NSEvent?
     /// What was typed of a tab's number that could go on.
     private var tabDigits: (digits: String, until: Date)?
     /// The key being typed is one of the two, which nothing in the window
@@ -1054,25 +1057,45 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     }
 
     /// What a page is typed or clicked that isn't the page's: the workspace's
-    /// `M-` keys, and the view's own. A click gives its pane the keys on its
-    /// way.
-    private func pageTakes(_ event: NSEvent) -> Bool {
+    /// `M-` keys, one that leads with the key after it, and the view's own. A
+    /// click gives its pane the keys on its way.
+    func pageTakes(_ event: NSEvent) -> Bool {
         guard let window, event.window === window else { return false }
         guard event.type == .keyDown else {
             let hit = window.contentView?.hitTest(event.locationInWindow)
             let page = panes.first { hit != nil && $0.value.page.map(hit!.isDescendant) == true }
+            if page != nil { lead = nil }
             if let page, on?.pane != page.key || isOnWork {
                 pageWithKeys = page.key
                 pressed(page.key)
             }
             return false
         }
-        guard let view = pages.values.first(where: \.hasKeys), case .key(let key) = typing.press(of: event)
-        else { return false }
+        guard event !== leadGivenToPage, let view = pages.values.first(where: \.hasKeys) else { return false }
+        let press = typing.press(of: event)
+        if let lead, lead.pane == view.pane {
+            let isTaken = pageTakes(press, typing: event.characters ?? "", after: lead.key)
+            if !isTaken { leadGivenToPage = event }
+            return isTaken
+        }
+        lead = nil
+        guard case .key(let key) = press else { return false }
         if view.press(key) { return true }
-        guard keys?.takesFromPage(key) == true else { return false }
-        typing.send(.key(key, on: on))
+        guard keys?.takesFromPage(key) == true || keys?.leads(key) == true else { return false }
+        sendKey(press)
         return true
+    }
+
+    /// The key after one that leads. `C-w` twice is the page's once, and the
+    /// server's too, which waits for a key after the first.
+    private func pageTakes(_ press: KeyMap.Press, typing text: String, after lead: Key) -> Bool {
+        switch press {
+        case .mac: return false
+        case .text: KeyMap.keys(typing: text).forEach { sendKey(.key($0)) }
+        case .key, .program: sendKey(press)
+        }
+        let isForPage = press == .key(lead) && !lead.mods.alt
+        return !isForPage
     }
 
     // MARK: The panes' screens
@@ -1165,12 +1188,19 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
 
     // MARK: The keyboard
 
+    /// A key a page has no use for comes here from the views in it, where one
+    /// bound still does what it is bound to, but not the page's own `C-w`.
+    override func keyDown(with event: NSEvent) {
+        if event === leadGivenToPage { return }
+        super.keyDown(with: event)
+    }
+
     /// What goes to the pane's program brings it back to its live rows; a
     /// key of the workspace's leaves it where it is scrolled to.
     override func willType(_ key: Key?) {
-        let wasLed = isLed
-        isLed = !wasLed && key.map { keys?.leads($0) == true } == true
-        isTheServers = isTabs(key, after: wasLed) || wasLed || isLed
+        let wasLed = lead != nil
+        lead = wasLed ? nil : key.flatMap { keys?.leads($0) == true ? ($0, on?.pane) : nil }
+        isTheServers = isTabs(key, after: wasLed) || wasLed || lead != nil
         if isTheServers || key.map({ keys?.isBound($0) == true }) == true { return }
         guard !sidebar.hasKeys, boxes?.isBlocking != true, withKeys == nil, !isOnWork, let grid = focused?.grid, grid.copyMode == nil
         else { return }
