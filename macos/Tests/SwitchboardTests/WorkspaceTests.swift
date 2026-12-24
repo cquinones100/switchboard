@@ -73,7 +73,7 @@ final class WorkspaceTests: XCTestCase {
         }
         let settings = home.appending(path: ".config/switchboard")
         try FileManager.default.createDirectory(at: settings, withIntermediateDirectories: true)
-        try #"{"theme":"dark","routines":false,"slack":false,"standup_note":false}"#
+        try #"{"theme":"dark","routines":false,"slack":false,"standup_note":false,"browser_view":true}"#
             .write(to: settings.appending(path: "settings.json"), atomically: true, encoding: .utf8)
         let environment = [
             "HOME": home.path, "PATH": "/usr/bin:/bin",
@@ -98,7 +98,7 @@ final class WorkspaceTests: XCTestCase {
         workspace = WorkspaceView(pictures: Pictures(), defaults: defaults, pasteboard: pasteboard)
         window = Stage(
             contentRect: NSRect(x: 0, y: 0, width: 1232, height: 826),
-            styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: true)
+            styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         actions = Actions(
             Actions.Outside(
@@ -345,6 +345,58 @@ final class WorkspaceTests: XCTestCase {
                 with: .keyDown, location: .zero, modifierFlags: held, timestamp: 0, windowNumber: 0, context: nil,
                 characters: typed, charactersIgnoringModifiers: typed, isARepeat: false, keyCode: code))
         XCTAssertEqual(actions.tabMenu.shown?.panel.press(event), true)
+    }
+
+    /// Whether a key pressed while a page has the keys is kept from it.
+    private func pageTakes(_ code: UInt16, _ typed: String, _ held: NSEvent.ModifierFlags = []) throws -> Bool {
+        workspace.pageTakes(
+            try XCTUnwrap(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: held, timestamp: 0,
+                    windowNumber: window.windowNumber, context: nil, characters: typed,
+                    charactersIgnoringModifiers: typed, isARepeat: false, keyCode: code)))
+    }
+
+    func testTheKeysThatMoveBetweenPanesDoFromAPage() throws {
+        let server = try startServer()
+        try open(server)
+        let first = try XCTUnwrap(panes().first)
+        type("'\(server.binary.path)' browse http://127.0.0.1:9/")
+        try wait("the page") { self.panes().last?.page != nil }
+        let beside = try XCTUnwrap(panes().last)
+        let page = try XCTUnwrap(beside.page)
+        workspace.pressed(beside.pane)
+        try wait("the keys in it") { page.hasKeys }
+
+        let before = sent.count
+        for (code, typed) in [(4, "h"), (38, "j"), (40, "k"), (37, "l")] as [(UInt16, String)] {
+            XCTAssertFalse(try pageTakes(code, typed), "the page's")
+        }
+        XCTAssertEqual(sent.count, before)
+
+        // Twice, the page gets one, and what is typed next.
+        XCTAssertTrue(try pageTakes(13, "w", .control))
+        XCTAssertFalse(try pageTakes(13, "w", .control))
+        XCTAssertFalse(try pageTakes(4, "h"))
+        XCTAssertEqual(sent.count, before + 2)
+
+        XCTAssertTrue(try pageTakes(13, "w", .control))
+        XCTAssertTrue(try pageTakes(4, "h"))
+        try wait("the keys in the pane beside it") { self.workspace.on?.pane == first.pane && !page.hasKeys }
+
+        // At the right edge, round to the sidebar, as from a terminal pane.
+        workspace.pressed(beside.pane)
+        try wait("the keys in the page again") { page.hasKeys }
+        press("w", Mods(ctrl: true))
+        press("l")
+        try wait("where a terminal pane's go") { self.workspace.on?.pane != beside.pane }
+        let round = workspace.on?.pane
+        workspace.pressed(beside.pane)
+        try wait("the keys in the page once more") { page.hasKeys }
+        XCTAssertTrue(try pageTakes(13, "w", .control))
+        XCTAssertTrue(try pageTakes(37, "l"))
+        try wait("where the page's go") { self.workspace.on?.pane != beside.pane }
+        XCTAssertEqual(workspace.on?.pane, round)
     }
 
     func testTheSidebarListsFindsAndActsOnTabs() throws {

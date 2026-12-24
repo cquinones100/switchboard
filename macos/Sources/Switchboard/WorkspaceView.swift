@@ -56,9 +56,9 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     private var dividers: [DividerView] = []
     /// The panes off the window, as they were scrolled and selected in.
     private var away: [Core.PaneId: PaneView] = [:]
-    /// The prefix, or `C-w`, was pressed, and the next key is the
-    /// workspace's too.
-    private var isLed = false
+    /// The prefix, or `C-w`, when it was the last key pressed: the next is
+    /// the workspace's too.
+    private var lead: Key?
     /// What was typed of a tab's number that could go on.
     private var tabDigits: (digits: String, until: Date)?
     /// The key being typed is one of the two, which nothing in the window
@@ -1051,9 +1051,9 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     }
 
     /// What a page is typed or clicked that isn't the page's: the workspace's
-    /// `M-` keys, and the view's own. A click gives its pane the keys on its
-    /// way.
-    private func pageTakes(_ event: NSEvent) -> Bool {
+    /// `M-` keys, one that leads with the key after it, and the view's own. A
+    /// click gives its pane the keys on its way.
+    func pageTakes(_ event: NSEvent) -> Bool {
         guard let window, event.window === window else { return false }
         guard event.type == .keyDown else {
             let hit = window.contentView?.hitTest(event.locationInWindow)
@@ -1064,12 +1064,26 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             }
             return false
         }
-        guard let view = pages.values.first(where: \.hasKeys), case .key(let key) = typing.press(of: event)
-        else { return false }
+        guard let view = pages.values.first(where: \.hasKeys) else { return false }
+        let press = typing.press(of: event)
+        if let lead { return pageTakes(press, typing: event.characters ?? "", after: lead) }
+        guard case .key(let key) = press else { return false }
         if view.press(key) { return true }
-        guard keys?.takesFromPage(key) == true else { return false }
-        typing.send(.key(key, on: on))
+        guard keys?.takesFromPage(key) == true || keys?.leads(key) == true else { return false }
+        sendKey(press)
         return true
+    }
+
+    /// The key after one that leads. `C-w` twice is the page's once, and the
+    /// server's too, which waits for a key after the first.
+    private func pageTakes(_ press: KeyMap.Press, typing text: String, after lead: Key) -> Bool {
+        switch press {
+        case .mac: return false
+        case .text: KeyMap.keys(typing: text).forEach { sendKey(.key($0)) }
+        case .key, .program: sendKey(press)
+        }
+        let isForPage = press == .key(lead) && !lead.mods.alt
+        return !isForPage
     }
 
     // MARK: The panes' screens
@@ -1165,9 +1179,9 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     /// What goes to the pane's program brings it back to its live rows; a
     /// key of the workspace's leaves it where it is scrolled to.
     override func willType(_ key: Key?) {
-        let wasLed = isLed
-        isLed = !wasLed && key.map { keys?.leads($0) == true } == true
-        isTheServers = isTabs(key, after: wasLed) || wasLed || isLed
+        let wasLed = lead != nil
+        lead = wasLed ? nil : key.flatMap { keys?.leads($0) == true ? $0 : nil }
+        isTheServers = isTabs(key, after: wasLed) || wasLed || lead != nil
         if isTheServers || key.map({ keys?.isBound($0) == true }) == true { return }
         guard !sidebar.hasKeys, boxes?.isBlocking != true, withKeys == nil, !isOnWork, let grid = focused?.grid, grid.copyMode == nil
         else { return }
