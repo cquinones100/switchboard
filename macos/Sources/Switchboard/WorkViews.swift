@@ -257,7 +257,7 @@ final class WorkViews {
         (host.window?.firstResponder as? NSView)?.isDescendant(of: host) == true
     }
 
-    private func perform(_ all: [WorkView.Do], in tab: Int) {
+    func perform(_ all: [WorkView.Do], in tab: Int) {
         guard let its = open[tab] else { return }
         let view = its.model.view
         for one in all {
@@ -279,7 +279,9 @@ final class WorkViews {
     }
 
     private func open(_ url: String?) {
-        if let url = url.flatMap(WebLink.url) { openLink(url) }
+        // Only a web address, a mail's being a draft its writer filled in.
+        guard let url = url.flatMap(WebLink.url), url.scheme?.lowercased() != "mailto" else { return }
+        openLink(url)
     }
 
     /// Scrolls the conversation, the wider of its columns.

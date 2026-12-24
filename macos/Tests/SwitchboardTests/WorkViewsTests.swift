@@ -119,6 +119,17 @@ final class WorkViewsTests: XCTestCase {
         XCTAssertFalse(page.isHidden)
     }
 
+    func testOnlyAWebAddressInItsTextIsOpened() throws {
+        var opened: [String] = []
+        let view = workspace { _ in "It" }
+        view.openLink = { url, _ in opened.append(url.absoluteString) }
+        view.take(.view(tab: 1, .pr("acme/web#41", several: false, own: true)))
+        for link in ["mailto:sam@example.com?body=hi", "file:///etc/hosts", "https://example.com/a"] {
+            view.work.perform([.open(link)], in: 1)
+        }
+        XCTAssertEqual(opened, ["https://example.com/a"])
+    }
+
     func testOneBackAfterFiveMinutesAwayIsReadAgain() throws {
         let view = workspace { _ in "It" }
         view.take(.view(tab: 1, .pr("acme/web#41", several: false, own: true)))
