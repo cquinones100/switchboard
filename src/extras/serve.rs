@@ -143,6 +143,7 @@ impl Extras {
             ctx.bindings().root.get(&key),
             Some(Action::Resize(Direction::Left | Direction::Right, _))
         ) && !crate::mux::passthrough::is_cmd_key(&key)
+            && !Self::app_view_has_keys(ctx, client)
             && !ctx
                 .clients()
                 .get(&client)
@@ -412,6 +413,12 @@ impl Extras {
             .is_some_and(|c| c.overlays.picture_has_keys(pane))
     }
 
+    /// Whether a view of the macOS app's own has the client's keys, rather
+    /// than the pane it is over or beside.
+    fn app_view_has_keys(ctx: &dyn Ctx, client: ClientId) -> bool {
+        ctx.app_view_shown(client).is_some_and(|(_, keys)| keys)
+    }
+
     /// Whether the pane in front takes `C-w` itself (Vim, the diff, Notes),
     /// or with `vim` false the M-arrows (the diff, Notes), with the sidebar
     /// not holding the focus.
@@ -426,7 +433,8 @@ impl Extras {
         // A picture shown full size over the pane has its keys: the
         // workspace's M-arrows and C-w act, never reaching the program
         // under the picture.
-        if pane.is_some_and(|p| Self::picture_has_keys(ctx, client, p)) {
+        let in_picture = pane.is_some_and(|p| Self::picture_has_keys(ctx, client, p));
+        if in_picture || Self::app_view_has_keys(ctx, client) {
             return false;
         }
         if vim

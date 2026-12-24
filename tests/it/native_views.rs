@@ -221,3 +221,18 @@ fn letting_the_tabs_ticket_go_closes_the_apps_view_of_it() {
     app.send(key("Enter"));
     app.wait("it closed", is_closed);
 }
+
+#[test]
+fn a_view_follows_the_branch_its_tab_checks_out() {
+    let fake = github(true);
+    let (server, mut app, pane) = on_the_pr(&fake, "off");
+    app.send(key("M-v"));
+    app.wait("the PR", is_open);
+    server.ok(&["send-keys", "-t", &pane, "git switch -c other", "Enter"]);
+    // With no PR of its own, the last stays, with nothing offered on what is
+    // checked out.
+    app.wait("the other branch", |c| {
+        matches!(c.views.last(), Some(Some(Viewed::Pr { pr, own: false, .. })) if pr == PR)
+    });
+    assert!(app.screen.view.is_some());
+}

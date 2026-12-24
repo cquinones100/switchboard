@@ -351,7 +351,7 @@ extension Core {
         public let url: String?
         public let line: String
         public let state: TicketState?
-        public var read: Read
+        public let read: Read
     }
 
     public enum TicketState: String, Codable { case open, working, done, dropped }

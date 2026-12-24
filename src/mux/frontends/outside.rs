@@ -335,6 +335,21 @@ impl Server {
         Some(read_of(&self.part::<Shown>().read_said(file)))
     }
 
+    /// `read_again` for a frontend on the computer.
+    pub(in crate::mux) fn frontend_reads_again(&mut self, on: &Target) -> Result<(), String> {
+        self.read_again(Audience::Full, on)
+    }
+
+    /// Whether the last read of a PR or a ticket whole failed.
+    pub(in crate::mux) fn last_read_failed(&self, on: &Target) -> bool {
+        let id = match on {
+            Target::Pr { pr } => &pr.0,
+            Target::Ticket { ticket } => &ticket.0,
+            _ => return false,
+        };
+        self.read_now(id).is_some_and(|r| r.failed.is_some())
+    }
+
     // ── The lists ───────────────────────────────────────────────────────────
 
     pub(super) fn prs_part(&mut self, audience: Audience, now: &mut Now) -> Vec<is::Pr> {
@@ -591,7 +606,10 @@ impl Server {
             let board = board.filter(|_| !is_read);
             let known = is_read || board.is_some();
             let said = board.unwrap_or_else(|| tab_views::read_pr(facts.as_ref(), copy.as_ref()));
-            let agrees = !tab_views::checks_named(&said, copy.as_ref()).is_empty();
+            // A view that names them has the copy's though a lookup has
+            // counted others since, until it is read again.
+            let agrees = audience == Audience::Full
+                || !tab_views::checks_named(&said, copy.as_ref()).is_empty();
             let checks = copy.as_ref().filter(|_| agrees).map(whole::checks);
             let about = copy.as_ref().filter(|_| audience == Audience::Full);
             let text = copy.as_ref().and_then(|c| c["body"].as_str());

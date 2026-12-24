@@ -18,16 +18,18 @@
 
 use ratatui::layout::Rect;
 use serde::{Deserialize, Serialize};
-use switchboard_protocol::PrId;
+use switchboard_protocol::{PrId, TicketId, action::Target};
 
 use super::wire::{ToNative, ViewArea, ViewSaid, Viewed};
-use crate::mux::header::Shown;
+use crate::mux::header;
 use crate::mux::keys::Action;
 use crate::mux::layout::Layout;
 use crate::mux::proto::ServerMsg;
 use crate::mux::server::{Client, ClientId, Server};
 use crate::mux::{Direction, PaneId, TabId};
 use crate::notes::socket::{InFront, Listed};
+use crate::remote::shown::Shown;
+use crate::tickets::Ticket;
 use crate::ui::palette::{Answered, Front};
 
 /// A view open in a tab, by the client that shows it.
@@ -41,6 +43,9 @@ pub struct OpenView {
     keys: bool,
     /// What its menu can do now, by the views' names for it.
     offers: Vec<String>,
+    /// What the lookups last knew of it (`Server::views_follow`), None until
+    /// they know it.
+    known: Option<String>,
 }
 
 impl Viewed {
@@ -64,7 +69,7 @@ impl Client {
     }
 
     /// The view that is what a tab shows, with `active` its current pane.
-    pub(in crate::mux) fn view_shown(&self, tab: TabId, active: PaneId) -> Option<Shown> {
+    pub(in crate::mux) fn view_shown(&self, tab: TabId, active: PaneId) -> Option<header::Shown> {
         let view = self.view_in(tab)?;
         let is_it = if view.beside {
             view.keys
@@ -72,8 +77,8 @@ impl Client {
             view.over == active
         };
         is_it.then_some(match view.shown {
-            Viewed::Pr { .. } => Shown::Pr,
-            Viewed::Ticket(_) => Shown::Ticket,
+            Viewed::Pr { .. } => header::Shown::Pr,
+            Viewed::Ticket(_) => header::Shown::Ticket,
         })
     }
 
@@ -113,6 +118,7 @@ impl Server {
             beside,
             keys: beside,
             offers: Vec::new(),
+            known: self.view_known(tab, &shown),
         };
         self.tell_view(id, tab, Some(view));
         true
@@ -134,11 +140,81 @@ impl Server {
         let Some(mut view) = open.filter(|v| matches!(v.shown, Viewed::Pr { .. })) else {
             return false;
         };
-        if let Some(pr) = self.viewed_pr(tab) {
-            view.shown = pr;
+        let now = self.viewed_pr(tab).unwrap_or_else(|| {
+            // On a branch with none, or none known yet: the one it had, with
+            // nothing to do on what is checked out.
+            let mut last = view.shown.clone();
+            if let Viewed::Pr { several, own, .. } = &mut last {
+                (*several, *own) = (false, false);
+            }
+            last
+        });
+        if now != view.shown {
+            view.known = self.view_known(tab, &now);
+            view.shown = now;
             self.tell_view(id, tab, Some(view));
         }
         true
+    }
+
+    /// What the lookups know of what a view shows, as text that differs once
+    /// that does.
+    fn view_known(&self, tab: TabId, shown: &Viewed) -> Option<String> {
+        match shown {
+            Viewed::Pr { .. } => {
+                let pr = self.tab_current_pr(tab)?;
+                serde_json::to_string(Shown::pr_facts(self, tab, &pr)?).ok()
+            }
+            Viewed::Ticket(ticket) => self.ticket_known(&Ticket::parse(ticket)?.short()),
+        }
+    }
+
+    /// Keeps the clients' own views on their tabs' PRs, and has what one
+    /// shows read again as the lookups know something new of it, or answer
+    /// (`answered`, the mark of the views they answered for) after a read
+    /// that failed, as the pane views do. The client reads it whole from the
+    /// copy once that has answered.
+    pub(crate) fn app_views_follow(&mut self, answered: Option<&str>) {
+        let open = self.clients.iter().filter_map(|(id, c)| {
+            let views = &c.native.as_ref()?.views;
+            Some(views.keys().map(|tab| (*id, *tab)))
+        });
+        let open: Vec<(ClientId, TabId)> = open.flatten().collect();
+        let mut changed: Vec<Target> = Vec::new();
+        for (id, tab) in open {
+            self.app_view_on_current_pr(id, tab);
+            let Some(view) = self.clients.get(&id).and_then(|c| c.view_in(tab)) else {
+                continue;
+            };
+            let (target, mark) = match &view.shown {
+                Viewed::Pr { pr, .. } => (
+                    Target::Pr {
+                        pr: PrId(pr.clone()),
+                    },
+                    crate::views::PR_VIEW,
+                ),
+                Viewed::Ticket(ticket) => {
+                    let ticket = TicketId(ticket.clone());
+                    (Target::Ticket { ticket }, crate::views::TICKET_VIEW)
+                }
+            };
+            let known = self.view_known(tab, &view.shown);
+            let is_new = known.is_some() && known != view.known;
+            let is_owed = answered == Some(mark) && self.last_read_failed(&target);
+            if (is_new || is_owed) && !changed.contains(&target) {
+                changed.push(target);
+            }
+            if is_new
+                && let Some(n) = self.clients.get_mut(&id).and_then(|c| c.native.as_mut())
+                && let Some(view) = n.views.get_mut(&tab)
+            {
+                view.known = known;
+            }
+        }
+        for target in changed {
+            // Refused (its service off, it went), it stays as last read.
+            let _ = self.frontend_reads_again(&target);
+        }
     }
 
     /// Has each client's ticket view open in a tab show `ticket`, the tab's
@@ -156,8 +232,10 @@ impl Server {
         let open: Vec<(ClientId, OpenView)> = open.collect();
         let had = open.iter().map(|(client, _)| *client).collect();
         for (client, view) in open {
-            let now = ticket.map(|t| OpenView {
-                shown: Viewed::Ticket(t.to_string()),
+            let shown = ticket.map(|t| Viewed::Ticket(t.to_string()));
+            let now = shown.map(|shown| OpenView {
+                known: self.view_known(tab, &shown),
+                shown,
                 ..view
             });
             self.tell_view(client, tab, now);
@@ -263,6 +341,9 @@ impl Server {
                 .clients
                 .get(&id)
                 .is_some_and(|c| self.sidebar_focused(&c.session));
+        #[cfg(feature = "coordinator")]
+        let is_elsewhere =
+            is_elsewhere || self.part::<crate::coordinator::Coordinator>().focused(id);
         !is_elsewhere
             && if view.beside {
                 view.keys

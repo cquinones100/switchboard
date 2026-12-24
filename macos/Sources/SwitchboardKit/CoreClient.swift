@@ -25,7 +25,7 @@ public final class CoreClient {
     /// What mission control shows.
     public private(set) var parts = Core.Parts()
     private var jobs: [Core.Job] = []
-    /// As each was last sent, but for when it was read.
+    /// As each was last sent, a PR but for when it was read.
     private var prs: [Core.PrId: Core.Pr] = [:]
     private var tickets: [Core.TicketId: Core.Ticket] = [:]
     /// The jobs this app's own actions started, until each has ended.
@@ -248,8 +248,9 @@ public final class CoreClient {
     }
 
     /// Says so when a PR or a ticket says something else than when it was
-    /// last sent. That a lookup answered (`read.at`) isn't something else,
-    /// or an open view would be read whole at each one.
+    /// last sent. When a PR was read is when a lookup last answered, which
+    /// isn't something else, or an open view would be read whole at each
+    /// one; a ticket's is when it was read whole.
     private func learn(_ pr: Core.Pr) {
         var now = pr
         now.read.at = nil
@@ -257,9 +258,7 @@ public final class CoreClient {
     }
 
     private func learn(_ ticket: Core.Ticket) {
-        var now = ticket
-        now.read.at = nil
-        if let was = tickets.updateValue(now, forKey: ticket.id), was != now {
+        if let was = tickets.updateValue(ticket, forKey: ticket.id), was != ticket {
             told(.read(.ticket(ticket.id)))
         }
     }
