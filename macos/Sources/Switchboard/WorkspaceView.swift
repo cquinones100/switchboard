@@ -21,6 +21,8 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         /// Opens the menu of a tab in the sidebar, on going to it or not, at a
         /// place on the screen.
         var openTabMenu: (Core.TabId, Bool, NSPoint?) -> Void = { _, _, _ in }
+        /// Opens mission control's Notifications on one of them.
+        var openNotifications: (Core.ItemId) -> Void = { _ in }
         var say: (String) -> Void = { _ in }
         /// What the window has in front changed.
         var looks: (Actions.InFront) -> Void = { _ in }
@@ -462,6 +464,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             desk.go(to: tab, pane)
         case .takeOff(let pane): desk.arrange { $0.takeOff(pane) }
         case .menu(let tab, let toGo): outside.openTabMenu(tab, toGo, besideLitRow)
+        case .notifications(let item): outside.openNotifications(item)
         }
         changed()
     }
@@ -727,7 +730,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     }
 
     private var unread: Int? {
-        if case .on(false) = client?.parts.settings["sidebar_notifications"] { return nil }
+        if client?.parts.showsNotifications == false { return nil }
         return client?.parts.views["notifications"]?.needsYou ?? 0
     }
 

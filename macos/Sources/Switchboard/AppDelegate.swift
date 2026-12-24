@@ -102,6 +102,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             openPalette: { [weak self] in self?.actions.openPalette() },
             openMenu: { [weak self] in self?.actions.openTabMenu(under: $0) },
             openTabMenu: { [weak self] in self?.actions.tabMenu.open(of: $0, toGo: $1, at: $2) },
+            openNotifications: { [weak self] in
+                self?.missionControl.goTo(Viewing(view: "notifications", item: $0))
+            },
             say: { [weak self] in self?.actions.say($0, isWrong: false) },
             looks: { [weak self] in self?.actions.inFront = $0 },
             told: { [weak self] in

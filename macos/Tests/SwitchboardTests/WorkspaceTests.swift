@@ -421,6 +421,28 @@ final class WorkspaceTests: XCTestCase {
         try wait("one tab") { self.workspace.sidebar.sections.flatMap(\.tabs).map(\.id) == [first] }
     }
 
+    func testTheSidebarListsTheNotificationsUnderItsTabs() throws {
+        let server = try startServer()
+        try open(server)
+        var opened: [Core.ItemId] = []
+        workspace.outside.openNotifications = { opened.append($0) }
+        XCTAssertEqual(workspace.sidebar.notices, [])
+        run(server, ["notice", "The build is out"])
+        try wait("its line") { !self.workspace.sidebar.notices.isEmpty }
+        let line = try XCTUnwrap(workspace.sidebar.notices.first)
+        XCTAssertEqual([line.title, line.words], ["Switchboard", "The build is out"])
+        XCTAssertEqual(line.count, 1)
+        workspace.take(.perform("focus-sidebar"))
+        press("j")
+        try picture("notifications")
+        key("Enter")
+        XCTAssertEqual(opened, [line.newest])
+        let items = workspace.client?.parts.views["notifications"]?.groups.flatMap(\.items) ?? []
+        XCTAssertTrue(items.contains { $0.id == line.newest })
+        run(server, ["setting", "sidebar_notifications", "off"])
+        try wait("none") { self.workspace.sidebar.notices.isEmpty }
+    }
+
     private func showCoordinator(hasKeys: Bool) throws {
         let boxes = """
             {"front":"Main","shown":[{"id":0,"window":"Main","about":null,"what":{"Cells":{"cols":50,"rows":30,

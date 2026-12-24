@@ -102,7 +102,7 @@ public final class CoreClient {
         end(why)
     }
 
-    private static let parts: [Core.Part] = [.actions, .tabs, .panes, .prompts, .prs, .tickets, .jobs, .views, .settings]
+    private static let parts: [Core.Part] = [.actions, .tabs, .panes, .prompts, .prs, .tickets, .jobs, .views, .notifications, .settings]
 
     private func send(_ message: Core.FrontendMessage) {
         socket?.send { try Core.frame(message) }

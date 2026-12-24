@@ -41,7 +41,8 @@ extension Core.Badge {
 
 /// The sidebar at the window's left (boards 242 to 245): the session's tabs in
 /// their groups, each with its state and the key that goes to it, the panes of
-/// the one in front, and the buttons over and under them.
+/// the one in front, the notifications, which stay in view as the tabs scroll,
+/// and the buttons over and under them.
 struct SidebarView: View {
     enum Act {
         case does(Sidebar.Does)
@@ -109,6 +110,7 @@ struct SidebarView: View {
                 .onChange(of: sidebar.chosen) { sidebar.chosen.map { scroll.scrollTo($0) } }
                 .onChange(of: front) { front.map { scroll.scrollTo(Sidebar.Row.tab($0)) } }
             }
+            if !sidebar.notices.isEmpty { notices }
             Divider()
             Button { act(.run("mission-control")) } label: {
                 Text("Mission Control").font(.system(size: 11)).foregroundStyle(look.quiet)
@@ -183,6 +185,38 @@ struct SidebarView: View {
         .buttonStyle(Bare()).focusable(false).lit().padding(.top, 6)
         .accessibilityLabel("\(section.group.name), \(section.tabs.count)")
         .accessibilityValue(section.isFolded ? "Folded" : "Unfolded")
+    }
+
+    private var notices: some View {
+        VStack(spacing: 0) {
+            Divider()
+            HStack {
+                Text("Notifications").font(.system(size: 11, weight: .semibold))
+                Spacer(minLength: 0)
+                Text("\(sidebar.notices.map(\.count).reduce(0, +))").font(.system(size: 11))
+            }
+            .foregroundStyle(look.quiet).padding(.horizontal, 10).frame(height: 26).padding(.top, 6)
+            ForEach(sidebar.notices) { row($0) }
+        }
+        .padding(.horizontal, 10).padding(.bottom, 8)
+    }
+
+    private func row(_ line: Core.Parts.NoticeLine) -> some View {
+        let isChosen = sidebar.chosen == .notices(line.id), isLit = isChosen && isWindowKey
+        let quiet = isLit ? .white.opacity(0.8) : look.quiet
+        return Button { act(.does(sidebar.go(.notices(line.id)))) } label: {
+            HStack(spacing: 6) {
+                Text(line.title).font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(isLit ? .white : look.text).layoutPriority(1)
+                Text("\(line.count)").font(.system(size: 11)).foregroundStyle(isLit ? .white : .orange).layoutPriority(1)
+                Text(line.words).font(.system(size: 11)).foregroundStyle(quiet)
+                Spacer(minLength: 0)
+            }
+            .lineLimit(1).padding(.horizontal, 10).frame(height: 26)
+            .background(isLit ? look.ring : isChosen ? look.lit : .clear, in: RoundedRectangle(cornerRadius: 7))
+        }
+        .buttonStyle(Bare()).focusable(false).lit().help(line.words)
+        .accessibilityLabel("\(line.title), \(line.count), \(line.words)")
     }
 
     @ViewBuilder private func rows(_ tab: Core.Tab) -> some View {
