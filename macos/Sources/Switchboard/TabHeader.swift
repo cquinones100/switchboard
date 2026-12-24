@@ -25,7 +25,11 @@ struct WindowDrag: NSViewRepresentable {
 /// The tab in front, over its panes (board 242): its name, where its work
 /// stands, the views of it, and what can be done to it.
 struct TabHeader: View {
-    static let height = 52.0
+    static let height = 84.0
+    /// The middle of its first row, which the buttons over the sidebar line up
+    /// with.
+    static let firstRowMiddle = 26.0
+    private static let firstRow = 36.0
 
     struct Segment: Identifiable, Equatable {
         let title: String
@@ -63,11 +67,36 @@ struct TabHeader: View {
     let openPalette: () -> Void
 
     var body: some View {
-        HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name).font(.system(size: 14, weight: .semibold)).foregroundStyle(look.text)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 14) {
+                title
+                Spacer(minLength: 0)
+                HealthLight(stopped: stopped) { run("health") }
+                MenuButton(says: "What to do with this tab", open: menu).frame(width: 22, height: 22)
+                icon("sidebar.left", "Show or hide the tabs", toggleList)
+                    .overlay(alignment: .bottom) { KeyChip(key: listKey).offset(y: 14) }
+                icon("command", "Command palette", openPalette)
+                    .overlay(alignment: .bottom) { KeyChip(key: paletteKey).offset(y: 14) }
+            }
+            .padding(.leading, leading).frame(height: Self.firstRow)
+            // Its keys hang over the second row.
+            .zIndex(1)
+            HStack(spacing: 2) { ForEach(segments) { segment($0) } }
+                .padding(2).background(look.lit.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+        }
+        .padding(.top, Self.firstRowMiddle - Self.firstRow / 2).padding(.leading, 18).padding(.trailing, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(WindowDrag())
+        .overlay(alignment: .bottom) { Rectangle().fill(look.edge).frame(height: 1) }
+    }
+
+    /// The name and the place give way to the links, which stay whole.
+    private var title: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(name).font(.system(size: 14, weight: .semibold)).foregroundStyle(look.text).help(name)
+            HStack(spacing: 4) {
+                Text(place).foregroundStyle(look.quiet).help(place)
                 HStack(spacing: 4) {
-                    Text(place).foregroundStyle(look.quiet)
                     ForEach(links) { link in
                         if !(place.isEmpty && link == links.first) { Text("·").foregroundStyle(look.quiet) }
                         if let url = link.url {
@@ -78,24 +107,11 @@ struct TabHeader: View {
                         }
                     }
                 }
-                .font(.system(size: 11))
+                .fixedSize()
             }
-            .lineLimit(1).layoutPriority(-1)
-            Spacer(minLength: 0)
-            HStack(spacing: 2) { ForEach(segments) { segment($0) } }
-                .padding(2).background(look.lit.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
-            Spacer(minLength: 0)
-            HealthLight(stopped: stopped) { run("health") }
-            MenuButton(says: "What to do with this tab", open: menu).frame(width: 22, height: 22)
-            icon("sidebar.left", "Show or hide the tabs", toggleList)
-                .overlay(alignment: .bottom) { KeyChip(key: listKey).offset(y: 14) }
-            icon("command", "Command palette", openPalette)
-                .overlay(alignment: .bottom) { KeyChip(key: paletteKey).offset(y: 14) }
+            .font(.system(size: 11))
         }
-        .padding(.leading, 18 + leading).padding(.trailing, 14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(WindowDrag())
-        .overlay(alignment: .bottom) { Rectangle().fill(look.edge).frame(height: 1) }
+        .lineLimit(1)
     }
 
     private func icon(_ name: String, _ says: String, _ press: @escaping () -> Void) -> some View {
