@@ -22,7 +22,7 @@
 //! two of one identifier by which it listed first, so an update to yours
 //! could leave the copy first and links opening in it. The copy is taken off
 //! that list once it runs (`HeadlessApp`'s drop), which leaves it running,
-//! and a new copy again over the next minute, since macOS lists it only some
+//! and a new copy several times in the minute after it is made, since macOS lists it only some
 //! seconds after its first run has started, by when the view that started it
 //! may have closed (so a process of its own does it, `platform::macos`).
 //!
@@ -48,10 +48,17 @@ impl HeadlessApp {
             .then(|| copy_in(&copies(), chrome))
             .flatten();
         match copied {
-            Some(copied) => HeadlessApp {
-                program: copied.program.clone(),
-                copy: Some(copied),
-            },
+            Some(copied) => {
+                // From now rather than once its Chrome has ended, since a
+                // view closed while it draws ends without waiting for it.
+                if copied.new {
+                    super::os::unlist_app_for_a_minute(&copied.app);
+                }
+                HeadlessApp {
+                    program: copied.program.clone(),
+                    copy: Some(copied),
+                }
+            }
             None => HeadlessApp {
                 program: chrome.to_path_buf(),
                 copy: None,
@@ -83,7 +90,7 @@ fn version_of(app: &Path) -> Option<String> {
 impl Drop for HeadlessApp {
     fn drop(&mut self) {
         if let Some(copy) = &self.copy {
-            super::os::unlist_app(&copy.app, copy.new);
+            super::os::unlist_app(&copy.app);
         }
     }
 }

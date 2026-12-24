@@ -481,17 +481,19 @@ pub fn set_option_as_alt(app: super::TerminalApp) -> Result<()> {
 /// Whether opening an app that runs already goes to the one running.
 pub const APPS_RUN_ONCE: bool = true;
 
-/// Takes the app at `app` off Launch Services' list, running or not, and,
-/// with `again`, three times more over the next minute, in a process of its
-/// own, which goes on once this one has ended.
-pub fn unlist_app(app: &std::path::Path, again: bool) {
-    const LSREGISTER: &str = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
-    const AGAIN: &str = r#"for wait in 5 15 40; do sleep $wait; "$0" -u "$1"; done"#;
+/// Launch Services' own tool for its list of apps.
+const LSREGISTER: &str = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+
+/// Takes the app at `app` off Launch Services' list, running or not.
+pub fn unlist_app(app: &std::path::Path) {
     let _ = util::try_run(LSREGISTER, ["-u".as_ref(), app.as_os_str()]);
-    if !again {
-        return;
-    }
+}
+
+/// Takes it off several times over the next minute, in a process of its own,
+/// which goes on once this one has ended.
+pub fn unlist_app_for_a_minute(app: &std::path::Path) {
     use std::os::unix::process::CommandExt;
+    const AGAIN: &str = r#"for wait in 5 10 15 30; do sleep $wait; "$0" -u "$1"; done"#;
     let later = Command::new("/bin/sh")
         .args(["-c", AGAIN, LSREGISTER])
         .arg(app)
