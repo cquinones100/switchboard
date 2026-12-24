@@ -2,7 +2,8 @@
 //! rest never asks which it runs on. macOS answers through the commands it
 //! ships with (`security`, `pbcopy`, `osascript`, `ioreg`, `caffeinate`,
 //! `lsappinfo`, `open`, and `sandbox-exec` for a sealed try, whose rules
-//! are `sandbox`'s) and, for the scale of a terminal's screen, its own
+//! are `sandbox`'s, and `lsregister` for a headless Chrome's copy of the
+//! app, `headless_app`) and, for the scale of a terminal's screen, its own
 //! frameworks (`screen`); Linux through the desktop's own D-Bus services
 //! (the Secret Service, notifications, logind) and the tools a desktop ships
 //! with, so nothing has to be installed for any of it, which is why Linux
@@ -25,6 +26,7 @@ use macos as os;
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 compile_error!("Switchboard runs on macOS and Linux");
 
+pub mod headless_app;
 pub mod sandbox;
 pub mod screen;
 

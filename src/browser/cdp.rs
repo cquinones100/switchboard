@@ -18,7 +18,8 @@
 //! Chrome starts with the image views' switches (`--use-mock-keychain`,
 //! `--password-store=basic`), the visible window `sign_in` opens on the same
 //! profile too, so the cookies a sign-in keeps read back headless, and no
-//! keychain is asked for. Chrome lets one Chrome at a time use a profile,
+//! keychain is asked for. The headless one runs from a copy of the app, so
+//! your own Chrome still opens beside it (`platform::headless_app`). Chrome lets one Chrome at a time use a profile,
 //! so the views share one: the first starts it, the others find it by its
 //! `DevToolsActivePort`, each opens a page of its own in a window of its
 //! own, opened in the background (`new_page`), since a window paints only
@@ -48,6 +49,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_tungstenite::tungstenite::Message;
 
 use super::zoom::Size;
+use crate::platform::headless_app::HeadlessApp;
 
 /// What Chrome is started with, headless or not: the image views' own
 /// (`views::image::render`), keeping the profile from the keychain.
@@ -179,7 +181,8 @@ pub fn launch(chrome: &Path, profile: &Path, size: (u32, u32)) -> Result<Launche
         });
     }
     let _ = std::fs::remove_file(&active);
-    let mut child = Command::new(chrome)
+    let app = HeadlessApp::of(chrome);
+    let mut child = Command::new(&app.program)
         .args(SWITCHES)
         .args([
             "--headless",
@@ -191,7 +194,7 @@ pub fn launch(chrome: &Path, profile: &Path, size: (u32, u32)) -> Result<Launche
         .arg("--force-device-scale-factor=1")
         // Every frame the page holds says it is Chrome, the bot check's own
         // among them, which the page's override alone doesn't reach.
-        .args(agent_of(chrome).map(|a| format!("--user-agent={a}")))
+        .args(agent_of(&app.program).map(|a| format!("--user-agent={a}")))
         .arg(format!("--user-data-dir={}", profile.display()))
         .arg(format!("--window-size={},{}", size.0.max(1), size.1.max(1)))
         .arg("about:blank")

@@ -478,6 +478,15 @@ pub fn set_option_as_alt(app: super::TerminalApp) -> Result<()> {
     prefs.import()
 }
 
+/// Whether opening an app that runs already goes to the one running.
+pub const APPS_RUN_ONCE: bool = true;
+
+/// Takes the app at `app` off Launch Services' list, running or not.
+pub fn unlist_app(app: &std::path::Path) {
+    const LSREGISTER: &str = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+    let _ = util::try_run(LSREGISTER, ["-u".as_ref(), app.as_os_str()]);
+}
+
 pub fn clone_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;

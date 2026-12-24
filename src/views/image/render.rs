@@ -46,6 +46,7 @@ use serde::Deserialize;
 
 use super::cache::{self, Cache};
 use super::page::{self, Bands, Local, Parts};
+use crate::platform::headless_app::HeadlessApp;
 
 /// How many device pixels to a CSS pixel: two on a Retina screen.
 pub const DPR: u32 = 2;
@@ -215,6 +216,9 @@ pub fn any_chrome() -> Option<PathBuf> {
     let apps: Vec<PathBuf> = if cfg!(target_os = "macos") {
         APPS.iter()
             .flat_map(|a| [Path::new("/").join(a), crate::paths::home().join(a)])
+            // An app that is a link is run as the real one: run through the
+            // link, Chrome deletes the real one's program as it quits.
+            .map(|a| a.canonicalize().unwrap_or(a))
             .collect()
     } else {
         Vec::new()
@@ -436,7 +440,8 @@ impl Renderer {
         if cdn > 0 {
             crate::requests::count_n("cdn.jsdelivr.net", "HTTPS", SOURCE, cdn);
         }
-        let mut cmd = Command::new(program);
+        let app = HeadlessApp::of(program);
+        let mut cmd = Command::new(&app.program);
         cmd.args(SWITCHES)
             .arg(format!(
                 "--user-data-dir={}",
