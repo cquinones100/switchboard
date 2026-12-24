@@ -90,7 +90,7 @@ struct SidebarView: View {
                 icon("plus", "New tab") { act(.run("new-claude-tab")) }
                     .overlay(alignment: .bottom) { KeyChip(key: keys.newTab).offset(y: 14) }
             }
-            .padding(.trailing, 14).frame(height: TabHeader.height)
+            .padding(.trailing, 14).frame(height: TabHeader.firstRowMiddle * 2)
             find
             ScrollViewReader { scroll in
                 ScrollView {
