@@ -11,7 +11,16 @@ final class Actions {
     /// What the window has in front, as the server last drew it.
     struct InFront: Equatable {
         var tab: Core.TabId?
+        /// None while the app's own view has the keys: what is done to a pane
+        /// isn't for the one under it, which a server's command closing the
+        /// view would then end.
         var pane: Core.PaneId?
+
+        init(tab: Core.TabId? = nil, pane: Core.PaneId? = nil) { (self.tab, self.pane) = (tab, pane) }
+
+        init(_ screen: Screen) {
+            self.init(tab: screen.tab, pane: screen.view?.focused == true ? nil : screen.pane)
+        }
     }
 
     /// What the app itself does for it.
@@ -24,6 +33,8 @@ final class Actions {
         let window: () -> NSWindow
         /// The connection was let in.
         let welcomed: () -> Void
+        /// What a PR or a ticket holds may have changed, or any of them's.
+        var read: (Core.Target?) -> Void = { _ in }
         /// The server speaks another version.
         let end: (Connection.End) -> Void
         /// Mission control closes: something goes to a tab.
@@ -170,7 +181,20 @@ final class Actions {
         case .refused(let why): say(why, isWrong: true)
         case .show(let files): outside.show(files)
         case .copy(let text): copy(text)
+        case .read(let target): outside.read(target)
         }
+    }
+
+    // MARK: A PR and a ticket whole
+
+    /// Asked again by `Outside.read` once a server that isn't answering does.
+    func whole(
+        _ target: Core.Target, _ answer: @escaping (Result<WorkView.Whole, CoreClient.Refusal>) -> Void
+    ) { client?.whole(target, answer) }
+
+    func readAgain(_ target: Core.Target) {
+        guard let client else { return say(Self.notAnswering, isWrong: true) }
+        client.run("read-again", on: target)
     }
 
     // MARK: What comes of an action

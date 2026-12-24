@@ -323,6 +323,7 @@ pub trait Ctx {
     fn unprompted_tick(&mut self);
     fn agent_seen(&mut self, tab: TabId);
     fn native_later(&mut self, event: crate::mux::native::notices::Later);
+    fn native_view_drawn(&mut self, drawn: crate::mux::native::views::Drawn);
     fn ui_event(&mut self, event: crate::ui::UiEvent);
     fn respawn_checked(
         &mut self,
@@ -702,11 +703,7 @@ pub trait Ctx {
     /// it).
     fn notes_show(&mut self, tab: crate::mux::TabId);
     /// The palette, with what the app in front answered (`front`).
-    fn open_palette_with(
-        &mut self,
-        client: crate::mux::server::ClientId,
-        front: Option<crate::ui::palette::Answered>,
-    );
+    fn open_palette_with(&mut self, client: ClientId, front: Option<crate::ui::palette::Answered>);
     /// The app in front of a native client answered for its menu bar.
     fn native_answered(
         &mut self,
@@ -719,11 +716,7 @@ pub trait Ctx {
     fn beside_done(&mut self, tab: crate::mux::TabId);
     /// `break_pane`, the new tab made current only with `select` (tmux's
     /// `break-pane -d` without it).
-    fn break_pane_to(
-        &mut self,
-        pane: crate::mux::PaneId,
-        select: bool,
-    ) -> anyhow::Result<crate::mux::TabId>;
+    fn break_pane_to(&mut self, pane: PaneId, select: bool) -> anyhow::Result<TabId>;
     /// The directory a pane is in, for a picker that offers it first.
     fn dir_of(&self, pane: crate::mux::PaneId) -> Option<std::path::PathBuf>;
     /// Draws again every client of a tab's session, whichever tab it shows:
@@ -757,6 +750,29 @@ pub trait Ctx {
     fn tool_beside(&mut self, client: crate::mux::server::ClientId, beside: bool);
 
     fn act(&mut self, id: crate::mux::server::ClientId, action: crate::mux::keys::Action);
+    /// Opens a native client's own view of the tab's PR, or of `ticket`, in
+    /// place of a pane; false where the client draws none, or none of this.
+    fn open_app_view(
+        &mut self,
+        client: ClientId,
+        tab: TabId,
+        pane: PaneId,
+        ticket: Option<String>,
+    ) -> bool;
+    /// Closes it, when it is the one named; whether there was one.
+    fn close_app_view(&mut self, client: ClientId, tab: TabId, named: Option<&str>) -> bool;
+    /// Closes the one that hides this pane; whether one did.
+    fn uncover(&mut self, client: ClientId, pane: PaneId) -> bool;
+    /// Has each client's own view of a tab's ticket show `ticket`, or close
+    /// with none; the clients that had one.
+    fn app_views_on_ticket(&mut self, tab: TabId, ticket: Option<&str>) -> Vec<ClientId>;
+    /// The one in front of a client, by the name its commands start with, and
+    /// whether it has the keys.
+    fn app_view_shown(&self, client: ClientId) -> Option<(&super::native::wire::Viewed, bool)>;
+    /// Tells the clients' own views of a read that has answered.
+    fn app_views_read(&mut self, file: &std::path::Path);
+    /// Has the one in front do something of its own menu's.
+    fn app_view_runs(&mut self, client: ClientId, offer: &str);
     /// Brings the first of the tabs just opened to the front.
     fn front(&mut self, client: crate::mux::server::ClientId, tabs: &[crate::mux::TabId]);
     fn mission_redraw(&mut self);

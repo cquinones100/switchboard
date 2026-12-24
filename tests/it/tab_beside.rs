@@ -4,7 +4,7 @@
 //! place of what comes after it, and nothing once you have closed it.
 
 #[cfg(feature = "net")]
-mod beside {
+pub mod beside {
     use std::path::Path;
     use std::process::Command;
     use std::time::{Duration, Instant};
@@ -30,7 +30,7 @@ mod beside {
 
     /// GitHub with issue 12 on acme/widgets, and PR 41 on its branch when
     /// `pr`.
-    fn github(pr: bool) -> Fake {
+    pub fn github(pr: bool) -> Fake {
         Fake::github("test-token", move |request| {
             let path = request.path();
             if path.starts_with("/repos/acme/widgets/issues/12/comments") {
@@ -53,7 +53,7 @@ mod beside {
                 "title": "Blue widgets", "state": "OPEN", "isDraft": false,
                 "baseRefName": "main", "headRefName": "issue/12-make-it-blue",
                 "headRepositoryOwner": {"login": "acme"}, "author": {"login": "jo"},
-                "commits": {"totalCount": 1}, "changedFiles": 0, "body": "Why.",
+                "commits": {"totalCount": 1}, "changedFiles": 0, "body": "Why. https://docs.test/plan",
                 "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "mergeQueueEntry": null
             });
             let nodes = if pr { vec![node.clone()] } else { vec![] };
@@ -68,7 +68,7 @@ mod beside {
 
     /// A server asking `fake` for GitHub, its lone panes capped at 80
     /// columns, with `extra` settings over these.
-    fn server(fake: &Fake, extra: Value) -> TestServer {
+    pub fn server(fake: &Fake, extra: Value) -> TestServer {
         let mut settings = json!({"notifications": false, "tips": false, "linear": false,
             "sidebar": false, "photos": false, "lone_pane_width": "80"});
         for (k, v) in extra.as_object().unwrap() {
@@ -93,7 +93,7 @@ mod beside {
     }
 
     /// acme/widgets checked out on issue 12's branch.
-    fn widgets(server: &TestServer) -> std::path::PathBuf {
+    pub fn widgets(server: &TestServer) -> std::path::PathBuf {
         let work = server.dir.path().join("widgets");
         std::fs::create_dir_all(&work).unwrap();
         git(&work, &["init", "-q"]);
@@ -129,7 +129,11 @@ mod beside {
             .unwrap_or_default()
     }
 
-    fn wait_until(server: &TestServer, what: &str, done: &dyn Fn(&[Value]) -> bool) -> Vec<Value> {
+    pub fn wait_until(
+        server: &TestServer,
+        what: &str,
+        done: &dyn Fn(&[Value]) -> bool,
+    ) -> Vec<Value> {
         let deadline = common::deadline(Duration::from_secs(10));
         loop {
             let now = panes(server);
@@ -152,7 +156,7 @@ mod beside {
     }
 
     /// The tab named by its PR, once its lookup has answered.
-    fn wait_for_pr(server: &TestServer) {
+    pub fn wait_for_pr(server: &TestServer) {
         let deadline = common::deadline(Duration::from_secs(10));
         loop {
             let label = server.list()["sessions"][0]["tabs"][1]["label"].clone();
@@ -164,12 +168,12 @@ mod beside {
         }
     }
 
-    fn marked(pane: &Value, mark: &str) -> bool {
+    pub fn marked(pane: &Value, mark: &str) -> bool {
         pane["options"][mark] == "1"
     }
 
     /// Opens a tab in `dir`, in front, and gives its pane's id.
-    fn new_tab(server: &TestServer, dir: &Path) -> String {
+    pub fn new_tab(server: &TestServer, dir: &Path) -> String {
         server.ok(&["new-tab", "-c", &dir.to_string_lossy()]);
         wait_until(server, "the tab", &|p| !p.is_empty())[0]["id"]
             .as_str()

@@ -70,6 +70,10 @@ const NATIVE: &[(&str, Covered)] = &[
         "FromNative.ClosedViews",
         Instead("the frontend's own window: whether it is open is its own to know"),
     ),
+    (
+        "FromNative.View",
+        Instead("the frontend's own view, whose keys and menu are its own"),
+    ),
     ("ToNative.Hello", At("ServerMessage.Version")),
     ("ToNative.Frame", At("Holds.Grid")),
     ("ToNative.History", At("Reply.History")),
@@ -112,6 +116,13 @@ const NATIVE: &[(&str, Covered)] = &[
     ),
     ("ToNative.Notice", At("Change.Notification")),
     ("ToNative.Waiting", At("Tab.claude")),
+    // The frontend's own view opens on it, by its own key.
+    ("ToNative.View", At("Tab.pr")),
+    (
+        "ToNative.ViewRun",
+        Instead("the frontend's own view, whose keys and menu are its own"),
+    ),
+    ("ToNative.ViewPicture", At("Reply.Picture")),
     ("Data.Picture", At("Reply.Picture")),
     ("Data.Pdf", At("Reply.Picture")),
 ];

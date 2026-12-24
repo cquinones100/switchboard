@@ -88,6 +88,7 @@ final class AttachTests: XCTestCase {
         var end: Connection.End?
         var previewed: [String]?
         var isSpotlightOn: Bool?
+        var hellos = 0
 
         init(_ server: Server, home: URL, patience: Double = Connection.patience) {
             let size = GridSize(cols: 90, rows: 24, xpixel: 1440, ypixel: 840)
@@ -111,6 +112,7 @@ final class AttachTests: XCTestCase {
             case .spotlight(let on): isSpotlightOn = on
             case .boxes(let boxes): self.boxes = boxes
             case .mission(let mission): self.mission = mission
+            case .hello: hellos += 1
             default: break
             }
         }
@@ -123,6 +125,17 @@ final class AttachTests: XCTestCase {
             for scalar in text.unicodeScalars { connection?.send(.key(Key(.char(scalar)))) }
             connection?.send(.key(Key(.named("Enter"))))
         }
+    }
+
+    func testTheNextBuildOfTheServerIsHeardOf() throws {
+        let server = try startServer()
+        let window = Window(server, home: home)
+        try wait("a prompt") { window.shows("$") }
+        XCTAssertEqual(window.hellos, 0)
+        XCTAssertNil(server.upgrade(to: nil, isStillTooOld: false))
+        try wait("the next build's hello") { window.hellos == 1 }
+        window.type("echo from''-here")
+        try wait("the same connection") { window.shows("from-here") }
     }
 
     func testTwoWindowsShowTheSamePaneAndBothTypeInIt() throws {
@@ -259,7 +272,7 @@ final class AttachTests: XCTestCase {
             case .takeDown(let id): questions.removeAll { $0.id == id }
             case .done(let now): done.append(now)
             case .refused(let why): refused.append(why)
-            case .changed, .show, .copy: break
+            case .changed, .show, .copy, .read: break
             }
         }
 

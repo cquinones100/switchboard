@@ -953,7 +953,9 @@ impl Views {
                 .is_some_and(|v| v == tool)
                 && ctx.runs_tool(*t)
         }) {
-            ctx.kill_pane(open);
+            if !ctx.uncover(client, open) {
+                ctx.kill_pane(open);
+            }
             return;
         }
         let Some(tab) = ctx.pane_tab(pane) else {

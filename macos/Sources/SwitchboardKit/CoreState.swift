@@ -299,7 +299,7 @@ extension Core {
 
 extension Core {
     public struct Read: Codable, Equatable {
-        public let at: Millis?
+        public var at: Millis?
         public let reading: Bool
         public let failed: String?
     }
@@ -313,7 +313,7 @@ extension Core {
         public let inMergeQueue: Bool
         public let review: Review?
         public let checks: CheckCounts
-        public let read: Read
+        public var read: Read
     }
 
     public enum PrState: String, Codable { case draft, open, merged, closed }
@@ -329,14 +329,18 @@ extension Core {
     }
 
     public struct WholePr: Codable, Equatable {
-        public let pr: Pr
+        public var pr: Pr
         public let checks: [Check]
         public let text: String?
+        /// None until it has been read whole.
+        public let about: PrAbout?
     }
 
     public struct Check: Codable, Equatable {
         public let name: String
         public let state: CheckState
+        /// None where nothing says which are.
+        public let required: Bool?
     }
 
     public enum CheckState: String, Codable { case passed, failed, running }
@@ -347,14 +351,16 @@ extension Core {
         public let url: String?
         public let line: String
         public let state: TicketState?
-        public let read: Read
+        public var read: Read
     }
 
     public enum TicketState: String, Codable { case open, working, done, dropped }
 
     public struct WholeTicket: Codable, Equatable {
-        public let ticket: Ticket
+        public var ticket: Ticket
         public let text: String?
+        /// None until it has been read whole.
+        public let about: TicketAbout?
     }
 
     public struct Note: Codable, Equatable, Identifiable {

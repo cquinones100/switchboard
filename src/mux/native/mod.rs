@@ -27,6 +27,7 @@
 //! - how the workspace's keys are pressed on a Mac (`mac_keys`), the
 //!   palette's commands for its menu bar and its own palette (`commands`), and
 //!   when to open that;
+//! - when to open its own view of a tab's PR or ticket (`views`);
 //! - the paths of files to show in its Quick Look (`preview`);
 //! - when to index your notes and tabs in Spotlight (`spotlight`).
 //!
@@ -68,6 +69,7 @@ pub mod own_views;
 mod pictures;
 pub(crate) mod preview;
 pub(crate) mod spotlight;
+pub mod views;
 pub mod wire;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -178,6 +180,8 @@ pub struct Native {
     /// tab and pane the palette is for.
     opens_palette: bool,
     own_views: own_views::OwnViews,
+    /// The views of its own it has open.
+    views: HashMap<TabId, views::OpenView>,
 }
 
 /// A native client as an upgrade hands it on.
@@ -208,6 +212,9 @@ pub struct Handed {
     /// in front.
     #[serde(default)]
     pub own_views: own_views::OwnViews,
+    /// The views of its own it has open, which it goes on showing.
+    #[serde(default)]
+    pub views: Vec<(TabId, views::OpenView)>,
 }
 
 impl Handed {
@@ -279,6 +286,7 @@ impl Native {
             behind: handed.behind,
             quick_look: handed.quick_look,
             own_views: handed.own_views,
+            views: handed.views.into_iter().collect(),
             ..Native::default()
         }))
     }
@@ -305,6 +313,7 @@ impl Native {
             behind: self.behind,
             quick_look: self.quick_look,
             own_views: self.own_views.clone(),
+            views: self.views.iter().map(|(t, v)| (*t, v.clone())).collect(),
         }
     }
 
@@ -528,6 +537,8 @@ pub enum NativeEvent {
     Later(notices::Later),
     /// A file to show in a client's Quick Look.
     Preview(preview::Asked),
+    /// A picture for a view the client draws itself (src/mux/native/views.rs).
+    ViewPicture(views::Drawn),
 }
 
 impl Part for NativeClients {
@@ -604,6 +615,9 @@ impl Part for NativeClients {
                 ctx.when_back::<NativeClients>(move |ctx| ctx.native_later(event));
             }
             NativeEvent::Preview(asked) => asked.send(ctx),
+            NativeEvent::ViewPicture(drawn) => {
+                ctx.when_back::<NativeClients>(move |ctx| ctx.native_view_drawn(drawn));
+            }
             NativeEvent::Pictures(event) => {
                 self.pictures.event(event);
                 for c in ctx.clients_mut().values_mut() {
@@ -637,7 +651,12 @@ impl Server {
             FromNative::ClosedViews {} => return self.own_views_closed(id),
             FromNative::Key(key) => Input::Key(key.normalized()),
             FromNative::Program(key) => return self.native_program_key(id, key.normalized()),
-            FromNative::Mouse(m) => return self.native_mouse(id, m),
+            FromNative::Mouse(m) => {
+                if m.kind == input::MouseKind::Press && !m.button.is_wheel() {
+                    self.native_pressed(id, (m.col, m.row));
+                }
+                return self.native_mouse(id, m);
+            }
             FromNative::Paste(text) => Input::Paste(text),
             FromNative::Focus(true) => Input::FocusIn,
             FromNative::Focus(false) => Input::FocusOut,
@@ -670,6 +689,7 @@ impl Server {
                 return self.native_reply(pane, prompt, text);
             }
             FromNative::Pane(pane) => return self.native_pane(id, pane),
+            FromNative::View { tab, said } => return self.native_view_said(id, tab, said),
             FromNative::Front(window) => return self.native_front(id, window),
             FromNative::Act { id: on, act } => return self.native_act(id, on, act),
             FromNative::Over { id: on, mouse } => return self.native_over(id, on, mouse),
@@ -796,7 +816,8 @@ impl Server {
         let focused = self.clients.get(&id).and_then(|c| {
             let boxed = c.overlays.main().iter().any(|l| !l.overlay.lets_through());
             let elsewhere = boxed || self.sidebar_focused(&c.session);
-            self.current_pane(id).filter(|_| !elsewhere)
+            self.current_pane(id)
+                .filter(|_| !elsewhere && !self.app_view_has_keys(id))
         });
         let areas: Vec<PaneArea> = panes
             .iter()
@@ -811,8 +832,16 @@ impl Server {
                 focused: focused == Some(*pane),
             })
             .collect();
+        let view = self.native_view(id, panes).map(|v| {
+            let area = Rect::new(v.x, v.y, v.cols, v.rows);
+            wire::ViewArea {
+                covered: covered(under, &frame.buf, area),
+                ..v
+            }
+        });
         let pictures = self.native_pictures(id, &mut frame, &drawn.unwrap_or_default());
-        let more = self.draw_boxes(id);
+        let mut more = self.draw_boxes(id);
+        more.extend(self.view_pictures(id));
         self.pictures_let_go(id, pictures.iter().map(|p| p.key).chain(more));
         let tab = self
             .clients
@@ -833,6 +862,7 @@ impl Server {
             title: tab.map(|t| self.tab_label(t)).unwrap_or_default(),
             light: crate::status::theme::light(),
             easy: self.takes_easy_keys(id),
+            view,
         };
         self.native_menu(id);
         // A tab since closed, in front no more, still has its page open there.

@@ -326,6 +326,7 @@ impl Histories {
             );
             return;
         }
+        ctx.uncover(client, pane);
         ctx.focus_pane(pane);
         // Out of copy mode too, which would take the typing.
         ctx.leave_copy(pane);

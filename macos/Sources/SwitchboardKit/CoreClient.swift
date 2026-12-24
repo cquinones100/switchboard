@@ -15,6 +15,8 @@ public final class CoreClient {
         case refused(String)
         case show(files: [String])
         case copy(String)
+        /// What a PR or a ticket holds may have changed, or any of them's.
+        case read(Core.Target?)
     }
 
     public private(set) var welcome: Core.Welcome?
@@ -23,6 +25,9 @@ public final class CoreClient {
     /// What mission control shows.
     public private(set) var parts = Core.Parts()
     private var jobs: [Core.Job] = []
+    /// As each was last sent, a PR but for when it was read.
+    private var prs: [Core.PrId: Core.Pr] = [:]
+    private var tickets: [Core.TicketId: Core.Ticket] = [:]
     /// The jobs this app's own actions started, until each has ended.
     public private(set) var started: Set<Core.JobId>
 
@@ -115,6 +120,27 @@ public final class CoreClient {
         send(.ask(request: request, wanted: wanted))
     }
 
+    /// A PR or a ticket whole for the app's own view of it, or why it can't be
+    /// read.
+    public func whole(
+        _ target: Core.Target, _ answer: @escaping (Result<WorkView.Whole, Refusal>) -> Void
+    ) {
+        let wanted: Core.Wanted
+        switch target {
+        case .pr(let pr): wanted = .pr(pr)
+        case .ticket(let ticket): wanted = .ticket(ticket)
+        default: return
+        }
+        whole(wanted) { reply in
+            switch reply {
+            case .pr(let pr): answer(.success(.pr(pr)))
+            case .ticket(let ticket): answer(.success(.ticket(ticket)))
+            case .refused(let why): answer(.failure(Refusal(why: why)))
+            default: break
+            }
+        }
+    }
+
     /// Runs an action; what comes of it is `told`, unless `came`, given it
     /// first, says it has dealt with it.
     public func run(
@@ -177,11 +203,15 @@ public final class CoreClient {
             parts.listed = welcome.views
             told(.changed)
         case .state(_, let parts):
+            (prs, tickets) = ([:], [:])
             parts.forEach(hold)
             changed()
+            // What it missed isn't said, so any of them may have changed.
+            told(.read(nil))
         case .changed(_, let change):
             take(change)
             changed()
+
         case .reply(let request, let reply): asked.removeValue(forKey: request)?(reply)
         case .outcome(let request, let outcome):
             if ran.removeValue(forKey: request)?(outcome) != true { take(outcome) }
@@ -207,7 +237,29 @@ public final class CoreClient {
         switch part {
         case .actions(let actions): self.actions = actions
         case .jobs(let jobs): self.jobs = jobs
+        case .prs(let prs):
+            prs.forEach(learn)
+            parts.hold(part)
+        case .tickets(let tickets):
+            tickets.forEach(learn)
+            parts.hold(part)
         default: parts.hold(part)
+        }
+    }
+
+    /// Says so when a PR or a ticket says something else than when it was
+    /// last sent. When a PR was read is when a lookup last answered, which
+    /// isn't something else, or an open view would be read whole at each
+    /// one; a ticket's is when it was read whole.
+    private func learn(_ pr: Core.Pr) {
+        var now = pr
+        now.read.at = nil
+        if let was = prs.updateValue(now, forKey: pr.id), was != now { told(.read(.pr(pr.id))) }
+    }
+
+    private func learn(_ ticket: Core.Ticket) {
+        if let was = tickets.updateValue(ticket, forKey: ticket.id), was != ticket {
+            told(.read(.ticket(ticket.id)))
         }
     }
 
@@ -215,6 +267,12 @@ public final class CoreClient {
         switch change {
         case .whole(let part): hold(part)
         case .actions(let actions): self.actions = actions
+        case .pr(let pr):
+            learn(pr)
+            parts.take(change)
+        case .ticket(let ticket):
+            learn(ticket)
+            parts.take(change)
         case .job(let job):
             if let at = jobs.firstIndex(where: { $0.id == job.id }) {
                 jobs[at] = job

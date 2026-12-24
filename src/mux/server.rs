@@ -2553,8 +2553,17 @@ impl Server {
     }
 
     /// Focuses a pane, its tab made current in its session, the focus taken
-    /// out of the session's sidebar.
+    /// out of the session's sidebar and of a view beside it the client draws.
     pub fn focus_pane(&mut self, pane: PaneId) {
+        if !self.opening_beside {
+            self.views_beside_let_go(pane);
+        }
+        self.focus_tab_on(pane);
+    }
+
+    /// `focus_pane`, the keys left to a view beside it that has them: for
+    /// going to a tab as it was left.
+    pub(crate) fn focus_tab_on(&mut self, pane: PaneId) {
         // A pane parked behind a tool in its place isn't drawn: the focus
         // goes to the tool, as it was left.
         let pane = if self.parked(pane) {
@@ -3193,7 +3202,7 @@ impl Server {
     /// The Claude that C-M-u and C-M-d page for a client: the
     /// coordinator's while it has the keys, else the pane in front when the
     /// sidebar reads it as running Claude (`agent::sessions`), never while
-    /// the sidebar has the keys.
+    /// the sidebar or a view the client draws itself has the keys.
     fn claude_to_page(&self, id: ClientId) -> Option<PaneId> {
         let session = &self.clients.get(&id)?.session;
         if self.sidebar_focused(session) {
@@ -3206,7 +3215,10 @@ impl Server {
                 return coordinator.pane;
             }
         }
-        self.current_pane(id).filter(|p| {
+        let pane = self
+            .current_pane(id)
+            .filter(|_| !self.app_view_has_keys(id));
+        pane.filter(|p| {
             self.part::<Sidebar>()
                 .panes
                 .get(p)
@@ -3477,7 +3489,7 @@ impl Server {
                 {
                     return;
                 }
-                if self.sidebar_paste(id, &text) {
+                if self.sidebar_paste(id, &text) || self.app_view_has_keys(id) {
                     return;
                 }
                 if let Some(pane) = self.current_pane(id) {
@@ -3586,6 +3598,10 @@ impl Server {
             self.act(id, action);
             return;
         }
+        // Nor one a native client's own view has no use for.
+        if self.app_view_has_keys(id) {
+            return;
+        }
         // While a box holds the keys (a picture chosen beside the pane,
         // src/ui/pictures.rs), a key it passed on reaches the workspace's
         // bindings alone, never the pane behind it.
@@ -3643,6 +3659,9 @@ impl Server {
         // The sidebar's part first: M-s, and a key pressed in it (src/sidebar).
         let (done, side_focused) = self.sidebar_before_action(id, &action);
         if done {
+            return;
+        }
+        if self.app_view_takes(id, &action) {
             return;
         }
         // A command of a service turned off in Settings does nothing but
@@ -4801,7 +4820,8 @@ impl Server {
                 let Some(slot) = self.panes.get(pid) else {
                     continue;
                 };
-                let active = *pid == tab.active && !side_focused;
+                let active =
+                    *pid == tab.active && !side_focused && !c.view_beside_has_keys(s.current);
                 let focused = active && c.overlays.lets_through();
                 // The Notifications window's pane is drawn over with its
                 // list (src/sidebar/notices.rs).
@@ -4891,7 +4911,8 @@ impl Server {
                 compose::draw_spare(&mut frame.buf, spread, area, &theme);
                 // A box about the tab hides them, since it opens in these
                 // columns as a pane.
-                let boxed = c.overlays.main().iter().any(|l| l.about.is_some());
+                let boxed = c.overlays.main().iter().any(|l| l.about.is_some())
+                    || c.has_view_beside(s.current);
                 // So do pictures shown there (`switchboard look`).
                 let boxed = boxed
                     || c.overlays.main().iter().any(|l| {
@@ -4948,6 +4969,10 @@ impl Server {
             (header.history_open, header.viewing) = self
                 .part::<crate::history::Histories>()
                 .shown(self, c.id, s.current);
+            let view = self.tabs.get(&s.current);
+            if let Some(view) = view.and_then(|t| c.view_shown(s.current, t.active)) {
+                header.shown = view;
+            }
             // With the sidebar hidden, its buttons at the header's left end.
             if !self.sidebar_shown(&s.name) {
                 header.nav = Some(self.header_nav(s));

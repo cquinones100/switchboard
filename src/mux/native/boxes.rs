@@ -197,7 +197,7 @@ impl Server {
                         let (width, height) = item.img.dimensions();
                         let key = match &item.pdf {
                             Some(bytes) => self.send_pdf(id, bytes, item.key),
-                            None => self.send_picture(id, item.key, &item.img),
+                            None => self.send_picture(id, item.key, &item.img, false),
                         };
                         keys.push(key);
                         items.push(Look {
@@ -303,7 +303,7 @@ impl Server {
         });
         let mut sent = HashMap::new();
         for (content, image) in diagrams {
-            let key = self.send_picture(id, content, &image);
+            let key = self.send_picture(id, content, &image, false);
             keys.push(key);
             sent.insert(content, key);
         }

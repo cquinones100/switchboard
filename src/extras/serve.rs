@@ -143,6 +143,7 @@ impl Extras {
             ctx.bindings().root.get(&key),
             Some(Action::Resize(Direction::Left | Direction::Right, _))
         ) && !crate::mux::passthrough::is_cmd_key(&key)
+            && !Self::app_view_has_keys(ctx, client)
             && !ctx
                 .clients()
                 .get(&client)
@@ -342,10 +343,12 @@ impl Extras {
             .map(|(k, _)| *k)
             .collect();
         keys.sort_by_key(Key::notation);
-        // Never to a pane whose picture shown full size has the keys,
-        // which keeps every key from the program under it.
+        // Never to a pane whose picture shown full size has the keys, or
+        // under a view the client draws itself that has them, which keep
+        // every key from the program under them.
         let pane = ctx
             .current_pane(client)
+            .filter(|_| !Self::app_view_has_keys(ctx, client))
             .filter(|p| !Self::picture_has_keys(ctx, client, *p));
         if let (Some(key), Some(pane)) = (keys.first().copied(), pane) {
             self.key_to_pane(ctx, pane, key);
@@ -412,6 +415,12 @@ impl Extras {
             .is_some_and(|c| c.overlays.picture_has_keys(pane))
     }
 
+    /// Whether a view of the macOS app's own has the client's keys, rather
+    /// than the pane it is over or beside.
+    fn app_view_has_keys(ctx: &dyn Ctx, client: ClientId) -> bool {
+        ctx.app_view_shown(client).is_some_and(|(_, keys)| keys)
+    }
+
     /// Whether the pane in front takes `C-w` itself (Vim, the diff, Notes),
     /// or with `vim` false the M-arrows (the diff, Notes), with the sidebar
     /// not holding the focus.
@@ -426,7 +435,8 @@ impl Extras {
         // A picture shown full size over the pane has its keys: the
         // workspace's M-arrows and C-w act, never reaching the program
         // under the picture.
-        if pane.is_some_and(|p| Self::picture_has_keys(ctx, client, p)) {
+        let in_picture = pane.is_some_and(|p| Self::picture_has_keys(ctx, client, p));
+        if in_picture || Self::app_view_has_keys(ctx, client) {
             return false;
         }
         if vim
@@ -738,6 +748,7 @@ impl Extras {
             ctx.press(pane, paste);
         }
         ctx.select_tab(&model.session, tab);
+        ctx.uncover(client, pane);
         ctx.focus_pane(pane);
         // A tab in another session brings this client there, as going to
         // a tab from mission control does.

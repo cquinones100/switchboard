@@ -1,18 +1,26 @@
 import SwiftUI
 import SwitchboardKit
 
-/// A description's Markdown, its Mermaid diagrams as the pictures the server
-/// drew of them.
+/// A description's Markdown, its Mermaid diagrams and its pictures as the
+/// server had them, by their source and their link.
 struct MarkdownView: View {
     @Environment(\.look) private var look
     let text: String
     let diagrams: [Mission.Diagram]
     @ObservedObject var pictures: Pictures
+    /// What its blocks are scrolled to by (`WorkPage.block`), for a text a
+    /// search looks in.
+    var place: String?
+    @Environment(\.sought) private var sought
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            ForEach(Array(MarkdownBlock.parse(text).enumerated()), id: \.offset) { _, block in
-                draw(block)
+            ForEach(Array(MarkdownBlock.parse(text).enumerated()), id: \.offset) { at, block in
+                if let place {
+                    draw(block).id(WorkPage.block(place, at))
+                } else {
+                    draw(block)
+                }
             }
         }
         .font(.system(size: 13)).foregroundStyle(look.text).textSelection(.enabled)
@@ -25,7 +33,17 @@ struct MarkdownView: View {
             interpretedSyntax: .inlineOnlyPreservingWhitespace,
             failurePolicy: .returnPartiallyParsedIfPossible)
         let said = try? AttributedString(markdown: text, options: how)
-        return Text(said ?? AttributedString(text))
+        return Text(marked(said ?? AttributedString(text)))
+    }
+
+    static func linked(_ words: String, to link: String) -> AttributedString {
+        var said = AttributedString(words)
+        said.link = URL(string: link)
+        return said
+    }
+
+    private func marked(_ text: AttributedString) -> AttributedString {
+        text.marking(sought, in: look)
     }
 
     @ViewBuilder private func draw(_ block: MarkdownBlock) -> some View {
@@ -51,7 +69,7 @@ struct MarkdownView: View {
                     .frame(maxWidth: CGFloat(image.width) / 2)
                     .accessibilityLabel("Diagram")
             } else {
-                Text(code).font(.system(size: 11.5, design: .monospaced))
+                Text(marked(AttributedString(code))).font(.system(size: 11.5, design: .monospaced))
                     .fixedSize(horizontal: false, vertical: true).padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(look.list, in: RoundedRectangle(cornerRadius: 6))
@@ -65,6 +83,15 @@ struct MarkdownView: View {
                         }
                     }
                 }
+            }
+        case .picture(let link, let words):
+            if let image = diagram(link) {
+                Image(decorative: image, scale: 1).resizable().interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: CGFloat(image.width) / 2)
+                    .accessibilityLabel("Picture")
+            } else {
+                Text(marked(Self.linked(words, to: link))).fixedSize(horizontal: false, vertical: true)
             }
         case .rule: Divider()
         }

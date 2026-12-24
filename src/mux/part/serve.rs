@@ -150,7 +150,9 @@ macro_rules! forward {
 
 impl Ctx for Server {
     fn side_panel_spare(&self, tab_id: TabId) -> bool {
-        Server::spare_beside(self, tab_id).is_some() && !self.looks_beside(tab_id)
+        Server::spare_beside(self, tab_id).is_some()
+            && !self.looks_beside(tab_id)
+            && !self.app_view_beside(tab_id)
     }
 
     fn parts(&self) -> &Parts {
@@ -191,6 +193,14 @@ impl Ctx for Server {
 
     fn take_pane(&mut self, id: PaneId) -> Option<PaneSlot> {
         self.panes.remove(&id)
+    }
+
+    fn app_view_shown(
+        &self,
+        client: ClientId,
+    ) -> Option<(&crate::mux::native::wire::Viewed, bool)> {
+        let view = self.app_view(client)?;
+        Some((&view.shown, self.app_view_has_keys(client)))
     }
 
     fn clients(&self) -> &BTreeMap<ClientId, Client> {
@@ -667,6 +677,7 @@ impl Ctx for Server {
         fn unprompted_tick();
         fn agent_seen(tab: TabId);
         fn native_later(event: crate::mux::native::notices::Later);
+        fn native_view_drawn(drawn: crate::mux::native::views::Drawn);
         fn ui_event(event: crate::ui::UiEvent);
         fn upgrade_event(event: crate::mux::upgrade::UpgradeEvent);
         fn spawn_pane(
@@ -763,6 +774,17 @@ impl Ctx for Server {
         fn take_out(pane: PaneId) -> Option<TabId>;
         fn tool_beside(client: ClientId, beside: bool);
         fn act(id: ClientId, action: crate::mux::keys::Action);
+        fn open_app_view(
+            client: ClientId,
+            tab: TabId,
+            pane: PaneId,
+            ticket: Option<String>,
+        ) -> bool;
+        fn close_app_view(client: ClientId, tab: TabId, named: Option<&str>) -> bool;
+        fn uncover(client: ClientId, pane: PaneId) -> bool;
+        fn app_views_on_ticket(tab: TabId, ticket: Option<&str>) -> Vec<ClientId>;
+        fn app_view_runs(client: ClientId, offer: &str);
+        fn app_views_read(file: &std::path::Path);
         fn mission_redraw();
         fn open_mission(client: ClientId, how: crate::mission::serve::Opening);
         fn press(pane: PaneId, presses: Vec<crate::agent::screen::Press>);

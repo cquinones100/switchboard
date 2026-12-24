@@ -951,16 +951,20 @@ impl Server {
         if !in_front {
             return;
         }
-        if let Some(view) =
-            self.part::<crate::views::Views>()
-                .marked_in(self, tab, crate::views::PR_VIEW)
+        let is_the_apps = self.app_view_on_current_pr(client, tab);
+        if !is_the_apps
+            && let Some(view) =
+                self.part::<crate::views::Views>()
+                    .marked_in(self, tab, crate::views::PR_VIEW)
         {
             self.kill_pane(view);
             self.with(|p: &mut crate::views::Views, ctx| {
                 p.command(ctx, client, crate::views::commands::PR_VIEW)
             });
         }
-        if let Some(diff) = self.part::<crate::diff::serve::Diff>().here(self, client) {
+        // One under the client's own view stays there, as one parked would.
+        let diff = self.part::<crate::diff::serve::Diff>().here(self, client);
+        if let Some(diff) = diff.filter(|d| !self.is_hidden(client, *d)) {
             self.kill_pane(diff);
             self.with(|p: &mut crate::diff::serve::Diff, ctx| {
                 p.command(ctx, client, crate::diff::commands::DIFF)

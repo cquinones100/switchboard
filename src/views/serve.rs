@@ -97,12 +97,12 @@ const CONVERSATION: &str = "from the conversation";
 
 /// The mission control view in front of a client, as the link, tab and
 /// media commands read it (`Views::in_front`).
-struct InFront {
-    title: String,
-    slack: bool,
-    texts: Vec<crate::mission::view_text::Text>,
+pub(super) struct InFront {
+    pub title: String,
+    pub slack: bool,
+    pub texts: Vec<crate::mission::view_text::Text>,
     /// Its rows, the chosen one first, then newest first.
-    rows: Vec<Item>,
+    pub rows: Vec<Item>,
 }
 
 /// The rows of a list of what a pane shows, each giving its address.
@@ -497,12 +497,22 @@ impl Views {
             return;
         };
         if let Some(open) = self.marked_in(ctx, tab, PR_VIEW) {
-            ctx.kill_pane(open);
+            // One under the client's own view of the ticket comes back.
+            if !ctx.uncover(client, open) {
+                ctx.kill_pane(open);
+            }
+            return;
+        }
+        if ctx.close_app_view(client, tab, Some(commands::PR_VIEW)) {
             return;
         }
         // The work's, never Notes' beside it, which runs in your home.
         let dir = Self::side_dir(ctx, tab, pane);
         let pane = Self::work_pane(ctx, tab, pane);
+        // A branch with no PR has its CI, which only the pane shows.
+        if ctx.open_app_view(client, tab, pane, None) {
+            return;
+        }
         self.open_pr_view(ctx, tab, pane, &dir);
     }
 
@@ -667,7 +677,12 @@ impl Views {
         // Closed as M-w closes a pane: a shell in its place when it is the
         // tab's last, so the tab and the ticket chosen for it stay.
         if let Some(open) = self.marked_in(ctx, tab, TICKET_VIEW) {
-            Self::close_view(ctx, open);
+            if !ctx.uncover(client, open) {
+                Self::close_view(ctx, open);
+            }
+            return;
+        }
+        if ctx.close_app_view(client, tab, Some(commands::TICKET_VIEW)) {
             return;
         }
         // The picker lists the tickets of the repository's source
@@ -695,6 +710,10 @@ impl Views {
         }
         // Beside the work, never in Notes' place.
         let anchor = Self::work_pane(ctx, tab, pane);
+        let is_project = matches!(found, Ticket::Project(_));
+        if !is_project && ctx.open_app_view(client, tab, anchor, Some(found.arg())) {
+            return;
+        }
         self.open_ticket_view(ctx, anchor, found);
     }
 
@@ -893,6 +912,11 @@ impl Views {
                                 }
                             }
                         }
+                        // The macOS app's own shows no project.
+                        let is_project = matches!(chosen, Some(Ticket::Project(_)));
+                        let arg = chosen.as_ref().filter(|_| !is_project).map(Ticket::arg);
+                        let in_app = server.app_views_on_ticket(tab, arg.as_deref());
+                        let open = open || is_project && in_app.contains(&client);
                         if !parked.is_empty() {
                             let again = chosen.clone().or_else(|| {
                                 let dir = server.tab_path(tab)?.to_path_buf();
@@ -940,9 +964,11 @@ impl Views {
                         let replaced = was_open.is_some_and(|v| server.panes().contains_key(&v));
                         match pane {
                             Some(pane) if !replaced && (open || was_open.is_some()) => {
-                                server.with(|this: &mut crate::views::Views, ctx| {
-                                    this.open_ticket_view(ctx, pane, chosen)
-                                });
+                                if arg.is_none() || !server.open_app_view(client, tab, pane, arg) {
+                                    server.with(|this: &mut crate::views::Views, ctx| {
+                                        this.open_ticket_view(ctx, pane, chosen)
+                                    });
+                                }
                             }
                             _ => server.say(
                                 Some(client),
@@ -1167,12 +1193,14 @@ impl Views {
             let arg = ctx.pane(view)?.opts.get(TICKET_ID)?;
             Ticket::parse(arg).filter(|t| t.source().is_on())
         };
+        let (of_the_app, has_keys) = Self::ticket_of_the_app(ctx, client);
         // A link view reading a ticket opens the link it reads, in the
         // workspace it names.
         let link_view = ctx
             .pane(pane)
             .is_some_and(|s| s.opts.get(LINK_VIEW).is_some_and(|v| v == "1"));
         if link_view
+            && !has_keys
             && shown_in(pane).is_some()
             && let Some(url) = ctx.pane(pane).and_then(|s| s.opts.get(LINK_URL)).cloned()
         {
@@ -1182,7 +1210,8 @@ impl Views {
         // The tab's ticket view counts only while it is on screen: a
         // zoomed tab shows its pane in front alone.
         let zoomed = ctx.tab(tab).is_some_and(|t| t.zoomed);
-        let shown = shown_in(pane).or_else(|| {
+        let focused = shown_in(pane).filter(|_| !has_keys);
+        let shown = focused.or(of_the_app).or_else(|| {
             Self::ticket_views_shown(ctx, tab)
                 .into_iter()
                 .filter(|_| !zoomed)
@@ -1416,6 +1445,7 @@ impl Views {
             .into_iter()
             .find(|p| ctx.runs_claude(*p));
         if let Some(pane) = claude {
+            ctx.close_app_view(client, tab, None);
             for _ in 0..ctx.panes().len() {
                 match ctx.in_front_of(pane).filter(|_| ctx.parked(pane)) {
                     Some(tool) => ctx.kill_pane(tool),
@@ -1876,14 +1906,18 @@ impl Views {
 
     /// The mission control view in front of `client`, when one after the
     /// tabs is: what it shows as text (`mission::view_text`), its chosen
-    /// row's Slack thread after the row, and its rows in that order.
+    /// row's Slack thread after the row, and its rows in that order. With
+    /// mission control closed, the client's own view of a PR or a ticket.
     fn in_front(ctx: &mut dyn Ctx, client: ClientId) -> Option<InFront> {
         let (view, chosen) = match ctx.clients().get(&client)?.overlays.mission() {
             Some(m) => (
                 m.current()?.clone(),
                 m.chosen_item().map(|_| m.cursor as usize),
             ),
-            None => ctx.own_view_shown(client)?,
+            None => match ctx.own_view_shown(client) {
+                Some(shown) => shown,
+                None => return Self::app_view_in_front(ctx, client),
+            },
         };
         let beside = chosen
             .and_then(|at| view.data.items.get(at))

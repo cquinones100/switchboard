@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::action::{Action, Choice, Job, Offer};
 use crate::grid::Grid;
+use crate::whole::{PrAbout, TicketAbout};
 use crate::{
     ItemId, Millis, NoteId, NotificationId, PaneId, PictureId, PrId, PromptId, TabId, TicketId,
     ViewId,
@@ -444,12 +445,17 @@ pub struct WholePr {
     pub checks: Vec<Check>,
     /// Its description, in Markdown.
     pub text: Option<String>,
+    /// None until it has been read whole, and for a phone.
+    pub about: Option<PrAbout>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Check {
     pub name: String,
     pub state: CheckState,
+    /// Whether it has to pass before the PR can merge, none when that isn't
+    /// known.
+    pub required: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -486,6 +492,8 @@ pub struct WholeTicket {
     pub ticket: Ticket,
     /// Its text, in Markdown, none until it has been read.
     pub text: Option<String>,
+    /// None until it has been read, for a project, and for a phone.
+    pub about: Option<TicketAbout>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

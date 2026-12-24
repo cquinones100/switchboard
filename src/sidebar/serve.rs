@@ -3186,6 +3186,10 @@ impl Server {
                     };
                     // The tab's pane first, so switching sessions lands on
                     // it rather than on whatever was last focused there.
+                    if let Some(pane) = tab.claude_pane {
+                        // To answer it, so nothing of the app's stays over it.
+                        self.uncover(client, pane);
+                    }
                     if let Some(pane) = tab.claude_pane.or(tab.active) {
                         self.focus_pane(pane);
                     }
@@ -3229,6 +3233,9 @@ impl Server {
                 let Some(tab) = all.iter().find(|m| m.id == idle[i]) else {
                     return;
                 };
+                if let Some(pane) = tab.claude_pane {
+                    self.uncover(client, pane);
+                }
                 if let Some(pane) = tab.claude_pane.or(tab.active) {
                     self.focus_pane(pane);
                 }

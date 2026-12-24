@@ -74,6 +74,8 @@ public final class Connection {
         if isOver { return }
         switch message {
         case .hello(let version) where version == Wire.version:
+            // Another is the next build's, after an upgrade in place.
+            if isGreeted { receive(message) }
             isGreeted = true
         case .hello(let version):
             finish(.otherVersion(version, speaks: Wire.version))

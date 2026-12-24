@@ -102,18 +102,113 @@
         "checks": [
           {
             "name": "test",
-            "state": "failed"
+            "state": "failed",
+            "required": true
           },
           {
             "name": "lint",
-            "state": "passed"
+            "state": "passed",
+            "required": null
           },
           {
             "name": "build",
-            "state": "running"
+            "state": "running",
+            "required": false
           }
         ],
-        "text": "Retry a failed webhook up to **five** times."
+        "text": "Retry a failed webhook up to **five** times.",
+        "about": {
+          "by": {
+            "name": "priya",
+            "is_bot": false
+          },
+          "opened": 1789990000000,
+          "base": "main",
+          "head": "retry-webhooks",
+          "commits": 3,
+          "added": 139,
+          "removed": 18,
+          "merge": {
+            "state": "blocked",
+            "line": "Blocked",
+            "said": "Not ready: blocked by a required review or check.",
+            "reasons": [
+              "no conflicts",
+              "changes requested"
+            ],
+            "checks_fail": true,
+            "conflicts": false
+          },
+          "checks": {
+            "passed": 11,
+            "failed": 2,
+            "running": 0
+          },
+          "comments": [
+            {
+              "id": "https://github.com/acme/web/pull/41#issuecomment-1",
+              "by": {
+                "name": "ci-notes",
+                "is_bot": true
+              },
+              "by_author": false,
+              "at": 1789993000000,
+              "text": "The preview is up.",
+              "url": "https://github.com/acme/web/pull/41#issuecomment-1",
+              "place": null,
+              "replies": [],
+              "replies_in_all": 0
+            }
+          ],
+          "threads": [
+            {
+              "id": "https://github.com/acme/web/pull/41#discussion_r1",
+              "by": {
+                "name": "sam",
+                "is_bot": false
+              },
+              "by_author": false,
+              "at": 1789995000000,
+              "text": "Why **five**?",
+              "url": "https://github.com/acme/web/pull/41#discussion_r1",
+              "place": {
+                "path": "src/webhooks.rs",
+                "line": 21,
+                "code": "+    const TRIES: u32 = 5;"
+              },
+              "replies": [
+                {
+                  "by": {
+                    "name": "priya",
+                    "is_bot": false
+                  },
+                  "at": 1789996000000,
+                  "text": "It is what the docs say."
+                }
+              ],
+              "replies_in_all": 2
+            }
+          ],
+          "threads_left": 0,
+          "reviewers": [
+            {
+              "name": "sam",
+              "said": "changes_asked"
+            },
+            {
+              "name": "jo",
+              "said": "requested"
+            }
+          ],
+          "files": [
+            {
+              "path": "src/webhooks.rs",
+              "added": 120,
+              "removed": 18
+            }
+          ],
+          "files_in_all": 2
+        }
       }
     }
   },
@@ -135,7 +230,84 @@
             "failed": null
           }
         },
-        "text": "A webhook that fails once is lost."
+        "text": "A webhook that fails once is lost.",
+        "about": {
+          "by": {
+            "name": "Priya",
+            "is_bot": false
+          },
+          "opened": 1789900000000,
+          "assignees": [
+            "Sam"
+          ],
+          "priority": "High",
+          "estimate": "3",
+          "labels": [
+            "webhooks",
+            "backend"
+          ],
+          "project": "Delivery",
+          "cycle": "Cycle 7",
+          "milestone": null,
+          "parent": {
+            "name": "ABC-100",
+            "title": "Deliver every event",
+            "url": "https://linear.app/acme/issue/ABC-100",
+            "line": "In Progress",
+            "state": "working"
+          },
+          "sub_issues": [
+            {
+              "name": "ABC-122",
+              "title": "Log each try",
+              "url": "https://linear.app/acme/issue/ABC-122",
+              "line": "Done",
+              "state": "done"
+            }
+          ],
+          "related": [
+            {
+              "how": "blocks",
+              "ticket": {
+                "name": "ABC-130",
+                "title": "Tell the owner",
+                "url": "https://linear.app/acme/issue/ABC-130",
+                "line": "Todo",
+                "state": "open"
+              }
+            }
+          ],
+          "prs": [
+            {
+              "number": 41,
+              "title": "Retry a failed webhook",
+              "url": "https://github.com/acme/web/pull/41",
+              "state": "open"
+            }
+          ],
+          "links": [
+            {
+              "title": "The report",
+              "url": "https://example.com/report"
+            }
+          ],
+          "comments": [
+            {
+              "id": "c1",
+              "by": {
+                "name": null,
+                "is_bot": false
+              },
+              "by_author": false,
+              "at": null,
+              "text": "How often?",
+              "url": null,
+              "place": null,
+              "replies": [],
+              "replies_in_all": 0
+            }
+          ]
+        }
       }
     }
   },

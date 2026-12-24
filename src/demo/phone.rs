@@ -1118,10 +1118,10 @@ fn just_read() -> is::Read {
 pub fn prs() -> Vec<is::WholePr> {
     let whole = with(made_up_pr).map(|(facts, copy)| {
         let read = tab_views::read_pr(Some(&facts), None);
-        let checks = tab_views::checks_named(&read, Some(&copy)).into_iter();
         is::WholePr {
             pr: making::pr_of(pr_id(&facts).0, &read, true, just_read()),
-            checks: checks.map(making::check_of).collect(),
+            checks: crate::views::whole::checks(&copy),
+            about: None,
             text: copy["body"].as_str().map(str::to_string),
         }
     });

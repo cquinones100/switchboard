@@ -411,6 +411,7 @@ impl Notes {
         } else {
             self.beside(ctx, Some(client), pane);
         }
+        ctx.uncover(client, pane);
         ctx.focus_pane(pane);
     }
 }

@@ -718,9 +718,6 @@ impl Server {
     /// `MissionEvent::Diagram`, one Chrome at a time.
     fn mission_diagrams(&mut self, client: ClientId) {
         use std::hash::{Hash, Hasher};
-        /// Held by the one task drawing, since each diagram is a run of
-        /// Chrome.
-        static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let light = crate::status::theme::light();
         let Some(m) = self.mission_mut(client) else {
             return;
@@ -749,14 +746,18 @@ impl Server {
         let width = super::render::ABOUT_COLS as u32 * super::diagrams::WIDEST_CELL;
         let tx = self.tx.clone();
         tokio::task::spawn_blocking(move || {
-            let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-            crate::views::pictures::draw_diagrams(&sources, light, |source, drawn| {
-                let _ = tx.send(Event::to::<MissionState>(MissionEvent::Diagram {
-                    source: source.to_string(),
-                    light,
-                    image: drawn.map(|img| super::diagrams::fitted(img, width)),
-                }));
-            });
+            crate::views::pictures::draw_diagrams(
+                &sources,
+                light,
+                || true,
+                |source, drawn| {
+                    let _ = tx.send(Event::to::<MissionState>(MissionEvent::Diagram {
+                        source: source.to_string(),
+                        light,
+                        image: drawn.map(|img| super::diagrams::fitted(img, width)),
+                    }));
+                },
+            );
         });
     }
 
@@ -3922,7 +3923,7 @@ impl Server {
         if let Some(s) = &session {
             self.sidebar_unfold_to(s, tab);
         }
-        self.focus_pane(pane);
+        self.focus_tab_on(pane);
         if let Some(s) = session
             && self.clients.get(&client).is_some_and(|c| c.session != s)
         {
@@ -3953,6 +3954,7 @@ impl Server {
             exit_at_bottom: false,
             search: Some((pattern, false)),
         });
+        self.uncover(client, pane);
         self.focus_pane(pane);
         self.dirty_tab(tab);
     }

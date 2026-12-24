@@ -455,6 +455,13 @@ impl Ticket {
         }
     }
 
+    /// Whether its view gets the pictures its text links to: not an issue's
+    /// or a project's, whose words may be anyone's, so an image in them would
+    /// tell its author's server when they are read.
+    pub fn fetches_pictures(&self) -> bool {
+        matches!(self, Ticket::Linear(_))
+    }
+
     /// Whether a tab started for it keeps its directory's name until its
     /// title is known, never taking the PR's: an issue's, which is known
     /// to be one, while a Linear ID read from a branch may be none.

@@ -249,12 +249,14 @@ impl Made {
                 pr: made_up::prs()
                     .into_iter()
                     .find(|w| w.pr.id == *pr)
+                    .map(Box::new)
                     .ok_or(gone)?,
             },
             Wanted::Ticket { ticket } => Reply::Ticket {
                 ticket: made_up::tickets()
                     .into_iter()
                     .find(|w| w.ticket.id == *ticket)
+                    .map(Box::new)
                     .ok_or(gone)?,
             },
             Wanted::Note { note } => Reply::Note {

@@ -438,18 +438,21 @@ impl Server {
     }
 
     /// Sends a client a picture whole, by the key made of its pixels, and
-    /// gives the key it is known by there.
+    /// gives the key it is known by there. A large one is made smaller off
+    /// the task and sent as it is asked for again, by the next draw, unless
+    /// `at_once`, for one already small that nothing asks for twice.
     pub(super) fn send_picture(
         &mut self,
         id: ClientId,
         content: u64,
         pixels: &Arc<RgbaImage>,
+        at_once: bool,
     ) -> u64 {
         let shown = Shown {
             key: key_of(("whole", content)),
             of: (0, 0),
             make: Make::Given(pixels.clone()),
-            at_once: false,
+            at_once,
         };
         self.with(|this: &mut NativeClients, ctx| this.pictures.send(ctx, id, &shown));
         shown.key

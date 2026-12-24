@@ -16,6 +16,8 @@ struct Look: Equatable {
     var accent: Color { named(6) }
     var yellow: Color { named(3) }
     var red: Color { named(1) }
+    var green: Color { named(2) }
+    var purple: Color { named(5) }
     /// Text on the accent.
     var onAccent: Color { theme.isLight ? .white : Color(theme.background) }
     var window: Color { Color(theme.background) }
@@ -71,6 +73,30 @@ extension EnvironmentValues {
     var namesKeys: Bool {
         get { self[NamesKeysKey.self] }
         set { self[NamesKeysKey.self] = newValue }
+    }
+}
+
+private struct SoughtKey: EnvironmentKey { static let defaultValue = "" }
+
+extension EnvironmentValues {
+    /// The words a search is looking for.
+    var sought: String {
+        get { self[SoughtKey.self] }
+        set { self[SoughtKey.self] = newValue }
+    }
+}
+
+extension AttributedString {
+    /// With each place it says `words` marked, whatever their case.
+    func marking(_ words: String, in look: Look) -> AttributedString {
+        if words.isEmpty { return self }
+        var marked = self
+        var from = marked.startIndex
+        while let at = marked[from...].range(of: words, options: [.caseInsensitive, .diacriticInsensitive]) {
+            marked[at].backgroundColor = look.yellow.opacity(0.4)
+            from = at.upperBound
+        }
+        return marked
     }
 }
 

@@ -322,6 +322,13 @@ impl Server {
         self.redraw_everywhere();
     }
 
+    /// What the Tickets lookup last said of a ticket, for a view of it to
+    /// follow.
+    pub(crate) fn ticket_known(&self, id: &str) -> Option<String> {
+        let issues = self.part::<Sources>().kept.ticket_issues.iter().flatten();
+        ticket_known(issues, id)
+    }
+
     /// Tells each open PR and ticket view what the lookups know of its PR
     /// (the tab's facts) or its ticket (the Tickets lookup's copy: its
     /// state and when it was last changed), as a word that changes when
@@ -349,11 +356,8 @@ impl Server {
                     .and_then(|pr| serde_json::to_string(pr).ok());
                 (crate::views::PR_VIEW, known)
             } else if slot.opts.contains_key(crate::views::TICKET_ID) {
-                let issues = self.part::<Sources>().kept.ticket_issues.iter().flatten();
-                let known = slot
-                    .opts
-                    .get(crate::views::TICKET_ID)
-                    .and_then(|id| ticket_known(issues, id));
+                let id = slot.opts.get(crate::views::TICKET_ID);
+                let known = id.and_then(|id| self.ticket_known(id));
                 (crate::views::TICKET_VIEW, known)
             } else {
                 continue;
@@ -379,6 +383,7 @@ impl Server {
             }
         }
         self.part_mut::<Sources>().kept.views_seen = seen;
+        self.app_views_follow(answered);
     }
 
     /// The Inbox's items as notifications, those dismissed there left out,

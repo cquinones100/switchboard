@@ -23,19 +23,20 @@ use super::state::Now;
 use super::{ConnectionId, Frontends, FrontendsEvent, Later};
 use crate::facts::{PrFacts, PrState};
 use crate::items::Item;
+use crate::mission::view_text::Text;
 use crate::mux::TabId;
 use crate::mux::part::Ctx;
 use crate::mux::server::{Event, Server};
-use crate::remote::shown::Shown;
+use crate::remote::shown::{Shown, Why};
 use crate::remote::tab_reads::Doc;
 use crate::remote::tab_views::tab_views_on;
 use crate::remote::tab_views::{self, PrRead};
 use crate::settings::{self, Key};
 use crate::sources;
 use crate::tabs::prs::TabPr;
-use crate::tickets::{Standing, Ticket};
-use crate::ui::kit::Mark;
+use crate::tickets::Ticket;
 use crate::util;
+use crate::views::whole;
 
 /// How often the notes' files are looked at again.
 const NOTES_EVERY: Duration = Duration::from_secs(2);
@@ -57,6 +58,9 @@ pub(super) struct NotesRead {
     files: HashMap<String, PathBuf>,
     /// A ticket as it was last read whole, for its line in the list.
     tickets: HashMap<wire::TicketId, is::Ticket>,
+    /// What is written in a PR or a ticket an app's own view shows, as it was
+    /// last read whole, for the commands that list what is in front.
+    texts: HashMap<String, Vec<Text>>,
     /// The tickets whose files are being taken again.
     taking: HashSet<String>,
 }
@@ -160,15 +164,14 @@ pub(crate) fn ticket_of(ticket: &Ticket, copy: Option<&Value>, read: is::Read) -
             title: text("title").or_else(|| text("name")).unwrap_or_default(),
             url: said.url,
             line: line.unwrap_or_default(),
-            state: standing.map(|s| match s {
-                Standing::Open => is::TicketState::Open,
-                Standing::Working => is::TicketState::Working,
-                Standing::Done => is::TicketState::Done,
-                Standing::Dropped => is::TicketState::Dropped,
-            }),
+            state: standing.map(whole::state_of),
             read,
         },
-        text: said.body.or_else(|| is_read.then(String::new)),
+        text: said
+            .body
+            .map(|t| whole::ticket_text(ticket, t))
+            .or_else(|| is_read.then(String::new)),
+        about: None,
     }
 }
 
@@ -229,17 +232,6 @@ fn read_notes(notes: Vec<String>, was: &HashMap<String, NoteRead>) -> HashMap<St
     notes.into_iter().map(read).collect()
 }
 
-pub(crate) fn check_of((mark, name): (Mark, String)) -> is::Check {
-    is::Check {
-        name,
-        state: match mark {
-            Mark::Failed => is::CheckState::Failed,
-            Mark::Pending => is::CheckState::Running,
-            _ => is::CheckState::Passed,
-        },
-    }
-}
-
 /// A PR as the PR board has it.
 fn board_read(item: &Item, number: u64) -> PrRead {
     let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
@@ -294,6 +286,25 @@ fn read_from(
     let _ = tx.send(Event::to::<Frontends>(FrontendsEvent::Later(keep)));
 }
 
+/// Keeps what is written in what an app's view shows, and nothing else's.
+fn texts_from(tx: &tokio::sync::mpsc::UnboundedSender<Event>, id: &str, texts: Vec<Text>) {
+    let id = id.to_string();
+    let keep = Later(Box::new(move |server: &mut Server| {
+        let mut held = std::mem::take(&mut server.part_mut::<Frontends>().notes.texts);
+        held.insert(id, texts);
+        held.retain(|id, _| server.is_in_an_app_view(id));
+        server.part_mut::<Frontends>().notes.texts = held;
+    }));
+    let _ = tx.send(Event::to::<Frontends>(FrontendsEvent::Later(keep)));
+}
+
+impl Frontends {
+    /// What is written in a PR or a ticket an app's own view shows.
+    pub(crate) fn texts_of(&self, id: &str) -> &[Text] {
+        self.notes.texts.get(id).map_or(&[], Vec::as_slice)
+    }
+}
+
 impl Server {
     // ── What a tab is on ────────────────────────────────────────────────────
 
@@ -309,6 +320,12 @@ impl Server {
         let named = Shown::pr_facts(self, tab, &pr)
             .and_then(|f| TabPr::parse(&format!("{}#{}", f.repo, f.number)));
         Some(named.unwrap_or(pr))
+    }
+
+    /// The PR a frontend on the computer shows for a tab.
+    pub(in crate::mux) fn frontend_pr_of(&self, tab: TabId) -> Option<wire::PrId> {
+        self.pr_of_tab(Audience::Full, tab)
+            .map(|pr| wire::PrId(pr.key()))
     }
 
     pub(super) fn ticket_of_tab(&self, audience: Audience, tab: TabId) -> Option<Ticket> {
@@ -336,9 +353,45 @@ impl Server {
 
     /// When a PR or a ticket read whole was read, and whether it is being
     /// read again.
-    fn read_now(&self, id: &str) -> Option<is::Read> {
+    pub(in crate::mux) fn read_now(&self, id: &str) -> Option<is::Read> {
         let file = self.part::<Frontends>().notes.files.get(id)?;
         Some(read_of(&self.part::<Shown>().read_said(file)))
+    }
+
+    /// Whether this is the file a PR or a ticket is read whole into.
+    pub(in crate::mux) fn is_read_into(&self, id: &str, file: &Path) -> bool {
+        let files = &self.part::<Frontends>().notes.files;
+        files.get(id).is_some_and(|its| its == file)
+    }
+
+    /// `read_again` for a frontend on the computer.
+    pub(in crate::mux) fn frontend_reads_again(
+        &mut self,
+        on: &Target,
+        why: Why,
+    ) -> Result<(), String> {
+        self.read_again(Audience::Full, on, why)
+    }
+
+    /// `frontend_reads_again` once what runs now is done, for what a part
+    /// asks for as it runs, which the finding of its tab may ask in turn.
+    pub(in crate::mux) fn frontend_reads_soon(&self, on: Target) {
+        let read = Later(Box::new(move |server: &mut Server| {
+            // Refused (its service off, it went), it stays as last read.
+            let _ = server.frontend_reads_again(&on, Why::Asked);
+        }));
+        let event = Event::to::<Frontends>(FrontendsEvent::Later(read));
+        let _ = self.tx.send(event);
+    }
+
+    /// Whether the last read of a PR or a ticket whole failed.
+    pub(in crate::mux) fn last_read_failed(&self, on: &Target) -> bool {
+        let id = match on {
+            Target::Pr { pr } => &pr.0,
+            Target::Ticket { ticket } => &ticket.0,
+            _ => return false,
+        };
+        self.read_now(id).is_some_and(|r| r.failed.is_some())
     }
 
     // ── The lists ───────────────────────────────────────────────────────────
@@ -526,7 +579,8 @@ impl Server {
             });
         }
         let listed = self.prs_part(audience, &mut Now::default());
-        let is_listed = listed.iter().any(|p| p.id == *id);
+        let is_listed = listed.iter().any(|p| p.id == *id)
+            || audience == Audience::Full && self.is_in_an_app_view(&id.0);
         let pr = TabPr::parse(&id.0).filter(|_| is_listed);
         let pr = pr.ok_or("That PR isn't one of yours or a tab's.")?;
         let repo = pr.repo.clone();
@@ -539,7 +593,8 @@ impl Server {
 
     fn ticket_seen(&mut self, audience: Audience, id: &wire::TicketId) -> Result<Ticket, String> {
         let listed = self.tickets_part(audience, &mut Now::default());
-        let is_listed = listed.iter().any(|t| t.id == *id);
+        let is_listed = listed.iter().any(|t| t.id == *id)
+            || audience == Audience::Full && self.is_in_an_app_view(&id.0);
         Ticket::parse(&id.0)
             .filter(|_| is_listed)
             .ok_or_else(|| "That ticket isn't one of yours or a tab's.".into())
@@ -575,7 +630,7 @@ impl Server {
         let url = url.cloned().unwrap_or_default();
         let body = self.pr_body_held(&url);
         let facts_at = self.part::<sources::Sources>().pr_read_at(&url);
-        let reader = self.part::<Shown>().reader(self, false);
+        let reader = self.part::<Shown>().reader(self, Why::Shown);
         let (tx, id) = (self.tx.clone(), id.0.clone());
         self.frontend_reads(to, request, move || {
             let file = doc.as_ref().and_then(Doc::file);
@@ -597,14 +652,24 @@ impl Server {
             let board = board.filter(|_| !is_read);
             let known = is_read || board.is_some();
             let said = board.unwrap_or_else(|| tab_views::read_pr(facts.as_ref(), copy.as_ref()));
-            let checks = tab_views::checks_named(&said, copy.as_ref());
+            // A view that names them has the copy's though a lookup has
+            // counted others since, until it is read again.
+            let agrees = audience == Audience::Full
+                || !tab_views::checks_named(&said, copy.as_ref()).is_empty();
+            let checks = copy.as_ref().filter(|_| agrees).map(whole::checks);
+            let about = copy.as_ref().filter(|_| audience == Audience::Full);
             let text = copy.as_ref().and_then(|c| c["body"].as_str());
+            let whole = is::WholePr {
+                text: text.map(str::to_string).or(body),
+                checks: checks.unwrap_or_default(),
+                about: about.map(whole::pr_about),
+                pr: pr_of(id.clone(), &said, known, read),
+            };
+            if whole.about.is_some() {
+                texts_from(&tx, &id, whole::pr_texts(&whole));
+            }
             Ok(Reply::Pr {
-                pr: is::WholePr {
-                    text: text.map(str::to_string).or(body),
-                    checks: checks.into_iter().map(check_of).collect(),
-                    pr: pr_of(id, &said, known, read),
-                },
+                pr: Box::new(whole),
             })
         });
         Ok(None)
@@ -619,20 +684,32 @@ impl Server {
     ) -> Result<Option<Reply>, String> {
         let ticket = self.ticket_seen(audience, id)?;
         let held = self.ticket_held(&ticket.short()).cloned();
-        let reader = self.part::<Shown>().reader(self, false);
+        let reader = self.part::<Shown>().reader(self, Why::Shown);
         let tx = self.tx.clone();
         self.frontend_reads(to, request, move || {
             let file = ticket.cache_file();
             let mut read = read_of(&reader.read(Doc::Ticket(ticket.clone()), &file));
-            let file_copy = util::read_json(&file);
-            let copy = tab_views::newer(held, file_copy.clone());
+            let whole_copy = util::read_json(&file);
+            // What the Tickets view holds has none of it.
+            let about = whole_copy.as_ref().filter(|_| audience == Audience::Full);
+            let about = about.and_then(|c| whole::ticket_about(&ticket, c));
+            let copy = tab_views::newer(held, whole_copy.clone());
             // The time is the file's, which isn't the copy given.
-            if copy != file_copy {
+            if copy != whole_copy {
                 read.at = None;
             }
-            let whole = ticket_of(&ticket, copy.as_ref(), read);
+            let whole = is::WholeTicket {
+                about,
+                ..ticket_of(&ticket, copy.as_ref(), read)
+            };
             read_from(&tx, &ticket.arg(), &file, Some(whole.ticket.clone()));
-            Ok(Reply::Ticket { ticket: whole })
+            if let Some(about) = &whole.about {
+                let texts = whole::ticket_texts(whole.text.as_deref(), about);
+                texts_from(&tx, &ticket.arg(), texts);
+            }
+            Ok(Reply::Ticket {
+                ticket: Box::new(whole),
+            })
         });
         Ok(None)
     }
@@ -737,9 +814,14 @@ impl Server {
     }
 
     /// A PR or a ticket read again now, its list saying how that goes.
-    pub(super) fn read_again(&mut self, audience: Audience, on: &Target) -> Result<(), String> {
+    pub(super) fn read_again(
+        &mut self,
+        audience: Audience,
+        on: &Target,
+        why: Why,
+    ) -> Result<(), String> {
         let (id, doc) = self.read_again_by(audience, on)?;
-        let reader = self.part::<Shown>().reader(self, true);
+        let reader = self.part::<Shown>().reader(self, why);
         let tx = self.tx.clone();
         // Finding a branch's file reads git's own.
         tokio::task::spawn_blocking(move || {

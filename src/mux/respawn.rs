@@ -320,6 +320,7 @@ impl Server {
                 t.opts.remove(*name);
             }
         }
+        self.app_views_on_ticket(tab, None);
         let views: Vec<PaneId> = crate::views::Views::ticket_views_shown(self, tab)
             .into_iter()
             .filter(|v| *v != keep)

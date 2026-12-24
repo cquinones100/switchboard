@@ -58,7 +58,9 @@ pub fn by_you(ctx: &mut dyn Ctx, client: ClientId, toggle: bool) {
         return;
     };
     if toggle && let Some(view) = open_in(ctx, tab) {
-        crate::views::Views::close_view(ctx, view);
+        if !ctx.uncover(client, view) {
+            crate::views::Views::close_view(ctx, view);
+        }
         return;
     }
     let dir = ctx.view_dir(tab, pane).resolve();
@@ -109,6 +111,9 @@ pub fn open(
             mark(ctx, old);
         }
         if opening == Opening::ByYou {
+            if let Some(client) = client {
+                ctx.uncover(client, old);
+            }
             ctx.focus_pane(old);
         }
         return Ok(());

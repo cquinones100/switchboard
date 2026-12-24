@@ -196,6 +196,9 @@ impl Code {
                 if let Some(slot) = ctx.pane_mut(view) {
                     slot.opts.insert(CODE_VIEW.into(), "1".into());
                 }
+                if let Some(client) = client {
+                    ctx.uncover(client, view);
+                }
                 ctx.focus_pane(view);
             }
             Err(e) => ctx.say(client, &format!("Couldn't open the file: {e:#}")),
@@ -229,6 +232,7 @@ impl Code {
                     if let Some(slot) = ctx.pane_mut(old) {
                         slot.opts.insert(CODE_VIEW.into(), "1".into());
                     }
+                    ctx.uncover(client, old);
                     ctx.focus_pane(old);
                 }
                 Err(e) => ctx.say(Some(client), &format!("Couldn't open the file: {e:#}")),

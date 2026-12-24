@@ -36,6 +36,8 @@ pub struct InFront {
     tab: Option<TabId>,
     pane: Option<PaneId>,
     app: Option<(Front, PathBuf)>,
+    /// The client's own view, and what it offers.
+    view: Option<palette::Answered>,
 }
 
 /// The menu bar a native client holds.
@@ -85,11 +87,12 @@ impl Server {
             }
         }
         // At once without the app's, which come as it answers.
-        self.send_native_commands(id, None);
+        self.send_native_commands(id, self.app_view_answer(id));
         self.ask_native_commands(id, TRIES);
     }
 
     fn native_in_front(&mut self, id: ClientId) -> InFront {
+        let view = self.app_view_answer(id);
         InFront {
             tab: self
                 .clients
@@ -97,7 +100,12 @@ impl Server {
                 .and_then(|c| self.session(&c.session))
                 .map(|s| s.current),
             pane: self.current_pane(id),
-            app: self.app_in_front(id),
+            // Its own view is over the app, or has the keys instead.
+            app: match view {
+                Some(_) => None,
+                None => self.app_in_front(id),
+            },
+            view,
         }
     }
 
@@ -106,7 +114,7 @@ impl Server {
     pub(super) fn ask_native_commands(&mut self, id: ClientId, tries: u32) {
         let asked_for = self.native_in_front(id);
         let Some((app, socket)) = asked_for.app.clone() else {
-            self.send_native_commands(id, None);
+            self.send_native_commands(id, asked_for.view);
             return;
         };
         let ask = move || {
@@ -150,7 +158,14 @@ impl Server {
             return;
         }
         let commands = self.commands_for(id, front.as_ref());
-        let list = listed(&commands, &Pressed::new(&self.bindings, Meta::chosen()));
+        let mut list = listed(&commands, &Pressed::new(&self.bindings, Meta::chosen()));
+        // The client's own view is no app the core protocol runs these in.
+        let is_views = front
+            .as_ref()
+            .is_some_and(|(_, _, s)| s.as_os_str().is_empty());
+        for command in list.iter_mut().filter(|_| is_views) {
+            command.in_app = None;
+        }
         let Some(c) = self.clients.get_mut(&id) else {
             return;
         };
@@ -164,7 +179,7 @@ impl Server {
             n.menu.sent = Some(list.clone());
             let _ = c.tx.send(ServerMsg::Native(ToNative::Commands(list)));
         }
-        if let Some((front, pane)) = front.zip(self.current_pane(id)) {
+        if let Some((front, pane)) = front.filter(|_| !is_views).zip(self.current_pane(id)) {
             self.frontend_app_offers(pane, &front);
         }
     }

@@ -152,7 +152,9 @@ impl Diff {
                 .is_some_and(|c| c == LAZYGIT)
         });
         if let Some(lazygit) = self.tool_here(ctx, client, LAZYGIT).or(by_hand) {
-            if let Some(slot) = ctx.pane_mut(lazygit) {
+            if !ctx.uncover(client, lazygit)
+                && let Some(slot) = ctx.pane_mut(lazygit)
+            {
                 let _ = slot.pane.write(b"\x03");
             }
             return;
@@ -219,7 +221,8 @@ impl Diff {
     /// sidebar's `d` and `L` do once at the tab.
     pub fn tool_in_front(&mut self, ctx: &mut dyn Ctx, client: ClientId, lazygit: bool) {
         let name = if lazygit { LAZYGIT } else { TOOL };
-        if self.tool_here(ctx, client, name).is_some() {
+        if let Some(tool) = self.tool_here(ctx, client, name) {
+            ctx.uncover(client, tool);
             return;
         }
         if lazygit {
@@ -269,7 +272,10 @@ impl Diff {
     /// as M-v does, on the pane's directory.
     fn toggle_diff(&mut self, ctx: &mut dyn Ctx, client: ClientId, working: bool) {
         if let Some(diff) = self.here(ctx, client) {
-            ctx.kill_pane(diff);
+            // One under the client's own view of a PR or a ticket comes back.
+            if !ctx.uncover(client, diff) {
+                ctx.kill_pane(diff);
+            }
             return;
         }
         let Some(focused) = ctx.current_pane(client) else {

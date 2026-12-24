@@ -21,6 +21,10 @@ public struct KeyTable: Decodable, Equatable {
     public let edges: [Key: Int]
     /// What opens the palette, which no command is.
     public let palette: Shortcut
+    /// The bound keys that aren't `M-`'s, and those of them whose next key
+    /// is the workspace's too, whatever it is.
+    public let plain: Set<Key>
+    public let starts: Set<Key>
 
     /// The keys something is run by, as they are pressed.
     public struct Shortcut: Decodable, Equatable {
@@ -31,7 +35,7 @@ public struct KeyTable: Decodable, Equatable {
         public let written: String
     }
 
-    private enum Name: String, CodingKey { case meta, kept, bound, edges, palette }
+    private enum Name: String, CodingKey { case meta, kept, bound, edges, palette, plain, starts }
 
     private struct Edge: Decodable {
         let key: Key
@@ -45,6 +49,9 @@ public struct KeyTable: Decodable, Equatable {
         kept = Set(try table.decode([Key].self, forKey: .kept))
         let edges = try table.decode([Edge].self, forKey: .edges)
         self.edges = Dictionary(edges.map { ($0.key, $0.columns) }) { first, _ in first }
+        // None from a server a version behind, whose hello is yet to come.
+        plain = Set(try table.decodeIfPresent([Key].self, forKey: .plain) ?? [])
+        starts = Set(try table.decodeIfPresent([Key].self, forKey: .starts) ?? [])
         let pairs = try table.decode([[Key]].self, forKey: .bound).filter { $0.count == 2 }
         bound = Dictionary(pairs.map { ($0[0], $0[1]) }) { first, _ in first }
     }
@@ -67,6 +74,12 @@ public struct KeyTable: Decodable, Equatable {
     /// Whether Cmd with a character, a capital with Shift, is a menu's to take.
     public func givesMenus(_ scalar: Unicode.Scalar) -> Bool {
         leavesToMac(Key(.char(scalar), Mods(alt: true)))
+    }
+
+    /// Whether a key pressed over a view of the app's own is the workspace's:
+    /// any `M-` key, and a bound one.
+    public func isWorkspaces(_ key: Key) -> Bool {
+        key.mods.alt || plain.contains(key.normalized)
     }
 
     /// Whether a key typed in a web page is the workspace's: any `M-` key

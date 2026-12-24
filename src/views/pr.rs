@@ -32,14 +32,15 @@ use crate::integrations::github;
 use crate::photos::{Service, Who};
 use crate::ui::kit::{Mark, Tone};
 use crate::{paths, util};
+use switchboard_protocol::whole::Reviewed;
 
 /// What asked, for the request audit.
 const SOURCE: &str = "M-v PR view";
 /// Where a diagram that can't be drawn here is shown properly.
 pub const PLACE: &str = "M-r on GitHub";
 
-const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { \
-    pullRequest(number: $number) { number title url state isDraft createdAt author { login } \
+pub(super) const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { \
+    pullRequest(number: $number) { number title url state isDraft createdAt author { login __typename } \
     baseRefName headRefName body additions deletions changedFiles commits { totalCount } \
     mergeable mergeStateStatus reviewDecision autoMergeRequest { enabledAt } mergeQueueEntry { state position } \
     last: commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { \
@@ -50,19 +51,19 @@ const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { rep
     reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } ... on Team { name } } } } \
     latestReviews(first: 20) { nodes { author { login } state } } \
     reviewThreads(first: 100) { pageInfo { hasNextPage endCursor } nodes { isResolved path line \
-      comments(first: 1) { totalCount nodes { author { login } body url createdAt diffHunk } } \
-      latest: comments(last: 1) { nodes { author { login } body createdAt } } } } \
+      comments(first: 1) { totalCount nodes { author { login __typename } body url createdAt diffHunk } } \
+      latest: comments(last: 1) { nodes { author { login __typename } body createdAt } } } } \
     files(first: 100) { nodes { path additions deletions } } \
     comments(first: 100) { nodes { author { login __typename } body createdAt url } } } } }";
 
 /// The PR's review threads after the first hundred, a page at a time, for
 /// the column to count the open ones among them all: GitHub can't be asked
 /// for only the unresolved ones.
-const THREADS_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!, $after: String) { \
+pub(super) const THREADS_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!, $after: String) { \
     repository(owner: $owner, name: $name) { pullRequest(number: $number) { \
     reviewThreads(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { isResolved path line \
-      comments(first: 1) { totalCount nodes { author { login } body url createdAt diffHunk } } \
-      latest: comments(last: 1) { nodes { author { login } body createdAt } } } } } } }";
+      comments(first: 1) { totalCount nodes { author { login __typename } body url createdAt diffHunk } } \
+      latest: comments(last: 1) { nodes { author { login __typename } body createdAt } } } } } } }";
 /// The most pages of review threads read, five hundred threads.
 const THREAD_PAGES: usize = 5;
 
@@ -117,16 +118,101 @@ fn branch_markdown(copy: &Value) -> String {
 /// first: the failures, then what is still running, as the board's panel
 /// lists them (the phone's PR view reads them too).
 pub fn checks_listed(pr: &Value) -> Vec<(Mark, String)> {
-    let mut marked: Vec<(Mark, String)> = nodes(pr, &format!("{ROLLUP}/nodes"))
+    let marked = checks_marked(pr).into_iter();
+    marked.map(|(m, name, _)| (m, name.to_string())).collect()
+}
+
+/// How many checks a PR has, and how many of them passed and failed: the
+/// counts GitHub gives for every check, of which only the first 100 come by
+/// name; those listed where the counts are missing.
+pub(super) fn checks_counted(pr: &Value) -> (u64, u64, u64) {
+    let mut by_mark: Vec<(Mark, u64)> = Vec::new();
+    for kind in ["checkRunCountsByState", "statusContextCountsByState"] {
+        for n in nodes(pr, &format!("{ROLLUP}/{kind}")) {
+            by_mark.push((state_mark(str_at(n, "/state")), count(n, "/count")));
+        }
+    }
+    if by_mark.is_empty() {
+        by_mark.extend(checks_marked(pr).iter().map(|(mark, ..)| (*mark, 1)));
+    }
+    let of = |mark: Mark| {
+        let its = by_mark.iter().filter(|(m, _)| *m == mark);
+        its.map(|(_, n)| n).sum()
+    };
+    let total = by_mark.iter().map(|(_, n)| n).sum();
+    (total, of(Mark::Passed), of(Mark::Failed))
+}
+
+/// `checks_listed`, each with whether it is required, `None` where GitHub
+/// didn't say.
+pub(super) fn checks_marked(pr: &Value) -> Vec<(Mark, &str, Option<bool>)> {
+    let mut marked: Vec<(Mark, &str, Option<bool>)> = nodes(pr, &format!("{ROLLUP}/nodes"))
         .iter()
-        .map(|c| (check_mark(c), check_name(c).to_string()))
+        .map(|c| {
+            let required = c.get("isRequired").and_then(Value::as_bool);
+            (check_mark(c), check_name(c), required)
+        })
         .collect();
-    marked.sort_by_key(|(m, _)| match m {
+    marked.sort_by_key(|(m, _, _)| match m {
         Mark::Failed => 0,
         Mark::Pending => 1,
         _ => 2,
     });
     marked
+}
+
+/// Someone asked for a review, or who gave one.
+pub(super) struct ReviewerRead<'a> {
+    pub name: &'a str,
+    /// A team, which has no picture.
+    pub is_team: bool,
+    pub said: Reviewed,
+}
+
+/// The PR's reviewers: those who reviewed it with what they last said, then
+/// those only asked.
+pub(super) fn reviewers(pr: &Value) -> Vec<ReviewerRead<'_>> {
+    let asked = nodes(pr, "/reviewRequests/nodes");
+    let is_asked = |who: &str| {
+        let mut logins = asked.iter().map(|r| str_at(r, "/requestedReviewer/login"));
+        !who.is_empty() && logins.any(|l| l == who)
+    };
+    let mut all: Vec<ReviewerRead> = nodes(pr, "/latestReviews/nodes")
+        .iter()
+        .map(|r| {
+            let name = str_at(r, "/author/login");
+            let said = match str_at(r, "/state") {
+                // The request open now, not the review before.
+                _ if is_asked(name) => Reviewed::RequestedAgain,
+                "APPROVED" => Reviewed::Approved,
+                "CHANGES_REQUESTED" => Reviewed::ChangesAsked,
+                "DISMISSED" => Reviewed::Dismissed,
+                _ => Reviewed::Commented,
+            };
+            ReviewerRead {
+                name,
+                is_team: false,
+                said,
+            }
+        })
+        .collect();
+    for r in asked {
+        let login = str_at(r, "/requestedReviewer/login");
+        if !login.is_empty() && all.iter().any(|seen| seen.name == login) {
+            continue;
+        }
+        let is_team = login.is_empty();
+        all.push(ReviewerRead {
+            name: if is_team {
+                str_at(r, "/requestedReviewer/name")
+            } else {
+                login
+            },
+            is_team,
+            said: Reviewed::Requested,
+        });
+    }
+    all
 }
 
 /// The PR's checks, the first hundred by name with every check counted.
@@ -149,20 +235,20 @@ fn check_name(c: &Value) -> &str {
 const FILES: usize = 8;
 /// How many open review threads the column shows in boxes before saying
 /// how many more GitHub has.
-const THREADS: usize = 20;
+pub(super) const THREADS: usize = 20;
 
-fn str_at<'a>(v: &'a Value, path: &str) -> &'a str {
+pub(super) fn str_at<'a>(v: &'a Value, path: &str) -> &'a str {
     v.pointer(path).and_then(Value::as_str).unwrap_or("")
 }
 
-fn nodes<'a>(v: &'a Value, path: &str) -> &'a [Value] {
+pub(super) fn nodes<'a>(v: &'a Value, path: &str) -> &'a [Value] {
     v.pointer(path)
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or_default()
 }
 
-fn count(v: &Value, path: &str) -> u64 {
+pub(super) fn count(v: &Value, path: &str) -> u64 {
     v.pointer(path).and_then(Value::as_u64).unwrap_or(0)
 }
 
@@ -397,51 +483,14 @@ pub fn board(pr: &Value, now: jiff::Timestamp) -> Board {
     }
 
     let mut panel = Vec::new();
-    let checks = nodes(pr, "/last/nodes/0/commit/statusCheckRollup/contexts/nodes");
-    if !checks.is_empty() {
-        let mut marked: Vec<(Mark, &str, bool)> = checks
-            .iter()
-            .map(|c| {
-                let required = c.get("isRequired").and_then(Value::as_bool) == Some(true);
-                (check_mark(c), check_name(c), required)
-            })
-            .collect();
-        // What needs you first: the failures, then what is still running.
-        marked.sort_by_key(|(m, _, _)| match m {
-            Mark::Failed => 0,
-            Mark::Pending => 1,
-            _ => 2,
-        });
-        // The counts GitHub gives for every check, of which only the
-        // first 100 come by name; those listed where the counts are missing.
-        let mut by_state: Vec<(&str, u64)> = Vec::new();
-        for kind in ["checkRunCountsByState", "statusContextCountsByState"] {
-            for n in nodes(pr, &format!("{ROLLUP}/{kind}")) {
-                by_state.push((str_at(n, "/state"), count(n, "/count")));
-            }
-        }
-        let listed = |m: Mark| marked.iter().filter(|(k, _, _)| *k == m).count() as u64;
-        let (total, passed, failed) = if by_state.is_empty() {
-            (
-                marked.len() as u64,
-                listed(Mark::Passed),
-                listed(Mark::Failed),
-            )
-        } else {
-            let sum = |f: &dyn Fn(Mark) -> bool| {
-                by_state
-                    .iter()
-                    .filter(|(s, _)| f(state_mark(s)))
-                    .map(|(_, n)| n)
-                    .sum::<u64>()
-            };
-            (
-                sum(&|_| true),
-                sum(&|m| m == Mark::Passed),
-                sum(&|m| m == Mark::Failed),
-            )
-        };
-        let unlisted_failures = failed.saturating_sub(listed(Mark::Failed));
+    let marked: Vec<(Mark, &str, bool)> = checks_marked(pr)
+        .into_iter()
+        .map(|(m, name, required)| (m, name, required == Some(true)))
+        .collect();
+    if !marked.is_empty() {
+        let (total, passed, failed) = checks_counted(pr);
+        let listed = marked.iter().filter(|(m, _, _)| *m == Mark::Failed);
+        let unlisted_failures = failed.saturating_sub(listed.count() as u64);
         let unlisted = total.saturating_sub(marked.len() as u64);
         panel.push(Part::Label(
             "Checks".into(),
@@ -484,49 +533,29 @@ pub fn board(pr: &Value, now: jiff::Timestamp) -> Board {
         }
         panel.push(Part::Blank);
     }
-    let mut reviewers: Vec<Part> = Vec::new();
-    let mut seen: Vec<&str> = Vec::new();
-    let requested: Vec<&str> = nodes(pr, "/reviewRequests/nodes")
-        .iter()
-        .map(|r| str_at(r, "/requestedReviewer/login"))
-        .filter(|l| !l.is_empty())
+    let reviewers: Vec<Part> = reviewers(pr)
+        .into_iter()
+        .map(|r| {
+            let (what, tone) = match r.said {
+                Reviewed::Requested => ("requested", Tone::Needs),
+                Reviewed::RequestedAgain => ("requested again", Tone::Needs),
+                Reviewed::Approved => ("approved", Tone::Done),
+                Reviewed::ChangesAsked => ("changes asked", Tone::Failed),
+                Reviewed::Commented => ("commented", Tone::Dim),
+                Reviewed::Dismissed => ("dismissed", Tone::Dim),
+            };
+            let face = if r.is_team {
+                Piece::Avatar(None, r.name.into())
+            } else {
+                avatar(r.name)
+            };
+            Part::Row(vec![
+                face,
+                Piece::Text(format!(" {}  ", r.name), Tone::Text),
+                Piece::Text(what.into(), tone),
+            ])
+        })
         .collect();
-    for r in nodes(pr, "/latestReviews/nodes") {
-        let who = str_at(r, "/author/login");
-        let (what, tone) = match str_at(r, "/state") {
-            "APPROVED" => ("approved", Tone::Done),
-            "CHANGES_REQUESTED" => ("changes asked", Tone::Failed),
-            "DISMISSED" => ("dismissed", Tone::Dim),
-            _ => ("commented", Tone::Dim),
-        };
-        seen.push(who);
-        let mut row = vec![avatar(who), Piece::Text(format!(" {who}  "), Tone::Text)];
-        // Asked again since: the request open now, not the review before.
-        if requested.contains(&who) {
-            row.push(Piece::Text("requested again".into(), Tone::Needs));
-        } else {
-            row.push(Piece::Text(what.into(), tone));
-        }
-        reviewers.push(Part::Row(row));
-    }
-    for r in nodes(pr, "/reviewRequests/nodes") {
-        let login = str_at(r, "/requestedReviewer/login");
-        if !login.is_empty() && seen.contains(&login) {
-            continue;
-        }
-        let (face, name) = match login {
-            "" => (
-                Piece::Avatar(None, str_at(r, "/requestedReviewer/name").into()),
-                str_at(r, "/requestedReviewer/name"),
-            ),
-            l => (avatar(l), l),
-        };
-        reviewers.push(Part::Row(vec![
-            face,
-            Piece::Text(format!(" {name}  "), Tone::Text),
-            Piece::Text("requested".into(), Tone::Needs),
-        ]));
-    }
     if !reviewers.is_empty() {
         panel.push(Part::Label("Reviewers".into(), None));
         panel.extend(reviewers);
@@ -846,10 +875,10 @@ pub fn main_numbered(repo: github::Repo, number: u64) -> ExitCode {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    fn rich() -> Value {
+    pub(in crate::views) fn rich() -> Value {
         json!({
             "number": 41, "title": "Benchmark fixtures for Notes' redraw", "state": "OPEN", "isDraft": false,
             "author": { "login": "priya" }, "baseRefName": "main", "headRefName": "priya/notes-bench",

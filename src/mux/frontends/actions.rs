@@ -649,7 +649,7 @@ impl Server {
             }
             Target::Pane { pane } => self.run_on_pane(audience, name, PaneId(pane.0), &given),
             Target::Pr { .. } | Target::Ticket { .. } => {
-                self.read_again(audience, &run.on)?;
+                self.read_again(audience, &run.on, crate::remote::shown::Why::Asked)?;
                 Ok(said(""))
             }
             Target::Setting { setting } => self.run_set(setting, &given),

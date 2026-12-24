@@ -29,6 +29,12 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
     private var looksView: KeyView?
     private let pdfScroller = PDFScroller()
     private var boxes: BoxPresenter?
+    /// The app's own views of the tabs' PRs and tickets.
+    private(set) lazy var work = WorkViews(
+        over: self, typing: typing, pictures: pictures,
+        openLink: { [weak self] in self?.openLink($0, nil) })
+    /// The next key is the workspace's, after one that waits for another.
+    private var isKeyAwaited = false
     private var monitor: Any?
 
     /// How the keys are pressed, once the server has said.
@@ -67,7 +73,8 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
         monitor = NSEvent.addLocalMonitorForEvents(
             matching: [.keyDown, .leftMouseDown, .rightMouseDown]
         ) { [weak self] in
-            self?.pdfTakes($0) == true || self?.pageTakes($0) == true ? nil : $0
+            self?.work.sees($0)
+            return self?.pdfTakes($0) == true || self?.pageTakes($0) == true ? nil : $0
         }
         registerForDraggedTypes(Dropped.types)
         addTrackingArea(
@@ -117,7 +124,13 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
             keys = table
             KeyTable.current = table
             pageViews.values.forEach { $0.sayKeys() }
-        case .commands, .palette, .output, .exit, .hello, .mission, .openView, .closeViews, .notice, .waiting, .preview, .spotlight,
+        case .view(let tab, let shown):
+            work.show(shown, in: tab)
+            placeWork()
+        case .viewRun(let tab, let offer): work.run(offer, in: tab)
+        case .viewPicture(let tab, let of, let key): work.drew(of, key, in: tab)
+        case .hello: work.serverIsNew()
+        case .commands, .palette, .output, .exit, .mission, .openView, .closeViews, .notice, .waiting, .preview, .spotlight,
             .tabsChanged, .other:
             break
         }
@@ -133,6 +146,8 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
         pictures.clear()
         for view in pageViews.values { view.removeFromSuperview() }
         pageViews = [:]
+        work.clear()
+        isKeyAwaited = false
         show(nil)
         for pane in scrolled.keys { endScroll(pane) }
         placePage()
@@ -179,6 +194,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
             view.tint = cells.tint(of: view.area)
         }
         placePage()
+        placeWork()
     }
 
     private func show(_ history: History) {
@@ -233,6 +249,28 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
         view.frame = frame
     }
 
+    /// Where the app's own view of a PR or a ticket is drawn.
+    private var workArea: NSRect? {
+        screen?.view.flatMap { $0.covered ? nil : rect($0.x, $0.y, $0.cols, $0.rows) }
+    }
+
+    /// Whether the mouse is on it, whose empty parts pass on what they are
+    /// given, which is never the pane's under it.
+    private func isOnWork(_ event: NSEvent) -> Bool {
+        workArea?.contains(convert(event.locationInWindow, from: nil)) == true
+    }
+
+    private func placeWork() {
+        let area = screen?.view
+        if let workArea {
+            // One scrolled back is drawn over everything.
+            for (pane, view) in scrolled where view.frame.intersects(workArea) { endScroll(pane) }
+        }
+        work.place(
+            workArea, in: screen?.tab,
+            hasKeys: area?.focused == true, look: Look(theme: painter.theme))
+    }
+
     private func placePage() {
         let page = screen?.tab.flatMap { tab in pages[tab].map { (tab, $0) } }
         let area = page.flatMap { page in
@@ -240,8 +278,14 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
         }
         for (tab, view) in pageViews where tab != page?.0 || area == nil { view.isHidden = true }
         guard let (tab, shown) = page, let area else { return keepKeys(nil, nil) }
+        let place = rect(area.x, area.y, area.cols, area.rows)
+        if let view = screen?.view, place.intersects(rect(view.x, view.y, view.cols, view.rows)) {
+            // The tab's PR or ticket is in its place.
+            pageViews[tab]?.isHidden = true
+            return keepKeys(nil, pageViews[tab])
+        }
         let view = pageViews[tab] ?? open(shown, in: tab)
-        view.frame = rect(area.x, area.y, area.cols, area.rows)
+        view.frame = place
         view.show(shown, background: painter.theme.background)
         view.isHidden = false
         keepKeys(area.focused == true ? shown.pane : nil, view)
@@ -346,6 +390,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
             send(.resize(size))
         }
         placePage()
+        placeWork()
         placeLooks()
         boxes?.layOut()
         needsDisplay = true
@@ -504,6 +549,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
         if isInFront != sentFocus {
             sentFocus = isInFront
             send(.focus(isInFront))
+            work.isAppInFront = isInFront
         }
         isCursorOn = true
         redrawCursor(cursor)
@@ -515,7 +561,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
     /// At the cursor, or where it last was while the program hides it,
     /// moved left to fit the window.
     override var composedRect: NSRect {
-        if let inBox = boxes?.composedRect { return inBox }
+        if let inBox = boxes?.composedRect ?? work.composedRect { return inBox }
         // A box drawn in cells over the panes has a cursor of its own.
         let isUnderBox = screen?.cursor == nil && screen?.panes.contains { $0.covered } == true
         let cursor = (isUnderBox ? cells.fieldCursor : nil) ?? lastCursor
@@ -527,11 +573,12 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
 
     override func redrawComposed() {
         boxes?.compose(composed)
+        work.compose(composed)
         if !composed.isEmpty { setNeedsDisplay(composedRect) }
     }
 
     private func drawComposed() {
-        if composed.isEmpty || boxes?.composedRect != nil { return }
+        if composed.isEmpty || boxes?.composedRect != nil || work.composedRect != nil { return }
         let rect = composedRect
         painter.theme.background.nsColor.setFill()
         rect.fill()
@@ -541,7 +588,26 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
     // MARK: The keyboard
 
     override func willType() { settleFocused() }
-    override func takes(_ key: Key) -> Bool { scrollsPDF(key) }
+    override func takes(_ key: Key) -> Bool {
+        if scrollsPDF(key) { return true }
+        guard screen?.view?.focused == true, let keys else { return false }
+        // A digit may end a tab's number (`M-1` then `6`), which only the
+        // server knows; one that doesn't it lets go.
+        let isDigit = if case .char("0"..."9") = key.code { key.mods == Mods() && !work.isTyping } else { false }
+        let isWorkspaces = isKeyAwaited || isDigit || keys.isWorkspaces(key)
+        isKeyAwaited = !isKeyAwaited && keys.starts.contains(key.normalized)
+        if !isWorkspaces { work.press(key) }
+        return !isWorkspaces
+    }
+
+    override func paste(_ sender: Any?) {
+        // Which the server would take for the pane's under the view.
+        if screen?.view?.focused == true, boxes?.isBlocking != true {
+            NSPasteboard.general.string(forType: .string).map(work.paste)
+            return
+        }
+        super.paste(sender)
+    }
 
     /// The chosen PDF's pages, which only the app has, move by its keys.
     private func scrollsPDF(_ key: Key) -> Bool {
@@ -574,11 +640,12 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
 
     // MARK: Drops
 
-    /// The pane a drop would be typed into: none under a box, which would
-    /// hide it.
+    /// The pane a drop would be typed into: none under a box or a view of
+    /// the app's own, which would hide it.
     private func target(of drag: NSDraggingInfo) -> Int? {
-        guard boxes?.isBlocking != true else { return nil }
-        let area = pane(at: convert(drag.draggingLocation, from: nil))
+        let point = convert(drag.draggingLocation, from: nil)
+        if boxes?.isBlocking == true || workArea?.contains(point) == true { return nil }
+        let area = pane(at: point)
         return area.flatMap { $0.covered ? nil : $0.pane }
     }
 
@@ -643,6 +710,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
             if button == .left { pressBar(event) }
             return
         }
+        if isOnWork(event) { return }
         commitComposed()
         let mouse = mouse(.press, button, event)
         let area = pane(at: convert(event.locationInWindow, from: nil))
@@ -665,7 +733,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
 
     /// Sent once for each cell it comes to.
     private func move(_ kind: Mouse.Kind, _ button: Mouse.Button, _ event: NSEvent) {
-        if kind == .drag ? !held.contains(button) : isOnBar(event) { return }
+        if kind == .drag ? !held.contains(button) : isOnBar(event) || isOnWork(event) { return }
         let mouse = mouse(kind, button, event)
         if let lastMove, (lastMove.col, lastMove.row) == (mouse.col, mouse.row) { return }
         lastMove = mouse
@@ -704,6 +772,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
     /// other place, and a mouse's wheel, goes a notch at a time, as from a
     /// terminal.
     override func scrollWheel(with event: NSEvent) {
+        if isOnWork(event) { return }
         let isOneOff = event.phase.isEmpty && event.momentumPhase.isEmpty
         if event.phase.contains(.began) || isOneOff {
             let area = pane(at: convert(event.locationInWindow, from: nil))

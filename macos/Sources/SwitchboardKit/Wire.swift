@@ -5,7 +5,7 @@ import Foundation
 /// from 0 at the top left.
 public enum Wire {
     /// The version of the protocol the app speaks (`native::VERSION`).
-    public static let version = 7
+    public static let version = 8
 }
 
 public struct Mods: Codable, Hashable {
@@ -145,11 +145,40 @@ public enum ToServer: Encodable, Equatable {
     /// The app's own mission control has closed, rather than stayed open
     /// behind the workspace's window.
     case closedViews
+    /// Of the app's own view open in a tab.
+    case view(tab: Int, ViewSaid)
+
+    public enum ViewSaid: Encodable, Equatable {
+        case closed, clicked
+        /// What its menu can do now, for the palette.
+        case offers([String])
+        /// The pictures it hasn't, by their source and their link.
+        case pictures(diagrams: [String], links: [String])
+
+        private enum Kind: String, CodingKey { case Offers, Pictures }
+        private enum Inside: String, CodingKey { case diagrams, links }
+
+        public func encode(to encoder: Encoder) throws {
+            switch self {
+            case .closed, .clicked:
+                var plain = encoder.singleValueContainer()
+                try plain.encode(self == .closed ? "Closed" : "Clicked")
+            case .offers(let offers):
+                var of = encoder.container(keyedBy: Kind.self)
+                try of.encode(offers, forKey: .Offers)
+            case .pictures(let diagrams, let links):
+                var of = encoder.container(keyedBy: Kind.self)
+                var inside = of.nestedContainer(keyedBy: Inside.self, forKey: .Pictures)
+                try inside.encode(diagrams, forKey: .diagrams)
+                try inside.encode(links, forKey: .links)
+            }
+        }
+    }
 
     private enum Outer: String, CodingKey { case Attach, Resize, Native }
     private enum Inner: String, CodingKey {
         case Key, Program, Mouse, Paste, Focus, Scroll, Run, Picked, Notices, Open, Answer, Reply
-        case Page, Go, Shut, Pane, Front, Act, Over, Mission, Viewing, ClosedViews
+        case Page, Go, Shut, Pane, Front, Act, Over, Mission, Viewing, ClosedViews, View
     }
 
     private struct Attach: Encodable {
@@ -182,6 +211,11 @@ public enum ToServer: Encodable, Equatable {
         let pane: Int
         let prompt: String?
         let text: String
+    }
+
+    private struct OfView: Encodable {
+        let tab: Int
+        let said: ViewSaid
     }
 
     private struct Moved: Encodable {
@@ -250,6 +284,7 @@ public enum ToServer: Encodable, Equatable {
         case .mission(let act): try inner.encode(act, forKey: .Mission)
         case .viewing(let now): try inner.encode(now, forKey: .Viewing)
         case .closedViews: try inner.encode([String: String](), forKey: .ClosedViews)
+        case .view(let tab, let said): try inner.encode(OfView(tab: tab, said: said), forKey: .View)
         case .attach, .resize, .copy, .commands: break
         }
     }
@@ -304,6 +339,13 @@ public enum FromServer: Equatable {
     case closeViews
     case notice(Notice)
     case waiting(Waiting)
+    /// The app's own view of a PR or a ticket to open in a tab, or to close.
+    case view(tab: Int, Viewed?)
+    /// Something of its menu's for that view to do, by its name.
+    case viewRun(tab: Int, offer: String)
+    /// A picture that view asked for, and the key of its pixels, none for a
+    /// diagram that can't be drawn.
+    case viewPicture(tab: Int, of: String, key: UInt64?)
     /// One the app has no use for, or a later server's.
     case other
 }
@@ -428,6 +470,8 @@ public struct Screen: Decodable, Equatable {
     public let light: Bool?
     /// Whether the pane in front takes easy mode's Cmd keys.
     public let easy: Bool?
+    /// Where the app's own view goes, while the tab in front has one.
+    public let view: ViewArea?
 }
 
 /// A pane's rows from as many above its view as the view has to as many

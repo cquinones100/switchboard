@@ -17,7 +17,7 @@ pub use crate::ui::windows::Window;
 use switchboard_ui::describe::{Act, Described};
 
 /// This protocol's version, which each side names as a client attaches.
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 8;
 
 /// What a native client sends.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,6 +98,8 @@ pub enum FromNative {
     /// That window has closed, rather than stayed open behind the
     /// workspace's.
     ClosedViews {},
+    /// Of the view the client has open in a tab (`ToNative::View`).
+    View { tab: TabId, said: ViewSaid },
 }
 
 /// A view of a client's own mission control, and how it stands.
@@ -111,6 +113,38 @@ pub struct Viewing {
     pub filter: Option<String>,
     /// The views shown beside it, with several at once.
     pub others: Vec<String>,
+}
+
+/// A PR or a ticket the client shows in a view it draws itself, by the core
+/// protocol's id (src/mux/native/views.rs).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Viewed {
+    Pr {
+        pr: String,
+        /// Whether the tab follows others to choose from, and whether this
+        /// is of the branch it has checked out, which is what its conflicts
+        /// and its failing checks are looked for on.
+        several: bool,
+        own: bool,
+    },
+    Ticket(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ViewSaid {
+    /// Closed by its own key or button.
+    Closed,
+    /// Clicked, which gives it the keys.
+    Clicked,
+    /// What its menu can do now, by the names the views have for it
+    /// (`read-again`), for the palette to list.
+    Offers(Vec<String>),
+    /// The pictures its text shows that it hasn't: Mermaid diagrams by their
+    /// source, and pictures by their links. Each comes as `ViewPicture`.
+    Pictures {
+        diagrams: Vec<String>,
+        links: Vec<String>,
+    },
 }
 
 /// What the server sends a native client.
@@ -169,6 +203,21 @@ pub enum ToNative {
     Notice(Notice),
     /// The tabs waiting on you, each time they change.
     Waiting(Waiting),
+    /// The client is to open its own view of a PR or a ticket in a tab, have
+    /// the one open there show it, or close it (`None`). `Screen::view` says
+    /// where it goes.
+    View { tab: TabId, shown: Option<Viewed> },
+    /// Something of its menu's for the view open in a tab to do itself, by
+    /// its name.
+    ViewRun { tab: TabId, offer: String },
+    /// A picture the view open in a tab asked for, by its source or its
+    /// link, and the key its pixels are sent by, none for a diagram that
+    /// can't be drawn.
+    ViewPicture {
+        tab: TabId,
+        of: String,
+        key: Option<u64>,
+    },
 }
 
 /// The key the app takes as `M-`, the values of Settings' `mac_meta_key`.
@@ -194,6 +243,10 @@ pub struct Keys {
     pub edges: Vec<EdgeKey>,
     /// What opens the palette, which `Command` lists no command for.
     pub palette: Shortcut,
+    /// The bound keys that aren't `M-`'s, and those of them whose next key
+    /// is the workspace's too, whatever it is.
+    pub plain: Vec<Key>,
+    pub starts: Vec<Key>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -401,6 +454,23 @@ pub struct Screen {
     /// (src/mux/passthrough.rs).
     #[serde(default)]
     pub easy: bool,
+    /// Where the view the client draws itself goes, while the tab in front
+    /// has one.
+    #[serde(default)]
+    pub view: Option<ViewArea>,
+}
+
+/// Where a client's own view is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewArea {
+    pub x: u16,
+    pub y: u16,
+    pub cols: u16,
+    pub rows: u16,
+    /// Whether something is drawn over some of it, which it would hide.
+    pub covered: bool,
+    /// Whether what is typed in the window goes to it.
+    pub focused: bool,
 }
 
 /// Cells of one row.

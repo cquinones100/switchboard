@@ -457,6 +457,9 @@ The relay's DM, threads and Home tab.
 - [248. A question before something risky, in the Mac app: a sheet naming what would end, one on screen in another frontend included; Return is yes, at the right, red for what it ends and ringed in the accent since it has the keys, and Esc is no](https://cquinones100.github.io/switchboard/design/248.html)
 - [249. Mission control in the Mac app: its views in a source list, the tabs as cards in columns by what they are doing, the chosen one ringed; Return opens its actions, as in every view, and M the view's menu](https://cquinones100.github.io/switchboard/design/249.html)
 - [250. Mission control's PRs in the Mac app: the list grouped by what each waits on, the chosen PR read beside it; Return opens what can be done to it](https://cquinones100.github.io/switchboard/design/250.html)
+- [251. A tab's PR in the Mac app, in Claude's place: its description, comments and open review threads read down the pane, each in a box Tab goes to and Return opens the menu of, its checks (required apart from optional), reviewers and files beside them; when it was read in its bar, and M its menu](https://cquinones100.github.io/switchboard/design/251.html)
+- [252. A tab's ticket in the Mac app: its description, comments with their replies and sub-issues, beside its facts, PRs, related tickets and links; a GitHub issue has its state, assignees, labels and milestone there](https://cquinones100.github.io/switchboard/design/252.html)
+- [253. The PR beside a narrow lone Claude, in the side panel: too narrow for a column of facts, so they follow the conversation; its menu open on M, what can't be done now left out](https://cquinones100.github.io/switchboard/design/253.html)
 
 ## Other boards
 

@@ -183,10 +183,10 @@ pub enum Reply {
         earlier: bool,
     },
     Pr {
-        pr: WholePr,
+        pr: Box<WholePr>,
     },
     Ticket {
-        ticket: WholeTicket,
+        ticket: Box<WholeTicket>,
     },
     Note {
         note: WholeNote,

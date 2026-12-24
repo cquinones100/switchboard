@@ -19,13 +19,19 @@ use super::follow;
 use super::image::{PR_TOOL, TICKET_TOOL};
 use super::page;
 use super::serve::{
-    CHECKS_VIEW, LINK_URL, LINK_VIEW, PR_VIEW, TICKET_ID, TICKET_VIEW, VIEW_FOLLOWS,
+    CHECKS_VIEW, InFront, LINK_URL, LINK_VIEW, PR_VIEW, TICKET_ID, TICKET_VIEW, VIEW_FOLLOWS,
 };
 use crate::diff::in_place::IN_PLACE;
 use crate::mux::PaneId;
+use crate::mux::frontends::Frontends;
+use crate::mux::native::wire::Viewed;
 use crate::mux::part::{Ctx, CtxExt};
 use crate::mux::server::ClientId;
 use crate::settings::{self, Key};
+use crate::tickets::Ticket;
+
+/// What a view offers its reading again as.
+const READ_AGAIN: &str = "read-again";
 
 /// Mission control's CI log read beside the pane (src/mission/serve.rs).
 pub const CI_LOG: &str = "@ci_log";
@@ -114,9 +120,51 @@ impl Views {
         Some((view, service(&ctx.pane(view)?.opts)))
     }
 
+    /// The ticket the client's own view shows, which no pane says it does,
+    /// while its service is on, and whether that view has the keys.
+    pub(super) fn ticket_of_the_app(ctx: &dyn Ctx, client: ClientId) -> (Option<Ticket>, bool) {
+        let Some((Viewed::Ticket(id), has_keys)) = ctx.app_view_shown(client) else {
+            return (None, false);
+        };
+        let ticket = Ticket::parse(id).filter(|t| t.source().is_on());
+        (ticket, has_keys)
+    }
+
+    /// The PR or ticket in the client's own view while that has the keys, as
+    /// `in_front` gives a mission control view: the pane is under it.
+    pub(super) fn app_view_in_front(ctx: &dyn Ctx, client: ClientId) -> Option<InFront> {
+        let (shown, _) = ctx.app_view_shown(client).filter(|(_, keys)| *keys)?;
+        let (title, id) = match shown {
+            Viewed::Pr { pr, .. } => ("PR", pr),
+            Viewed::Ticket(ticket) => ("ticket", ticket),
+        };
+        Some(InFront {
+            title: title.into(),
+            slack: false,
+            texts: ctx.part::<Frontends>().texts_of(id).to_vec(),
+            rows: Vec::new(),
+        })
+    }
+
+    /// Whether it is the view the client draws itself that is acted on: one
+    /// with the keys, or in front of a focused pane that is no such view.
+    fn is_the_apps(ctx: &dyn Ctx, client: ClientId) -> bool {
+        let here = ctx.current_pane(client).and_then(|p| ctx.pane(p));
+        let in_pane = here.is_some_and(|slot| follows(&slot.opts));
+        ctx.app_view_shown(client)
+            .is_some_and(|(_, has_keys)| has_keys || !in_pane)
+    }
+
     /// Whether the palette lists "Read this view again" for `client`: a
     /// view to act on, whose service Settings has on.
     pub(crate) fn again_listed(ctx: &dyn Ctx, client: ClientId) -> bool {
+        if Self::is_the_apps(ctx, client) {
+            // A ticket's service is said, off, as it is refused.
+            let is_pr = ctx
+                .app_view_shown(client)
+                .is_some_and(|(v, _)| v.view() == super::commands::PR_VIEW);
+            return !is_pr || settings::is_on(Key::GITHUB);
+        }
         Self::again_view(ctx, client)
             .is_some_and(|(_, service)| service.is_none_or(settings::is_on))
     }
@@ -153,6 +201,12 @@ impl Views {
             .iter()
             .find(|(a, _)| *a == app)
             .map_or("", |(_, w)| w);
+        if ctx
+            .app_view_shown(client)
+            .is_some_and(|(v, keys)| keys && v.view() == app)
+        {
+            return self.run_in_app(ctx, client, offer);
+        }
         let view = Self::view_in_front(ctx, client).filter(|(_, a)| *a == app);
         let Some((view, _)) = view else {
             ctx.say(Some(client), &format!("There's no {words} view in front."));
@@ -171,8 +225,27 @@ impl Views {
         );
     }
 
+    /// One of the commands of the view a native client draws itself: its own
+    /// to do, or the server's beneath it, as its pane's menu runs them.
+    fn run_in_app(&mut self, ctx: &mut dyn Ctx, client: ClientId, offer: &str) {
+        use super::commands;
+        let is = |command: &str| in_front_command(command).is_some_and(|(_, o)| o == offer);
+        if is(commands::PR_VIEW_RESOLVE_CONFLICTS) {
+            self.command(ctx, client, commands::RESOLVE_CONFLICTS);
+        } else if is(commands::PR_VIEW_FAILING_CHECKS) {
+            self.command(ctx, client, commands::FAILING_CHECKS);
+        } else if is(commands::PR_VIEW_TAB_PRS) {
+            ctx.act(client, crate::mux::keys::Action::TabPrs);
+        } else {
+            ctx.app_view_runs(client, offer);
+        }
+    }
+
     /// M-p's "Read this view again", the focus staying where it is.
     pub(crate) fn read_again(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        if Self::is_the_apps(ctx, client) {
+            return ctx.app_view_runs(client, READ_AGAIN);
+        }
         let Some((view, service)) = Self::again_view(ctx, client) else {
             ctx.say(Some(client), "There's no view here to read again.");
             return;
