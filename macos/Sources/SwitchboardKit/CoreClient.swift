@@ -120,10 +120,6 @@ public final class CoreClient {
     public func pr(_ id: Core.PrId) -> Core.Pr? { parts.prs[id] }
     public func ticket(_ id: Core.TicketId) -> Core.Ticket? { parts.tickets[id] }
     public func grid(of pane: Core.PaneId) -> PaneGrid? { grids[pane] }
-    /// What the Claude in a pane asks.
-    public func prompt(in pane: Core.PaneId) -> Core.Prompt? {
-        panes[pane]?.prompt.flatMap { parts.prompts[$0] } ?? parts.prompts.values.first { $0.pane == pane }
-    }
 
     /// Has these panes' screens sent as they change, in place of the ones
     /// before. One the server doesn't list, not yet or no more, would have
