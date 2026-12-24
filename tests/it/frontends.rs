@@ -756,6 +756,13 @@ fn a_claude_starts_in_any_directory_for_a_frontend_on_the_computer() {
         assert!(Instant::now() < until, "{first:?}");
         std::thread::sleep(Duration::from_millis(50));
     }
+    // Offered once, not of the tab as well, as a phone is.
+    let tab = Target::Tab { tab: front.clone() };
+    let offers = frontend.ask(Wanted::Offers { on: tab });
+    let Reply::Offers { offers } = offers else {
+        panic!("{offers:?}");
+    };
+    assert!(offers.iter().all(|o| o.action != names::NEW_CLAUDE));
     let done = frontend.run(names::NEW_CLAUDE, Target::Nothing, &[("place", &place)]);
     let Outcome::Done(done) = done else {
         panic!("{done:?}");

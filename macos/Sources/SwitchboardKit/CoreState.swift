@@ -168,7 +168,8 @@ extension Core {
 
     public struct Turn: Codable, Equatable {
         public let prompt: String
-        public let reply: String
+        /// None until Claude has replied.
+        public let reply: String?
         public let at: Millis
     }
 
@@ -189,6 +190,8 @@ extension Core {
         public let page: String?
         public let shown: [Shown]
         public let commands: [Choice]
+        public let canStop: Bool
+        public let asksUnread: Bool
     }
 
     public struct Shown: Codable, Equatable {
@@ -270,6 +273,8 @@ extension Core {
         public let messages: [Said]
         public let from: UInt64
         public let earlier: Bool
+        /// Whether it holds the pictures its Claude showed.
+        public let showsPictures: Bool
     }
 
     public struct Said: Codable, Equatable {
@@ -393,6 +398,8 @@ extension Core {
         }
         public let type: Kind
         public let words: String?
+        /// A failed view's words for having had none.
+        public let empty: String?
     }
 
     public struct ItemGroup: Codable, Equatable {

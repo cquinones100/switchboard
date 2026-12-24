@@ -260,10 +260,10 @@ fn choice(value: impl Into<String>, words: impl Into<String>) -> Choice {
     }
 }
 
-/// A Claude started from a tab, which a frontend that says what is in front of
-/// it (`Looking`) has with the one on nothing: listed for it too, its palette
-/// would have both.
-fn is_of_a_tab_not_in_front(action: &Action) -> bool {
+/// A Claude started from a tab, the phone's alone: a frontend that says which
+/// tab is in front of it (`Looking`) has its directory with the one on
+/// nothing, and its palette would list both.
+fn is_a_claude_from_a_tab(action: &Action) -> bool {
     action.name == names::NEW_CLAUDE && action.on == Kind::Tab
 }
 
@@ -307,7 +307,7 @@ impl Server {
         let all = own_actions().into_iter();
         all.filter(|a| cfg!(feature = "phone") || a.name != names::PAIR_PHONE)
             .filter(|a| audience == Audience::Full || is_the_phones(&a.name))
-            .filter(|a| audience == Audience::Phone || !is_of_a_tab_not_in_front(a))
+            .filter(|a| audience == Audience::Phone || !is_a_claude_from_a_tab(a))
             .collect()
     }
 
