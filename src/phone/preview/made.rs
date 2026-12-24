@@ -711,13 +711,21 @@ impl Made {
     /// Keys pressed in a tab's made-up screen: on the form, ↑ and ↓ move
     /// between its places, what is typed goes in its note, Enter sends it
     /// and Esc or Ctrl-C cancels it, each a turn of yours; elsewhere what is
-    /// typed goes in the prompt box. Any other key does nothing, as a key
-    /// the form has no use for does nothing there. Whether they answered it,
-    /// so a reply follows.
+    /// typed goes in the prompt box, which Enter sends. Any other key does
+    /// nothing, as a key the form has no use for does nothing there. Whether
+    /// they answered it, so a reply follows.
     pub fn keys(&mut self, pane: PaneId, names: &[String], text: &str) -> Option<bool> {
         if !is_on_form(self.tab(pane)?) {
-            self.typed.entry(pane).or_default().push_str(text);
-            return Some(false);
+            let typed = self.typed.entry(pane).or_default();
+            typed.push_str(text);
+            if typed.is_empty() || !names.iter().any(|key| key == "Enter") {
+                return Some(false);
+            }
+            let message = std::mem::take(typed);
+            let tab = self.tab(pane)?;
+            say(tab, Who::You, &message);
+            set_state(tab, TabState::Working, Some("Reading your message"));
+            return Some(true);
         }
         self.form.1.push_str(text);
         let last = made_up::FORM_PLACES.len() - 1;
@@ -746,6 +754,15 @@ impl Made {
             }
         }
         Some(false)
+    }
+
+    /// Text the screen view's field sends: typed, then Enter, but on the
+    /// form, where Enter would choose the place highlighted, as the server
+    /// holds it back at a menu.
+    pub fn send_typed(&mut self, pane: PaneId, text: &str) -> Option<bool> {
+        let submits = !is_on_form(self.tab(pane)?);
+        let enter = submits.then(|| "Enter".to_string());
+        self.keys(pane, enter.as_slice(), text)
     }
 
     // ── What happens by itself ──────────────────────────────────────────────
@@ -915,6 +932,19 @@ mod tests {
         let tab = made.tab(pane).unwrap();
         assert_eq!(tab.state, TabState::Working);
         assert_eq!(tab.turn.as_ref().unwrap().prompt, "Chose production: soon");
+    }
+
+    #[test]
+    fn text_sent_on_a_screen_is_submitted_but_on_the_form() {
+        let mut made = Made::new();
+        let form = PaneId(made_up::FORM);
+        assert_eq!(made.send_typed(form, "soon"), Some(false), "no Enter");
+        assert!(made.tab(form).unwrap().asks_unread);
+        let pane = made.tabs.iter().find(|t| t.pane != form).unwrap().pane;
+        assert_eq!(made.send_typed(pane, "2"), Some(true));
+        let tab = made.tab(pane).unwrap();
+        assert_eq!(tab.turn.as_ref().unwrap().prompt, "2");
+        assert_eq!(made.typed[&pane], "", "nothing left in its box");
     }
 
     #[test]

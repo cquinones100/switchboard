@@ -773,6 +773,41 @@ pub fn footer_shown(text: &str) -> bool {
         .any(|l| FOOTER.is_match(l.replace(['│', '┃'], " ").trim_end()))
 }
 
+/// Whether the screen shows a numbered menu, which takes an option's number
+/// as it is typed: a prompt read as one (`options_in`), or, with no prompt
+/// box on the screen, a numbered option with the ❯ on it, as a picker or
+/// dialog that isn't read draws its own.
+fn numbered_menu_shown(text: &str) -> bool {
+    let is_chosen_option = |line: &str| {
+        let line = line.replace(['│', '┃'], " ");
+        line.trim_start().starts_with(['❯', '›']) && OPTION.is_match(&line)
+    };
+    options_in(text).is_some() || (!shows_prompt_box(text) && text.lines().any(is_chosen_option))
+}
+
+/// Whether Enter after `text` typed on this screen would choose an option
+/// `text` didn't name. `found` is the prompt read off it, if any. A menu
+/// takes a number at once, so the Enter would answer whatever comes next,
+/// but where its options have previews, which only move to it;
+/// words do nothing in a menu or dialog, so it would confirm the option
+/// highlighted (a permission's Yes), but on the option for your own words
+/// of a question that takes one answer, which they answer. A prompt that
+/// can't be read is known by Claude Code's footer under it, a form's typed
+/// field not told from a menu there.
+pub fn enter_would_choose(found: Option<&Prompt>, text: &str, typed: &str) -> bool {
+    let typed = typed.trim();
+    let is_number = !typed.is_empty() && typed.chars().all(|c| c.is_ascii_digit());
+    match found {
+        Some(p) => {
+            let on_free = p.free.is_some_and(|n| p.cursor == Some(Cursor::Option(n)));
+            let takes_words = on_free && !p.multi;
+            let moves_to_it = p.preview && p.options.iter().any(|o| typed == o.n.to_string());
+            !moves_to_it && (is_number || !takes_words)
+        }
+        None => footer_shown(text) || numbered_menu_shown(text) || dialog_in(text).is_some(),
+    }
+}
+
 /// What a Bash permission's prompt asks to run, as the screen shows it: the
 /// command's lines and the description under it, whole. `None` for any
 /// other prompt, and for one of more lines than its id is made of

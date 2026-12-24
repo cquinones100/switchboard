@@ -955,8 +955,8 @@ async fn screen(State(app): State<Arc<App>>, Path(pane): Path<String>) -> Respon
 }
 
 /// Keys pressed in a tab's Claude pane from the screen view (`keys`, by
-/// name), or `text` typed as it is, without Enter, through `claude-keys`,
-/// refused as `screen` is.
+/// name), or `text` typed as it is, with `enter` Enter after it, but where
+/// that would choose a menu's option it didn't name, through `claude-keys`, refused as `screen` is.
 async fn keys(
     State(app): State<Arc<App>>,
     Path(pane): Path<String>,
@@ -990,6 +990,8 @@ async fn keys(
     let asks = ["claude-keys", "-t", &pane, "-s", "phone", "-u", &until];
     let mut args: Vec<String> = asks.iter().map(|a| a.to_string()).collect();
     args.extend(typed.then(|| "-l".to_string()));
+    let submits = typed && body["enter"] == true;
+    args.extend(submits.then(|| "-e".to_string()));
     args.push("--".into());
     args.extend(words);
     match asked(args).await {

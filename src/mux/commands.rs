@@ -98,8 +98,9 @@
 //!                                        pins it, or unpinned (src/remote)
 //! claude-screen [-t pane]                a Claude pane's screen as JSON, as
 //!                                        it is drawn (src/remote/screen.rs)
-//! claude-keys [-t pane] [-s from] [-u until] [-l] key  one key pressed in a Claude
-//!                                        pane, or -l text typed (src/remote)
+//! claude-keys [-t pane] [-s from] [-u until] [-l [-e]] key  one key pressed in a
+//!                                        Claude pane, or -l text typed, with
+//!                                        -e Enter after it (src/remote)
 //! claude-tab -s from (-c place | -l) [-p pane] [-a] [-k] [--] [prompt]
 //!                                        a tab in the background running
 //!                                        Claude in a place (src/remote)
@@ -344,7 +345,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "claude-keys",
-        "claude-keys [-t pane] [-s from] [-u until] [-l] key: a key pressed in a pane running Claude by its name (Escape, BTab, Up, C-c), one an ask, refusing a word that names none, or with -l the words typed as they are, with no Enter and no control character; refused for a pane not running Claude, while phone_screen is off, typed in a pane and past -u (milliseconds since the epoch, when the asker gave up); -s names who asked, written in the server's log without what was typed",
+        "claude-keys [-t pane] [-s from] [-u until] [-l [-e]] key: a key pressed in a pane running Claude by its name (Escape, BTab, Up, C-c), one an ask, refusing a word that names none, or with -l the words typed as they are, with no control character and no Enter, or with -e Enter once Claude has taken them in, answered after it, but none where it would choose an option they didn't name (after a number at a numbered menu, or words at a prompt, menu or dialog but on a question's option for your own words); refused for a pane not running Claude, while phone_screen is off, typed in a pane and past -u (milliseconds since the epoch, when the asker gave up); -s names who asked, written in the server's log without what was typed",
     ),
     (
         "claude-tab",
@@ -770,18 +771,8 @@ impl Server {
                     self.part::<crate::remote::serve::Remote>()
                         .screen(self, pane)
                 }),
-            "claude-keys" => Args::parse(rest, "tsu").and_then(|a| {
-                let pane = self.pane_from(&a, caller)?;
-                let until = match a.value('u') {
-                    Some(ms) => Some(ms.parse::<i64>().map_err(|_| "-u takes milliseconds")?),
-                    None => None,
-                };
-                self.with(|this: &mut crate::remote::serve::Remote, ctx| {
-                    this.keys(ctx, pane, &a.rest, a.has('l'), a.value('s'), until)
-                })
-            }),
             // Answered by `Server::handle`, once it has run.
-            "claude-tab" | "preview" | "notes-index" => {
+            "claude-keys" | "claude-tab" | "preview" | "notes-index" => {
                 Err(format!("{name} is answered as it runs"))
             }
             "ready" => Args::parse(rest, "t").and_then(|a| {
@@ -891,6 +882,50 @@ impl Server {
                 let s = self.sessions.first()?;
                 Some(self.tabs.get(&s.current)?.active)
             })
+    }
+
+    /// `claude-keys`, answered once its last key is pressed, which for text
+    /// with an Enter after it is a moment later: `reply` handed back for any
+    /// other command, and for one typed in a pane or asking its usage, which
+    /// `command` answers.
+    pub(super) fn keys_asked(
+        &mut self,
+        args: &[String],
+        caller: Option<&str>,
+        by_hand: bool,
+        reply: tokio::sync::oneshot::Sender<super::server::Answer>,
+    ) -> Option<tokio::sync::oneshot::Sender<super::server::Answer>> {
+        let rest = match args.split_first() {
+            Some((name, rest)) if name == "claude-keys" => rest,
+            _ => return Some(reply),
+        };
+        let asks_usage = matches!(rest.first().map(String::as_str), Some("--help" | "-h"));
+        if asks_usage || (by_hand && caller.is_some()) {
+            return Some(reply);
+        }
+        let caller = caller
+            .and_then(|p| p.parse::<PaneId>().ok())
+            .filter(|p| self.panes.contains_key(p));
+        let asked = Args::parse(rest, "tsu").and_then(|a| {
+            let until = a.value('u').map(str::parse::<i64>).transpose();
+            Ok(crate::remote::serve::KeysAsked {
+                pane: self.pane_from(&a, caller)?,
+                text: a.has('l'),
+                enter: a.has('e'),
+                from: a.value('s').map(str::to_string),
+                until: until.map_err(|_| "-u takes milliseconds")?,
+                words: a.rest,
+            })
+        });
+        match asked {
+            Ok(asked) => self.with(|this: &mut crate::remote::serve::Remote, ctx| {
+                this.keys_asked(ctx, &asked, reply)
+            }),
+            Err(why) => {
+                let _ = reply.send(super::server::Answer::Reply(Reply::fail(why)));
+            }
+        }
+        None
     }
 
     pub(super) fn pane_from(&self, a: &Args, caller: Option<PaneId>) -> Result<PaneId, String> {

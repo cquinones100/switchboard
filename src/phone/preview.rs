@@ -700,7 +700,10 @@ async fn keys(
     let names = body["keys"].as_array().into_iter().flatten();
     let names = names.filter_map(Value::as_str).map(str::to_string);
     let names: Vec<String> = names.collect();
-    let answered = preview.change(|m| m.keys(pane, &names, text));
+    let answered = preview.change(|m| match body["enter"] == true {
+        true => m.send_typed(pane, text),
+        false => m.keys(pane, &names, text),
+    });
     if answered == Some(true) {
         preview.reply_later(pane);
     }

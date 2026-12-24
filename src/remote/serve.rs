@@ -48,6 +48,12 @@ pub enum RemoteEvent {
     /// An option run with no client whose work off the task is done: the
     /// server finishes it and answers.
     Finished(super::options::Finished),
+    /// The Enter after text `claude-keys` typed, due now that Claude has
+    /// had the time to take it in: pressed, and the asker answered.
+    Enter {
+        pane: PaneId,
+        reply: oneshot::Sender<Answer>,
+    },
     /// Where `claude-tab` opens a tab, or why it can't, worked out: the
     /// tab opened there and the asker answered.
     Placed {
@@ -59,6 +65,21 @@ pub enum RemoteEvent {
         keep: bool,
         reply: oneshot::Sender<Answer>,
     },
+}
+
+/// What `claude-keys` was asked to press.
+pub(crate) struct KeysAsked {
+    pub pane: PaneId,
+    /// One key's name, or with `text` the words to type.
+    pub words: Vec<String>,
+    pub text: bool,
+    /// Whether Enter follows the text, but where it would choose an option
+    /// the text didn't name (`Remote::enter_would_choose`).
+    pub enter: bool,
+    /// Who asked, for the log.
+    pub from: Option<String>,
+    /// When the asker gives it up, in milliseconds since the epoch.
+    pub until: Option<i64>,
 }
 
 /// What a reply did (`Remote::reply`).
@@ -529,33 +550,71 @@ impl Remote {
         Ok(Reply::ok(format!("{screen}\n")))
     }
 
-    /// `claude-keys`: keys pressed in a Claude pane by name, or with `text`
-    /// the words typed as they are, with no Enter; written in the server's
-    /// log as pressed from `from`, never with what was typed.
-    pub(crate) fn keys(
+    /// `claude-keys`: keys pressed in a Claude pane by name, or text typed
+    /// as it is, with Enter after it when asked (`KeysAsked::enter`). The
+    /// Enter is pressed once Claude has had the time to take the text in,
+    /// and the asker answered only then, so what it presses next lands
+    /// after it.
+    pub(crate) fn keys_asked(
         &mut self,
         ctx: &mut dyn Ctx,
-        pane: PaneId,
-        words: &[String],
-        text: bool,
-        from: Option<&str>,
-        until: Option<i64>,
-    ) -> Result<Reply, String> {
-        if until.is_some_and(|ms| crate::util::now_ms() > ms) {
+        asked: &KeysAsked,
+        reply: oneshot::Sender<Answer>,
+    ) {
+        match self.keys(ctx, asked) {
+            Ok(true) => ctx.send_later(
+                std::time::Duration::from_millis(screen::PASTE_SETTLE_MS),
+                Event::to::<Remote>(RemoteEvent::Enter {
+                    pane: asked.pane,
+                    reply,
+                }),
+            ),
+            Ok(false) => {
+                let _ = reply.send(Answer::Reply(Reply::ok("")));
+            }
+            Err(why) => {
+                let _ = reply.send(Answer::Reply(Reply::fail(why)));
+            }
+        }
+    }
+
+    /// The keys asked for pressed, written in the server's log without what
+    /// was typed: whether an Enter is to follow them.
+    fn keys(&mut self, ctx: &mut dyn Ctx, asked: &KeysAsked) -> Result<bool, String> {
+        let pane = asked.pane;
+        if asked.until.is_some_and(|ms| crate::util::now_ms() > ms) {
             return Err("too late to press: the one who asked gave up on it".into());
         }
+        if asked.enter && !asked.text {
+            return Err("-e presses Enter after text typed with -l".into());
+        }
         self.screen_refused(ctx, pane)?;
-        let presses = super::screen::keys_of(words, text)?;
+        let presses = super::screen::keys_of(&asked.words, asked.text)?;
         // As keys sent to a pane do, a view scrolled back (copy mode) ends
         // and comes back down to what the keys reach.
         ctx.leave_copy(pane);
-        ctx.press(pane, presses);
-        if let Some(from) = from
+        let submits = asked.enter && !self.enter_would_choose(ctx, pane, &asked.words.join(" "));
+        if submits {
+            ctx.type_into_claude(pane, presses);
+        } else {
+            ctx.press(pane, presses);
+        }
+        if let Some(from) = &asked.from
             && let Some(tab) = ctx.pane(pane).map(|slot| slot.tab)
         {
             self.did(ctx, from, tab, "Pressed keys on its screen");
         }
-        Ok(Reply::ok(""))
+        Ok(submits)
+    }
+
+    /// Whether Enter after `text` would choose an option it didn't name
+    /// (`screen::enter_would_choose`), one scrolled out of sight included
+    /// while its Claude waits on you.
+    fn enter_would_choose(&self, ctx: &dyn Ctx, pane: PaneId, text: &str) -> bool {
+        let shown = ctx.pane(pane).map(|slot| slot.pane.text(0));
+        let found = self.prompt_of(ctx, pane);
+        shown.is_some_and(|shown| screen::enter_would_choose(found.as_ref(), &shown, text))
+            || (self.asking(ctx, pane) && self.scrolled_back(ctx, pane))
     }
 
     /// `kill-tab -s from`: the tab of a pane running Claude closed for
@@ -818,6 +877,15 @@ impl Remote {
     fn event(&mut self, ctx: &mut dyn Ctx, event: RemoteEvent) {
         match event {
             RemoteEvent::Finished(done) => ctx.option_finished(done),
+            RemoteEvent::Enter { pane, reply } => {
+                // Claude may have left the pane since the text was typed.
+                let answer = self.screen_refused(ctx, pane).map(|()| {
+                    let enter = Key::new(KeyCode::Enter, Mods::NONE);
+                    ctx.press(pane, vec![screen::Press::Key(enter)]);
+                    Reply::ok("")
+                });
+                let _ = reply.send(Answer::Reply(answer.unwrap_or_else(Reply::fail)));
+            }
             RemoteEvent::Placed {
                 found,
                 prompt,

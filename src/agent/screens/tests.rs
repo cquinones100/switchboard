@@ -388,3 +388,60 @@ fn the_step_shown_on_2_1_341_is_read_from_its_reversed_cell() {
     read_shown(&mut found, &[row]);
     assert_eq!(found.shown, Some(1));
 }
+
+#[test]
+fn enter_follows_words_only_where_they_are_taken() {
+    let holds =
+        |screen: &str, typed: &str| enter_would_choose(options_in(screen).as_ref(), screen, typed);
+    let permission = screen("2.1.355", "permission-rule-override");
+    assert!(holds(&permission, "2"));
+    assert!(holds(&permission, "no, use staging"), "it would say Yes");
+    let question = screen("2.1.341", "single-select");
+    assert!(holds(&question, "neither"), "on its first option");
+    let on_its_own_words = question
+        .replace("❯ 1.", "  1.")
+        .replace("  4. Type", "❯ 4. Type");
+    assert!(!holds(&on_its_own_words, "neither"), "taken as the answer");
+    assert!(holds(&on_its_own_words, "2"));
+    let mut previewed = options_in(&question).unwrap();
+    previewed.preview = true;
+    let previews = |typed: &str| enter_would_choose(Some(&previewed), &question, typed);
+    assert!(!previews("2"), "the number only moves to it");
+    assert!(previews("9"), "none of its options");
+    assert!(previews("neither"));
+    let trust = "Do you trust this folder?\n\n ❯ Yes, proceed\n   No, exit\n\n Enter to confirm · Esc to exit\n";
+    assert!(dialog_in(trust).is_some());
+    assert!(holds(trust, "no"));
+    for footer in [
+        "Enter to select · ↑/↓ to navigate · Esc to cancel",
+        "↑/↓ to navigate · enter to confirm · esc to cancel",
+    ] {
+        let unread = format!("Pick one\n\n ❯ Yes, proceed\n   No, exit\n\n {footer}\n");
+        assert!(options_in(&unread).is_none());
+        assert!(holds(&unread, "no"), "{footer}");
+    }
+    assert!(!holds("❯ \n", "how we looking"));
+}
+
+#[test]
+fn a_numbered_menu_is_told_from_the_prompt_box() {
+    for (version, name) in [
+        ("2.1.335", "multi-select"),
+        ("2.1.341", "single-select"),
+        ("2.1.341", "two-questions-submit-answered"),
+        ("2.1.355", "permission-rule-override"),
+    ] {
+        assert!(numbered_menu_shown(&screen(version, name)), "{name}");
+    }
+    let picker = "Select a model\n\n  1. Fast\n❯ 2. Careful ✔\n\nPress a number\n";
+    assert!(options_in(picker).is_none(), "a menu that isn't read");
+    assert!(numbered_menu_shown(picker));
+    let rule = "─".repeat(20);
+    let at_its_box = |typed: &str| {
+        format!(
+            "⏺ Two ways:\n  1. Fast\n  2. Careful\n\n{rule}\n❯ {typed}\n{rule}\n  ? for shortcuts\n"
+        )
+    };
+    assert!(!numbered_menu_shown(&at_its_box("")), "a list in a reply");
+    assert!(!numbered_menu_shown(&at_its_box("1. a draft")));
+}
