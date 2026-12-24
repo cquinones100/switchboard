@@ -353,7 +353,7 @@ impl Server {
 
     /// When a PR or a ticket read whole was read, and whether it is being
     /// read again.
-    fn read_now(&self, id: &str) -> Option<is::Read> {
+    pub(in crate::mux) fn read_now(&self, id: &str) -> Option<is::Read> {
         let file = self.part::<Frontends>().notes.files.get(id)?;
         Some(read_of(&self.part::<Shown>().read_said(file)))
     }
@@ -367,6 +367,17 @@ impl Server {
     /// `read_again` for a frontend on the computer.
     pub(in crate::mux) fn frontend_reads_again(&mut self, on: &Target) -> Result<(), String> {
         self.read_again(Audience::Full, on)
+    }
+
+    /// `frontend_reads_again` once what runs now is done, for what a part
+    /// asks for as it runs, which the finding of its tab may ask in turn.
+    pub(in crate::mux) fn frontend_reads_soon(&self, on: Target) {
+        let read = Later(Box::new(move |server: &mut Server| {
+            // Refused (its service off, it went), it stays as last read.
+            let _ = server.frontend_reads_again(&on);
+        }));
+        let event = Event::to::<Frontends>(FrontendsEvent::Later(read));
+        let _ = self.tx.send(event);
     }
 
     /// Whether the last read of a PR or a ticket whole failed.

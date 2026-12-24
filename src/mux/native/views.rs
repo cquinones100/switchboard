@@ -65,11 +65,7 @@ impl OpenView {
     /// It with this in place of what it shows, the pictures of another let
     /// go of, and those on their way stopped.
     fn showing(mut self, shown: Viewed, known: Option<String>) -> OpenView {
-        let is_another = match (&self.shown, &shown) {
-            (Viewed::Pr { pr, .. }, Viewed::Pr { pr: now, .. }) => pr != now,
-            (last, now) => last != now,
-        };
-        if is_another {
+        if self.shown.target() != shown.target() {
             (self.pictures, self.held) = (Vec::new(), Holds::default());
         }
         OpenView {
@@ -106,6 +102,25 @@ pub struct Drawn {
 const AT_ONE_ASK: usize = 48;
 
 impl Viewed {
+    /// The PR's or the ticket's, by the core protocol.
+    fn id(&self) -> &str {
+        match self {
+            Viewed::Pr { pr, .. } => pr,
+            Viewed::Ticket(ticket) => ticket,
+        }
+    }
+
+    fn target(&self) -> Target {
+        match self {
+            Viewed::Pr { pr, .. } => Target::Pr {
+                pr: PrId(pr.clone()),
+            },
+            Viewed::Ticket(ticket) => Target::Ticket {
+                ticket: TicketId(ticket.clone()),
+            },
+        }
+    }
+
     /// The view it is, by the name its commands start with.
     pub fn view(&self) -> &'static str {
         match self {
@@ -237,14 +252,11 @@ impl Server {
         });
         let open: Vec<(ClientId, TabId, OpenView)> = open.flatten().collect();
         for (id, tab, view) in open {
-            let of = match &view.shown {
-                Viewed::Pr { pr, .. } => pr,
-                Viewed::Ticket(ticket) => ticket,
-            };
-            if self.is_read_into(of, file) {
+            if self.is_read_into(view.shown.id(), file) {
                 self.tell_view(id, tab, Some(view));
             }
         }
+        self.app_views_follow(None);
     }
 
     /// Keeps the clients' own views on their tabs' PRs, and has what one
@@ -264,17 +276,15 @@ impl Server {
             let Some(view) = self.clients.get(&id).and_then(|c| c.view_in(tab)) else {
                 continue;
             };
-            let (target, mark) = match &view.shown {
-                Viewed::Pr { pr, .. } => (
-                    Target::Pr {
-                        pr: PrId(pr.clone()),
-                    },
-                    crate::views::PR_VIEW,
-                ),
-                Viewed::Ticket(ticket) => {
-                    let ticket = TicketId(ticket.clone());
-                    (Target::Ticket { ticket }, crate::views::TICKET_VIEW)
-                }
+            // What is learned meanwhile the read running may not have: it is
+            // new still once that answers (`app_views_read`).
+            if self.read_now(view.shown.id()).is_some_and(|r| r.reading) {
+                continue;
+            }
+            let target = view.shown.target();
+            let mark = match &view.shown {
+                Viewed::Pr { .. } => crate::views::PR_VIEW,
+                Viewed::Ticket(_) => crate::views::TICKET_VIEW,
             };
             let known = self.view_known(tab, &view.shown);
             let is_new = known.is_some() && known != view.known;
@@ -331,15 +341,21 @@ impl Server {
         is_it
     }
 
+    /// Whether a client's view is in this pane's place, the pane under it.
+    pub(crate) fn is_hidden(&self, id: ClientId, pane: PaneId) -> bool {
+        self.app_view(id)
+            .is_some_and(|v| v.over == pane && !v.beside)
+    }
+
     /// Closes the view a client has in this pane's place, so the pane shows
     /// again; whether there was one.
     pub(crate) fn uncover(&mut self, id: ClientId, pane: PaneId) -> bool {
-        let hides = |v: &&OpenView| v.over == pane && !v.beside;
-        let is_hidden = self.app_view(id).filter(hides).is_some();
-        let tab = self.tab_before(id).filter(|_| is_hidden);
+        let tab = self.tab_before(id).filter(|_| self.is_hidden(id, pane));
         tab.is_some_and(|tab| self.close_app_view(id, tab, None))
     }
 
+    /// Has a client show this in a tab, read now when it is another PR or
+    /// ticket than it had there, or close what it shows.
     fn tell_view(&mut self, id: ClientId, tab: TabId, view: Option<OpenView>) {
         let Some(c) = self.clients.get_mut(&id) else {
             return;
@@ -348,13 +364,20 @@ impl Server {
             return;
         };
         let shown = view.as_ref().map(|v| v.shown.clone());
-        match view {
+        let target = shown.as_ref().map(Viewed::target);
+        let last = match view {
             Some(view) => n.views.insert(tab, view),
             None => n.views.remove(&tab),
         };
         let said = ToNative::View { tab, shown };
         let _ = c.tx.send(ServerMsg::Native(said));
         c.dirty = true;
+        // What the lookups know now is what it was told of, so its copy, up
+        // to a minute old, is to have that.
+        let is_another = target != last.map(|v| v.shown.target());
+        if let Some(target) = target.filter(|_| is_another) {
+            self.frontend_reads_soon(target);
+        }
     }
 
     /// What a client said of the view it has open in a tab.
@@ -484,10 +507,7 @@ impl Server {
         let natives = self.clients.values().filter_map(|c| c.native.as_ref());
         natives
             .flat_map(|n| n.views.values())
-            .any(|v| match &v.shown {
-                Viewed::Pr { pr, .. } => pr == id,
-                Viewed::Ticket(ticket) => ticket == id,
-            })
+            .any(|v| v.shown.id() == id)
     }
 
     /// A press on the pane beside a client's view gives the pane the keys.

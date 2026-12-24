@@ -392,3 +392,21 @@ fn m_u_lists_the_links_of_the_pr_in_the_apps_view_not_of_the_pane_under_it() {
     });
     assert!(!format!("{:?}", app.boxes).contains("under.test"));
 }
+
+#[test]
+fn m_d_brings_back_the_diff_under_the_apps_view() {
+    let fake = github(true);
+    let (server, mut app, _) = on_the_pr(&fake, "off");
+    let diff = |p: &[serde_json::Value]| {
+        let its = p.iter().find(|p| p["options"]["@in_place"] == "diff")?;
+        its["id"].as_str().map(str::to_string)
+    };
+    app.send(key("M-d"));
+    let panes = wait_until(&server, "the diff", &|p| diff(p).is_some());
+    app.send(key("M-v"));
+    app.wait("the PR over it", is_open);
+    app.send(key("M-d"));
+    app.wait("it closed", is_closed);
+    let after = wait_until(&server, "the diff", &|p| diff(p).is_some());
+    assert_eq!(diff(&after), diff(&panes));
+}

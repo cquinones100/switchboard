@@ -58,7 +58,9 @@ pub fn by_you(ctx: &mut dyn Ctx, client: ClientId, toggle: bool) {
         return;
     };
     if toggle && let Some(view) = open_in(ctx, tab) {
-        crate::views::Views::close_view(ctx, view);
+        if !ctx.uncover(client, view) {
+            crate::views::Views::close_view(ctx, view);
+        }
         return;
     }
     let dir = ctx.view_dir(tab, pane).resolve();
