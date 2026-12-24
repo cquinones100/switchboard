@@ -1359,6 +1359,46 @@ fn a_pane_jumped_to_from_the_app_has_the_keys_there() {
     assert_eq!(terminals_tab(&server), first);
 }
 
+/// A press, and a jump to a tab, from a pane the app hasn't the keys in are
+/// still the app's when it was used last: about its own tab, not a
+/// terminal's.
+#[test]
+fn a_command_from_another_pane_acts_where_the_app_is() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 160, 30);
+    native.wait_text("$");
+    let first = tab_at(&server, 0);
+    server.ok(&["new-tab", "-d"]);
+    server.ok(&["new-tab", "-d"]);
+    native.wait("the tabs", |c| c.tabs.len() == 3);
+    let (its, caller) = (tab_at(&server, 1), tab_at(&server, 2));
+    native.go(its);
+    native.wait_text("$");
+    native.type_text("true\n");
+    native.settle();
+    let binary = env!("CARGO_BIN_EXE_switchboard");
+    let runs = |command: &str| {
+        let line = format!("{binary} {command}");
+        server.ok(&["send-keys", "-t", &caller.to_string(), &line, "Enter"]);
+    };
+    let pinned = |tab: TabId| {
+        let shown = server.ok(&["show", "-t", &tab.to_string(), "@pinned"]);
+        shown.trim() == "1"
+    };
+
+    runs("press toggle-pin");
+    let deadline = common::deadline(Duration::from_secs(10));
+    while !pinned(its) {
+        assert!(Instant::now() < deadline, "the app's tab was not flagged");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!pinned(first) && !pinned(caller));
+
+    runs(&format!("switch-client -t {caller}"));
+    native.wait("that tab", |c| c.tab == Some(caller));
+    assert_eq!(terminals_tab(&server), first);
+}
+
 /// A reminder goes once its own tab was typed in, not another of the app's.
 #[test]
 fn typing_in_another_tab_of_the_apps_keeps_a_reminder() {

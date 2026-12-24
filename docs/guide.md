@@ -2661,7 +2661,9 @@ switchboard select-pane [-t pane] [-L|-R|-U|-D]
                                          that side (the sidebar past the left
                                          edge), as the diff and Notes ask at
                                          their edges
-switchboard select-tab -t tab            bring a tab to the front
+switchboard select-tab -t tab            bring a tab to the front of its
+                                         session, or in the macOS app from the
+                                         pane it has the keys in
 switchboard switch-client [-a] -t tab    bring a tab, or a pane of it, to the
                                          front and show it where you worked
                                          last, a terminal moving to the tab's
