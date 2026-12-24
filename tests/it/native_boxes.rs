@@ -144,19 +144,18 @@ fn a_match_found_in_a_panes_rows_is_the_apps_to_go_to() {
     native.wait("its tab", |c| (c.tab, c.pane) == (Some(tab), Some(pane)));
 }
 
-/// The menu of the tab in front, by its key in the app's list of tabs.
-fn open_tab_menu(native: &mut NativeClient) {
-    let tab = native.tab.unwrap();
-    native.send(FromNative::Menu(tab));
+/// Mission control's views in a menu.
+fn open_views_menu(native: &mut NativeClient) {
+    native.run("mission-views");
     native.wait("the menu", |c| menu(c, Window::Main).is_some());
 }
 
 #[test]
-fn a_tabs_menu_takes_the_mouse_and_the_keys() {
+fn a_menu_takes_the_mouse_and_the_keys() {
     let server = TestServer::start();
     let mut native = NativeClient::attach(&server, 160, 40);
     native.wait_text("$");
-    open_tab_menu(&mut native);
+    open_views_menu(&mut native);
     let first = menu(&native, Window::Main).unwrap().clone();
     assert!(first.options.len() > 2, "{first:?}");
     act(&mut native, Window::Main, describe::Act::Go(1));
@@ -315,6 +314,16 @@ fn m_g_says_why_a_kept_picture_isnt_brought_back_with_its_pdf() {
     native.wait("why not the picture", |c| {
         says(c, Window::Main, "doesn't draw the workspace's images")
     });
+}
+
+#[test]
+fn going_to_the_notifications_opens_their_view_with_none_in_it() {
+    let server = TestServer::start();
+    let mut native = NativeClient::attach(&server, 160, 40);
+    native.wait_text("$");
+    native.run("notifications");
+    native.wait("mission control", mission_in_front);
+    assert_eq!(mission(&native).title, "Notifications");
 }
 
 #[test]
@@ -1182,7 +1191,7 @@ fn closing_mission_control_leaves_a_box_in_the_workspace() {
     let server = TestServer::start();
     let mut native = NativeClient::attach(&server, 160, 40);
     native.wait_text("$");
-    open_tab_menu(&mut native);
+    open_views_menu(&mut native);
     let kept = top(&native, Window::Main).unwrap().id;
     server.ok(&["press", "mission-control"]);
     native.wait("mission control in front", |c| {

@@ -41,7 +41,7 @@ final class MissionControlTests: XCTestCase {
              "review":"changes_asked","checks":{"passed":3,"failed":0,"running":0},"read":{"reading":false}}
             """
         let prompt = """
-            {"id":"p","pane":30,"before_session":false,"question":"Which fixture?","options":[],"several":false,
+            {"id":"p","pane":30,"before_session":false,"question":"Which fixture?","options":[],"several":false,"more_in_pane":false,
              "steps":[],"answers":[]}
             """
         var parts = Core.Parts()

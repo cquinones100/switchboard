@@ -86,7 +86,6 @@ use super::terminal::{Colors, Window};
 use super::trail::Trail;
 use super::upgrade::Handover;
 use super::{PaneId, PaneModes, TabId};
-use crate::mission::TabMenuFrom;
 use crate::ui::pointer::Pointer;
 use alacritty_terminal::vte::ansi::Rgb;
 use pictures::{Pictures, PicturesEvent, Sent};
@@ -645,9 +644,6 @@ impl Server {
                 return;
             }
             FromNative::Open(tab) => return self.native_open(id, tab),
-            FromNative::Menu(tab) => {
-                return self.sidebar_tab_menu(id, tab, TabMenuFrom::SidebarPeek);
-            }
             FromNative::Answer {
                 pane,
                 prompt,

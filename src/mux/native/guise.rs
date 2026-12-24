@@ -75,7 +75,7 @@ pub(super) struct Own {
     pub last: Option<TabId>,
     pub trail: Trail,
     /// The pane it last had the keys in, in each tab: what is done to a pane
-    /// while its list of tabs has them is done to that one.
+    /// while its sidebar has them is done to that one.
     pub panes: Vec<On>,
     /// Where what it starts sends its events.
     queue: Option<mpsc::UnboundedSender<Event>>,
@@ -94,7 +94,7 @@ impl Own {
 }
 
 /// Whether a command only moves around or arranges a client's panes and its
-/// list of tabs, which a native client does itself.
+/// sidebar, which a native client does itself.
 pub(crate) fn is_the_apps(action: &Action) -> bool {
     match action {
         Action::SelectPane(_)
@@ -340,7 +340,7 @@ impl Server {
         }
     }
 
-    /// The pane a client's keys reach: none while the app's list of tabs has
+    /// The pane a client's keys reach: none while the app's sidebar has
     /// them, though a command given there is for its tab's (`current_pane`).
     pub(crate) fn typed_pane(&self, id: ClientId) -> Option<PaneId> {
         self.current_pane(id).filter(|_| !self.names_no_pane(id))
@@ -444,7 +444,7 @@ impl Server {
             .or_else(|| self.tabs.get(&tab)?.layout.panes().first().copied())
     }
 
-    /// Whether what is done as the app is while its list of tabs has the
+    /// Whether what is done as the app is while its sidebar has the
     /// keys, in no pane.
     pub(crate) fn is_in_the_apps_list(&self) -> bool {
         self.guise.as_ref().is_some_and(|g| !g.is_its_own)
@@ -586,7 +586,7 @@ impl Server {
     /// Has a native client do a command that arranges its own screen:
     /// whether it was one.
     pub(in crate::mux) fn app_does(&mut self, id: ClientId, action: &Action) -> bool {
-        // Which row its list of tabs has chosen, the app alone knows.
+        // Which row its sidebar has chosen, the app alone knows.
         let is_of_a_row = matches!(
             action,
             Action::CloseHere | Action::TogglePin | Action::CopyReply
@@ -599,7 +599,7 @@ impl Server {
         is_its_own
     }
 
-    /// A command of a row of a native client's list of tabs: a tab closes
+    /// A command of a row of a native client's sidebar: a tab closes
     /// after asking, as from the sidebar, the list keeping the keys.
     pub(super) fn does_listed(&mut self, id: ClientId, on: On, name: &str) {
         let is_in_front = self.clients.get(&id).and_then(|c| self.front_tab(c)) == Some(on.tab);

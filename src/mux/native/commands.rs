@@ -261,10 +261,7 @@ fn has_macs_key(action: &Action) -> bool {
 
 /// What `default-width` does in the app.
 const EVENS: &str = "Even out this tab's panes";
-const EVENS_DETAIL: &str = "Gives the panes on the screen as much room as each other, as a double click on the edge between two does. While the list of tabs has the keys, the list takes its usual width instead.";
-
-/// What `toggle-sidebar` does in the app, which has a list of its own.
-const LISTS_DETAIL: &str = "Hides the app's list of tabs, or shows it. Settings' sidebar setting is for a terminal's sidebar alone.";
+const EVENS_DETAIL: &str = "Gives the panes on the screen as much room as each other, as a double click on the edge between two does. While the sidebar has the keys, it takes its usual width instead.";
 
 /// The commands as the menu bar lists them, the front app's first.
 fn listed(commands: &palette::Commands, pressed: &Pressed) -> Vec<Command> {
@@ -306,7 +303,6 @@ fn listed(commands: &palette::Commands, pressed: &Pressed) -> Vec<Command> {
             hidden: e.hidden,
             detail: match e.action {
                 _ if evens => EVENS_DETAIL.into(),
-                Action::ToggleSidebar => LISTS_DETAIL.into(),
                 _ => e.action.detail(),
             },
             tags: all(&e.tags),

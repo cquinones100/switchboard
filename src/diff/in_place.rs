@@ -664,7 +664,7 @@ impl Server {
         // The focus goes to the pane only when the tool had it, in a tab in
         // front: one closed in the background (a handover there) leaves the
         // focus and the tab where they are.
-        // Nor while the sidebar, or the app's list of tabs, has it.
+        // Nor while the sidebar, a terminal's or the app's, has it.
         let session = self
             .session_of_tab(tab_id)
             .map(|s| (s.name.clone(), s.current));

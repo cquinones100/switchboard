@@ -1600,7 +1600,7 @@ impl Server {
     /// Focus into a session's sidebar, its cursor on `cursor` or the tab you
     /// are in, the tabs held where they are while you browse them.
     pub fn sidebar_enter(&mut self, session: &str, cursor: Option<Owner>) {
-        // The app's list of tabs is its own.
+        // The app's sidebar is its own.
         if self.is_in_guise() || !self.sidebar_shown(session) {
             return;
         }
@@ -3092,15 +3092,16 @@ impl Server {
         let Some(session) = self.clients.get(&client).map(|c| c.session.clone()) else {
             return;
         };
+        // The app's sidebar has a bell in their place, which opens the view
+        // with none in it too.
+        if self.is_native(client) && settings::is_on(settings::Key::SIDEBAR_NOTIFICATIONS) {
+            let view = crate::mission::Opening::View("notifications".into());
+            return self.open_mission(client, view);
+        }
         let Some(first) = self.sidebar_notices().into_iter().next() else {
             self.say(Some(client), "No notifications");
             return;
         };
-        // The app's list of tabs is its own, with no notifications in it yet.
-        if self.is_native(client) {
-            let view = crate::mission::Opening::View("notifications".into());
-            return self.open_mission(client, view);
-        }
         if self.sidebar_shown(&session) {
             self.part_mut::<Sidebar>().side(&session).filter = None;
             self.sidebar_enter(&session, Some(first.owner.clone()));

@@ -73,8 +73,7 @@ extension Core {
 
         /// What a tab's Claude asks, as its screen has it.
         func asks(_ tab: Tab) -> String? {
-            let asked = prompts.values.filter { tab.panes.contains($0.pane) }
-            return asked.min { $0.pane < $1.pane }?.question
+            prompt(of: tab)?.question
         }
     }
 }

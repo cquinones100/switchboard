@@ -111,6 +111,12 @@ public struct ActionForm: Equatable {
         focus = .field(0)
     }
 
+    /// A reminder's words, from the one the tab has.
+    public mutating func start(remindedOf words: String?) {
+        guard action == "remind", let words else { return }
+        for at in fields.indices where fields[at].need.takes == .words { fields[at].typed = words }
+    }
+
     /// The first need left out that the action doesn't run without.
     public var missing: Field? { fields.first { !$0.need.optional && $0.given.isEmpty } }
 

@@ -1,0 +1,73 @@
+import Foundation
+
+/// A tab's menu in the sidebar (board 244): what its Claude asks, answered by
+/// an option's number, then going to the tab and what can be done to it, each
+/// with the key that runs it.
+extension OptionsMenu {
+    /// The most of what a Claude asks a menu shows, which has no way to scroll
+    /// it: with more, it is answered in its pane.
+    private static let (lines, columns) = (10, 36)
+
+    public init(of tab: Core.Tab, asking prompt: Core.Prompt?) {
+        guard let prompt else {
+            self.init("\(tab.number) \(tab.name)", detail: "", note: "")
+            return
+        }
+        let asked = prompt.question.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: true)
+        let answered = prompt.answers.map { "\($0.question)  \($0.answer ?? "not answered")" }
+        let detail = asked.dropFirst().map(String.init) + answered
+        self.init(
+            asked.first.map(String.init) ?? "Claude asks", detail: detail.joined(separator: "\n"),
+            note: Self.isAnswered(prompt) ? "" : "Answer it in the tab, which shows all of it.")
+    }
+
+    /// Whether a prompt is shown whole here, and answered with one option.
+    private static func isAnswered(_ prompt: Core.Prompt) -> Bool {
+        let shown = prompt.question.split(separator: "\n") + prompt.answers.map { "\($0.question)  \($0.answer ?? "")" }
+        let rows = shown.reduce(0) { $0 + ($1.count + columns - 1) / columns }
+        return !prompt.several && !prompt.moreInPane && rows <= lines
+    }
+
+    /// The options there are before the server says what can be done: the
+    /// answers, but the one in your own words, and going to the tab.
+    public static func first(of tab: Core.Tab, asking prompt: Core.Prompt?) -> [Option] {
+        let answered = prompt.flatMap { isAnswered($0) ? $0 : nil }
+        let answers = (answered?.options ?? []).filter { $0.number != answered?.words }.map { option in
+            Option(
+                option.words, .answer(answered!.id, option.number), detail: option.detail,
+                key: String(option.number))
+        }
+        return answers + [Option("Go to tab", .goTo(tab.id))]
+    }
+
+    /// What the server offers of a tab, those not allowed last.
+    public static func offered(
+        _ offers: [Core.Offer], of tab: Core.TabId, actions: [Core.Action], commands: [Command], keys: KeyTable?
+    ) -> [Option] {
+        let options = offers.map { offer in
+            let action = actions.first { $0.name == offer.action && $0.on == .tab }
+            let command = commands.first { $0.actions.contains(offer.action) && !$0.hidden }
+            // One of two its key goes between is run by it while it is the
+            // one that can be.
+            let isKeys = command?.actions.count == 1 || offer.allowed
+            let needsMore = action?.needs.isEmpty == false && !offer.words.hasSuffix("…")
+            return Option(
+                offer.words + (needsMore ? "…" : ""), .action(offer, on: .tab(tab)),
+                key: isKeys ? command?.pressed(keys) ?? "" : "",
+                whyNot: offer.allowed ? nil : offer.whyNot ?? "It can't be done now.")
+        }
+        return options.filter { $0.whyNot == nil } + options.filter { $0.whyNot != nil }
+    }
+
+    /// The option a key of the workspace's runs, written in the Mac's marks.
+    public func option(by written: String) -> Option? {
+        written.isEmpty ? nil : (options ?? []).first { $0.key == written }
+    }
+}
+
+extension Core.Parts {
+    /// What a tab's Claude asks, the first pane's where more than one does.
+    public func prompt(of tab: Core.Tab) -> Core.Prompt? {
+        prompts.values.filter { tab.panes.contains($0.pane) }.min { $0.pane < $1.pane }
+    }
+}

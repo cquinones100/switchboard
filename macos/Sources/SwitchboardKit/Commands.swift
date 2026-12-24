@@ -151,6 +151,22 @@ public struct Command: Decodable, Equatable {
     ]
 }
 
+extension [Command] {
+    /// The key of the one a press runs, as it is written (`Command.pressed`);
+    /// empty for none.
+    public func written(_ press: KeyMap.Press, _ event: NSEvent, _ keys: KeyTable?) -> String {
+        switch press {
+        case .key(let key):
+            let its = first { its in
+                its.key.map { keys?.bound[$0.normalized] ?? $0.normalized } == key.normalized
+            }
+            return its?.pressed(keys) ?? ""
+        case .mac: return "⌘\((event.charactersIgnoringModifiers ?? "").uppercased())"
+        case .program, .text: return ""
+        }
+    }
+}
+
 /// The commands as the menu bar has them: a menu for each first tag with
 /// enough of them to be worth its room, and the rest in one, More, each tag
 /// a submenu there.

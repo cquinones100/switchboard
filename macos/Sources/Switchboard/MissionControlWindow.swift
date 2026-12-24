@@ -343,6 +343,8 @@ final class MissionControlWindow: NSObject, NSWindowDelegate {
             close()
             outside.send(.run("next-needs-you", on: outside.on()))
         case .several: openPicker()
+        // Only a tab's menu in the sidebar answers.
+        case .answer: break
         case .settings:
             let title = model.control.title(of: model.control.front)
             change { $0.open(Viewing(view: "settings", filter: title)) }
@@ -404,28 +406,10 @@ final class MissionControlWindow: NSObject, NSWindowDelegate {
         put(panel, at: place)
         window.addChildWindow(panel, ordered: .above)
         panel.makeKey()
-        // A click elsewhere in the app closes it; going to another app
-        // leaves it.
-        watch = NotificationCenter.default.addObserver(
-            forName: NSWindow.didResignKeyNotification, object: panel, queue: .main
-        ) { [weak self] _ in
-            DispatchQueue.main.async {
-                if NSApp.isActive, panel.parent != nil, !panel.isKeyWindow { self?.closePanels() }
-            }
-        }
+        watch = panel.watchClicksElsewhere { [weak self] in self?.closePanels() }
     }
 
-    /// Beside a click, else in the middle.
-    private func put(_ panel: KeyPanel, at place: NSPoint?) {
-        panel.contentView.map { panel.setContentSize($0.fittingSize) }
-        let (over, size) = (window.frame, panel.frame.size)
-        let wanted = place.map { NSPoint(x: $0.x, y: $0.y - size.height) }
-            ?? NSPoint(x: over.midX - size.width / 2, y: over.midY - size.height / 2)
-        panel.setFrameOrigin(
-            NSPoint(
-                x: max(over.minX + 8, min(wanted.x, over.maxX - size.width - 8)),
-                y: max(over.minY + 8, min(wanted.y, over.maxY - size.height - 8))))
-    }
+    private func put(_ panel: KeyPanel, at place: NSPoint?) { panel.place(over: window, at: place) }
 
     /// Closes what is over the window, a menu with nothing picked doing what
     /// closing it does.

@@ -326,7 +326,7 @@ final class AttachTests: XCTestCase {
         window.connection?.send(.key(Key(.char("p"), Mods(alt: true)), on: window.on))
         try wait("the palette asked for") { window.palettes == 1 }
         XCTAssertEqual(window.boxes?.shown.isEmpty ?? true, true)
-        window.connection?.send(.menu(tab: try XCTUnwrap(window.on).tab))
+        window.connection?.send(.run("mission-views", on: window.on))
         try wait("a menu") {
             if case .menu = window.boxes?.shown.first?.what { true } else { false }
         }
@@ -523,13 +523,13 @@ final class AttachTests: XCTestCase {
     }
 
     func testAServerOfAnotherVersionIsSaidAndNothingAfterIt() throws {
-        let hello = #"{"Native":{"Hello":{"version":10}}}"#
+        let hello = #"{"Native":{"Hello":{"version":99}}}"#
         let server = try oldServer(
             #"printf '\002\000\000\000\0\#(String(hello.count, radix: 8))%s' '\#(hello)' "#
                 + #"| exec /usr/bin/nc -lU "$SWITCHBOARD_STATE_DIR/sock""#)
         let window = Window(server, home: home)
         try wait("the end") { window.end != nil }
-        let other = Connection.End.otherVersion(10, speaks: Wire.version)
+        let other = Connection.End.otherVersion(99, speaks: Wire.version)
         XCTAssertEqual(window.end, other)
         XCTAssertEqual(
             Status.after(other, wasUpgraded: false, wasAppUpdated: false, isRelease: true).remedy,

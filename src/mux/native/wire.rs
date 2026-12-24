@@ -17,7 +17,7 @@ pub use crate::ui::windows::Window;
 use switchboard_ui::describe::{Act, Described};
 
 /// This protocol's version, which each side names as a client attaches.
-pub const VERSION: u32 = 9;
+pub const VERSION: u32 = 10;
 
 /// The tab the client has in front and the pane in it with the keys, which
 /// are its own: what a key, a paste or a command is for, whatever the session
@@ -51,7 +51,7 @@ pub enum FromNative {
     Commands,
     /// A command chosen in the menu bar, by its name.
     Run { on: Option<On>, name: String },
-    /// A command of the row chosen in its list of tabs, by its name, for the
+    /// A command of the row chosen in its sidebar, by its name, for the
     /// tab or the pane listed there, in front or not.
     Listed { on: On, name: String },
     /// The command its own palette ran something of, by its name, which the
@@ -62,9 +62,6 @@ pub enum FromNative {
     Notices(bool),
     /// A tab to bring to the front, chosen in a notification or the menu.
     Open(TabId),
-    /// The menu of a tab, in front or not, as a right click on it in the
-    /// sidebar opens it.
-    Menu(TabId),
     /// An answer chosen on a notification (`Answer::reply`), for the prompt
     /// it was shown for.
     Answer {
