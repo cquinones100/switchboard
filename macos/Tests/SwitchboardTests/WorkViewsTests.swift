@@ -153,6 +153,12 @@ final class WorkViewsTests: XCTestCase {
         view.changed()
         XCTAssertTrue(pane.isHidden && model.hasKeys)
         XCTAssertEqual(sent.last, .view(tab: 1, .stands(covers: true, keys: true)))
+        // Told of again, as when it is read, it still goes back.
+        sent = []
+        view.take(.view(tab: 1, by(.pr("acme/web#41", several: false, own: true), covers: false)))
+        view.changed()
+        XCTAssertTrue(pane.isHidden)
+        XCTAssertTrue(sent.contains(.view(tab: 1, .stands(covers: true, keys: true))))
         view.setFrameSize(NSSize(width: 1300, height: 800))
         view.changed()
         XCTAssertFalse(pane.isHidden)

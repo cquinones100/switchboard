@@ -309,6 +309,9 @@ fn a_view_follows_the_branch_its_tab_checks_out() {
     let (server, mut app, pane) = on_the_pr(&fake);
     app.key("M-v");
     app.wait("the PR", is_open);
+    // Over its pane for want of room alone, it is told each time to go beside
+    // it, for when there is room again.
+    app.stand(true, true);
     server.ok(&["send-keys", "-t", &pane, "git switch -c other", "Enter"]);
     // With no PR of its own, the last stays, with nothing offered on what is
     // checked out.
@@ -316,7 +319,7 @@ fn a_view_follows_the_branch_its_tab_checks_out() {
         "the other branch",
         |c| matches!(c.views.last(), Some(Some(Viewed::Pr { pr, own: false, .. })) if pr == PR),
     );
-    assert!(app.view().is_some());
+    assert!(app.view().is_some_and(|v| !v.covers));
     // No tab is on it, so only the view hears that a read of it answered.
     let told = app.views.len();
     let mut core = TestFrontend::connect(&server, Frontend::Mac, &[]);

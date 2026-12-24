@@ -100,6 +100,9 @@ pub struct NativeClient {
     pub views: Vec<Option<Viewed>>,
     /// The one open in each tab.
     open: BTreeMap<TabId, AppView>,
+    /// Whether each covers its pane, as it said, which it says again when it
+    /// is told otherwise, as the app does.
+    stood: HashMap<TabId, bool>,
     pub view_runs: Vec<String>,
     pub view_pictures: Vec<(String, u64)>,
 }
@@ -205,6 +208,7 @@ impl NativeClient {
             closed: 0,
             views: Vec::new(),
             open: BTreeMap::new(),
+            stood: HashMap::new(),
             view_runs: Vec::new(),
             view_pictures: Vec::new(),
         };
@@ -363,6 +367,7 @@ impl NativeClient {
         let tab = self.tab.unwrap();
         let view = self.open.get_mut(&tab).expect("a view");
         (view.covers, view.keys) = (covers, keys);
+        self.stood.insert(tab, covers);
         let said = ViewSaid::Stands { covers, keys };
         self.send(FromNative::View { tab, said });
     }
@@ -645,10 +650,17 @@ impl NativeClient {
             }
             ServerMsg::Native(ToNative::View { tab, view }) => {
                 self.views.push(view.as_ref().map(|v| v.shown.clone()));
-                match view {
-                    Some(view) => self.open.insert(tab, view),
-                    None => self.open.remove(&tab),
+                let Some(view) = view else {
+                    self.open.remove(&tab);
+                    self.stood.remove(&tab);
+                    return;
                 };
+                let (told, keys) = (view.covers, view.keys);
+                self.open.insert(tab, view);
+                if let Some(covers) = self.stood.get(&tab).copied().filter(|c| *c != told) {
+                    let said = ViewSaid::Stands { covers, keys };
+                    self.send(FromNative::View { tab, said });
+                }
             }
             ServerMsg::Native(ToNative::ViewLeft { tab }) => {
                 self.open.get_mut(&tab).expect("a view").keys = false;

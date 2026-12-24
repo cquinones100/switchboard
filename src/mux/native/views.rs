@@ -44,6 +44,11 @@ pub struct OpenView {
     /// while the pane is the one in front, as the client says.
     beside: bool,
     keys: bool,
+    /// Whether it goes over that pane however wide the window is, others being
+    /// on the client's screen, where one that went beside it may be over it for
+    /// want of room.
+    #[serde(default)]
+    goes_over: bool,
     /// What its menu can do now, by the views' names for it.
     offers: Vec<String>,
     /// What the lookups last knew of it (`Server::views_follow`), None until
@@ -201,10 +206,12 @@ impl Server {
         self.focus_pane(pane);
         // The tool in its place, where that is what shows.
         let over = self.current_pane(id).unwrap_or(pane);
+        let is_alone = self.is_alone_in_the_app(tab, over);
         let view = OpenView {
             shown: shown.clone(),
             over,
-            beside: self.is_alone_in_the_app(tab, over),
+            beside: is_alone,
+            goes_over: !is_alone,
             keys: true,
             offers: Vec::new(),
             known: self.view_known(tab, &shown),
@@ -417,18 +424,22 @@ impl Server {
 
     /// Has a client show this in a tab, read now when it is another PR or
     /// ticket than it had there, or close what it shows.
-    fn tell_view(&mut self, id: ClientId, tab: TabId, view: Option<OpenView>) {
+    fn tell_view(&mut self, id: ClientId, tab: TabId, mut view: Option<OpenView>) {
         let Some(c) = self.clients.get_mut(&id) else {
             return;
         };
         let Some(n) = c.native.as_mut() else {
             return;
         };
+        if let Some(view) = &mut view {
+            // As it is told, until it says it has no room for that.
+            view.beside = !view.goes_over;
+        }
         let target = view.as_ref().map(|v| v.shown.target());
         let said = view.as_ref().map(|v| AppView {
             shown: v.shown.clone(),
             over: v.over,
-            covers: !v.beside,
+            covers: v.goes_over,
             keys: v.keys,
         });
         let last = match view {
@@ -707,6 +718,7 @@ mod tests {
             shown: pr("acme/web#1", true),
             over: PaneId(1),
             beside: false,
+            goes_over: true,
             keys: true,
             offers: Vec::new(),
             known: None,
