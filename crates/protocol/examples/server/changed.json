@@ -224,7 +224,7 @@
           "number": 1
         },
         "several": true,
-        "previews": false,
+        "more_in_pane": false,
         "words": 3,
         "steps": [
           {

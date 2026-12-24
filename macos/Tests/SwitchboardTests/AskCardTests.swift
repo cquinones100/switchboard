@@ -14,7 +14,7 @@ final class AskCardTests: XCTestCase {
             {"id":"p1","pane":1,"before_session":false,"question":"Bash command\\n\(command)",
             "options":[{"number":1,"words":"Yes","detail":"","ticked":null},
             {"number":2,"words":"No","detail":"","ticked":null}],"on":null,"several":false,
-            "previews":false,"words":null,"steps":[],"showing":null,"answers":[]}
+            "more_in_pane":false,"words":null,"steps":[],"showing":null,"answers":[]}
             """
         let prompt = try Core.decoder.decode(Core.Prompt.self, from: Data(json.utf8))
         let view = KeyView(typing: Typing(), takesKeys: false)

@@ -424,6 +424,22 @@ fn enter_follows_words_only_where_they_are_taken() {
 }
 
 #[test]
+fn a_command_whose_top_is_out_of_what_was_read_is_said_to_be_cut() {
+    let lines: Vec<String> = (1..=40).map(|n| format!("   echo line {n}")).collect();
+    let foot = " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel · Tab to amend\n";
+    let whole = format!(
+        "{}\n Bash command\n\n{}\n\n{foot}",
+        "─".repeat(60),
+        lines.join("\n")
+    );
+    let found = options_in(&whole).unwrap();
+    assert!(!found.cut && found.question.contains("echo line 1\n"));
+    let cut = format!("{}\n\n{foot}", lines[20..].join("\n"));
+    let found = options_in(&cut).unwrap();
+    assert!(found.cut && found.question.contains("echo line 40"));
+}
+
+#[test]
 fn a_numbered_menu_is_told_from_the_prompt_box() {
     for (version, name) in [
         ("2.1.335", "multi-select"),

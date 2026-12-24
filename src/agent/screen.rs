@@ -121,6 +121,9 @@ pub enum Cursor {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Prompt {
     pub question: String,
+    /// Whether more stands over `question` than was read of it, the top of
+    /// the prompt being out of what was read.
+    pub cut: bool,
     pub options: Vec<PromptOption>,
     pub multi: bool,
     /// Whether its options have a preview drawn in a box beside them, where
@@ -710,6 +713,7 @@ pub fn options_in(text: &str) -> Option<Prompt> {
     // sides, so an answer from elsewhere is given with the whole command in
     // sight, whatever is drawn in it, its lines kept apart.
     let named = names_at.is_some();
+    let mut cut = false;
     let above: Vec<&str> = match top {
         Some(top) if named => lines[top + 2..first].iter().map(|l| l.trim()).collect(),
         Some(top) => raw[kept[top] + 1..kept[first]]
@@ -729,16 +733,19 @@ pub fn options_in(text: &str) -> Option<Prompt> {
             let mut above: Vec<&str> = lines[..first]
                 .iter()
                 .rev()
-                .take(most)
                 .take_while(|l| !(RULE.is_match(l) || names_line(l) || OPTION.is_match(l)))
+                .take(most + 1)
                 .map(|l| l.trim())
                 .collect();
+            cut = above.len() > most;
+            above.truncate(most);
             above.reverse();
             above
         }
     };
     Some(Prompt {
         question: above.join(if named || top.is_some() { "\n" } else { " " }),
+        cut,
         options: options
             .into_iter()
             .zip(under)
@@ -872,6 +879,7 @@ fn elicitation_in(lines: &[&str]) -> Option<Prompt> {
     };
     Some(Prompt {
         question: format!("{}\n{}", lines[title].trim(), question.join(" ")),
+        cut: false,
         options: vec![option(1, "Accept"), option(2, "Decline")],
         multi: false,
         preview: false,
@@ -1251,6 +1259,7 @@ impl Dialog {
     pub fn as_prompt(&self) -> Prompt {
         Prompt {
             question: self.question.clone(),
+            cut: false,
             options: self.options.clone(),
             multi: false,
             preview: false,

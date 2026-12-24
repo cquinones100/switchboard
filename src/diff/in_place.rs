@@ -385,6 +385,12 @@ impl Server {
     /// finds them; nothing is closed otherwise.
     pub fn clear_beside(&mut self, tab_id: TabId) -> Option<(PaneId, u16)> {
         let Beside { lone, width, views } = self.beside(tab_id)?;
+        self.close_views(tab_id, views);
+        Some((lone, width))
+    }
+
+    /// Closes the views beside a tab's work pane.
+    pub(crate) fn close_views(&mut self, tab_id: TabId, views: Vec<PaneId>) {
         // In front first: a view closed gives its place back to the one
         // parked behind it, which is closed next.
         for pane in views {
@@ -399,7 +405,6 @@ impl Server {
                 self.set_tab_opt(tab_id, "@notes_beside", None);
             }
         }
-        Some((lone, width))
     }
 
     /// Whether a pane is a view: marked as one (a mark a respawn or a
@@ -447,7 +452,7 @@ impl Server {
     }
 
     /// Whether a pane is a tab's work pane: one running Claude or a shell.
-    fn runs_work(&self, pane: PaneId) -> bool {
+    pub(crate) fn runs_work(&self, pane: PaneId) -> bool {
         self.panes
             .get(&pane)
             .is_some_and(|slot| is_work(slot.pane.program()))
@@ -471,8 +476,49 @@ impl Server {
         runs_view: &dyn Fn(PaneId) -> bool,
         runs_work: &dyn Fn(PaneId) -> bool,
     ) -> Option<Beside> {
+        let tab = self.tabs.get(&tab_id).filter(|t| !t.zoomed)?;
+        let (lone, views) = self.lone_and_views(tab_id, runs_view, runs_work)?;
+        let (spread, alone) = self.spread_with_spare(tab_id)?;
+        let placed = tab.layout.place(spread).panes;
+        let (_, at) = placed.iter().find(|(p, _)| *p == lone)?;
+        let at_left = at.x == spread.x && at.height == spread.height;
+        if !at_left {
+            return None;
+        }
+        // The diff and lazygit narrow the pane to their share
+        // (`beside_width`), so with one of them closed the pane goes back
+        // to its cap, as it would have been beside any other view; so does
+        // a pane that would leave a view too few columns (beside a split).
+        let too_wide = spread.width.saturating_sub(at.width + 1) < BESIDE_LEAST;
+        let took_a_share = views.iter().any(|p| {
+            self.panes.get(p).is_some_and(|s| {
+                s.opts.get(IN_PLACE).is_some_and(|tool| {
+                    tool == crate::diff::serve::TOOL || tool == crate::diff::serve::LAZYGIT
+                })
+            })
+        });
+        Some(Beside {
+            lone,
+            width: if took_a_share || too_wide {
+                alone.width
+            } else {
+                at.width
+            },
+            views,
+        })
+    }
+
+    /// A tab's one work pane and the views that share the tab with it, those
+    /// parked behind each after it, wherever they are laid out; None with
+    /// anything else there.
+    pub(crate) fn lone_and_views(
+        &self,
+        tab_id: TabId,
+        runs_view: &dyn Fn(PaneId) -> bool,
+        runs_work: &dyn Fn(PaneId) -> bool,
+    ) -> Option<(PaneId, Vec<PaneId>)> {
         let tab = self.tabs.get(&tab_id)?;
-        if tab.zoomed || matches!(tab.layout, Layout::Pane(_)) {
+        if matches!(tab.layout, Layout::Pane(_)) {
             return None;
         }
         let panes = tab.layout.panes();
@@ -502,34 +548,7 @@ impl Server {
                 }
             }
         }
-        let (spread, alone) = self.spread_with_spare(tab_id)?;
-        let placed = tab.layout.place(spread).panes;
-        let (_, at) = placed.iter().find(|(p, _)| p == lone)?;
-        let at_left = at.x == spread.x && at.height == spread.height;
-        if !at_left {
-            return None;
-        }
-        // The diff and lazygit narrow the pane to their share
-        // (`beside_width`), so with one of them closed the pane goes back
-        // to its cap, as it would have been beside any other view; so does
-        // a pane that would leave a view too few columns (beside a split).
-        let too_wide = spread.width.saturating_sub(at.width + 1) < BESIDE_LEAST;
-        let took_a_share = views.iter().any(|p| {
-            self.panes.get(p).is_some_and(|s| {
-                s.opts.get(IN_PLACE).is_some_and(|tool| {
-                    tool == crate::diff::serve::TOOL || tool == crate::diff::serve::LAZYGIT
-                })
-            })
-        });
-        Some(Beside {
-            lone: *lone,
-            width: if took_a_share || too_wide {
-                alone.width
-            } else {
-                at.width
-            },
-            views,
-        })
+        Some((*lone, views))
     }
 
     /// `pane`, left of what is beside it in its tab's spread, made `keep`

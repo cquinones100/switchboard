@@ -538,9 +538,9 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     }
 
     private func take(prompt: Core.Prompt?, in pane: Core.PaneId) {
-        // The previews beside its options are drawn in the pane, by the keys
-        // that move Claude's own cursor.
-        guard let prompt, !prompt.previews else {
+        // One with previews beside its options, or longer than was read, is
+        // answered in the pane, which alone has all of it.
+        guard let prompt, !prompt.moreInPane else {
             if let card = cards.removeValue(forKey: pane) { gone[pane] = (card, .now) }
             gone = gone.filter { $0.value.at.timeIntervalSinceNow > -2 }
             return

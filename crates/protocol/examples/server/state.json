@@ -173,7 +173,7 @@
               "number": 1
             },
             "several": true,
-            "previews": false,
+            "more_in_pane": false,
             "words": 3,
             "steps": [
               {
@@ -200,7 +200,7 @@
               "type": "submit"
             },
             "several": false,
-            "previews": false,
+            "more_in_pane": false,
             "words": null,
             "steps": [
               {
@@ -244,7 +244,7 @@
             ],
             "on": null,
             "several": false,
-            "previews": false,
+            "more_in_pane": false,
             "words": null,
             "steps": [],
             "showing": null,

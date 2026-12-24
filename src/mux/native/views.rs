@@ -40,9 +40,9 @@ pub struct OpenView {
     pub shown: Viewed,
     /// The pane it is over, or beside.
     over: PaneId,
-    /// Whether it covers that pane, and has the keys while the pane is the
-    /// one in front, as the client says.
-    covers: bool,
+    /// Whether it is beside that pane rather than over it, and has the keys
+    /// while the pane is the one in front, as the client says.
+    beside: bool,
     keys: bool,
     /// What its menu can do now, by the views' names for it.
     offers: Vec<String>,
@@ -54,6 +54,16 @@ pub struct OpenView {
     /// stop by.
     #[serde(skip)]
     held: Holds,
+}
+
+/// The views an upgrade hands over, less any this build can't read: the
+/// build that wrote them may be another, and every pane is in the same file.
+pub(super) fn readable<'de, D: serde::Deserializer<'de>>(
+    from: D,
+) -> Result<Vec<(TabId, OpenView)>, D::Error> {
+    let views = Vec::<serde_json::Value>::deserialize(from)?;
+    let read = |v| serde_json::from_value(v).ok();
+    Ok(views.into_iter().filter_map(read).collect())
 }
 
 impl OpenView {
@@ -152,7 +162,7 @@ impl Client {
     }
 
     pub(crate) fn has_view_beside(&self, tab: TabId) -> bool {
-        self.view_in(tab).is_some_and(|v| !v.covers)
+        self.view_in(tab).is_some_and(|v| v.beside)
     }
 }
 
@@ -177,17 +187,23 @@ impl Server {
             },
         };
         // What is beside the pane goes, unless a terminal alone shows it.
-        let is_there = |p: &PaneId| self.app_shows(*p);
-        if (self.beside(tab)).is_some_and(|b| b.views.iter().all(is_there)) {
-            self.clear_beside(tab);
-        }
+        let is_there = |p: &PaneId| self.app_shows(*p) || self.parked(*p);
+        let beside = self.lone_and_views(tab, &|p| self.runs_view(p), &|p| self.runs_work(p));
+        let beside = beside.filter(|(_, views)| views.iter().all(is_there));
+        let pane = match beside {
+            Some((lone, views)) => {
+                self.close_views(tab, views);
+                lone
+            }
+            None => pane,
+        };
         self.focus_pane(pane);
         // The tool in its place, where that is what shows.
         let over = self.current_pane(id).unwrap_or(pane);
         let view = OpenView {
             shown: shown.clone(),
             over,
-            covers: !self.is_alone_in_the_app(tab, over),
+            beside: self.is_alone_in_the_app(tab, over),
             keys: true,
             offers: Vec::new(),
             known: self.view_known(tab, &shown),
@@ -358,7 +374,7 @@ impl Server {
         };
         let native = self.clients.get_mut(&id).and_then(|c| c.native.as_mut());
         let view = native.and_then(|n| n.views.get_mut(&tab));
-        if let Some(view) = view.filter(|v| v.over == pane && !v.covers && v.keys) {
+        if let Some(view) = view.filter(|v| v.over == pane && v.beside && v.keys) {
             view.keys = false;
             self.tell_native(id, ToNative::ViewLeft { tab });
         }
@@ -374,14 +390,14 @@ impl Server {
         let view = self
             .pane_tab(pane)
             .and_then(|t| self.clients.get(&id)?.view_in(t));
-        view.is_some_and(|v| v.over == pane && v.covers)
+        view.is_some_and(|v| v.over == pane && !v.beside)
     }
 
     /// A client shows a pane opened where a view of its own is, which goes.
     pub(super) fn takes_views_place(&mut self, id: ClientId, tab: TabId, place: Place) {
         let view = self.clients.get(&id).and_then(|c| c.view_in(tab));
         let is_taken = view.is_some_and(|v| match place {
-            Place::Beside { of, .. } => v.over == of && !v.covers,
+            Place::Beside { of, .. } => v.over == of && v.beside,
             Place::Instead { of } => v.over == of,
         });
         if is_taken {
@@ -411,7 +427,7 @@ impl Server {
         let said = view.as_ref().map(|v| AppView {
             shown: v.shown.clone(),
             over: v.over,
-            covers: v.covers,
+            covers: !v.beside,
             keys: v.keys,
         });
         let last = match view {
@@ -447,7 +463,7 @@ impl Server {
             ViewSaid::Closed => {
                 n.views.remove(&tab);
             }
-            ViewSaid::Stands { covers, keys } => (view.covers, view.keys) = (covers, keys),
+            ViewSaid::Stands { covers, keys } => (view.beside, view.keys) = (!covers, keys),
             ViewSaid::Offers(offers) => view.offers = offers,
             ViewSaid::Pictures { .. } => {}
         }
@@ -660,6 +676,26 @@ mod tests {
     }
 
     #[test]
+    fn a_view_an_upgrade_cant_read_costs_none_of_the_others() {
+        let earlier = |over: &str| {
+            format!(
+                r#"[3,{{"shown":{{"Ticket":"ABC-1"}},{over}"beside":true,"keys":true,
+                "offers":[],"known":null,"pictures":[]}}]"#
+            )
+        };
+        let handed = format!(
+            r#"{{"version":8,"views":[{},{}]}}"#,
+            earlier(""),
+            earlier(r#""over":7,"#)
+        );
+        let handed: crate::mux::native::Handed = serde_json::from_str(&handed).unwrap();
+        let [(tab, view)] = handed.views.as_slice() else {
+            panic!("{handed:?}");
+        };
+        assert_eq!((*tab, view.over, view.beside), (TabId(3), PaneId(7), true));
+    }
+
+    #[test]
     fn another_pr_shown_lets_go_of_the_last_ones_pictures() {
         let pr = |pr: &str, own| Viewed::Pr {
             pr: pr.into(),
@@ -669,7 +705,7 @@ mod tests {
         let view = OpenView {
             shown: pr("acme/web#1", true),
             over: PaneId(1),
-            covers: true,
+            beside: false,
             keys: true,
             offers: Vec::new(),
             known: None,

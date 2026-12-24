@@ -206,7 +206,7 @@ pub struct Handed {
     #[serde(default)]
     pub own_views: own_views::OwnViews,
     /// The views of its own it has open, which it goes on showing.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "views::readable")]
     pub views: Vec<(TabId, views::OpenView)>,
 }
 

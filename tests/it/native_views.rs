@@ -232,6 +232,27 @@ fn a_tab_with_no_pr_opens_the_pane_view_in_the_app_too() {
 }
 
 #[test]
+fn the_ticket_takes_the_place_of_the_view_a_new_tab_opened_beside_its_pane() {
+    let fake = github(true);
+    let server = server(&fake, json!({ "lone_pane_width": "off" }));
+    let work = widgets(&server);
+    let mut app = NativeClient::attach(&server, 240, 36);
+    app.wait_text("$");
+    let pane = new_tab(&server, &work);
+    wait_until(&server, "it beside", &|p| {
+        p.iter().any(|p| marked(p, "@pr_view"))
+    });
+    app.wait("both", |c| c.shown().len() == 2);
+    app.settle();
+    app.key("M-i");
+    app.wait("the ticket beside the pane", |c| {
+        c.view()
+            .is_some_and(|v| !v.covers && v.over.to_string() == pane)
+    });
+    wait_until(&server, "the PR's closed", &|p| p.len() == 1);
+}
+
+#[test]
 fn the_ticket_opens_in_the_apps_own_view_in_the_prs_place() {
     let fake = github(true);
     let (_server, mut app, _) = on_the_pr(&fake);

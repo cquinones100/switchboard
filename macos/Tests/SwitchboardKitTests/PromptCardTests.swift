@@ -13,7 +13,7 @@ final class PromptCardTests: XCTestCase {
         let json = """
             {"id":"\(id)","pane":1,"before_session":false,"question":"\(question)",
             "options":[\(options.joined(separator: ","))],"on":{"type":"option","number":\(on)},
-            "several":\(several),"previews":false,"words":\(words.map(String.init) ?? "null"),"steps":\(steps),
+            "several":\(several),"more_in_pane":false,"words":\(words.map(String.init) ?? "null"),"steps":\(steps),
             "showing":0,"answers":[]}
             """
         return try Core.decoder.decode(Core.Prompt.self, from: Data(json.utf8))
