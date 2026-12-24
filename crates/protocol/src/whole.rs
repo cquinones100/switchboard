@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::Millis;
-use crate::state::{PrState, TicketState};
+use crate::state::{CheckCounts, PrState, TicketState};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrAbout {
@@ -18,6 +18,8 @@ pub struct PrAbout {
     pub removed: u32,
     /// None once it is merged or closed.
     pub merge: Option<Merge>,
+    /// Every check's, of which `WholePr::checks` names the first hundred.
+    pub checks: CheckCounts,
     /// In the order they were written.
     pub comments: Vec<Comment>,
     /// The review threads still open, each as its first comment with the

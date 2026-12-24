@@ -14,6 +14,8 @@ extension Core {
         public let removed: Int
         /// None once it is merged or closed.
         public let merge: Merge?
+        /// Every check's, of which `WholePr.checks` names the first hundred.
+        public let checks: CheckCounts
         public let comments: [Comment]
         public let threads: [Comment]
         public let threadsLeft: Int

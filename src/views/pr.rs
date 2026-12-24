@@ -122,6 +122,27 @@ pub fn checks_listed(pr: &Value) -> Vec<(Mark, String)> {
     marked.map(|(m, name, _)| (m, name.to_string())).collect()
 }
 
+/// How many checks a PR has, and how many of them passed and failed: the
+/// counts GitHub gives for every check, of which only the first 100 come by
+/// name; those listed where the counts are missing.
+pub(super) fn checks_counted(pr: &Value) -> (u64, u64, u64) {
+    let mut by_mark: Vec<(Mark, u64)> = Vec::new();
+    for kind in ["checkRunCountsByState", "statusContextCountsByState"] {
+        for n in nodes(pr, &format!("{ROLLUP}/{kind}")) {
+            by_mark.push((state_mark(str_at(n, "/state")), count(n, "/count")));
+        }
+    }
+    if by_mark.is_empty() {
+        by_mark.extend(checks_marked(pr).iter().map(|(mark, ..)| (*mark, 1)));
+    }
+    let of = |mark: Mark| {
+        let its = by_mark.iter().filter(|(m, _)| *m == mark);
+        its.map(|(_, n)| n).sum()
+    };
+    let total = by_mark.iter().map(|(_, n)| n).sum();
+    (total, of(Mark::Passed), of(Mark::Failed))
+}
+
 /// `checks_listed`, each with whether it is required, `None` where GitHub
 /// didn't say.
 pub(super) fn checks_marked(pr: &Value) -> Vec<(Mark, &str, Option<bool>)> {
@@ -467,36 +488,9 @@ pub fn board(pr: &Value, now: jiff::Timestamp) -> Board {
         .map(|(m, name, required)| (m, name, required == Some(true)))
         .collect();
     if !marked.is_empty() {
-        // The counts GitHub gives for every check, of which only the
-        // first 100 come by name; those listed where the counts are missing.
-        let mut by_state: Vec<(&str, u64)> = Vec::new();
-        for kind in ["checkRunCountsByState", "statusContextCountsByState"] {
-            for n in nodes(pr, &format!("{ROLLUP}/{kind}")) {
-                by_state.push((str_at(n, "/state"), count(n, "/count")));
-            }
-        }
-        let listed = |m: Mark| marked.iter().filter(|(k, _, _)| *k == m).count() as u64;
-        let (total, passed, failed) = if by_state.is_empty() {
-            (
-                marked.len() as u64,
-                listed(Mark::Passed),
-                listed(Mark::Failed),
-            )
-        } else {
-            let sum = |f: &dyn Fn(Mark) -> bool| {
-                by_state
-                    .iter()
-                    .filter(|(s, _)| f(state_mark(s)))
-                    .map(|(_, n)| n)
-                    .sum::<u64>()
-            };
-            (
-                sum(&|_| true),
-                sum(&|m| m == Mark::Passed),
-                sum(&|m| m == Mark::Failed),
-            )
-        };
-        let unlisted_failures = failed.saturating_sub(listed(Mark::Failed));
+        let (total, passed, failed) = checks_counted(pr);
+        let listed = marked.iter().filter(|(m, _, _)| *m == Mark::Failed);
+        let unlisted_failures = failed.saturating_sub(listed.count() as u64);
         let unlisted = total.saturating_sub(marked.len() as u64);
         panel.push(Part::Label(
             "Checks".into(),

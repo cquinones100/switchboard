@@ -5,7 +5,7 @@
 
 use serde_json::Value;
 use switchboard_protocol::Millis;
-use switchboard_protocol::state::{Check, CheckState, PrState, TicketState};
+use switchboard_protocol::state::{Check, CheckCounts, CheckState, PrState, TicketState};
 use switchboard_protocol::whole::{
     ChangedFile, CodePlace, Comment, CommentReply, Link, LinkedPr, Merge, MergeState, OtherTicket,
     Person, PrAbout, RelatedTicket, Relation, Reviewer, TicketAbout,
@@ -143,6 +143,14 @@ pub fn pr_about(copy: &Value) -> PrAbout {
         merge: merge_of(copy),
         comments: comments.collect(),
         threads: threads.collect(),
+        checks: {
+            let (total, passed, failed) = pr::checks_counted(copy);
+            CheckCounts {
+                passed: small(passed),
+                failed: small(failed),
+                running: small(total - passed - failed),
+            }
+        },
         threads_left: small(open.saturating_sub(THREADS) as u64),
         reviewers: pr::reviewers(copy)
             .into_iter()
@@ -411,7 +419,13 @@ mod tests {
         copy["mergeable"] = "CONFLICTING".into();
         copy["last"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"][0]["isRequired"] =
             true.into();
-        let merge = pr_about(&copy).merge.unwrap();
+        copy["last"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["checkRunCountsByState"] = serde_json::json!([
+            { "state": "SUCCESS", "count": 129 }, { "state": "FAILURE", "count": 2 }
+        ]);
+        let about = pr_about(&copy);
+        // The counts are every check's, past the hundred that come by name.
+        assert_eq!((about.checks.passed, about.checks.failed), (129, 2));
+        let merge = about.merge.unwrap();
         assert_eq!(merge.state, MergeState::Blocked);
         assert_eq!(merge.line, "Conflicts with main");
         assert!(merge.conflicts && merge.checks_fail);

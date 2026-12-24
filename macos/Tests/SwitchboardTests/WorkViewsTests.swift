@@ -38,13 +38,13 @@ final class WorkViewsTests: XCTestCase {
         return view
     }
 
-    private func screen(tab: Int, view: String) throws -> FromServer {
+    private func screen(tab: Int, view: String, panes: String = "[]") throws -> FromServer {
         try Frames.decode(
             tag: 2,
             payload: Data(
                 """
                 {"Native":{"Frame":{"cols":80,"rows":24,"whole":true,"changed":[],"cursor":null,"pictures":[],
-                "tab":\(tab),"panes":[],"view":\(view)}}}
+                "tab":\(tab),"panes":\(panes),"view":\(view)}}}
                 """.utf8))
     }
     private let area = #"{"x":0,"y":2,"cols":80,"rows":22,"covered":false,"focused":true}"#
@@ -102,6 +102,21 @@ final class WorkViewsTests: XCTestCase {
         view.take(.view(tab: 1, .ticket("ABC-1")))
         view.take(.view(tab: 1, .pr("acme/web#41", several: false, own: true)))
         XCTAssertEqual(sent.filter { $0 == .view(tab: 1, .pictures(diagrams: ["pie"], links: [])) }.count, 2)
+    }
+
+    func testAPageUnderTheViewIsOutOfSightUntilItCloses() throws {
+        let view = workspace { _ in "It" }
+        let pane = #"[{"pane":7,"x":0,"y":2,"cols":80,"rows":22,"scrolls":false,"covered":false,"focused":false}]"#
+        view.take(.page(tab: 1, Page(pane: 7, address: "http://127.0.0.1:1/")))
+        view.take(try screen(tab: 1, view: "null", panes: pane))
+        let page = try XCTUnwrap(view.subviews.first { $0 is PageView })
+        XCTAssertFalse(page.isHidden)
+        view.take(.view(tab: 1, .pr("acme/web#41", several: false, own: true)))
+        view.take(try screen(tab: 1, view: area, panes: pane))
+        XCTAssertTrue(page.isHidden)
+        view.take(.view(tab: 1, nil))
+        view.take(try screen(tab: 1, view: "null", panes: pane))
+        XCTAssertFalse(page.isHidden)
     }
 
     func testOneBackAfterFiveMinutesAwayIsReadAgain() throws {

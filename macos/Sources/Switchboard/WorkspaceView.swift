@@ -278,8 +278,14 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
         }
         for (tab, view) in pageViews where tab != page?.0 || area == nil { view.isHidden = true }
         guard let (tab, shown) = page, let area else { return keepKeys(nil, nil) }
+        let place = rect(area.x, area.y, area.cols, area.rows)
+        if let view = screen?.view, place.intersects(rect(view.x, view.y, view.cols, view.rows)) {
+            // The tab's PR or ticket is in its place.
+            pageViews[tab]?.isHidden = true
+            return keepKeys(nil, pageViews[tab])
+        }
         let view = pageViews[tab] ?? open(shown, in: tab)
-        view.frame = rect(area.x, area.y, area.cols, area.rows)
+        view.frame = place
         view.show(shown, background: painter.theme.background)
         view.isHidden = false
         keepKeys(area.focused == true ? shown.pane : nil, view)

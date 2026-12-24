@@ -3193,7 +3193,7 @@ impl Server {
     /// The Claude that C-M-u and C-M-d page for a client: the
     /// coordinator's while it has the keys, else the pane in front when the
     /// sidebar reads it as running Claude (`agent::sessions`), never while
-    /// the sidebar has the keys.
+    /// the sidebar or a view the client draws itself has the keys.
     fn claude_to_page(&self, id: ClientId) -> Option<PaneId> {
         let session = &self.clients.get(&id)?.session;
         if self.sidebar_focused(session) {
@@ -3206,7 +3206,10 @@ impl Server {
                 return coordinator.pane;
             }
         }
-        self.current_pane(id).filter(|p| {
+        let pane = self
+            .current_pane(id)
+            .filter(|_| !self.app_view_has_keys(id));
+        pane.filter(|p| {
             self.part::<Sidebar>()
                 .panes
                 .get(p)

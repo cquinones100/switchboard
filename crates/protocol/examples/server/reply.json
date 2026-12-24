@@ -139,6 +139,11 @@
             "checks_fail": true,
             "conflicts": false
           },
+          "checks": {
+            "passed": 11,
+            "failed": 2,
+            "running": 0
+          },
           "comments": [
             {
               "id": "https://github.com/acme/web/pull/41#issuecomment-1",

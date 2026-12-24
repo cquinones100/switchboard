@@ -264,11 +264,11 @@ extension WorkPage {
                 ? nil : "\($0.threadsLeft) more open review thread\($0.threadsLeft == 1 ? "" : "s") on GitHub"
         }
         under = []
-        facts = [Self.checks(whole.checks), about.flatMap(Self.reviewers), about.flatMap(Self.files)]
+        facts = [Self.checks(whole.checks, inAll: about?.checks), about.flatMap(Self.reviewers), about.flatMap(Self.files)]
             .compactMap { $0 }
     }
 
-    private static func checks(_ checks: [Core.Check]) -> Part? {
+    private static func checks(_ checks: [Core.Check], inAll: Core.CheckCounts?) -> Part? {
         if checks.isEmpty { return nil }
         let rows = { (title: String, required: Bool?) -> Part.Rows? in
             let its = checks.enumerated().filter { $1.required == required }.map { at, check in
@@ -282,11 +282,14 @@ extension WorkPage {
             }
             return its.isEmpty ? nil : Part.Rows(title: title, rows: its)
         }
-        let passed = checks.filter { $0.state == .passed }.count
+        let count = { (state: Core.CheckState) in checks.filter { $0.state == state }.count }
+        let passed = inAll?.passed ?? count(.passed)
+        let all = inAll.map { $0.passed + $0.failed + $0.running } ?? checks.count
+        let (left, failing) = (all - checks.count, (inAll?.failed ?? 0) - count(.failed))
         return Part(
-            title: "Checks", count: "\(passed) of \(checks.count)",
+            title: "Checks", count: "\(passed) of \(all)",
             groups: [rows("Required", true), rows("Optional", false), rows("", nil)].compactMap { $0 },
-            more: nil)
+            more: left > 0 ? "\(left) more" + (failing > 0 ? ", \(failing) failing" : "") : nil)
     }
 
     private static func reviewers(_ about: Core.PrAbout) -> Part? {
