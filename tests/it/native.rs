@@ -142,6 +142,7 @@ impl NativeClient {
         self.stream.write_all(&msg).unwrap();
     }
 
+    #[cfg(feature = "net")]
     pub fn resize(&mut self, cols: u16, rows: u16) {
         let msg = proto::encode_client(&ClientMsg::Resize {
             cols,
