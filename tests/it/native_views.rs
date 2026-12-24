@@ -444,3 +444,33 @@ fn the_behavior_map_asked_for_again_comes_out_from_under_the_apps_view() {
         p.iter().any(|p| marked(p, "@behavior_map"))
     });
 }
+
+#[test]
+fn a_view_beside_a_pane_a_narrowed_window_puts_it_over_is_closed_for_the_pane() {
+    let fake = github(true);
+    let (server, mut app, pane) = on_the_pr(&fake, "80");
+    wait_until(&server, "the PR beside", &|p| {
+        p.iter().any(|p| marked(p, "@pr_view"))
+    });
+    app.send(key("M-v"));
+    wait_until(&server, "it closed", &|p| p.len() == 1);
+    app.resize(100, 36);
+    app.wait("the narrow window", |c| c.screen.cols == 100);
+    server.ok(&["press", "behavior-map"]);
+    wait_until(&server, "the map in its place", &|p| {
+        p.iter()
+            .any(|p| marked(p, "@behavior_map") && p["id"] != pane.as_str())
+    });
+    app.resize(240, 36);
+    app.wait("the wide window", |c| c.screen.cols == 240);
+    app.send(key("M-v"));
+    app.wait("the PR beside it", |c| {
+        c.screen.view.as_ref().is_some_and(|v| v.x > 80)
+    });
+    app.resize(100, 36);
+    app.wait("the PR over it", |c| {
+        c.screen.view.as_ref().is_some_and(|v| v.x < 80)
+    });
+    server.ok(&["press", "behavior-map"]);
+    app.wait("the map again", is_closed);
+}

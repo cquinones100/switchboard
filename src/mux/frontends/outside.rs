@@ -27,7 +27,7 @@ use crate::mission::view_text::Text;
 use crate::mux::TabId;
 use crate::mux::part::Ctx;
 use crate::mux::server::{Event, Server};
-use crate::remote::shown::Shown;
+use crate::remote::shown::{Shown, Why};
 use crate::remote::tab_reads::Doc;
 use crate::remote::tab_views::tab_views_on;
 use crate::remote::tab_views::{self, PrRead};
@@ -365,8 +365,12 @@ impl Server {
     }
 
     /// `read_again` for a frontend on the computer.
-    pub(in crate::mux) fn frontend_reads_again(&mut self, on: &Target) -> Result<(), String> {
-        self.read_again(Audience::Full, on)
+    pub(in crate::mux) fn frontend_reads_again(
+        &mut self,
+        on: &Target,
+        why: Why,
+    ) -> Result<(), String> {
+        self.read_again(Audience::Full, on, why)
     }
 
     /// `frontend_reads_again` once what runs now is done, for what a part
@@ -374,7 +378,7 @@ impl Server {
     pub(in crate::mux) fn frontend_reads_soon(&self, on: Target) {
         let read = Later(Box::new(move |server: &mut Server| {
             // Refused (its service off, it went), it stays as last read.
-            let _ = server.frontend_reads_again(&on);
+            let _ = server.frontend_reads_again(&on, Why::Asked);
         }));
         let event = Event::to::<Frontends>(FrontendsEvent::Later(read));
         let _ = self.tx.send(event);
@@ -626,7 +630,7 @@ impl Server {
         let url = url.cloned().unwrap_or_default();
         let body = self.pr_body_held(&url);
         let facts_at = self.part::<sources::Sources>().pr_read_at(&url);
-        let reader = self.part::<Shown>().reader(self, false);
+        let reader = self.part::<Shown>().reader(self, Why::Shown);
         let (tx, id) = (self.tx.clone(), id.0.clone());
         self.frontend_reads(to, request, move || {
             let file = doc.as_ref().and_then(Doc::file);
@@ -678,7 +682,7 @@ impl Server {
     ) -> Result<Option<Reply>, String> {
         let ticket = self.ticket_seen(audience, id)?;
         let held = self.ticket_held(&ticket.short()).cloned();
-        let reader = self.part::<Shown>().reader(self, false);
+        let reader = self.part::<Shown>().reader(self, Why::Shown);
         let tx = self.tx.clone();
         self.frontend_reads(to, request, move || {
             let file = ticket.cache_file();
@@ -806,9 +810,14 @@ impl Server {
     }
 
     /// A PR or a ticket read again now, its list saying how that goes.
-    pub(super) fn read_again(&mut self, audience: Audience, on: &Target) -> Result<(), String> {
+    pub(super) fn read_again(
+        &mut self,
+        audience: Audience,
+        on: &Target,
+        why: Why,
+    ) -> Result<(), String> {
         let (id, doc) = self.read_again_by(audience, on)?;
-        let reader = self.part::<Shown>().reader(self, true);
+        let reader = self.part::<Shown>().reader(self, why);
         let tx = self.tx.clone();
         // Finding a branch's file reads git's own.
         tokio::task::spawn_blocking(move || {

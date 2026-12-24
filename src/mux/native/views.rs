@@ -33,7 +33,7 @@ use crate::mux::proto::ServerMsg;
 use crate::mux::server::{Client, ClientId, Event, Server};
 use crate::mux::{Direction, PaneId, TabId};
 use crate::notes::socket::{InFront, Listed};
-use crate::remote::shown::Shown;
+use crate::remote::shown::{Shown, Why};
 use crate::settings;
 use crate::tickets::Ticket;
 use crate::ui::palette::{Answered, Front};
@@ -321,7 +321,7 @@ impl Server {
         }
         for target in changed {
             // Refused (its service off, it went), it stays as last read.
-            let _ = self.frontend_reads_again(&target);
+            let _ = self.frontend_reads_again(&target, Why::Learned);
         }
     }
 
@@ -373,12 +373,19 @@ impl Server {
         }
     }
 
-    /// Whether a client's view is in this pane's place, the pane under it.
+    /// Whether a client's view is in this pane's place now, the pane under it.
     pub(crate) fn is_hidden(&self, id: ClientId, pane: PaneId) -> bool {
         let view = self
             .pane_tab(pane)
             .and_then(|t| self.clients.get(&id)?.view_in(t));
-        view.is_some_and(|v| v.over == pane && !v.beside)
+        // One beside it is over it in a window too narrow for both.
+        view.is_some_and(|v| {
+            let is_beside = v.beside
+                && self
+                    .pane_tab(pane)
+                    .is_some_and(|t| self.spare_beside(t).is_some());
+            v.over == pane && !is_beside
+        })
     }
 
     /// Closes the view a client has in this pane's place, so the pane shows

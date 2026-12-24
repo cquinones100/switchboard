@@ -108,12 +108,12 @@ impl Shown {
         });
     }
 
-    /// What reads a PR or a ticket again (`Reader`), at once with `again`.
-    pub(crate) fn reader(&self, ctx: &dyn Ctx, again: bool) -> Reader {
+    /// What reads a PR or a ticket again (`Reader`), and why.
+    pub(crate) fn reader(&self, ctx: &dyn Ctx, why: Why) -> Reader {
         Reader {
             reads: self.reads.clone(),
             tx: ctx.to::<Shown>(),
-            again,
+            why,
         }
     }
 
@@ -185,13 +185,24 @@ impl Shown {
     }
 }
 
+/// Why a PR or a ticket is read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Why {
+    /// It is looked at: once a minute at most.
+    Shown,
+    /// "Read it again", or its view opening: at once.
+    Asked,
+    /// The lookups learned something of it: at once, and with nothing to
+    /// tell them, whose looks would each start another.
+    Learned,
+}
+
 /// What reads a tab's PR or ticket again off the server's
 /// task: the reads shared with `Shown`, and its events' sender.
 pub(crate) struct Reader {
     reads: std::sync::Arc<std::sync::Mutex<tab_reads::Reads>>,
     tx: To<Shown>,
-    /// "Read it again": at once, whatever the minute.
-    again: bool,
+    why: Why,
 }
 
 impl Reader {
@@ -203,7 +214,11 @@ impl Reader {
         let refused = doc.refused();
         let mut reads = self.reads.lock().unwrap_or_else(|e| e.into_inner());
         let runs = tokio::runtime::Handle::try_current().is_ok();
-        if refused.is_none() && runs && reads.start(file, self.again, std::time::Instant::now()) {
+        if refused.is_none()
+            && runs
+            && reads.start(file, self.why != Why::Shown, std::time::Instant::now())
+        {
+            let is_news = self.why != Why::Learned;
             let (shared, tx, file) = (self.reads.clone(), self.tx, file.to_path_buf());
             tokio::spawn(async move {
                 let read = match doc.fetch().await {
@@ -212,7 +227,7 @@ impl Reader {
                 };
                 // The lookups look again too, as they do when M-v opens, so
                 // the PR's row and the sidebar agree with what was read.
-                if read.is_ok() && !matches!(doc, tab_reads::Doc::Ticket(_)) {
+                if is_news && read.is_ok() && !matches!(doc, tab_reads::Doc::Ticket(_)) {
                     util::append_quietly(crate::paths::state_dir().join("github"), "\n");
                 }
                 shared
