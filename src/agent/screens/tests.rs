@@ -390,6 +390,26 @@ fn the_step_shown_on_2_1_341_is_read_from_its_reversed_cell() {
 }
 
 #[test]
+fn enter_follows_words_only_where_they_are_taken() {
+    let holds =
+        |screen: &str, typed: &str| enter_would_choose(options_in(screen).as_ref(), screen, typed);
+    let permission = screen("2.1.355", "permission-rule-override");
+    assert!(holds(&permission, "2"));
+    assert!(holds(&permission, "no, use staging"), "it would say Yes");
+    let question = screen("2.1.341", "single-select");
+    assert!(holds(&question, "neither"), "on its first option");
+    let on_its_own_words = question
+        .replace("❯ 1.", "  1.")
+        .replace("  4. Type", "❯ 4. Type");
+    assert!(!holds(&on_its_own_words, "neither"), "taken as the answer");
+    assert!(holds(&on_its_own_words, "2"));
+    let trust = "Do you trust this folder?\n\n ❯ Yes, proceed\n   No, exit\n\n Enter to confirm · Esc to exit\n";
+    assert!(dialog_in(trust).is_some());
+    assert!(holds(trust, "no"));
+    assert!(!holds("❯ \n", "how we looking"));
+}
+
+#[test]
 fn a_numbered_menu_is_told_from_the_prompt_box() {
     for (version, name) in [
         ("2.1.335", "multi-select"),

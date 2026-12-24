@@ -3643,8 +3643,9 @@ function composer() {
 // shows and hides them. Ctrl lights on a tap and goes with the next key
 // alone, a button or a letter typed, and a second tap puts it out. The field
 // types what is given into the pane as it is, and the computer presses Enter
-// after it, but for a number at a numbered menu, which takes it at once. The
-// server refuses both once Claude has left the pane, and the view says why.
+// after it, but where that would choose a menu's option the words didn't name
+// (a number is taken at once, and words do nothing in most menus). The server
+// refuses both once Claude has left the pane, and the view says why.
 
 // How long a read or a press of the screen may take before it is given up,
 // a press given up dropping the ones after it.
@@ -3754,7 +3755,8 @@ function closeScreen() {
   if (!screenShown) return;
   // What is in its field stays the tab's, for the next opening.
   const left = screenShown.field.value;
-  if (left) tabPresses(screenShown.n).draft += left;
+  const presses = tabPresses(screenShown.n);
+  if (left) presses.draft = [presses.draft, left].filter(Boolean).join(" ");
   clearTimeout(screenShown.timer);
   screenShown.box.remove();
   screenShown = null;
@@ -3802,12 +3804,12 @@ function tabPresses(n) {
 }
 
 // Text that didn't land, then the draft, put back at the front of the tab's field,
-// before anything typed since, all at once when the presses dropped with
+// before anything typed since, a space between them since each was a message, all at once when the presses dropped with
 // it have all been given up, so it keeps the order typed.
 function givenBack(n) {
   const p = tabPresses(n);
   if ((!p.lost.length && !p.draft) || p.waiting > 0 || !screenShown || screenShown.n !== n) return;
-  screenShown.field.value = p.lost.join("") + p.draft + screenShown.field.value;
+  screenShown.field.value = [...p.lost, p.draft, screenShown.field.value].filter(Boolean).join(" ");
   p.lost = [];
   p.draft = "";
 }

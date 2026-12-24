@@ -6666,10 +6666,10 @@ fn the_phone_reads_a_claude_panes_screen_and_presses_keys_in_it() {
 /// Text typed with Enter after it (`claude-keys -l -e`), as the screen
 /// view's Send asks: a long message is submitted whole and once, and the
 /// asker answered only after the Enter, so what it presses next lands after
-/// it; a number with no menu showing is submitted; on a numbered menu it is
-/// typed alone; and text refused leaves nothing typed nor entered.
+/// it; a number with no menu showing is submitted; at a permission prompt a
+/// number or words are typed alone, so its Yes isn't confirmed; and text refused leaves nothing typed nor entered.
 #[test]
-fn text_sent_from_the_phones_screen_is_submitted_but_for_a_number_on_a_menu() {
+fn text_sent_from_the_phones_screen_is_submitted_but_at_a_menu() {
     let server = TestServer::start();
     let mut client = server.attach(100, 30);
     client.wait_text("$");
@@ -6736,11 +6736,12 @@ fn text_sent_from_the_phones_screen_is_submitted_but_for_a_number_on_a_menu() {
     server.ok(&["claude-keys", "-t", &pane, "--", "C-c"]);
     show_prompt(&server, &pane);
     send("2");
+    send("no");
     // Longer than the Enter would take to follow.
     std::thread::sleep(Duration::from_millis(600));
     let shown = screen(&server, &pane);
     let last = shown.lines().rfind(|l| !l.trim().is_empty()).unwrap();
-    assert_eq!(last.trim(), "2", "typed once, not entered: {shown}");
+    assert_eq!(last.trim(), "2no", "typed once, not entered: {shown}");
     assert!(!shown.contains("late"), "{shown}");
 }
 
@@ -6829,6 +6830,17 @@ const out = [];
   view.querySelector("button.send").click();
   await tick();
   out.push("return=" + posted.join(" | ") + " field=" + JSON.stringify(field.value));
+  // Two messages that fail together come back apart.
+  const answers = computer.route;
+  computer.route = (path, opts) => (opts && opts.method === "POST" ? Promise.resolve({ ok: false, status: 409, text: async () => "no", json: async () => ({ error: "no" }) }) : answers(path, opts));
+  for (const text of ["run the tests", "then push"]) {
+    field.value = text;
+    view.querySelector("button.send").click();
+  }
+  await tick();
+  out.push("back=" + JSON.stringify(field.value));
+  field.value = "";
+  computer.route = answers;
   out.push("after keys=" + looks());
   button("‹").click();
   out.push("closed=" + !document.body.querySelector(".term-screen"));
@@ -6865,6 +6877,7 @@ const out = [];
             "after=false field=\"\"",
             r#"posted=/api/tabs/5/keys {"keys":["Up"]} | /api/tabs/5/keys {"keys":["C-c"]} | /api/tabs/5/keys {"text":"2","enter":true}"#,
             r#"return=/api/tabs/5/keys {"text":"how we looking","enter":true} field="""#,
+            r#"back="run the tests then push""#,
             "after keys=shown,Hide the keys,true,true",
             "closed=true",
             "again hidden=true",

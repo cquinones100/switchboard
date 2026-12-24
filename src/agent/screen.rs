@@ -777,12 +777,30 @@ pub fn footer_shown(text: &str) -> bool {
 /// as it is typed: a prompt read as one (`options_in`), or, with no prompt
 /// box on the screen, a numbered option with the ❯ on it, as a picker or
 /// dialog that isn't read draws its own.
-pub fn numbered_menu_shown(text: &str) -> bool {
+fn numbered_menu_shown(text: &str) -> bool {
     let is_chosen_option = |line: &str| {
         let line = line.replace(['│', '┃'], " ");
         line.trim_start().starts_with(['❯', '›']) && OPTION.is_match(&line)
     };
     options_in(text).is_some() || (!shows_prompt_box(text) && text.lines().any(is_chosen_option))
+}
+
+/// Whether Enter after `text` typed on this screen would choose an option
+/// `text` didn't name. `found` is the prompt read off it, if any. A menu
+/// takes a number at once, so the Enter would answer whatever comes next;
+/// words do nothing in a menu or dialog, so it would confirm the option
+/// highlighted (a permission's Yes), but on a question's option for your
+/// own words, which takes them.
+pub fn enter_would_choose(found: Option<&Prompt>, text: &str, typed: &str) -> bool {
+    let typed = typed.trim();
+    let is_number = !typed.is_empty() && typed.chars().all(|c| c.is_ascii_digit());
+    match found {
+        Some(p) => {
+            let takes_words = p.free.is_some_and(|n| p.cursor == Some(Cursor::Option(n)));
+            is_number || !takes_words
+        }
+        None => numbered_menu_shown(text) || dialog_in(text).is_some(),
+    }
 }
 
 /// What a Bash permission's prompt asks to run, as the screen shows it: the

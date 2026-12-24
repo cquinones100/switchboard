@@ -73,8 +73,8 @@ pub(crate) struct KeysAsked {
     /// One key's name, or with `text` the words to type.
     pub words: Vec<String>,
     pub text: bool,
-    /// Whether Enter follows the text, but for a number typed at a numbered
-    /// menu.
+    /// Whether Enter follows the text, but where it would choose an option
+    /// the text didn't name (`Remote::enter_would_choose`).
     pub enter: bool,
     /// Who asked, for the log.
     pub from: Option<String>,
@@ -593,7 +593,7 @@ impl Remote {
         // As keys sent to a pane do, a view scrolled back (copy mode) ends
         // and comes back down to what the keys reach.
         ctx.leave_copy(pane);
-        let submits = asked.enter && !self.picks_by_number(ctx, pane, &asked.words.join(" "));
+        let submits = asked.enter && !self.enter_would_choose(ctx, pane, &asked.words.join(" "));
         if submits {
             ctx.type_into_claude(pane, presses);
         } else {
@@ -607,18 +607,14 @@ impl Remote {
         Ok(submits)
     }
 
-    /// Whether `text` is a number typed at a numbered menu, which most take
-    /// at once, so an Enter after it would answer whatever comes next. One
-    /// scrolled out of sight counts, while its Claude waits on you.
-    fn picks_by_number(&self, ctx: &dyn Ctx, pane: PaneId, text: &str) -> bool {
-        let text = text.trim();
-        let is_number = !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
-        is_number
-            && (self.prompt_of(ctx, pane).is_some()
-                || ctx
-                    .pane(pane)
-                    .is_some_and(|slot| screen::numbered_menu_shown(&slot.pane.text(0)))
-                || (self.asking(ctx, pane) && self.scrolled_back(ctx, pane)))
+    /// Whether Enter after `text` would choose an option it didn't name
+    /// (`screen::enter_would_choose`), one scrolled out of sight included
+    /// while its Claude waits on you.
+    fn enter_would_choose(&self, ctx: &dyn Ctx, pane: PaneId, text: &str) -> bool {
+        let shown = ctx.pane(pane).map(|slot| slot.pane.text(0));
+        let found = self.prompt_of(ctx, pane);
+        shown.is_some_and(|shown| screen::enter_would_choose(found.as_ref(), &shown, text))
+            || (self.asking(ctx, pane) && self.scrolled_back(ctx, pane))
     }
 
     /// `kill-tab -s from`: the tab of a pane running Claude closed for

@@ -955,8 +955,8 @@ async fn screen(State(app): State<Arc<App>>, Path(pane): Path<String>) -> Respon
 }
 
 /// Keys pressed in a tab's Claude pane from the screen view (`keys`, by
-/// name), or `text` typed as it is, with `enter` Enter after it, but for a
-/// number at a numbered menu, through `claude-keys`, refused as `screen` is.
+/// name), or `text` typed as it is, with `enter` Enter after it, but where
+/// that would choose a menu's option it didn't name, through `claude-keys`, refused as `screen` is.
 async fn keys(
     State(app): State<Arc<App>>,
     Path(pane): Path<String>,

@@ -756,12 +756,12 @@ impl Made {
         Some(false)
     }
 
-    /// Text the screen view's field sends: typed, then Enter, but for a
-    /// number on the form, whose places are numbered.
+    /// Text the screen view's field sends: typed, then Enter, but on the
+    /// form, where Enter would choose the place highlighted, as the server
+    /// holds it back at a menu.
     pub fn send_typed(&mut self, pane: PaneId, text: &str) -> Option<bool> {
-        let is_number = text.trim().chars().all(|c| c.is_ascii_digit());
-        let picks = is_number && is_on_form(self.tab(pane)?);
-        let enter = (!picks).then(|| "Enter".to_string());
+        let submits = !is_on_form(self.tab(pane)?);
+        let enter = submits.then(|| "Enter".to_string());
         self.keys(pane, enter.as_slice(), text)
     }
 
@@ -935,10 +935,10 @@ mod tests {
     }
 
     #[test]
-    fn text_sent_on_a_screen_is_submitted_but_for_a_number_on_the_form() {
+    fn text_sent_on_a_screen_is_submitted_but_on_the_form() {
         let mut made = Made::new();
         let form = PaneId(made_up::FORM);
-        assert_eq!(made.send_typed(form, "2"), Some(false), "no Enter");
+        assert_eq!(made.send_typed(form, "soon"), Some(false), "no Enter");
         assert!(made.tab(form).unwrap().asks_unread);
         let pane = made.tabs.iter().find(|t| t.pane != form).unwrap().pane;
         assert_eq!(made.send_typed(pane, "2"), Some(true));
