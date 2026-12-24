@@ -24,7 +24,6 @@ use crate::mux::{PaneId, TabId};
 use crate::remote::views;
 use crate::settings::{self, Setting};
 use crate::sidebar::history::Sidebar;
-use crate::sidebar::notices::{part_name, part_of};
 use crate::sidebar::serve::Notices;
 use crate::tabs::prs::TabPr;
 use crate::tickets::Ticket;
@@ -324,18 +323,6 @@ fn notice_about(item: &Item) -> Option<is::Notice> {
     })
 }
 
-/// What a filter finds an item by: a notification by the whole name of its
-/// channel, repository or routine too, as the terminal's filter does.
-fn search_text_of(is_notifications: bool, item: &Item) -> String {
-    let search = item.data["search"].as_str().unwrap_or_default();
-    let source = item.id.split_once('\t').map(|(source, _)| source);
-    let part = source
-        .filter(|_| is_notifications)
-        .and_then(|source| part_of(source, item).and(part_name(source, item)))
-        .unwrap_or_default();
-    format!("{search} {part}").trim().to_string()
-}
-
 /// A group's items, each with the sub-heading it is under: a source of many
 /// notifications split as mission control splits it, but on the phone, whose
 /// list has no sub-headings.
@@ -435,7 +422,7 @@ pub(crate) fn view_of(
                         state: state_in(stands, item),
                         pr: pr_about(item),
                         ticket: ticket_about(item),
-                        search_text: search_text_of(is_notifications, item),
+                        search_text: item.data["search"].as_str().unwrap_or_default().into(),
                         part,
                         notice: notice_about(item),
                         offers: places
@@ -822,8 +809,6 @@ mod tests {
                 let item = items.find(|i| i.title == title).unwrap();
                 let notice = item.notice.as_ref().unwrap();
                 assert_eq!(notice.sidebar, *stands);
-                let place = if at % 2 == 0 { "#general" } else { "#ops" };
-                assert_eq!(item.search_text, place);
                 let led_to = (at == 0).then_some("you went to tab 5");
                 assert_eq!(notice.led_to.as_deref(), led_to);
             }
