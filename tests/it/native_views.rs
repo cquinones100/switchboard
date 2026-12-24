@@ -526,3 +526,14 @@ fn the_failing_checks_take_the_apps_views_place_beside_the_pane() {
     let its = panes.iter().find(|p| p["id"] == pane.as_str()).unwrap();
     assert_eq!(its["cols"], 80, "{panes:?}");
 }
+
+#[test]
+fn notes_take_the_apps_views_place_beside_the_pane() {
+    let fake = github(true);
+    let (server, mut app, pane) = beside_the_pane(&fake);
+    app.send(key("M-e"));
+    app.wait("the note in its place", is_closed);
+    let panes = wait_until(&server, "the note", &|p| p.len() == 2);
+    let its = panes.iter().find(|p| p["id"] == pane.as_str()).unwrap();
+    assert_eq!(its["cols"], 80, "{panes:?}");
+}

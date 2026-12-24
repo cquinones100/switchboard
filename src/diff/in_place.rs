@@ -289,13 +289,8 @@ impl Server {
         command: Vec<String>,
         client: Option<ClientId>,
     ) -> Option<Result<PaneId>> {
-        if let Some((lone, width)) = self.clear_beside(tab_id) {
-            return Some(self.open_in_place_keeping(lone, tool, command, client, Some(width)));
-        }
-        // A client's own view there goes as the pane opens (`native_view`).
-        let is_an_apps = self.app_view_beside(tab_id) && self.spare_beside(tab_id).is_some();
-        let lone = self.tabs.get(&tab_id).filter(|_| is_an_apps)?.active;
-        Some(self.open_in_place(lone, tool, command, client))
+        let (lone, width) = self.clear_beside(tab_id)?;
+        Some(self.open_in_place_keeping(lone, tool, command, client, Some(width)))
     }
 
     /// Before a view opens beside a narrow lone pane: what is beside the
@@ -382,7 +377,17 @@ impl Server {
     /// (`runs_view`), each standing in for the pane, for nothing, or for
     /// another view (parked behind it, closed too, after it); and at least
     /// `BESIDE_LEAST` columns spare beside the pane alone and right of it now.
+    /// A client's own view there has no pane to close: it goes as the new
+    /// one opens (`native_view`).
     pub fn beside(&self, tab_id: TabId) -> Option<Beside> {
+        if self.app_view_beside(tab_id) && self.spare_beside(tab_id).is_some() {
+            let lone = self.tabs.get(&tab_id)?.active;
+            let width = self.panes.get(&lone)?.pane.size().0;
+            let views = Vec::new();
+            return self
+                .runs_work(lone)
+                .then_some(Beside { lone, width, views });
+        }
         self.beside_by(tab_id, &|p| self.runs_view(p), &|p| self.runs_work(p))
     }
 
