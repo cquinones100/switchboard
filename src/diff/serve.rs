@@ -152,10 +152,8 @@ impl Diff {
                 .is_some_and(|c| c == LAZYGIT)
         });
         if let Some(lazygit) = self.tool_here(ctx, client, LAZYGIT).or(by_hand) {
-            if !ctx.shows_again(client, lazygit)
-                && let Some(slot) = ctx.pane_mut(lazygit)
-            {
-                let _ = slot.pane.write(b"\x03");
+            if !ctx.shows_again(client, lazygit) {
+                ctx.type_into(lazygit, &|_| b"\x03".to_vec());
             }
             return;
         }
@@ -252,9 +250,7 @@ impl Diff {
     fn press_in_diff(&mut self, ctx: &mut dyn Ctx, client: ClientId, keys: &[u8]) {
         match self.here(ctx, client) {
             Some(pane) => {
-                if let Some(slot) = ctx.pane_mut(pane) {
-                    let _ = slot.pane.write(keys);
-                }
+                ctx.type_into(pane, &|_| keys.to_vec());
             }
             None => ctx.say(Some(client), "No diff in this pane: M-d opens one"),
         }

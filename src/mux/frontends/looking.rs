@@ -318,19 +318,19 @@ impl Server {
         if is_typed && slot.pane.scrolled() > 0 {
             slot.pane.scroll_to_bottom();
         }
-        let modes = slot.pane.modes();
-        let bytes = match given {
+        match given {
             Input::Key { code, held } => {
                 let key = Key::new(code_of(code), mods_of(held));
-                input::encode_key(&key, &modes)
+                self.type_into(pane, &|modes| input::encode_key(&key, modes));
             }
-            Input::Paste { text } => input::encode_paste(&text, &modes),
+            Input::Paste { text } => {
+                self.type_into(pane, &|modes| input::encode_paste(&text, modes));
+            }
             Input::Mouse(mouse) => {
-                input::encode_mouse(&mouse_of(mouse), &modes).unwrap_or_default()
+                if let Some(bytes) = input::encode_mouse(&mouse_of(mouse), &slot.pane.modes()) {
+                    let _ = slot.pane.write(&bytes);
+                }
             }
-        };
-        if !bytes.is_empty() {
-            let _ = slot.pane.write(&bytes);
         }
     }
 

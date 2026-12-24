@@ -6,6 +6,7 @@ use super::super::{Direction, PaneId, TabId};
 use super::*;
 use crate::agent::State;
 use crate::mission::MissionState;
+use crate::mux::input::PaneModes;
 use crate::mux::server::{Client, ClientId, Event, Opened, PaneSlot, Server, Session, Tab};
 use crate::mux::upgrade::Handover;
 use crate::settings::Key;
@@ -723,6 +724,7 @@ impl Ctx for Server {
         fn set_tab_opt(tab: TabId, name: &str, value: Option<&str>);
         fn pass_graphics(tab: TabId, commands: Vec<Vec<u8>>);
         fn dirty_tab(tab: TabId);
+        fn type_into(pane: PaneId, encode: &dyn Fn(&PaneModes) -> Vec<u8>);
         fn name_tab(tab_id: TabId);
         fn split(
             target: PaneId,

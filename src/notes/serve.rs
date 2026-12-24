@@ -469,11 +469,9 @@ impl Notes {
                     .is_some_and(|c| c.overlays.picture_has_keys(notes));
                 if here == notes
                     && !picture_has_keys
-                    && let Some(slot) = ctx.pane_mut(notes)
                     && let Some(key) = crate::mux::input::Key::parse("M-e")
                 {
-                    let bytes = crate::mux::input::encode_key(&key, &slot.pane.modes());
-                    let _ = slot.pane.write(&bytes);
+                    ctx.type_into(notes, &|modes| crate::mux::input::encode_key(&key, modes));
                 }
                 return;
             }

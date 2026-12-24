@@ -3289,12 +3289,11 @@ impl Server {
             Action::ClaudePageUp => KeyCode::PageUp,
             _ => KeyCode::PageDown,
         };
-        let Some(slot) = self.claude_to_page(id).and_then(|p| self.panes.get_mut(&p)) else {
+        let Some(pane) = self.claude_to_page(id) else {
             self.say(Some(id), "The pane in front doesn't run Claude.");
             return;
         };
-        let bytes = input::encode_key(&Key::plain(code), &slot.pane.modes());
-        let _ = slot.pane.write(&bytes);
+        self.type_into(pane, &|modes| input::encode_key(&Key::plain(code), modes));
     }
 
     /// The pane a client's commands are for: its session's current one, or a
@@ -3555,10 +3554,7 @@ impl Server {
                 }
                 if let Some(pane) = self.typed_pane(id) {
                     self.leave_copy(pane);
-                    if let Some(slot) = self.panes.get_mut(&pane) {
-                        let bytes = input::encode_paste(&text, &slot.pane.modes());
-                        let _ = slot.pane.write(&bytes);
-                    }
+                    self.type_into(pane, &|modes| input::encode_paste(&text, modes));
                 }
             }
             Input::FocusIn | Input::FocusOut => {
@@ -3573,10 +3569,14 @@ impl Server {
                 self.window_focus(id, parsed.input == Input::FocusIn);
             }
             Input::Unknown => {
-                if let Some(slot) = self.typed_pane(id).and_then(|p| self.panes.get_mut(&p))
-                    && input::passes_unknown(&parsed.raw, &slot.pane.modes())
-                {
-                    let _ = slot.pane.write(&parsed.raw);
+                if let Some(pane) = self.typed_pane(id) {
+                    self.type_into(pane, &|modes| {
+                        if input::passes_unknown(&parsed.raw, modes) {
+                            parsed.raw.clone()
+                        } else {
+                            Vec::new()
+                        }
+                    });
                 }
             }
         }
@@ -3698,18 +3698,19 @@ impl Server {
             self.copy_key(id, pane, key);
             return;
         }
-        if let Some(slot) = self.panes.get_mut(&pane) {
-            if slot.pane.scrolled() > 0 {
-                slot.pane.scroll_to_bottom();
-            }
-            let bytes = input::encode_key(&key, &slot.pane.modes());
-            let bytes = if bytes.is_empty() {
+        if let Some(slot) = self.panes.get_mut(&pane)
+            && slot.pane.scrolled() > 0
+        {
+            slot.pane.scroll_to_bottom();
+        }
+        self.type_into(pane, &|modes| {
+            let bytes = input::encode_key(&key, modes);
+            if bytes.is_empty() {
                 raw.to_vec()
             } else {
                 bytes
-            };
-            let _ = slot.pane.write(&bytes);
-        }
+            }
+        });
     }
 
     pub fn act(&mut self, id: ClientId, action: Action) {
@@ -3911,9 +3912,8 @@ impl Server {
             }
             Action::SendPrefix => {
                 let key = self.bindings.prefix_key;
-                if let Some(slot) = pane.and_then(|p| self.panes.get_mut(&p)) {
-                    let bytes = input::encode_key(&key, &slot.pane.modes());
-                    let _ = slot.pane.write(&bytes);
+                if let Some(pane) = pane {
+                    self.type_into(pane, &|modes| input::encode_key(&key, modes));
                 }
             }
             Action::ListKeys => self.list_keys(id),

@@ -190,9 +190,8 @@ impl Server {
     /// A Cmd key pressed in a client: to its current pane, as it came, when
     /// that pane takes them, else nowhere.
     pub(super) fn cmd_key(&mut self, client: ClientId, raw: &[u8]) {
-        let pane = self.cmd_keys_pane(client);
-        if let Some(slot) = pane.and_then(|p| self.panes.get_mut(&p)) {
-            let _ = slot.pane.write(raw);
+        if let Some(pane) = self.cmd_keys_pane(client) {
+            self.type_into(pane, &|_| raw.to_vec());
         }
     }
 
