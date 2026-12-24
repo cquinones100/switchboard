@@ -1,5 +1,6 @@
 import AppKit
 import SwitchboardKit
+import WebKit
 import XCTest
 
 @testable import Switchboard
@@ -44,5 +45,40 @@ final class TextInputTests: XCTestCase {
         view.insertText("é", replacementRange: nowhere)
         XCTAssertFalse(view.hasMarkedText())
         XCTAssertEqual(sent, KeyMap.keys(typing: "é").map { .key($0, on: nil) })
+    }
+
+    /// WebKit has ⌘V before the menus do, and sends it through the app again
+    /// for them once neither the page nor a view over it has a use for it.
+    func testAPageInTheWorkspaceGivesCommandKeysBackToTheMenus() throws {
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let view = WorkspaceView(pictures: Pictures()), page = WKWebView(frame: view.bounds)
+        window.contentView = view
+        view.addSubview(page)
+        page.loadHTMLString("<input autofocus>", baseURL: nil)
+        let loaded = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in !page.isLoading }, object: nil)
+        wait(for: [loaded], timeout: 30)
+        XCTAssertTrue(window.makeFirstResponder(page))
+
+        for (code, typed) in [(9, "v"), (8, "c"), (7, "x")] as [(UInt16, String)] {
+            let event = try XCTUnwrap(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                    windowNumber: window.windowNumber, context: nil, characters: typed,
+                    charactersIgnoringModifiers: typed, isARepeat: false, keyCode: code))
+            let isBack = expectation(description: "⌘\(typed) for the menus")
+            // Kept from them, which would change the clipboard.
+            let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
+                if $0 === event { isBack.fulfill() }
+                return nil
+            }
+            defer { monitor.map(NSEvent.removeMonitor) }
+            XCTAssertTrue(window.performKeyEquivalent(with: event), "the page's first")
+            wait(for: [isBack], timeout: 10)
+        }
     }
 }

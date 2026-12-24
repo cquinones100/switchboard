@@ -168,8 +168,11 @@ class TypingView: NSView, NSTextInputClient {
 
     func selectedRange() -> NSRange { NSRange(location: composed.utf16.count, length: 0) }
 
-    /// A key it has no use for.
+    /// A key it has no use for. One from a page in it goes on up, as WebKit
+    /// takes a key a view stops for one done, and then never gives ⌘V back
+    /// to the menus.
     override func doCommand(by selector: Selector) {
+        guard window?.firstResponder === self else { return super.doCommand(by: selector) }
         isTaken = true
         if let composing { sendKey(KeyMap.press(for: composing, keys: nil, isEasy: false)) }
     }
