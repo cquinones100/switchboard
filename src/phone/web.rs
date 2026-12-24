@@ -13,32 +13,27 @@
 //! a little of it when refused. No response allows another origin (no CORS
 //! headers), and each carries a strict Content-Security-Policy.
 //!
-//! Eleven things change anything. Ten are asked of the server over its socket,
-//! which refuses a pane not running Claude: answering a tab's prompt,
-//! pressing keys in its Claude pane from the screen view,
-//! sending its Claude a message, marking it seen, setting or clearing its
-//! reminder, pinning or unpinning it, stopping its working Claude's turn and
-//! closing it (the last two asked about first in the app); running an option of one of mission control's menus
-//! the phone shows (`phone::mission`), which the server refuses for one
-//! the phone leaves out; and opening a tab running Claude in one of the
-//! places `remote::places` lists (asked about first in the app), which
-//! the server refuses for a place not listed. The eleventh is the phone
-//! disconnecting itself (asked about first in the app): its own pairing and
-//! push subscriptions taken away here, as `switchboard phone revoke` does,
-//! and never another device's. A pane is
-//! taken only when the server's own `watch` lists it as a Claude tab. An
-//! image from the phone's photo library is kept on the computer first
-//! (`images`, for that tab alone, under a name made here), and the message
-//! names it, its path typed after the text. The pictures a tab's Claude
-//! showed with `look`, copied into the same folder by the server, come
-//! in the stream (`looks`) and go among its turns by time.
-//! What the drawer shows comes from that stream (`follow`), passed on as
-//! server-sent events, and a tab starting to wait, or a tab's reminder
-//! coming due, sends a Web Push naming it.
+//! What the app shows and does goes past here in the core protocol
+//! (`relay`): each open app has a connection to Switchboard's server of its
+//! own, whose messages come as server-sent events on `/api/connect` and
+//! which it answers on `/api/say`. The server says what a phone sees and
+//! may do, and refuses the rest (src/mux/frontends/limits.rs). Beside it
+//! are a picture from the phone's photo library, handed to the server to be
+//! kept until a message names it, the pictures sent and shown, read of the
+//! server by the process's own connection, a Claude tab's screen and the keys pressed
+//! in it, asked for with commands that refuse a pane not running Claude
+//! (a pane is taken only when the server lists it as a Claude tab's), and
+//! the phone disconnecting itself (asked about first in the app): its own
+//! pairing and push subscriptions taken away here, as `switchboard phone
+//! revoke` does, and never another device's.
+//!
+//! A connection of the process's own follows the tabs with no app open: a
+//! tab starting to wait, or a tab's reminder coming due, sends a Web Push
+//! naming it.
 
+use crate::mux::socket;
 use crate::settings::Key;
 use std::net::{IpAddr, SocketAddr};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -54,7 +49,12 @@ use axum::routing::{get, post};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
-use tokio::sync::watch;
+use switchboard_protocol::PictureId;
+use switchboard_protocol::action::{Target, names};
+use switchboard_protocol::frontend::{FrontendMessage, Run, Wanted};
+use switchboard_protocol::server::Reply;
+use switchboard_protocol::state::{ClaudeState, Tab};
+use tokio::sync::mpsc;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::{self, ServerConfig};
 
@@ -63,19 +63,15 @@ use super::guard::{self, Refusal, Rules, WhoisCache};
 use super::identity;
 use super::pairing;
 use super::push;
+use super::relay::{self, Answered, Opening, Refused, Standing, Streams, Unsaid};
 use super::tailnet::{Peer, Status, peer_from};
+use crate::remote::images;
 use crate::remote::notify::{self, Kind};
-use crate::remote::protocol::{self, How, Refused, Remote, Server};
-use crate::remote::turns;
-use crate::remote::{images, looks};
 use crate::{assets, platform, settings, util};
 
-/// Who the phone's asks name, for the server's log.
-const FROM: &str = "phone";
-
-/// How long the server's stream is given before trying again when it
-/// can't be reached.
-const RETRY: Duration = Duration::from_secs(2);
+/// How many events wait for a phone slow to take them before what the
+/// server says waits too.
+const EVENTS_WAITING: usize = 16;
 
 /// The most read of a refused request's body, and how long it is waited for.
 const REFUSED_BYTES: usize = 64 * 1024;
@@ -88,9 +84,10 @@ pub struct App {
     /// The app's own origin, which a write must name.
     origin: String,
     whois: Mutex<WhoisCache>,
-    /// The Claude tabs as the server last sent them, and whether it can be
-    /// reached (`live`).
-    tabs: watch::Receiver<Value>,
+    /// The apps open now.
+    streams: Arc<Streams>,
+    /// The process's own connection to the server.
+    standing: Arc<Standing>,
     push_key: Option<Arc<EcdsaKeyPair>>,
     /// Which devices were last said to be behind the build, and how.
     builds: super::build::Seen,
@@ -180,9 +177,7 @@ fn cert_and_key(
 /// Serves until the process is stopped.
 pub async fn serve(status: Status, config: super::config::Config) -> Result<()> {
     let acceptor = tls(&status.name)?;
-    images::prune(&images::dir(), std::time::SystemTime::now());
     let listeners = bind(&status, config.port).await?;
-    let (tx, rx) = watch::channel(json!({"tabs": [], "live": false}));
     let push_key = match push::key() {
         Ok(key) => Some(Arc::new(key)),
         Err(e) => {
@@ -190,11 +185,21 @@ pub async fn serve(status: Status, config: super::config::Config) -> Result<()> 
             None
         }
     };
-    tokio::spawn(follow(tx, push_key.clone()));
+    tokio::task::spawn_blocking(|| images::prune(&images::dir(), std::time::SystemTime::now()));
+    let standing = Arc::new(Standing::new(socket::socket_path()));
+    tokio::spawn({
+        let (standing, key) = (standing.clone(), push_key.clone());
+        async move {
+            standing
+                .follow(|before, now| push_changes(key.as_ref(), before, now))
+                .await
+        }
+    });
     let app = Arc::new(App {
         origin: origin(&status.name, config.port),
         whois: Mutex::new(WhoisCache::default()),
-        tabs: rx,
+        streams: Arc::default(),
+        standing,
         push_key,
         builds: super::build::Seen::default(),
     });
@@ -262,41 +267,16 @@ fn routes(app: Arc<App>) -> Router {
         .route("/api/disconnect", post(disconnect))
         .route("/api/me", get(me))
         .route("/api/pair", post(pair_start).get(pair_look))
-        .route("/api/tabs", get(tabs))
-        .route("/api/events", get(events))
-        .route("/api/tabs/{pane}/turns", get(turns_of))
-        .route("/api/tabs/{pane}/answer", post(answer))
-        .route("/api/tabs/{pane}/message", post(message))
+        .route("/api/events", get(older_app))
+        .route("/api/connect", get(connect))
+        .route("/api/say", post(say))
         .route(
             "/api/tabs/{pane}/image",
             post(image).layer(DefaultBodyLimit::max(images::MAX_BYTES)),
         )
-        .route("/api/images/{name}", get(image_of))
-        .route("/api/tabs/{pane}/seen", post(seen))
-        .route("/api/tabs/{pane}/close", post(close))
-        .route("/api/tabs/{pane}/remind", post(remind))
-        .route("/api/tabs/{pane}/pin", post(pin))
-        .route("/api/tabs/{pane}/stop", post(stop))
+        .route("/api/pictures/{id}", get(picture))
         .route("/api/tabs/{pane}/screen", get(screen))
         .route("/api/tabs/{pane}/keys", post(keys))
-        .route("/api/tabs/{pane}/pr", get(|s, p| tab_view(s, p, "pr")))
-        .route(
-            "/api/tabs/{pane}/ticket",
-            get(|s, p| tab_view(s, p, "ticket")),
-        )
-        .route("/api/tabs/{pane}/note", get(|s, p| tab_view(s, p, "note")))
-        .route(
-            "/api/tabs/{pane}/pr/again",
-            post(|s, p| tab_view_again(s, p, "pr")),
-        )
-        .route(
-            "/api/tabs/{pane}/ticket/again",
-            post(|s, p| tab_view_again(s, p, "ticket")),
-        )
-        .route("/api/places", get(places_list).post(open_place))
-        .route("/api/places/{pane}", get(places_from))
-        .route("/api/views/{view}/item", post(view_item))
-        .route("/api/views/{view}/act", post(view_act))
         .route("/api/push/key", get(push_key))
         .route("/api/push/subscribe", post(subscribe))
         .fallback(|| async { (StatusCode::NOT_FOUND, "Not here") })
@@ -327,7 +307,7 @@ async fn headers(req: Request, next: Next) -> Response {
         header::STRICT_TRANSPORT_SECURITY,
         HeaderValue::from_static("max-age=31536000"),
     );
-    // An image's name is never reused, so it alone may be kept, by the
+    // A picture's id is never reused, so it alone may be kept, by the
     // phone's browser alone.
     if api && !h.contains_key(header::CACHE_CONTROL) {
         h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -655,7 +635,10 @@ async fn me(device: Option<axum::Extension<Device>>, headers: HeaderMap) -> Resp
 
 /// A pairing started: a code for the phone to show, and the workspace
 /// asked to have it typed.
-async fn pair_start(device: Option<axum::Extension<Device>>) -> Response {
+async fn pair_start(
+    State(app): State<Arc<App>>,
+    device: Option<axum::Extension<Device>>,
+) -> Response {
     let device = device_of(device);
     let Some(bytes) = util::random_bytes(4) else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "no randomness").into_response();
@@ -668,9 +651,20 @@ async fn pair_start(device: Option<axum::Extension<Device>>) -> Response {
         return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
     }
     super::log::line(&format!("{device} asked to pair"));
-    let asked = device.clone();
-    let _ =
-        tokio::task::spawn_blocking(move || Server::current().ask(&["phone-pair", &asked])).await;
+    let pair = |request| {
+        FrontendMessage::Run(Run {
+            request,
+            action: names::PAIR_PHONE.into(),
+            on: Target::Nothing,
+            given: [("device".to_string(), vec![device])].into(),
+        })
+    };
+    // Approved on the computer, or not: `pair_look` looks for which. Never
+    // asked of the computer, a code would wait for nobody.
+    if app.standing.ask(pair).await.is_none() {
+        pairing::cancel();
+        return refused(StatusCode::SERVICE_UNAVAILABLE, relay::DOWN);
+    }
     axum::Json(json!({
         "code": pairing::shown(&code),
         "expires": util::now_ms() + pairing::CODE_LIFE_MS,
@@ -741,10 +735,6 @@ async fn disconnect(
     }
 }
 
-async fn tabs(State(app): State<Arc<App>>) -> Response {
-    axum::Json(app.tabs.borrow().clone()).into_response()
-}
-
 /// Whether the phone app is on, phone.json still lists `device` and it
 /// carries the cookie it was paired with: an open stream asks before each
 /// update, so turning the app off, taking a device out of phone.json or
@@ -760,362 +750,198 @@ pub fn listed(device: &str) -> bool {
     super::config::read().is_ok_and(|c| c.devices.iter().any(|d| d.eq_ignore_ascii_case(device)))
 }
 
-/// The tabs, now and each time they change, as server-sent events.
-async fn events(
-    State(app): State<Arc<App>>,
-    device: Option<axum::Extension<Device>>,
-    headers: HeaderMap,
-) -> Response {
-    let rx = app.tabs.clone();
-    let device = device_of(device);
-    let cookie = headers
-        .get(header::COOKIE)
-        .and_then(|c| c.to_str().ok())
-        .map(str::to_string);
-    // The build serving the app with each message, and on its own as it
-    // changes, so a page open in front updates itself (app.js's `catchUp`).
-    let first = (rx, None::<String>);
-    let stream = futures_util::stream::unfold(first, move |(mut rx, sent)| {
-        let (device, cookie) = (device.clone(), cookie.clone());
-        async move {
-            let build = match sent {
-                None => tokio::task::spawn_blocking(served_build).await.ok()?,
-                Some(sent) => super::build::next_on_stream(&mut rx, &sent, served_build).await?,
-            };
-            let allowed =
-                tokio::task::spawn_blocking(move || still_allowed(&device, cookie.as_deref()))
-                    .await
-                    .unwrap_or(false);
-            if !allowed {
-                return None;
-            }
-            let data = super::build::with_build(rx.borrow_and_update().clone(), &build);
-            Some((
-                Ok::<_, std::convert::Infallible>(SseEvent::default().data(data)),
-                (rx, Some(build)),
-            ))
-        }
+/// Events sent as they come out of `from`.
+pub(super) fn events_of(from: mpsc::Receiver<String>) -> Response {
+    let stream = futures_util::stream::unfold(from, |mut from| async move {
+        let data = from.recv().await?;
+        let event = SseEvent::default().data(data);
+        Some((Ok::<_, std::convert::Infallible>(event), from))
     });
     Sse::new(stream)
         .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
         .into_response()
 }
 
-/// A Claude tab as the server's stream last listed it, by its pane's
-/// number (the page's path has `/api/tabs/5/...` for `%5`, a `%` being
-/// no part of a path): nothing else is ever reached.
-fn claude_tab(app: &App, number: &str) -> Option<Value> {
-    if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit()) {
-        return None;
-    }
-    let pane = format!("%{number}");
-    app.tabs.borrow()["tabs"]
-        .as_array()?
-        .iter()
-        .find(|t| t["pane"] == pane.as_str())
-        .cloned()
+/// Where an app from before it spoke the protocol listens: told the build
+/// alone, it reloads onto the app there is now, and is sent nothing more.
+async fn older_app() -> Response {
+    let (give, take) = mpsc::channel(1);
+    tokio::spawn(async move {
+        let build = tokio::task::spawn_blocking(served_build).await;
+        let told = json!({"build": build.unwrap_or_default()});
+        if give.send(told.to_string()).await.is_ok() {
+            give.closed().await;
+        }
+    });
+    events_of(take)
 }
 
-fn pane_of(tab: &Value) -> String {
-    tab["pane"].as_str().unwrap_or("").to_string()
-}
-
-/// A channel's last turns, or with `?before=<offset>` the turns before
-/// the earliest it shows (`turns::window`), `&until=<ms>` the time of the
-/// earliest message it shows, which the looks merged in come before: its messages, the offset the
-/// next earlier read ends at (`from`), whether there is anything before
-/// it (`earlier`), and which conversation they are of, a new one in the
-/// pane (`/clear`) having nothing of the last.
-async fn turns_of(State(app): State<Arc<App>>, Path(pane): Path<String>, uri: Uri) -> Response {
-    let Some(tab) = claude_tab(&app, &pane) else {
-        return (StatusCode::NOT_FOUND, "no such Claude tab").into_response();
+/// An app's own connection to the server, whose messages come on it:
+/// `?hello=<base64url>` is the parts it follows and what it still holds of
+/// them, as JSON (`relay::Opening`), since an event stream takes no body.
+async fn connect(
+    State(app): State<Arc<App>>,
+    device: Option<axum::Extension<Device>>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
+    let Some(opening) = opening_of(&uri) else {
+        return (StatusCode::BAD_REQUEST, "it doesn't say what it follows").into_response();
     };
-    let Some(file) = tab["transcript"].as_str().map(PathBuf::from) else {
-        return axum::Json(
-            json!({"messages": [], "from": 0, "earlier": false, "conversation": ""}),
-        )
-        .into_response();
+    let device = device_of(device);
+    let Some(place) = app.streams.open(&device) else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "no randomness").into_response();
     };
-    let before = query_number(&uri, "before");
-    let until = query_number(&uri, "until");
-    let conversation = file
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    // The pictures its Claude showed with `look`, among them by time.
-    let shown: Vec<looks::Look> = serde_json::from_value(tab["looks"].clone()).unwrap_or_default();
-    let read = tokio::task::spawn_blocking(move || {
-        let w = turns::window(&file, before)?;
-        let messages = looks::merge(w.messages, &shown, w.from, w.earlier, until);
-        Ok::<_, std::io::Error>((messages, w.from, w.earlier))
-    })
-    .await;
-    let Ok(Ok((messages, from, earlier))) = read else {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "the conversation couldn't be read",
-        )
-            .into_response();
+    let cookie = headers
+        .get(header::COOKIE)
+        .and_then(|c| c.to_str().ok())
+        .map(str::to_string);
+    let is_allowed = move || still_allowed(&device, cookie.as_deref());
+    let beside = || {
+        let has_screen = settings::setting(Key::PHONE_SCREEN) == Some(Value::Bool(true));
+        (served_build(), has_screen)
     };
-    // Another tab's message names its sender by its tab, as the drawer
-    // lists it now, not by the address the transcript keeps.
-    let tabs = app.tabs.borrow()["tabs"].clone();
-    let tabs = tabs.as_array().map(Vec::as_slice).unwrap_or_default();
-    let messages: Vec<Value> = messages
-        .into_iter()
-        .map(|m| {
-            let tab = (m.who == "tab").then(|| sender_name(&m.from, tabs));
-            let mut m = json!(m);
-            if let Some((index, name)) = tab {
-                m["from"] = json!(name);
-                m["tab"] = json!(index);
-            }
-            m
-        })
-        .collect();
-    axum::Json(json!({
-        "messages": messages,
-        "from": from,
-        "earlier": earlier,
-        "conversation": conversation,
-    }))
-    .into_response()
+    let (give, take) = mpsc::channel(EVENTS_WAITING);
+    tokio::spawn(relay::feed(
+        socket::socket_path(),
+        place,
+        opening,
+        give,
+        beside,
+        is_allowed,
+    ));
+    events_of(take)
 }
 
-/// A number in a request's query, as a turns request's `before` (the
-/// byte offset its turns end at) and `until`; none where it isn't given.
-pub fn query_number<T: std::str::FromStr>(uri: &Uri, key: &str) -> Option<T> {
-    uri.query()?
-        .split('&')
-        .find_map(|pair| pair.strip_prefix(key)?.strip_prefix('='))?
-        .parse()
-        .ok()
+/// What an app opening its stream says of itself, in its address.
+pub(super) fn opening_of(uri: &Uri) -> Option<Opening> {
+    let given = uri.query()?.split('&');
+    let hello = given
+        .filter_map(|pair| pair.strip_prefix("hello="))
+        .next()?;
+    let text = URL_SAFE_NO_PAD.decode(hello).ok()?;
+    serde_json::from_slice(&text).ok()
 }
 
-/// Who sent a message from another tab: the number and name of the tab
-/// whose Claude has `address`, else "Another tab" (its tab gone, or a
-/// session outside the workspace) with no number.
-fn sender_name(address: &str, tabs: &[Value]) -> (Option<u64>, String) {
-    tabs.iter()
-        .find(|t| !address.is_empty() && t["address"] == address)
-        .map(|t| {
-            let index = t["index"].as_u64();
-            let name = t["name"].as_str().unwrap_or("");
-            let words = match index {
-                Some(n) => format!("{n} {name}").trim().to_string(),
-                None => name.to_string(),
-            };
-            (index, words)
-        })
-        .unwrap_or((None, "Another tab".to_string()))
-}
-
-/// Asks the server through the protocol, off this task: what it said,
-/// or why not.
-async fn asked(
-    ask: impl FnOnce(&Server) -> Result<String> + Send + 'static,
-) -> Result<String, Box<Response>> {
-    let answer = tokio::task::spawn_blocking(move || ask(&Server::current())).await;
-    match answer {
-        Ok(Ok(out)) => Ok(out),
-        // Refused in the server's words, shown whole; anything else (no
-        // server, or one that hung up) as Switchboard not running.
-        Ok(Err(ref e)) if let Some(Refused::No(why)) = e.downcast_ref() => Err(Box::new(
-            (StatusCode::CONFLICT, axum::Json(json!({"error": why}))).into_response(),
-        )),
-        _ => Err(Box::new(
-            (
-                StatusCode::SERVICE_UNAVAILABLE,
-                axum::Json(json!({"error": "Switchboard isn't running"})),
-            )
-                .into_response(),
-        )),
+/// What an app says to the server, as `{"stream", "message"}`: sent on by
+/// the connection of its own stream, which the answer comes on.
+async fn say(
+    State(app): State<Arc<App>>,
+    device: Option<axum::Extension<Device>>,
+    axum::Json(body): axum::Json<Value>,
+) -> Response {
+    let Ok(message) = serde_json::from_value::<FrontendMessage>(body["message"].clone()) else {
+        return refused(StatusCode::BAD_REQUEST, "that couldn't be read");
+    };
+    let stream = text_of(&body, "stream");
+    match app.streams.say(&stream, &device_of(device), message) {
+        Ok(()) => axum::Json(json!({"ok": true})).into_response(),
+        Err(Unsaid::Down) => refused(StatusCode::SERVICE_UNAVAILABLE, relay::DOWN),
+        Err(Unsaid::NoStream) => refused(StatusCode::GONE, "its connection has ended"),
+        Err(Unsaid::NotTheApps) => refused(StatusCode::BAD_REQUEST, "the phone doesn't ask that"),
     }
 }
 
-/// `asked`, answered as `{"said": ...}`.
-async fn ask(ask: impl FnOnce(&Server) -> Result<String> + Send + 'static) -> Response {
-    match asked(ask).await {
-        Ok(said) => axum::Json(json!({"said": said.trim()})).into_response(),
-        Err(refused) => *refused,
+pub(super) fn refused(status: StatusCode, why: &str) -> Response {
+    (status, axum::Json(json!({"error": why}))).into_response()
+}
+
+/// A Claude tab's pane as the server lists it, from its number in a path:
+/// no other is ever reached.
+fn claude_pane(app: &App, number: &str) -> Result<String, Box<Response>> {
+    let gone = "its Claude isn't running in the tab any more";
+    let pane = number.parse().ok();
+    match pane.map(|pane| (pane, app.standing.lists(pane))) {
+        Some((pane, Some(true))) => Ok(format!("%{pane}")),
+        Some((_, None)) => Err(Box::new(refused(
+            StatusCode::SERVICE_UNAVAILABLE,
+            relay::DOWN,
+        ))),
+        _ => Err(Box::new(refused(StatusCode::CONFLICT, gone))),
     }
+}
+
+/// Asks the server a command, off the async threads: what it printed, or
+/// the answer refusing it in the server's words, shown whole.
+async fn asked(args: Vec<String>) -> Result<String, Box<Response>> {
+    let answer =
+        tokio::task::spawn_blocking(move || relay::command(&socket::socket_path(), &args)).await;
+    let refusal = match answer {
+        Ok(Ok(out)) => return Ok(out),
+        Ok(Err(Refused::No(why))) => refused(StatusCode::CONFLICT, &why),
+        _ => refused(StatusCode::SERVICE_UNAVAILABLE, relay::DOWN),
+    };
+    Err(Box::new(refusal))
 }
 
 fn text_of(body: &Value, key: &str) -> String {
     body[key].as_str().unwrap_or("").to_string()
 }
 
-async fn answer(
-    State(app): State<Arc<App>>,
-    Path(pane): Path<String>,
-    axum::Json(body): axum::Json<Value>,
-) -> Response {
-    let Some(tab) = claude_tab(&app, &pane) else {
-        return (StatusCode::NOT_FOUND, "no such Claude tab").into_response();
-    };
-    let pane = pane_of(&tab);
-    let reply = text_of(&body, "reply");
-    // The prompt the phone showed: an answer is pressed only on that one.
-    let id = text_of(&body, "prompt");
-    if id.is_empty() {
-        return (
-            StatusCode::BAD_REQUEST,
-            axum::Json(json!({"error": "which prompt it answers isn't named"})),
-        )
-            .into_response();
-    }
-    // A step over a prompt's questions (`back`, `forward` or a step's
-    // name) is a field of its own, never `reply`, which carries words typed
-    // in the composer.
-    let step = text_of(&body, "step");
-    ask(move |s| {
-        let how = How {
-            from: Some(FROM),
-            expect: Some(&id),
-            step: Some(step.as_str()).filter(|s| !s.is_empty()),
-            // A dialog before the session starts comes as its prompt, and
-            // its id refuses a tap once it has gone.
-            dialog: true,
-            ..How::default()
-        };
-        s.answer(&pane, &reply, how)
-    })
-    .await
-}
-
-async fn message(
-    State(app): State<Arc<App>>,
-    Path(pane): Path<String>,
-    axum::Json(body): axum::Json<Value>,
-) -> Response {
-    let Some(tab) = claude_tab(&app, &pane) else {
-        return (StatusCode::NOT_FOUND, "no such Claude tab").into_response();
-    };
-    let pane = pane_of(&tab);
-    let names: Vec<String> = body["images"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|n| n.as_str().unwrap_or("").to_string())
-        .collect();
-    let dir = images::dir();
-    let mut paths = Vec::new();
-    for name in &names {
-        let Some(path) = images::path_of(&dir, name) else {
-            return (
-                StatusCode::BAD_REQUEST,
-                axum::Json(json!({"error": "an image sent isn't on the computer"})),
-            )
-                .into_response();
-        };
-        paths.push(path);
-    }
-    let text = images::typed(&text_of(&body, "text"), &paths);
-    ask(move |s| {
-        let how = How {
-            from: Some(FROM),
-            ..How::default()
-        };
-        s.message(&pane, &text, how)
-    })
-    .await
-}
-
-/// An image for a tab's Claude, kept until a message names it; answers
-/// with its name.
+/// An image for a tab's Claude, handed to the server to keep until a
+/// message names it by the id answered.
 async fn image(
     State(app): State<Arc<App>>,
     Path(pane): Path<String>,
     body: axum::body::Bytes,
 ) -> Response {
-    if claude_tab(&app, &pane).is_none() {
-        return (StatusCode::NOT_FOUND, "no such Claude tab").into_response();
+    if let Err(refused) = claude_pane(&app, &pane) {
+        return *refused;
     }
-    let Some(random) = util::random_bytes(16) else {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "no randomness").into_response();
+    let picture = |request| FrontendMessage::Picture {
+        request,
+        name: "photo".into(),
+        data: util::base64(&body),
     };
-    let saved = tokio::task::spawn_blocking(move || images::save(&images::dir(), &body, &random))
-        .await
-        .map_err(|e| anyhow!("{e}"))
-        .and_then(|r| r);
-    match saved {
-        Ok(name) => axum::Json(json!({"id": name})).into_response(),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            axum::Json(json!({"error": e.to_string()})),
-        )
-            .into_response(),
+    match app.standing.ask(picture).await {
+        Some(Answered::Reply(Reply::Kept { picture })) => {
+            axum::Json(json!({"id": picture})).into_response()
+        }
+        Some(Answered::Reply(Reply::Refused { why })) => refused(StatusCode::BAD_REQUEST, &why),
+        _ => refused(StatusCode::SERVICE_UNAVAILABLE, relay::DOWN),
     }
 }
 
-/// An image the phone sent, or one a tab's Claude showed, for its
-/// channel: by its name in the images folder alone.
-async fn image_of(Path(name): Path<String>) -> Response {
-    let read = tokio::task::spawn_blocking({
-        let name = name.clone();
-        move || images::path_of(&images::dir(), &name).and_then(|p| std::fs::read(p).ok())
-    })
-    .await
-    .ok()
-    .flatten();
-    match read {
-        Some(bytes) => (
-            [
-                (header::CONTENT_TYPE, images::content_type(&name)),
-                (header::CACHE_CONTROL, "private, max-age=2592000, immutable"),
-            ],
-            bytes,
-        )
-            .into_response(),
-        None => (StatusCode::NOT_FOUND, "Not here").into_response(),
+/// A picture sent to a Claude or shown by one, read of the server, which
+/// says whether a phone may see it. It comes by a request of its own, never
+/// on an app's stream, where a large one would hold up what comes after it.
+async fn picture(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
+    let wanted = Wanted::Picture {
+        picture: PictureId(id),
+    };
+    let ask = |request| FrontendMessage::Ask { request, wanted };
+    match app.standing.ask(ask).await {
+        Some(Answered::Reply(reply)) => picture_file(reply),
+        _ => refused(StatusCode::SERVICE_UNAVAILABLE, relay::DOWN),
     }
 }
 
-async fn seen(State(app): State<Arc<App>>, Path(pane): Path<String>) -> Response {
-    let Some(tab) = claude_tab(&app, &pane) else {
-        return (StatusCode::NOT_FOUND, "no such Claude tab").into_response();
+/// A picture read, as a file the phone keeps: its id is never another's.
+pub(super) fn picture_file(reply: Reply) -> Response {
+    let read = match reply {
+        Reply::Picture { media, data, .. } => util::unbase64(data.as_bytes()).map(|b| (media, b)),
+        _ => None,
     };
-    let tab = tab["tab"].as_str().unwrap_or("").to_string();
-    ask(move |s| s.mark_seen(&tab, Some(FROM)).map(|_| String::new())).await
-}
-
-async fn close(State(app): State<Arc<App>>, Path(pane): Path<String>) -> Response {
-    let Some(tab) = claude_tab(&app, &pane) else {
-        return (StatusCode::NOT_FOUND, "no such Claude tab").into_response();
+    let Some((media, bytes)) = read else {
+        return (StatusCode::NOT_FOUND, "Not here").into_response();
     };
-    let pane = pane_of(&tab);
-    ask(move |s| s.close(&pane, FROM)).await
-}
-
-/// A working tab's Claude stopped as Esc stops it, which the phone asks
-/// about first; the server refuses one that isn't working.
-async fn stop(State(app): State<Arc<App>>, Path(pane): Path<String>) -> Response {
-    let Some(tab) = claude_tab(&app, &pane) else {
-        return (StatusCode::NOT_FOUND, "no such Claude tab").into_response();
-    };
-    let pane = pane_of(&tab);
-    ask(move |s| s.stop(&pane, Some(FROM), false)).await
-}
-
-/// Why the screen view can't go on: the tab is gone from the stream, its
-/// Claude having left the pane, or the tab closed.
-fn no_claude() -> Response {
-    (
-        StatusCode::CONFLICT,
-        axum::Json(json!({"error": "its Claude isn't running in the tab any more"})),
-    )
-        .into_response()
+    let kept = "private, max-age=2592000, immutable";
+    let headers = [
+        (header::CONTENT_TYPE, media.as_str()),
+        (header::CACHE_CONTROL, kept),
+    ];
+    (headers, bytes).into_response()
 }
 
 /// A tab's Claude pane as it is drawn at the computer, for the screen view,
 /// through `claude-screen`, which refuses a pane not running Claude and
 /// Settings' `phone_screen` off.
 async fn screen(State(app): State<Arc<App>>, Path(pane): Path<String>) -> Response {
-    let Some(tab) = claude_tab(&app, &pane) else {
-        return no_claude();
+    let pane = match claude_pane(&app, &pane) {
+        Ok(pane) => pane,
+        Err(refused) => return *refused,
     };
-    let pane = pane_of(&tab);
-    match asked(move |s| s.screen(&pane)).await {
+    match asked(vec!["claude-screen".into(), "-t".into(), pane]).await {
         Ok(out) => match serde_json::from_str::<Value>(out.trim()) {
             Ok(v) => axum::Json(v).into_response(),
             Err(_) => (
@@ -1136,10 +962,10 @@ async fn keys(
     Path(pane): Path<String>,
     axum::Json(body): axum::Json<Value>,
 ) -> Response {
-    let Some(tab) = claude_tab(&app, &pane) else {
-        return no_claude();
+    let pane = match claude_pane(&app, &pane) {
+        Ok(pane) => pane,
+        Err(refused) => return *refused,
     };
-    let pane = pane_of(&tab);
     let text = text_of(&body, "text");
     let (words, typed) = if text.is_empty() {
         let names = body["keys"].as_array().into_iter().flatten();
@@ -1160,163 +986,16 @@ async fn keys(
     // once tapped again; never later than five seconds from now.
     let latest = crate::util::now_ms() + 5_000;
     let until = body["until"].as_i64().map_or(latest, |at| at.min(latest));
-    ask(move |s| {
-        s.keys(&pane, &words, typed, Some(FROM), Some(until))
-            .map(|()| String::new())
-    })
-    .await
-}
-
-/// A tab's PR, ticket or note as its view on the phone shows it (boards
-/// 189 and 190), read only, through `phone-tab`, which refuses a pane not
-/// running Claude and a view that is off.
-async fn tab_view(
-    State(app): State<Arc<App>>,
-    Path(pane): Path<String>,
-    kind: &'static str,
-) -> Response {
-    tab_view_read(&app, &pane, kind, false).await
-}
-
-/// "Read it again" on a tab's PR or ticket: its view as `tab_view`
-/// answers it, read again on the computer at once.
-async fn tab_view_again(
-    State(app): State<Arc<App>>,
-    Path(pane): Path<String>,
-    kind: &'static str,
-) -> Response {
-    tab_view_read(&app, &pane, kind, true).await
-}
-
-async fn tab_view_read(app: &App, pane: &str, kind: &'static str, again: bool) -> Response {
-    let Some(tab) = claude_tab(app, pane) else {
-        return (StatusCode::NOT_FOUND, "no such Claude tab").into_response();
-    };
-    let pane = pane_of(&tab);
-    let read = move |s: &Server| match again {
-        true => s.tab_view_again(&pane, kind),
-        false => s.tab_view(&pane, kind),
-    };
-    match asked(read).await {
-        Ok(out) => match serde_json::from_str::<Value>(out.trim()) {
-            Ok(v) => axum::Json(v).into_response(),
-            Err(_) => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "the view couldn't be read",
-            )
-                .into_response(),
-        },
+    let until = until.to_string();
+    let asks = ["claude-keys", "-t", &pane, "-s", "phone", "-u", &until];
+    let mut args: Vec<String> = asks.iter().map(|a| a.to_string()).collect();
+    args.extend(typed.then(|| "-l".to_string()));
+    args.push("--".into());
+    args.extend(words);
+    match asked(args).await {
+        Ok(_) => axum::Json(json!({"said": ""})).into_response(),
         Err(refused) => *refused,
     }
-}
-
-/// The places a tab can be opened in from the drawer, as M-t lists them
-/// pressed in the home (`remote::places`): `{"places": ["~/...", ...]}`.
-async fn places_list() -> Response {
-    places_read(String::new()).await
-}
-
-/// The places a tab can be opened in from a tab's menu, as M-t lists
-/// them pressed in that tab's pane, one the stream lists as a Claude tab.
-async fn places_from(State(app): State<Arc<App>>, Path(pane): Path<String>) -> Response {
-    let Some(tab) = claude_tab(&app, &pane) else {
-        return (StatusCode::NOT_FOUND, "no such Claude tab").into_response();
-    };
-    places_read(pane_of(&tab)).await
-}
-
-/// The places asked from `pane`, refused as `asked` refuses.
-async fn places_read(pane: String) -> Response {
-    match asked(move |s| Ok(s.places(&pane, FROM)?.join("\n"))).await {
-        Ok(listed) => {
-            let listed: Vec<String> = listed.lines().map(str::to_string).collect();
-            axum::Json(places_json(&listed)).into_response()
-        }
-        Err(refused) => *refused,
-    }
-}
-
-/// The places as the phone reads them.
-pub fn places_json(choices: &[String]) -> Value {
-    json!({ "places": choices })
-}
-
-/// A tab opened in the background running Claude with `prompt` in
-/// `place`, one of the places listed from `pane` (the tab the sheet was
-/// opened from, none from the drawer), which the app asks about first: what
-/// the server said and the new tab's pane, for the app to open its channel.
-async fn open_place(State(app): State<Arc<App>>, axum::Json(body): axum::Json<Value>) -> Response {
-    let (place, prompt) = (text_of(&body, "place"), text_of(&body, "prompt"));
-    let pane = text_of(&body, "pane");
-    // The tab it was opened from, one the stream lists as a Claude tab.
-    let pane = if pane.is_empty() {
-        pane
-    } else {
-        match claude_tab(&app, &pane) {
-            Some(tab) => pane_of(&tab),
-            None => return (StatusCode::NOT_FOUND, "no such Claude tab").into_response(),
-        }
-    };
-    match asked(move |s| {
-        let opened = s.open_claude(&place, &pane, &prompt, FROM, false)?;
-        Ok(format!("{}\t{}", opened.pane, opened.said))
-    })
-    .await
-    {
-        Ok(out) => {
-            let (pane, said) = out.split_once('\t').unwrap_or((&out, ""));
-            axum::Json(json!({
-                "pane": pane.trim_start_matches('%'),
-                "said": format!("Started Claude in {}", said.replace('`', "")),
-            }))
-            .into_response()
-        }
-        Err(refused) => *refused,
-    }
-}
-
-/// An option of mission control's menu for an item of a view, by the
-/// item's ID and the option's label: the server builds the menu again and
-/// runs it, refusing one the phone leaves out or no longer offered.
-async fn view_item(Path(view): Path<String>, axum::Json(body): axum::Json<Value>) -> Response {
-    let (id, label) = (text_of(&body, "id"), text_of(&body, "label"));
-    ask(move |s| s.view_option(&view, Some(&id), &label)).await
-}
-
-/// An option of a view's own menu, by its label, as `view_item`.
-async fn view_act(Path(view): Path<String>, axum::Json(body): axum::Json<Value>) -> Response {
-    let label = text_of(&body, "label");
-    ask(move |s| s.view_option(&view, None, &label)).await
-}
-
-/// A tab's reminder set for `when` (one of the box's times, or one
-/// typed, which the server reads) with `note`, or, with `clear`, cleared.
-async fn remind(
-    State(app): State<Arc<App>>,
-    Path(pane): Path<String>,
-    axum::Json(body): axum::Json<Value>,
-) -> Response {
-    let Some(tab) = claude_tab(&app, &pane) else {
-        return (StatusCode::NOT_FOUND, "no such Claude tab").into_response();
-    };
-    let pane = pane_of(&tab);
-    let when = (body["clear"] != true).then(|| text_of(&body, "when"));
-    let note = text_of(&body, "note");
-    ask(move |s| s.remind(&pane, when.as_deref(), &note, Some(FROM))).await
-}
-
-/// A tab pinned, or, with `pin` false, unpinned.
-async fn pin(
-    State(app): State<Arc<App>>,
-    Path(pane): Path<String>,
-    axum::Json(body): axum::Json<Value>,
-) -> Response {
-    let Some(tab) = claude_tab(&app, &pane) else {
-        return (StatusCode::NOT_FOUND, "no such Claude tab").into_response();
-    };
-    let pane = pane_of(&tab);
-    let pin = body["pin"] == true;
-    ask(move |s| s.pin(&pane, pin, Some(FROM))).await
 }
 
 async fn push_key(State(app): State<Arc<App>>) -> Response {
@@ -1346,127 +1025,57 @@ async fn subscribe(
     }
 }
 
-/// The tabs that started waiting between two of the server's lines.
-pub fn started_waiting(before: &Value, now: &Value) -> Vec<Value> {
-    let was_waiting = |tab: &Value| {
-        before["tabs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|b| b["tab"] == tab["tab"] && b["state"] == "waiting")
-    };
-    now["tabs"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|t| t["state"] == "waiting" && !was_waiting(t))
-        .cloned()
-        .collect()
+/// The tabs that started waiting between two of the server's lists.
+pub fn started_waiting(before: &[Tab], now: &[Tab]) -> Vec<Tab> {
+    let is_waiting = |tab: &&Tab| tab.claude == ClaudeState::Waiting;
+    let was_waiting = |tab: &Tab| before.iter().filter(is_waiting).any(|b| b.id == tab.id);
+    let waiting = now.iter().filter(is_waiting);
+    waiting.filter(|t| !was_waiting(t)).cloned().collect()
 }
 
-/// The tabs whose reminder came due between two of the server's lines:
+/// The tabs whose reminder came due between two of the server's lists:
 /// due now, and not due before with the same time, so each reminder is
 /// pushed once.
-pub fn came_due(before: &Value, now: &Value) -> Vec<Value> {
-    let was_due = |tab: &Value| {
-        before["tabs"].as_array().into_iter().flatten().any(|b| {
-            b["tab"] == tab["tab"]
-                && b["remind"]["due"] == true
-                && b["remind"]["at"] == tab["remind"]["at"]
-        })
+pub fn came_due(before: &[Tab], now: &[Tab]) -> Vec<Tab> {
+    let due_at = |tab: &Tab| tab.reminder.as_ref().filter(|r| r.due).map(|r| r.at);
+    let was_due = |tab: &Tab| {
+        let was = before.iter().find(|b| b.id == tab.id);
+        was.is_some_and(|b| due_at(b) == due_at(tab))
     };
-    now["tabs"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|t| t["remind"]["due"] == true && !was_due(t))
-        .cloned()
-        .collect()
+    let due = now.iter().filter(|t| due_at(t).is_some());
+    due.filter(|t| !was_due(t)).cloned().collect()
 }
 
-/// The server's `watch`, followed for as long as the process runs: each
-/// line handed to the page's stream, a push for each tab that started
-/// waiting and each whose reminder came due (its note never in it), and `live` false while the server can't be reached.
-async fn follow(tx: watch::Sender<Value>, push_key: Option<Arc<EcdsaKeyPair>>) {
-    let mut last: Option<Value> = None;
-    loop {
-        if let Err(e) = follow_once(&tx, &push_key, &mut last).await {
-            super::log::line(&format!("Switchboard's server: {e:#}"));
+/// A push for each tab that started waiting and each whose reminder came
+/// due, its note never in it.
+fn push_changes(key: Option<&Arc<EcdsaKeyPair>>, before: &[Tab], now: &[Tab]) {
+    let Some(key) = key else { return };
+    let waiting = started_waiting(before, now).into_iter();
+    let due = came_due(before, now).into_iter();
+    let waiting = waiting.map(|t| (t, Kind::Prompts));
+    for (tab, kind) in waiting.chain(due.map(|t| (t, Kind::Notices))) {
+        // Read as each push goes, so turned off while it runs, it pushes
+        // nothing.
+        if !notify::pushes(&settings::setting, kind) {
+            continue;
         }
-        tx.send_modify(|v| v["live"] = json!(false));
-        tokio::time::sleep(RETRY).await;
+        let title = identity::push_title(&computer(), tab.number, &tab.name);
+        let body = if kind == Kind::Notices {
+            "Reminder"
+        } else {
+            ""
+        };
+        let id = tab.panes.first().map(|p| p.0.to_string());
+        let (key, id) = (key.clone(), id.unwrap_or_default());
+        tokio::spawn(async move {
+            push::send(&key, &title, body, &id).await;
+        });
     }
-}
-
-async fn follow_once(
-    tx: &watch::Sender<Value>,
-    push_key: &Option<Arc<EcdsaKeyPair>>,
-    last: &mut Option<Value>,
-) -> Result<()> {
-    protocol::watch(|mut now| {
-        now["live"] = json!(true);
-        if let (Some(before), Some(key)) = (last.as_ref(), push_key) {
-            let waiting = started_waiting(before, &now)
-                .into_iter()
-                .map(|t| (t, Kind::Prompts));
-            let due = came_due(before, &now)
-                .into_iter()
-                .map(|t| (t, Kind::Notices));
-            for (tab, kind) in waiting.chain(due) {
-                // Read as each push goes, so turned off while it runs, it
-                // pushes nothing.
-                if !notify::pushes(&settings::setting, kind) {
-                    continue;
-                }
-                let title = identity::push_title(
-                    &computer(),
-                    &tab["index"],
-                    tab["name"].as_str().unwrap_or(""),
-                );
-                let body = if kind == Kind::Notices {
-                    "Reminder"
-                } else {
-                    ""
-                };
-                let (key, id) = (
-                    key.clone(),
-                    tab["pane"]
-                        .as_str()
-                        .unwrap_or("")
-                        .trim_start_matches('%')
-                        .to_string(),
-                );
-                tokio::spawn(async move {
-                    push::send(&key, &title, body, &id).await;
-                });
-            }
-        }
-        *last = Some(now.clone());
-        let _ = tx.send(now);
-    })
-    .await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn another_tabs_message_is_named_by_its_tab() {
-        let tabs = [
-            json!({"index": 6, "name": "review PR 41", "address": "uds:/tmp/six.sock"}),
-            json!({"index": 3, "name": "planning", "address": null}),
-        ];
-        assert_eq!(
-            sender_name("uds:/tmp/six.sock", &tabs),
-            (Some(6), "6 review PR 41".to_string())
-        );
-        assert_eq!(
-            sender_name("uds:/tmp/gone.sock", &tabs),
-            (None, "Another tab".to_string())
-        );
-        assert_eq!(sender_name("", &tabs), (None, "Another tab".to_string()));
-    }
 
     #[test]
     fn only_tailnet_addresses_are_listened_on() {
@@ -1534,55 +1143,81 @@ mod tests {
         );
     }
 
+    fn tab(id: u32, claude: ClaudeState) -> Tab {
+        let wire = json!({
+            "id": id, "number": id, "name": "", "session": "main", "repository": "",
+            "group": "idle", "place": 0, "claude": "idle", "since": null,
+            "badge": "idle", "waits_on": null, "doing": null, "says": "",
+            "last_turn": null, "seen": true, "flagged": false, "reminder": null,
+            "directory": "", "branch": null, "pr": null, "ticket": null,
+            "note": null, "panes": [id],
+        });
+        let tab: Tab = serde_json::from_value(wire).unwrap();
+        Tab { claude, ..tab }
+    }
+
     #[test]
     fn a_tab_that_starts_waiting_is_pushed_once() {
-        let before =
-            json!({"tabs": [{"tab": "@1", "state": "working"}, {"tab": "@2", "state": "waiting"}]});
-        let now =
-            json!({"tabs": [{"tab": "@1", "state": "waiting"}, {"tab": "@2", "state": "waiting"}]});
+        use ClaudeState::{Waiting, Working};
+        let before = [tab(1, Working), tab(2, Waiting)];
+        let now = [tab(1, Waiting), tab(2, Waiting)];
         let started = started_waiting(&before, &now);
-        assert_eq!(started.len(), 1);
-        assert_eq!(started[0]["tab"], "@1");
+        assert_eq!(started.iter().map(|t| t.id.0).collect::<Vec<_>>(), [1]);
+        assert!(started_waiting(&now, &now).is_empty(), "never twice");
     }
 
     #[test]
     fn a_reminder_that_comes_due_is_pushed_once() {
-        let remind = |at: i64, due: bool| json!({"at": at, "note": "check the deploy", "due": due});
-        let before = json!({"tabs": [
-            {"tab": "@1", "remind": remind(100, false)},
-            {"tab": "@2", "remind": remind(100, true)},
-            {"tab": "@3", "remind": remind(100, true)},
-            {"tab": "@4", "remind": null},
-        ]});
-        let now = json!({"tabs": [
-            {"tab": "@1", "remind": remind(100, true)},
-            {"tab": "@2", "remind": remind(100, true)},
-            {"tab": "@3", "remind": remind(200, true)},
-            {"tab": "@4", "remind": null},
-        ]});
-        let due: Vec<_> = came_due(&before, &now)
-            .iter()
-            .map(|t| t["tab"].clone())
-            .collect();
-        assert_eq!(
-            due,
-            [json!("@1"), json!("@3")],
-            "come due, or set again and due"
-        );
+        let remind = |id: u32, at: i64, due: bool| Tab {
+            reminder: Some(switchboard_protocol::state::Reminder {
+                at,
+                note: "check the deploy".into(),
+                due,
+            }),
+            ..tab(id, ClaudeState::Idle)
+        };
+        let none = tab(4, ClaudeState::Idle);
+        let before = [
+            remind(1, 100, false),
+            remind(2, 100, true),
+            remind(3, 100, true),
+            none.clone(),
+        ];
+        let now = [
+            remind(1, 100, true),
+            remind(2, 100, true),
+            remind(3, 200, true),
+            none,
+        ];
+        let due: Vec<u32> = came_due(&before, &now).iter().map(|t| t.id.0).collect();
+        assert_eq!(due, [1, 3], "come due, or set again and due");
         assert!(came_due(&now, &now).is_empty(), "never twice");
+    }
+
+    #[test]
+    fn an_app_says_what_it_follows_and_holds_in_its_address() {
+        let hello = json!({
+            "parts": [{"type": "tabs"}],
+            "last": {"run": "r", "change": 4, "parts": [{"type": "tabs"}]},
+        });
+        let uri = |hello: &str| -> Uri { format!("/api/connect?hello={hello}").parse().unwrap() };
+        let opening = opening_of(&uri(&URL_SAFE_NO_PAD.encode(hello.to_string()))).unwrap();
+        assert_eq!(opening.parts, [switchboard_protocol::state::Part::Tabs]);
+        assert_eq!(opening.last.unwrap().change, 4);
+        assert!(opening_of(&uri("nonsense")).is_none());
+        assert!(opening_of(&"/api/connect".parse().unwrap()).is_none());
     }
 
     #[test]
     fn only_the_pages_files_and_pairing_come_before_pairing() {
         assert!(before_pairing("/", &Method::GET));
         assert!(before_pairing("/api/pair", &Method::POST));
-        assert!(!before_pairing("/api/tabs", &Method::GET));
-        assert!(!before_pairing("/api/tabs/%1/answer", &Method::POST));
-        assert!(!before_pairing("/api/tabs/1/close", &Method::POST));
-        assert!(!before_pairing("/api/tabs/1/remind", &Method::POST));
-        assert!(!before_pairing("/api/tabs/1/pin", &Method::POST));
-        assert!(!before_pairing("/api/tabs/1/stop", &Method::POST));
-        assert!(!before_pairing("/api/tabs/1/note", &Method::GET));
+        for path in ["/api/connect", "/api/events", "/api/tabs/1/screen"] {
+            assert!(!before_pairing(path, &Method::GET), "{path}");
+        }
+        for path in ["/api/say", "/api/tabs/1/image", "/api/tabs/1/keys"] {
+            assert!(!before_pairing(path, &Method::POST), "{path}");
+        }
         assert!(!before_pairing("/", &Method::POST));
     }
 
@@ -1683,6 +1318,32 @@ mod tests {
             .unwrap();
         assert!(body.ends_with(b"globalThis[\"mermaid\"] = globalThis.__esbuild_esm_mermaid_nm[\"mermaid\"].default;\n"));
         assert!(before_pairing("/mermaid.min.js", &Method::GET));
+    }
+
+    /// A picture is kept by the phone's browser, and nothing else asked of
+    /// the api is.
+    #[tokio::test]
+    async fn only_a_picture_is_kept_by_the_browser() {
+        use tower_service::Service;
+        let read = || async {
+            picture_file(Reply::Picture {
+                picture: PictureId("a.png".into()),
+                media: "image/png".into(),
+                data: util::base64(b"png"),
+            })
+        };
+        let mut router = Router::new()
+            .route("/api/pictures/a.png", get(read))
+            .route("/api/me", get(|| async { "me" }))
+            .layer(middleware::from_fn(headers));
+        for (path, kept) in [
+            ("/api/pictures/a.png", "private, max-age=2592000, immutable"),
+            ("/api/me", "no-store"),
+        ] {
+            let asked = Request::get(path).body(axum::body::Body::empty()).unwrap();
+            let answer = router.call(asked).await.unwrap();
+            assert_eq!(answer.headers()[header::CACHE_CONTROL], kept, "{path}");
+        }
     }
 
     /// What a browser reads when its request's headers arrive, then its

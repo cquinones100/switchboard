@@ -97,7 +97,7 @@ impl NotesRead {
     }
 }
 
-const NOT_READ: is::Read = is::Read {
+pub(crate) const NOT_READ: is::Read = is::Read {
     at: None,
     reading: false,
     failed: None,
@@ -112,7 +112,7 @@ fn read_of(json: &Value) -> is::Read {
 }
 
 /// A PR from what was read of it, `known` when anything was.
-fn pr_of(id: String, pr: &PrRead, known: bool, read: is::Read) -> is::Pr {
+pub(crate) fn pr_of(id: String, pr: &PrRead, known: bool, read: is::Read) -> is::Pr {
     let count = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
     let (passed, failed, running) = pr.checks.unwrap_or_default();
     is::Pr {
@@ -142,7 +142,7 @@ fn pr_of(id: String, pr: &PrRead, known: bool, read: is::Read) -> is::Pr {
     }
 }
 
-fn ticket_of(ticket: &Ticket, copy: Option<&Value>, read: is::Read) -> is::WholeTicket {
+pub(crate) fn ticket_of(ticket: &Ticket, copy: Option<&Value>, read: is::Read) -> is::WholeTicket {
     let text = |k: &str| {
         copy.and_then(|c| c.get(k))
             .and_then(Value::as_str)
@@ -168,7 +168,7 @@ fn ticket_of(ticket: &Ticket, copy: Option<&Value>, read: is::Read) -> is::Whole
     }
 }
 
-fn note_of(note: &str, text: &str, written: Option<SystemTime>) -> is::Note {
+pub(crate) fn note_of(note: &str, text: &str, written: Option<SystemTime>) -> is::Note {
     let boxes = |mark: &str| {
         let lines = text.lines().map(|l| l.trim_start().to_lowercase());
         lines.filter(|l| l.starts_with(mark)).count()
@@ -225,7 +225,7 @@ fn read_notes(notes: Vec<String>, was: &HashMap<String, NoteRead>) -> HashMap<St
     notes.into_iter().map(read).collect()
 }
 
-fn check_of((mark, name): (Mark, String)) -> is::Check {
+pub(crate) fn check_of((mark, name): (Mark, String)) -> is::Check {
     is::Check {
         name,
         state: match mark {
@@ -619,8 +619,13 @@ impl Server {
         let tx = self.tx.clone();
         self.frontend_reads(to, request, move || {
             let file = ticket.cache_file();
-            let read = read_of(&reader.read(Doc::Ticket(ticket.clone()), &file));
-            let copy = tab_views::newer(held, util::read_json(&file));
+            let mut read = read_of(&reader.read(Doc::Ticket(ticket.clone()), &file));
+            let file_copy = util::read_json(&file);
+            let copy = tab_views::newer(held, file_copy.clone());
+            // The time is the file's, which isn't the copy given.
+            if copy != file_copy {
+                read.at = None;
+            }
             let whole = ticket_of(&ticket, copy.as_ref(), read);
             read_from(&tx, &ticket.arg(), &file, Some(whole.ticket.clone()));
             Ok(Reply::Ticket { ticket: whole })

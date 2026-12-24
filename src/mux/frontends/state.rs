@@ -1,6 +1,6 @@
 //! The tabs, the panes and what their Claudes ask, as the protocol gives
 //! them: from the sidebar's own model, so every frontend files a tab as the
-//! sidebar does, and as the phone's snapshot reads it (src/phone/serve.rs).
+//! sidebar does.
 //! A state is sent by its name, never as the mark or the color drawn for it.
 
 use std::collections::{HashMap, HashSet};
@@ -180,6 +180,106 @@ fn prompt_of(pane: PaneId, found: &screen::Prompt, before_session: bool) -> is::
     }
 }
 
+/// What a tab is on beside what the sidebar's model of it says.
+pub(crate) struct Beside {
+    /// Whether what its Claude waits on was seen.
+    pub is_wait_seen: bool,
+    pub directory: Option<String>,
+    pub branch: Option<String>,
+    pub pr: Option<wire::PrId>,
+    pub ticket: Option<wire::TicketId>,
+    pub note: Option<wire::NoteId>,
+    pub panes: Vec<wire::PaneId>,
+}
+
+/// The tabs in the sidebar's groups and order, each with what it is on.
+pub(crate) fn tabs_of(
+    staged: Vec<&(Stage, TabModel)>,
+    rules: &Rules,
+    beside: impl Fn(&TabModel) -> Beside,
+) -> is::Holds {
+    let mut groups: Vec<is::Group> = Vec::new();
+    let mut places: HashMap<Stage, u32> = HashMap::new();
+    let mut tabs = Vec::new();
+    for (stage, tab) in staged {
+        if !groups.iter().any(|g| g.key == stage.key()) {
+            groups.push(is::Group {
+                key: stage.key().to_string(),
+                name: stage.title().to_string(),
+            });
+        }
+        let place = places.entry(*stage).or_default();
+        tabs.push(tab_of(*stage, *place, tab, rules, beside(tab)));
+        *place += 1;
+    }
+    is::Holds::Tabs { groups, tabs }
+}
+
+fn tab_of(stage: Stage, place: u32, tab: &TabModel, rules: &Rules, beside: Beside) -> is::Tab {
+    let says = model::doing_words(tab, rules);
+    is::Tab {
+        id: tab_id(tab.id),
+        number: u32::try_from(tab.index).unwrap_or_default(),
+        name: tab.name.clone(),
+        session: tab.session.clone(),
+        repository: tab
+            .repo_dir
+            .as_ref()
+            .and_then(|d| d.file_name())
+            .map(|n| n.to_string_lossy().into_owned()),
+        group: stage.key().to_string(),
+        place,
+        claude: claude_of(tab.state),
+        since: tab.since.map(|s| s * 1000),
+        badge: badge_of(model::badge_state(tab, rules)),
+        waits_on: tab.wait.clone(),
+        doing: tab.doing.as_ref().map(|d| is::Doing {
+            tool: d.tool.clone(),
+            argument: d.arg.lines().next().unwrap_or_default().to_string(),
+            since: d.since * 1000,
+        }),
+        // A tab waiting on another says which first, as its sidebar
+        // row does.
+        says: if model::waiting(tab, rules) {
+            format!("{} · {says}", model::after_words(tab))
+        } else {
+            says
+        },
+        last_turn: tab.turn.as_ref().and_then(|t| {
+            Some(is::Turn {
+                prompt: t.prompt.clone(),
+                reply: t.reply.clone(),
+                at: t.at?,
+            })
+        }),
+        seen: match tab.state {
+            TabState::Done => false,
+            TabState::Waiting => beside.is_wait_seen,
+            _ => true,
+        },
+        flagged: tab.pinned,
+        reminder: tab
+            .remind_at
+            .filter(|_| rules.reminders)
+            .map(|at| is::Reminder {
+                at: at * 1000,
+                note: tab.remind_note.clone().unwrap_or_default(),
+                due: model::reminder_due(tab, rules),
+            }),
+        directory: beside.directory,
+        branch: beside.branch,
+        pr: beside.pr,
+        ticket: beside.ticket,
+        note: beside.note,
+        panes: beside.panes,
+    }
+}
+
+/// Whether the pictures a Claude shows with `look` are for `audience`.
+pub(super) fn shows_looks(audience: Audience) -> bool {
+    audience == Audience::Full || settings::is_on(Key::PHONE_LOOK_PICTURES)
+}
+
 impl Server {
     /// The tabs as the sidebar files them, one on a dialog from before its
     /// session starts waiting on you, as the phone shows it.
@@ -219,101 +319,25 @@ impl Server {
 
     pub(super) fn tabs_part(&mut self, audience: Audience, now: &mut Now) -> is::Holds {
         let listed = now.listed(self);
-        let mut groups: Vec<is::Group> = Vec::new();
-        let mut places: HashMap<Stage, u32> = HashMap::new();
-        let mut tabs = Vec::new();
-        for (stage, tab) in Self::tabs_seen(&listed, audience) {
-            if !groups.iter().any(|g| g.key == stage.key()) {
-                groups.push(is::Group {
-                    key: stage.key().to_string(),
-                    name: stage.title().to_string(),
-                });
-            }
-            let place = places.entry(*stage).or_default();
-            tabs.push(self.tab_as_seen(audience, *stage, *place, tab, &listed.rules));
-            *place += 1;
-        }
-        is::Holds::Tabs { groups, tabs }
+        let seen = Self::tabs_seen(&listed, audience);
+        tabs_of(seen, &listed.rules, |tab| self.tab_is_on(audience, tab))
     }
 
-    fn tab_as_seen(
-        &self,
-        audience: Audience,
-        stage: Stage,
-        place: u32,
-        tab: &TabModel,
-        rules: &Rules,
-    ) -> is::Tab {
-        let says = model::doing_words(tab, rules);
-        let waits = tab
-            .claude_pane
-            .and_then(|p| self.agents.get(p))
-            .is_none_or(|a| a.wait_seen);
-        is::Tab {
-            id: tab_id(tab.id),
-            number: u32::try_from(tab.index).unwrap_or_default(),
-            name: tab.name.clone(),
-            session: tab.session.clone(),
-            repository: tab
-                .repo_dir
-                .as_ref()
-                .and_then(|d| d.file_name())
-                .map(|n| n.to_string_lossy().into_owned()),
-            group: stage.key().to_string(),
-            place,
-            claude: claude_of(tab.state),
-            since: tab.since.map(|s| s * 1000),
-            badge: badge_of(model::badge_state(tab, rules)),
-            waits_on: tab.wait.clone(),
-            doing: tab.doing.as_ref().map(|d| is::Doing {
-                tool: d.tool.clone(),
-                argument: d.arg.lines().next().unwrap_or_default().to_string(),
-                since: d.since * 1000,
-            }),
-            // A tab waiting on another says which first, as its sidebar
-            // row does.
-            says: if model::waiting(tab, rules) {
-                format!("{} · {says}", model::after_words(tab))
-            } else {
-                says
-            },
-            last_turn: tab.turn.as_ref().and_then(|t| {
-                Some(is::Turn {
-                    prompt: t.prompt.clone(),
-                    reply: t.reply.clone()?,
-                    at: t.at?,
-                })
-            }),
-            seen: match tab.state {
-                TabState::Done => false,
-                TabState::Waiting => waits,
-                _ => true,
-            },
-            flagged: tab.pinned,
-            reminder: tab
-                .remind_at
-                .filter(|_| rules.reminders)
-                .map(|at| is::Reminder {
-                    at: at * 1000,
-                    note: tab.remind_note.clone().unwrap_or_default(),
-                    due: model::reminder_due(tab, rules),
-                }),
-            directory: self
-                .tab_path(tab.id)
-                .map(|d| d.to_string_lossy().into_owned()),
+    /// What a tab is on beside what the sidebar's model of it says.
+    fn tab_is_on(&self, audience: Audience, tab: &TabModel) -> Beside {
+        let agent = tab.claude_pane.and_then(|p| self.agents.get(p));
+        let directory = self.tab_path(tab.id);
+        let pr = self.pr_of_tab(audience, tab.id);
+        let ticket = self.ticket_of_tab(audience, tab.id);
+        let panes = self.panes_of_tab(audience, tab).into_iter();
+        Beside {
+            is_wait_seen: agent.is_none_or(|a| a.wait_seen),
+            directory: directory.map(|d| d.to_string_lossy().into_owned()),
             branch: self.tab_branch(tab.id),
-            pr: self
-                .pr_of_tab(audience, tab.id)
-                .map(|pr| wire::PrId(pr.key())),
-            ticket: self
-                .ticket_of_tab(audience, tab.id)
-                .map(|t| wire::TicketId(t.arg())),
+            pr: pr.map(|pr| wire::PrId(pr.key())),
+            ticket: ticket.map(|t| wire::TicketId(t.arg())),
             note: self.note_of_tab(audience, tab.id).map(wire::NoteId),
-            panes: self
-                .panes_of_tab(audience, tab)
-                .into_iter()
-                .map(pane_id)
-                .collect(),
+            panes: panes.map(pane_id).collect(),
         }
     }
 
@@ -347,6 +371,9 @@ impl Server {
     ) -> Option<is::Pane> {
         let slot = self.panes.get(&pane)?;
         let row = self.sidebar_row(pane);
+        let prompt = self.prompt_in(pane, tab, listed).map(|p| p.id);
+        let waits = tab.claude_pane == Some(pane)
+            && (tab.state == TabState::Waiting || self.remote_asking(pane));
         let address = row
             .and_then(|r| r.session.as_ref()?.socket.as_ref())
             .map(|s| format!("uds:{s}"));
@@ -359,7 +386,9 @@ impl Server {
                 .map(|d| d.to_string_lossy().into_owned()),
             runs_claude: row.is_some_and(|r| r.claude),
             address,
-            prompt: self.prompt_in(pane, tab, listed).map(|p| p.id),
+            can_stop: self.remote_stoppable(pane).is_ok(),
+            asks_unread: waits && prompt.is_none() && self.remote_unread(pane),
+            prompt,
             page: self.page_in(pane),
             shown: self.shown_in_pane(audience, pane),
             commands: match audience {
@@ -387,8 +416,7 @@ impl Server {
     /// phone while Settings turns them off there.
     pub(super) fn looks_in(&self, audience: Audience, pane: PaneId) -> Vec<Look> {
         let file = self.sidebar_row(pane).and_then(|r| r.transcript.as_ref());
-        let is_shown = audience == Audience::Full || settings::is_on(Key::PHONE_LOOK_PICTURES);
-        let Some(file) = file.filter(|_| is_shown) else {
+        let Some(file) = file.filter(|_| shows_looks(audience)) else {
             return Vec::new();
         };
         let shown = self.part::<crate::remote::shown::Shown>();

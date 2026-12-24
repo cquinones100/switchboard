@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use switchboard::mux::proto::{self, ClientMsg, ServerMsg};
 use switchboard::ui::headless::Screen;
 
+pub mod frontend;
 pub mod http;
 pub mod reap;
 pub mod stand_in;

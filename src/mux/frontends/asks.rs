@@ -354,7 +354,7 @@ impl Server {
             let ended = move |ctx: &mut dyn Ctx, came: Result<String, String>| {
                 ctx.frontend_job_over(job, came);
             };
-            return pair_ask(self, device, ended).map(|_| ());
+            return pair_ask(self, device, ended);
         };
         let f = self.part_mut::<Frontends>();
         let id = f.number();

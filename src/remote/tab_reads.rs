@@ -105,9 +105,6 @@ struct Reading {
 #[derive(Debug, Default)]
 pub struct Reads {
     by_file: HashMap<PathBuf, Reading>,
-    /// Counted each time a read answers, which the phone's stream carries
-    /// so a view open on the phone is asked for again.
-    pub answered: u64,
 }
 
 impl Reads {
@@ -137,7 +134,6 @@ impl Reads {
             );
             FAILED.to_string()
         });
-        self.answered += 1;
     }
 
     /// What a view says of its read: whether one runs, why the last one
@@ -146,17 +142,6 @@ impl Reads {
     pub fn json(&self, file: &Path, refused: Option<String>) -> Value {
         let r = self.by_file.get(file).cloned().unwrap_or_default();
         json!({ "reading": r.running, "failed": refused.or(r.failed), "read_at": read_at(file) })
-    }
-}
-
-/// What a view says of its read (`Reads::json`) when what it shows is the
-/// lookups' rather than its file's copy: when they read it, where known, so
-/// the dim line never gives the age of a copy that isn't shown, nor says
-/// what is shown was never read.
-pub fn from_lookups(again: &mut Value, at: Option<i64>) {
-    if again.is_object() {
-        again["read_at"] = json!(at);
-        again["held"] = json!(true);
     }
 }
 
@@ -189,7 +174,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_read_says_so_until_one_answers_and_each_answer_is_counted() {
+    fn a_failed_read_says_so_until_one_answers() {
         let mut reads = Reads::default();
         let now = Instant::now();
         reads.start(&file(), false, now);
@@ -197,11 +182,9 @@ mod tests {
         reads.answer(&file(), Err("offline".into()));
         assert_eq!(reads.json(&file(), None)["failed"], FAILED);
         assert_eq!(reads.json(&file(), None)["reading"], false);
-        assert_eq!(reads.answered, 1);
         reads.start(&file(), true, now);
         reads.answer(&file(), Ok(()));
         assert_eq!(reads.json(&file(), None)["failed"], Value::Null);
-        assert_eq!(reads.answered, 2);
         // Its service off: why none is read, over what the last one said.
         let off = "Not read again while Linear is off in Settings.";
         assert_eq!(reads.json(&file(), Some(off.into()))["failed"], off);
@@ -214,12 +197,7 @@ mod tests {
         let copy = json!({ "name": "Speed", "content": "Edited in Linear." });
         keep(&file, &copy).unwrap();
         assert_eq!(util::read_json(&file), Some(copy));
-        let mut again = Reads::default().json(&file, None);
+        let again = Reads::default().json(&file, None);
         assert!(again["read_at"].is_u64());
-        from_lookups(&mut again, None);
-        assert_eq!(
-            (&again["read_at"], &again["held"]),
-            (&Value::Null, &json!(true))
-        );
     }
 }

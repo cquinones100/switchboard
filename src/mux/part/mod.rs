@@ -469,9 +469,6 @@ pub trait Ctx {
     /// Whether a Claude pane shows something asked the phone can't read.
     fn remote_unread(&self, pane: PaneId) -> bool;
 
-    /// Mission control's views as the phone shows them (src/phone/mission.rs).
-    #[cfg(feature = "phone")]
-    fn phone_views_now(&mut self) -> Option<serde_json::Value>;
     /// An option run with no client, finished on the server and answered.
     fn option_finished(&mut self, done: crate::remote::options::Finished);
     fn frontends_event(&mut self, event: crate::mux::frontends::FrontendsEvent);
@@ -1456,7 +1453,7 @@ pub fn registry() -> Parts {
     #[cfg(feature = "merge-queue")]
     parts.add(crate::merge_queue::serve::MergeQueue::default());
     #[cfg(feature = "phone")]
-    parts.add(crate::phone::serve::Phone::default());
+    parts.add(crate::phone::serve::Phone);
     parts.add(crate::remote::shown::Shown::default());
     parts.add(crate::mux::frontends::Frontends::default());
     parts.add(crate::day::Day::default());

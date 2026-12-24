@@ -1,10 +1,11 @@
-//! The server's side of the remote front-end protocol (src/remote/protocol.rs):
-//! the commands the phone app and the Slack relay ask over the socket,
+//! What is done to a Claude pane from elsewhere: by the core protocol's
+//! frontends, the phone app among them (src/mux/frontends/actions.rs), and
+//! by the commands asked over the socket,
 //! `prompt` (a Claude pane's waiting prompt, or the dialog it shows before
 //! its session starts, as JSON), `answer` (an option
 //! pressed, a dialog's option chosen, or a message typed, in a Claude
 //! pane), `clear-draft` (a draft left in its prompt box cleared),
-//! `kill-tab -s` (a Claude tab closed, which the phone asks about first),
+//! `kill-tab -s` (a Claude tab closed),
 //! `remind` (a Claude tab's reminder set or cleared, as the workspace's
 //! reminder box does), `pin` (a Claude tab pinned or unpinned, as M-f
 //! does), `stop` (a working Claude's turn stopped with Esc),
@@ -13,9 +14,7 @@
 //! `claude-tab` (a tab opened in the background running Claude in a place,
 //! src/remote/places.rs, worked out off the task), and the
 //! server's log's line for what was done from elsewhere, with no
-//! notification, since you know what you did and the tab shows it. Moved
-//! from the phone's src/phone/serve.rs, where `watch`, which streams the
-//! phone's tabs, stays.
+//! notification, since you know what you did and the tab shows it.
 //!
 //! A prompt is read and answered with mission control's own reader and
 //! keys (`agent::screen`), so a front-end presses exactly what the
@@ -587,7 +586,7 @@ impl Remote {
     }
 
     /// Whether Esc in a Claude pane would stop its turn, else why not: the
-    /// one test `stop` refuses by and `watch` tells the phone (`stoppable`),
+    /// one test `stop` refuses by and a frontend is told (`Pane.can_stop`),
     /// so the phone offers ■ exactly when the server takes it.
     pub(crate) fn stoppable(&self, ctx: &dyn Ctx, pane: PaneId) -> Result<(), String> {
         if ctx.agents().state(pane) != Some(crate::agent::State::Working) {
@@ -595,7 +594,7 @@ impl Remote {
         }
         // A permission auto mode asks while still working, or a dialog,
         // which Esc would refuse or close rather than stop the turn. A
-        // prompt counts as `watch` sends the phone one, while the pane is
+        // prompt counts as a frontend is sent one, while the pane is
         // marked asked, so a numbered list in Claude's own words, with
         // nothing asked, leaves it allowed.
         let prompt_shown = self.asking(ctx, pane) && self.prompt_of(ctx, pane).is_some();

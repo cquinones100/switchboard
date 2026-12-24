@@ -2,7 +2,7 @@
 //! every message is held to again, since a setting may have changed since.
 //!
 //! A terminal and the macOS app are on the computer and get everything. The
-//! phone gets what its own commands allow it (src/phone, src/remote): the
+//! phone gets what its app shows and does (src/phone) and no more: the
 //! tabs running Claude and nothing of the other panes, mission control's
 //! views it lists and their options that need nothing of the computer's
 //! screen while Settings' `phone_views` is on, a tab's PR and ticket while
@@ -78,8 +78,9 @@ const PHONES_PARTS: [PartKind; 9] = [
     PartKind::Actions,
 ];
 
-/// The phone's actions, each one of its commands (src/remote/protocol.rs,
-/// `phone-tab -a`, `phone-view`'s Pause and Resume, `phone-pair`).
+/// What the phone app does to a tab, its Claude, its PR and its ticket, and
+/// the Autopilot view's Pause and Resume. The options of mission control's
+/// menus are `options`' to name, and pairing is allowed beside them.
 pub(super) const PHONES_ACTIONS: [&str; 14] = [
     names::ANSWER,
     names::STEP,

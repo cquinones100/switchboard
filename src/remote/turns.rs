@@ -88,7 +88,7 @@ pub struct Window {
 }
 
 /// The messages in a stretch of a transcript that starts at a line, `base`
-/// bytes into the file, the phone's images found in `images_dir`.
+/// bytes into the file, the images sent with them found in `images_dir`.
 pub fn parse(bytes: &[u8], base: u64, images_dir: &Path) -> Vec<Message> {
     let mut out: Vec<Message> = Vec::new();
     // Whether the last reply so far waits on a tool, so its turn runs on

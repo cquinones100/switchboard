@@ -1,8 +1,7 @@
 //! The options of mission control's menus, an item's and a view's, that need
 //! nothing of the computer's screen (`views::kind_of`), and running one with no
-//! client: what the phone app's `phone-item` and `phone-view` run
-//! (src/phone/mission.rs) and the core protocol's frontends
-//! (src/mux/frontends/options.rs). The menus are mission control's own
+//! client, for the core protocol's frontends (src/mux/frontends/options.rs),
+//! the phone app among them. The menus are mission control's own
 //! (`item_choices`, `notice_row_menu`, `view_acts::of`), built again when an
 //! option is run, so one no longer offered is refused, and an option runs
 //! through the same `mission_run` and `whole_run` mission control's do.

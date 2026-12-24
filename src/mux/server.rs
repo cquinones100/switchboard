@@ -1332,7 +1332,7 @@ impl Server {
             self.mission_changed();
         }
         // The parts hear that something changed after anything but a key,
-        // and their own events (the phone's watchers, sent what changed).
+        // and their own events (what the core protocol's frontends are sent).
         match &event {
             Event::Input(..)
             | Event::Native(..)
@@ -1390,11 +1390,6 @@ impl Server {
                     self.upgrade_asked(Some(reply), None, None);
                     return;
                 }
-                // The phone's own, answered as they run (src/phone).
-                #[cfg(feature = "phone")]
-                let Some(reply) = self.phone_asked(&args, pane.as_deref(), by_hand, reply) else {
-                    return;
-                };
                 // Answered once its place is found, off this task
                 // (src/remote/serve.rs).
                 if args.first().is_some_and(|a| a == "claude-tab")

@@ -5,9 +5,10 @@
 //! only a PNG, JPEG, GIF or WebP up to `MAX_BYTES`, whatever the request
 //! says its type is. A message names its images by those names, and each
 //! one's full path is typed on a line of its own after the text, so Claude
-//! reads it; the channel finds those lines in the transcript again and
-//! draws them as the images. Images older than `KEEP` are removed as the
-//! phone server starts and as another picture is kept.
+//! reads it; the conversation's reader finds those lines in the transcript again and
+//! gives them as the images. The server keeps them and hands them out by
+//! their names (src/mux/frontends/outside.rs); those older than `KEEP` are
+//! removed as another picture is kept, or the phone app starts.
 
 use std::fs;
 use std::io::Write;
@@ -198,17 +199,6 @@ pub fn prune(dir: &Path, now: SystemTime) {
     }
 }
 
-/// What is typed into Claude for a message: its text, then each image's
-/// full path on a line of its own.
-pub fn typed(text: &str, paths: &[PathBuf]) -> String {
-    let text = text.trim();
-    std::iter::once(text.to_string())
-        .filter(|t| !t.is_empty())
-        .chain(paths.iter().map(|p| p.display().to_string()))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 /// A message you sent read back: its text without the lines that are the
 /// path of an image in `dir`, and those images' names, in order.
 pub fn split(text: &str, dir: &Path) -> (String, Vec<String>) {
@@ -317,17 +307,6 @@ mod tests {
         assert!(path_of(dir, &format!("{}.png", id.to_uppercase())).is_none());
         assert!(path_of(dir, &format!("{id}.svg")).is_none());
         assert!(path_of(dir, &format!("{id}.png.png")).is_none());
-    }
-
-    #[test]
-    fn the_paths_are_typed_after_the_text_a_line_each() {
-        let paths = [PathBuf::from("/s/a.png"), PathBuf::from("/s/b.jpg")];
-        assert_eq!(
-            typed(" Wraps on my phone too \n", &paths),
-            "Wraps on my phone too\n/s/a.png\n/s/b.jpg"
-        );
-        assert_eq!(typed("", &paths[..1]), "/s/a.png");
-        assert_eq!(typed("just words", &[]), "just words");
     }
 
     #[test]

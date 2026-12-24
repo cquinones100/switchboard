@@ -22,9 +22,6 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use serde_json::Value;
-use tokio::sync::watch;
-
 use crate::tabs::git;
 
 /// The request header the page sends its builds in.
@@ -92,42 +89,6 @@ fn parse(header: &str) -> (Option<&str>, Option<&str>) {
 /// changed (a clone's `HEAD` moving, read from git's files), so a page
 /// open in front hears of it within a few seconds.
 pub const LOOK: Duration = Duration::from_secs(5);
-
-/// The build to send next on a stream that last sent `sent`: once `rx`
-/// changes, or once `build_now` reads another; None once `rx` closes.
-pub async fn next_on_stream(
-    rx: &mut watch::Receiver<Value>,
-    sent: &str,
-    build_now: impl Fn() -> String + Clone + Send + 'static,
-) -> Option<String> {
-    let read = || async {
-        tokio::task::spawn_blocking(build_now.clone())
-            .await
-            .unwrap_or_default()
-    };
-    loop {
-        tokio::select! {
-            changed = rx.changed() => {
-                changed.ok()?;
-                return Some(read().await);
-            }
-            () = tokio::time::sleep(LOOK) => {
-                let build = read().await;
-                if build != sent {
-                    return Some(build);
-                }
-            }
-        }
-    }
-}
-
-/// `tabs`, the stream's message, with the build serving the app in it.
-pub fn with_build(mut tabs: Value, build: &str) -> String {
-    if let Some(fields) = tabs.as_object_mut() {
-        fields.insert("build".into(), Value::from(build));
-    }
-    tabs.to_string()
-}
 
 /// How long a device may stay behind the build before phone.log says so:
 /// the page updates itself as it comes back (`assets/phone/app.js`'s

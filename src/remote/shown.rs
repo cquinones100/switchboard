@@ -135,13 +135,6 @@ impl Shown {
             .collect()
     }
 
-    /// How many reads have answered, so a view open on the phone knows to
-    /// ask for itself again.
-    #[cfg(feature = "phone")]
-    pub(crate) fn reads_answered(&self) -> u64 {
-        self.reads.lock().map_or(0, |r| r.answered)
-    }
-
     /// What the lookups last said of the tab's PR.
     pub(crate) fn pr_facts<'a>(
         ctx: &'a dyn Ctx,

@@ -180,9 +180,9 @@ const settle = (ms) => new Promise((r) => setTimeout(r, ms));
 // to /#<tab>), then shown. What the page reported of it is said after.
 async function tapInBackground(newer) {
   try {
-    const { tabs } = await (await fetch("/api/tabs")).json();
+    const { panes } = await (await fetch("/preview/panes")).json();
     const open = decodeURIComponent(frame.contentWindow.location.hash.slice(1));
-    const tab = tabs.map((t) => String(t.pane).replace(/^%/, "")).find((n) => n !== open);
+    const tab = panes.map(String).find((n) => n !== open);
     if (!tab) return say("No other tab to tap a push for", true);
     const before = (await (await fetch("/preview/taps")).json()).taps.length;
     setHidden(true);

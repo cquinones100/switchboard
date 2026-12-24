@@ -1,5 +1,5 @@
 //! What a frontend can do, and doing it: the actions the protocol names
-//! (`names`), each through the code the phone's commands and the
+//! (`names`), each through the code the server's commands and the
 //! workspace's own keys run, and mission control's menu options
 //! (`options`). The keys' actions and the palette's commands
 //! (src/mux/sides.rs) act on what a terminal has in front, not on a thing by
@@ -37,6 +37,7 @@ pub(super) fn is_the_phones(name: &str) -> bool {
     let is_on = match name {
         names::PAUSE_AUTOPILOT | names::RESUME_AUTOPILOT => settings::is_on(Key::PHONE_VIEWS),
         names::READ_AGAIN => tab_views_on(),
+        names::REMIND | names::CLEAR_REMINDER => settings::is_on(Key::REMINDERS),
         _ => true,
     };
     is_on && PHONES_ACTIONS.contains(&name) || name == names::PAIR_PHONE
@@ -49,6 +50,14 @@ fn need(name: &str, words: &str, takes: Takes, optional: bool) -> Need {
         takes,
         optional,
     }
+}
+
+/// The phone's, whatever its settings.
+#[cfg(all(feature = "phone", feature = "net"))]
+pub(crate) fn phones_actions() -> Vec<Action> {
+    let all = own_actions().into_iter();
+    all.filter(|a| PHONES_ACTIONS.contains(&a.name.as_str()))
+        .collect()
 }
 
 /// What an action is about, the first its group. Those a palette's command is
@@ -162,6 +171,16 @@ fn own_actions() -> Vec<Action> {
                 need("words", "What to start it with", Words, true),
             ],
         ),
+        action(
+            names::NEW_CLAUDE,
+            "Open a tab running Claude",
+            "In a place as M-t lists them there, the tab's own directory among them.",
+            Kind::Tab,
+            vec![
+                need("place", "Where", ChoiceOrWords, false),
+                need("words", "What to start it with", Words, true),
+            ],
+        ),
         action(names::READ_AGAIN, "Read the PR again", "", Kind::Pr, vec![]),
         action(
             names::READ_AGAIN,
@@ -241,6 +260,13 @@ fn choice(value: impl Into<String>, words: impl Into<String>) -> Choice {
     }
 }
 
+/// A Claude started from a tab, the phone's alone: a frontend that says which
+/// tab is in front of it (`Looking`) has its directory with the one on
+/// nothing, and its palette would list both.
+fn is_a_claude_from_a_tab(action: &Action) -> bool {
+    action.name == names::NEW_CLAUDE && action.on == Kind::Tab
+}
+
 /// The places a Claude can be started in, as M-t lists them.
 fn place_choices(known: &Known) -> Vec<Choice> {
     let places = places::place_choices(known).into_iter();
@@ -281,6 +307,7 @@ impl Server {
         let all = own_actions().into_iter();
         all.filter(|a| cfg!(feature = "phone") || a.name != names::PAIR_PHONE)
             .filter(|a| audience == Audience::Full || is_the_phones(&a.name))
+            .filter(|a| audience == Audience::Phone || !is_a_claude_from_a_tab(a))
             .collect()
     }
 
@@ -431,11 +458,11 @@ impl Server {
                 asks,
             });
         }
-        if *on != Target::Nothing {
+        if !matches!(on, Target::Nothing | Target::Tab { .. }) {
             return Ok(Some(Reply::Offers { offers }));
         }
         // The places are read from Claude Code's sessions.
-        let known = self.places_known(to, audience);
+        let known = self.places_known(to, audience, on);
         self.frontend_reads(to, request, move || {
             let places = place_choices(&known);
             for offer in &mut offers {
@@ -449,19 +476,32 @@ impl Server {
     }
 
     /// What the places to start Claude in are listed from: the directory of
-    /// the tab in front of the one asking first, as M-t lists them. A phone's
-    /// is your home, by which its choice is checked as it runs.
-    fn places_known(&self, asking: ConnectionId, audience: Audience) -> Known {
+    /// the tab it is asked of, else of the one in front of the one asking, as
+    /// M-t lists them. A phone asking of no tab has your home, by which its
+    /// choice is checked as it runs.
+    fn places_known(&self, asking: ConnectionId, audience: Audience, on: &Target) -> Known {
         let connection = self.part::<Frontends>().connections.get(&asking);
         let looking = connection.and_then(|c| c.looking.as_ref());
         let looking = looking.filter(|_| audience == Audience::Full);
-        let tab = looking.and_then(|l| self.tabs.get(&TabId(l.tab.as_ref()?.0)));
-        let here = tab.and_then(|tab| self.pane_own_dir(tab.active));
+        let in_front = looking.and_then(|l| self.tabs.get(&TabId(l.tab.as_ref()?.0)));
+        let pane = self.pane_asked_from(on).or(in_front.map(|tab| tab.active));
+        let here = pane.and_then(|pane| self.pane_own_dir(pane));
         Known {
             home: crate::paths::home(),
             here: here.unwrap_or_else(crate::paths::home),
             pane_dirs: crate::work::serve::pane_dirs(self),
         }
+    }
+
+    /// The pane whose directory leads the places of a tab: its Claude's,
+    /// else its first.
+    fn pane_asked_from(&self, on: &Target) -> Option<PaneId> {
+        let Target::Tab { tab } = on else {
+            return None;
+        };
+        let tab = TabId(tab.0);
+        let first = || self.tab_panes(tab).first().copied();
+        self.tab_claude_pane(tab).or_else(first)
     }
 
     /// The choices for what an action needs of a thing.
@@ -561,6 +601,9 @@ impl Server {
         let given = Given(&run.given);
         match &run.on {
             Target::Prompt { prompt } => self.run_on_prompt(audience, name, prompt, &given),
+            Target::Tab { .. } if name == names::NEW_CLAUDE => {
+                self.run_new_claude(to, audience, run, &given)
+            }
             Target::Tab { .. } => {
                 let tab = self.tab_named(audience, &run.on)?;
                 self.run_on_tab(audience, name, tab, &given)
@@ -593,7 +636,7 @@ impl Server {
         let showing = self.prompt_showing(id).ok_or(gone)?;
         let words = given.one("words");
         if name == names::ANSWER && !words.is_empty() && !showing.before_session {
-            // The phone's own commands decline nothing.
+            // Nothing in the app declines a prompt by typing.
             if audience == Audience::Phone && showing.words.is_none() {
                 return Err("That prompt takes no words of your own.".into());
             }
@@ -699,7 +742,7 @@ impl Server {
                     .map(|name| images::path_of(&dir, name))
                     .collect();
                 let paths = paths.ok_or("One of its pictures is gone.")?;
-                let text = images::typed(given.one("words"), &paths);
+                let text = with_paths(given.one("words"), &paths);
                 self.with(|r: &mut Remote, ctx| r.answer(ctx, pane, &text, true, how))?
             }
             names::DECLINE_AND_SAY => {
@@ -762,6 +805,10 @@ impl Server {
     ) -> Result<Option<Outcome>, String> {
         let place = given.needed("place")?;
         let mut args: Vec<&str> = vec!["-s", audience.name(), "-c", place];
+        let from = self.pane_asked_from(&run.on).map(|p| p.to_string());
+        if let Some(from) = &from {
+            args.extend(["-p", from]);
+        }
         if audience == Audience::Full {
             args.extend(["-a", "-k"]);
         }
@@ -836,6 +883,15 @@ impl Server {
     }
 }
 
+/// What is typed into Claude for a message: its words, then each picture's
+/// full path on a line of its own.
+fn with_paths(words: &str, pictures: &[std::path::PathBuf]) -> String {
+    let words = Some(words.trim().to_string()).filter(|w| !w.is_empty());
+    let paths = pictures.iter().map(|p| p.display().to_string());
+    let lines: Vec<String> = words.into_iter().chain(paths).collect();
+    lines.join("\n")
+}
+
 /// Whether the choices sent answer a prompt with these options, or why not:
 /// Claude's own reading of a reply takes any other for words to type in.
 fn is_an_answer(reply: &str, options: &[u32], takes_several: bool) -> Result<(), String> {
@@ -859,6 +915,17 @@ fn is_an_answer(reply: &str, options: &[u32], takes_several: bool) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_paths_are_typed_after_the_words_a_line_each() {
+        let paths = ["/s/a.png".into(), "/s/b.jpg".into()];
+        assert_eq!(
+            with_paths(" Wraps on my phone too \n", &paths),
+            "Wraps on my phone too\n/s/a.png\n/s/b.jpg"
+        );
+        assert_eq!(with_paths("", &paths[..1]), "/s/a.png");
+        assert_eq!(with_paths("just words", &[]), "just words");
+    }
 
     #[test]
     fn only_what_a_prompt_offers_is_an_answer() {

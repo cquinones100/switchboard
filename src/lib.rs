@@ -75,11 +75,11 @@
 //! - `phone`: the phone app, `switchboard phone`, a web app served on your
 //!   tailnet alone for answering, messaging, reminding you of, pinning and
 //!   closing your Claude tabs.
-//! - `remote`: the phone's way to the tabs: one protocol of the server's
-//!   commands for a remote front-end, one reading of a Claude tab's
-//!   screen, and the policy for what the phone pushes, with what the phone and the
-//!   core protocol's frontends share (menus' options, a tab's views and
-//!   turns, the pictures its Claude showed).
+//! - `remote`: what is read of a Claude's tab and done to it from
+//!   elsewhere, by the core protocol's frontends (the phone app among them),
+//!   the server's commands and the macOS app's notifications (menus'
+//!   options, a tab's views and turns, the pictures its Claude showed), and
+//!   the policy for what the phone pushes.
 //! - `update`: keeping Switchboard current: `switchboard update`, and the
 //!   hourly look for a new release, offered in a box.
 //! - `notes`: the server's side of Notes, whose app is a crate of its own
@@ -113,13 +113,14 @@
 //!   (`demo::services`).
 //!
 //! The server answers the core protocol (crates/protocol) in
-//! `mux::frontends`, which the macOS app speaks beside the native one.
+//! `mux::frontends`, which the phone app speaks, and the macOS app beside
+//! the native one.
 //!
 //! And for the unit tests alone, the integration tests' strict stand-ins
 //! for the programs Switchboard runs (tests/common), so each kind is
 //! written once: `stand_in`, and `fake_http`, the demo's services; and
 //! `covered`, which holds the core protocol (crates/protocol) to what the
-//! phone and the macOS app are sent and ask for.
+//! macOS app is sent and asks for.
 
 pub mod agent;
 pub mod assets;
@@ -134,8 +135,6 @@ pub mod connector;
 #[cfg(feature = "coordinator")]
 pub mod coordinator;
 #[cfg(test)]
-// Only the phone app's test reads JSON's keys.
-#[cfg_attr(not(feature = "phone"), allow(dead_code))]
 mod covered;
 pub mod day;
 pub mod demo;

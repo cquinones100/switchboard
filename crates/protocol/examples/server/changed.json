@@ -156,6 +156,8 @@
         "runs_claude": true,
         "address": "uds:/tmp/claude/15.sock",
         "prompt": "9f2c41d7",
+        "can_stop": false,
+        "asks_unread": false,
         "page": null,
         "shown": [
           {

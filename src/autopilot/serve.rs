@@ -405,10 +405,7 @@ pub fn said_by(source: &str) -> &'static str {
     }
 }
 
-/// The longest `autopilot-start`'s check may take and still start it:
-/// shorter than a caller waits for its answer
-/// (`remote::protocol::START_WAIT`), so none says it didn't start while it
-/// still may.
+/// The longest `autopilot-start`'s check may take and still start it.
 pub const START_LIMIT: std::time::Duration = std::time::Duration::from_secs(240);
 
 /// What is wrong with the fields that needs no look at the files, and the

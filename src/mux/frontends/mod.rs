@@ -1,12 +1,13 @@
 //! The frontends that speak the core protocol (crates/protocol), each a
 //! connection on the server's socket whose first message is the protocol's
 //! `Hello` (`wire`), beside the terminals and the macOS app, which attach
-//! with frames of their own (src/mux/proto.rs). The macOS app speaks it for
-//! its palette beside the native protocol, which still draws its window.
+//! with frames of their own (src/mux/proto.rs). The phone app speaks it alone
+//! (src/phone/relay.rs), and the macOS app for its palette, beside the native
+//! protocol, which still draws its window.
 //!
 //! - `wire`: the connection, a frame a message each way.
 //! - `limits`: what each kind of frontend may see and do (`Welcome`), the
-//!   phone exactly what its own commands allow it (src/phone).
+//!   phone no more than the phone app shows and does.
 //! - `held`: the parts of the state as they were last sent, what changed in
 //!   them, and the recent changes a frontend back within a few seconds is
 //!   sent in place of the parts whole.
@@ -46,6 +47,17 @@ mod outside;
 mod state;
 mod views;
 mod wire;
+
+/// How the parts are made from what the server holds, for the phone app's
+/// preview to give its made-up workspace the same way (src/demo/phone.rs).
+#[cfg(all(feature = "phone", feature = "net"))]
+pub(crate) mod making {
+    pub(crate) use super::actions::phones_actions;
+    pub(crate) use super::held::changes;
+    pub(crate) use super::outside::{NOT_READ, check_of, note_of, pr_of, ticket_of};
+    pub(crate) use super::state::{Beside, tabs_of};
+    pub(crate) use super::views::{run_of, usage_of, view_of};
+}
 
 pub use handing::Handed;
 pub use wire::{FIRST, serve};

@@ -1,9 +1,8 @@
 //! The phone app's made-up tabs, for `switchboard phone preview`
-//! (`phone::preview`): Claude tabs in every group the sidebar has, as the
-//! server's `watch` lists them (`phone::serve`'s `Phone::snapshot`), each
-//! made a sidebar tab and placed, marked and worded by the same
-//! `remote::drawer` the server's go through, and a few turns each, as
-//! `remote::turns` reads them from a transcript. One waits on a question
+//! (`phone::preview`): Claude tabs in every group the sidebar has, given in
+//! the core protocol by the same code the server gives its own by
+//! (`mux::frontends::making`), each made a sidebar tab and placed, badged and
+//! worded from it, and a few turns each. One waits on a question
 //! with choices, one on a question that takes several, one finished with a
 //! long reply in Markdown, one finished on a failure, one with images you
 //! sent and a before and after its Claude showed with `look`, one with a
@@ -12,41 +11,71 @@
 //! demo's style (`acme/` repositories, people by first name).
 
 use serde_json::{Value, json};
+use switchboard_protocol as wire;
+use switchboard_protocol::state::{self as is, Said, Who};
 
+use crate::agent::Doing;
 use crate::facts::{Checks, Landing, PrState};
-use crate::items::{Item, State, ViewData};
-use crate::mission::views::{View, ViewId, header};
-use crate::mux::TabId;
-use crate::remote::views::{self, Kind};
-use crate::sidebar::claude::{LoopRun, Scheduled, SessionRef};
+use crate::mux::frontends::making::{self, Beside};
+use crate::mux::{PaneId, TabId};
+use crate::remote::tab_views;
+use crate::sidebar::claude::{LoopRun, Scheduled, SessionRef, Turn};
 use crate::sidebar::model::{MergeState, Rules, TabLoop, TabModel, TabState};
 
-/// A made-up tab: its pane's number, name, repository, branch, state and
-/// what it is doing, what puts it in its group beyond its state (`shape`,
+mod views;
+
+pub use views::{autopilot_run, pilot_offer, question_of, views};
+
+/// What a tab starts as: its pane's number, name, repository, branch, state
+/// and what it waits on, what puts it in its group beyond its state (`shape`,
 /// given now in ms), and its turns, oldest first, each `(who, text, images,
 /// minutes ago)`.
-struct Tab {
+struct Start {
     pane: u32,
     name: &'static str,
     repo: &'static str,
     branch: &'static str,
-    state: &'static str,
+    state: TabState,
     wait: Option<&'static str>,
     minutes_ago: i64,
-    prompt: Option<fn() -> Value>,
+    prompt: Option<fn(PaneId) -> is::Prompt>,
     shape: fn(&mut TabModel, i64),
     turns: &'static [(&'static str, &'static str, &'static [&'static str], i64)],
 }
 
+/// A made-up tab as the preview has it by now.
+#[derive(Clone)]
+pub struct Tab {
+    pub pane: PaneId,
+    pub number: usize,
+    pub name: String,
+    pub repo: Option<String>,
+    pub branch: Option<String>,
+    pub state: TabState,
+    /// In seconds, as the sidebar's.
+    pub since: i64,
+    pub wait: Option<String>,
+    pub turn: Option<Turn>,
+    pub doing: Option<Doing>,
+    pub is_flagged: bool,
+    /// When, in seconds, and what for.
+    pub reminder: Option<(i64, String)>,
+    pub prompt: Option<is::Prompt>,
+    /// It asks something the app can't read (`form_screen`).
+    pub asks_unread: bool,
+    /// Every message of its conversation, oldest first.
+    pub said: Vec<Said>,
+}
+
 const LONG_REPLY: &str = "## What changed\n\nThe rate limiter now keys on the **API token** rather than the client's address, so two services behind one proxy no longer share a budget.\n\n1. `limits.rs` reads the token from the `Authorization` header.\n2. A request with no token falls back to the address, as before.\n3. The budget is kept in Redis under `limit:<token>`, expiring after a minute.\n\n## Tests\n\n- `limits::a_token_has_its_own_budget`\n- `limits::no_token_falls_back_to_the_address`\n- `limits::the_budget_resets_after_a_minute`\n\nAll 214 tests pass. The load test held 1,200 requests a second with the p99 at 41 ms, against 38 ms before.\n\n```rust\nlet key = token.map_or_else(|| format!(\"limit:{addr}\"), |t| format!(\"limit:{t}\"));\nlet budget = Budget::new(settings.requests_per_minute.unwrap_or(DEFAULT_REQUESTS_PER_MINUTE), Duration::from_secs(settings.window_seconds.unwrap_or(60)), redis.clone(), metrics.counter(\"rate_limit\"));\n```\n\n| Route | Before | After | p99 | Budget key |\n| --- | --- | --- | --- | --- |\n| `/v1/orders/{order_id}/line_items` | 38 ms | 41 ms | 41 ms | `limit:<token>` |\n| `/v1/search?q=` | 22 ms | 23 ms | 25 ms | `limit:<address>` |\n\n## Left for you\n\nThe dashboards still group by address: Sam owns them, so I left a note in the PR rather than changing them.";
 
-const TABS: &[Tab] = &[
-    Tab {
+const TABS: &[Start] = &[
+    Start {
         pane: 11,
         name: "Migrate the orders table",
         repo: "api",
         branch: "abc-142-orders-migration",
-        state: "waiting",
+        state: TabState::Waiting,
         wait: Some("Bash: run the migration"),
         minutes_ago: 2,
         prompt: Some(migration_prompt),
@@ -68,12 +97,12 @@ const TABS: &[Tab] = &[
             ),
         ],
     },
-    Tab {
+    Start {
         pane: 12,
         name: "Release checklist",
         repo: "web",
         branch: "abc-150-release",
-        state: "waiting",
+        state: TabState::Waiting,
         wait: Some("AskUserQuestion"),
         minutes_ago: 6,
         prompt: Some(checks_prompt),
@@ -88,12 +117,12 @@ const TABS: &[Tab] = &[
             ),
         ],
     },
-    Tab {
+    Start {
         pane: 13,
         name: "Rate limit by token",
         repo: "api",
         branch: "abc-131-rate-limit",
-        state: "done",
+        state: TabState::Done,
         wait: None,
         minutes_ago: 4,
         prompt: None,
@@ -116,12 +145,12 @@ const TABS: &[Tab] = &[
             ("claude", LONG_REPLY, &[], 4),
         ],
     },
-    Tab {
+    Start {
         pane: 14,
         name: "Deploy the docs site",
         repo: "docs",
         branch: "abc-160-deploy",
-        state: "done",
+        state: TabState::Done,
         wait: None,
         minutes_ago: 9,
         prompt: None,
@@ -143,12 +172,12 @@ const TABS: &[Tab] = &[
             ),
         ],
     },
-    Tab {
+    Start {
         pane: 15,
         name: "Checkout page layout",
         repo: "web",
         branch: "abc-155-checkout",
-        state: "done",
+        state: TabState::Done,
         wait: None,
         minutes_ago: 25,
         prompt: None,
@@ -176,12 +205,12 @@ const TABS: &[Tab] = &[
             ),
         ],
     },
-    Tab {
+    Start {
         pane: 16,
         name: "Search results paging",
         repo: "api",
         branch: "abc-138-paging",
-        state: "working",
+        state: TabState::Working,
         wait: None,
         minutes_ago: 1,
         prompt: None,
@@ -196,12 +225,12 @@ const TABS: &[Tab] = &[
             ("tool", "Edit src/search/page.rs", &[], 7),
         ],
     },
-    Tab {
+    Start {
         pane: 17,
         name: "Wait for CI on the SDK bump",
         repo: "web",
         branch: "abc-147-sdk",
-        state: "background",
+        state: TabState::Background,
         wait: None,
         minutes_ago: 3,
         prompt: None,
@@ -219,12 +248,12 @@ const TABS: &[Tab] = &[
             ),
         ],
     },
-    Tab {
+    Start {
         pane: 18,
         name: "Write the onboarding guide",
         repo: "docs",
         branch: "abc-162-onboarding",
-        state: "background",
+        state: TabState::Background,
         wait: None,
         minutes_ago: 0,
         prompt: None,
@@ -236,12 +265,12 @@ const TABS: &[Tab] = &[
             5,
         )],
     },
-    Tab {
+    Start {
         pane: 19,
         name: "Flaky login test",
         repo: "web",
         branch: "abc-129-flaky-login",
-        state: "idle",
+        state: TabState::Idle,
         wait: None,
         minutes_ago: 95,
         prompt: None,
@@ -268,12 +297,12 @@ const TABS: &[Tab] = &[
             ),
         ],
     },
-    Tab {
+    Start {
         pane: 20,
         name: "Webhook retries",
         repo: "api",
         branch: "abc-121-webhooks",
-        state: "idle",
+        state: TabState::Idle,
         wait: None,
         minutes_ago: 240,
         prompt: None,
@@ -292,12 +321,12 @@ const TABS: &[Tab] = &[
             ),
         ],
     },
-    Tab {
+    Start {
         pane: 21,
         name: "API reference typos",
         repo: "docs",
         branch: "abc-118-typos",
-        state: "idle",
+        state: TabState::Idle,
         wait: None,
         minutes_ago: 1500,
         prompt: None,
@@ -312,24 +341,24 @@ const TABS: &[Tab] = &[
             ("claude", "Fixed all eleven.", &[], 1500),
         ],
     },
-    Tab {
+    Start {
         pane: 22,
         name: "Trust this folder",
         repo: "web",
         branch: "abc-166-storybook",
-        state: "waiting",
+        state: TabState::Waiting,
         wait: Some("Waiting on your input"),
         minutes_ago: 12,
         prompt: None,
         shape: plain,
         turns: &[],
     },
-    Tab {
+    Start {
         pane: 23,
         name: "Run the load test",
         repo: "api",
         branch: "abc-171-load-test",
-        state: "background",
+        state: TabState::Background,
         wait: None,
         minutes_ago: 7,
         prompt: None,
@@ -348,24 +377,24 @@ const TABS: &[Tab] = &[
             ),
         ],
     },
-    Tab {
+    Start {
         pane: 24,
         name: "Fix the importer's lint",
         repo: "api",
         branch: "abc-173-importer-lint",
-        state: "background",
+        state: TabState::Background,
         wait: None,
         minutes_ago: 2,
         prompt: None,
         shape: |t, _| looping(t, "ci", 1),
         turns: &[("you", "Get CI green on the importer.", &[], 15)],
     },
-    Tab {
+    Start {
         pane: 25,
         name: "Cache headers",
         repo: "web",
         branch: "abc-168-cache-headers",
-        state: "background",
+        state: TabState::Background,
         wait: None,
         minutes_ago: 4,
         prompt: None,
@@ -375,12 +404,12 @@ const TABS: &[Tab] = &[
         },
         turns: &[("you", "/queue-and-clean", &[], 6)],
     },
-    Tab {
+    Start {
         pane: 26,
         name: "Morning digest",
         repo: "docs",
         branch: "main",
-        state: "background",
+        state: TabState::Background,
         wait: None,
         minutes_ago: 50,
         prompt: None,
@@ -392,12 +421,12 @@ const TABS: &[Tab] = &[
         },
         turns: &[("you", "/loop 1h /digest", &[], 120)],
     },
-    Tab {
+    Start {
         pane: 27,
         name: "Retry budget for exports",
         repo: "api",
         branch: "abc-170-export-retries",
-        state: "idle",
+        state: TabState::Idle,
         wait: None,
         minutes_ago: 1,
         prompt: None,
@@ -409,12 +438,12 @@ const TABS: &[Tab] = &[
         },
         turns: &[("you", "Land it.", &[], 2)],
     },
-    Tab {
+    Start {
         pane: 28,
         name: "Billing banner copy",
         repo: "web",
         branch: "abc-164-banner",
-        state: "background",
+        state: TabState::Background,
         wait: None,
         minutes_ago: 3,
         prompt: None,
@@ -424,24 +453,24 @@ const TABS: &[Tab] = &[
         },
         turns: &[("you", "Test the banner once it deploys.", &[], 20)],
     },
-    Tab {
+    Start {
         pane: 29,
         name: "Dark mode for emails",
         repo: "web",
         branch: "abc-158-dark-emails",
-        state: "idle",
+        state: TabState::Idle,
         wait: None,
         minutes_ago: 70,
         prompt: None,
         shape: |t, _| t.merge = Some(MergeState::Merged),
         turns: &[("claude", "Merged.", &[], 70)],
     },
-    Tab {
+    Start {
         pane: 30,
         name: "SSO follow-up",
         repo: "api",
         branch: "abc-175-sso",
-        state: "idle",
+        state: TabState::Idle,
         wait: None,
         minutes_ago: 30,
         prompt: None,
@@ -451,12 +480,12 @@ const TABS: &[Tab] = &[
         },
         turns: &[("you", "Ask Sam about the SSO ticket.", &[], 35)],
     },
-    Tab {
+    Start {
         pane: LONG,
         name: "Port the billing exports",
         repo: "api",
         branch: "abc-181-billing-exports",
-        state: "idle",
+        state: TabState::Idle,
         wait: None,
         minutes_ago: 5,
         prompt: None,
@@ -464,15 +493,15 @@ const TABS: &[Tab] = &[
         // Its turns are `long_conversation`'s.
         turns: &[],
     },
-    Tab {
+    Start {
         pane: STEPPED,
         name: "Theme picker",
         repo: "web",
         branch: "abc-188-theme-picker",
-        state: "waiting",
+        state: TabState::Waiting,
         wait: Some("AskUserQuestion"),
         minutes_ago: 1,
-        prompt: Some(|| theme_prompt(0, [None, None])),
+        prompt: Some(|pane| theme_prompt(pane, 0, [None, None])),
         shape: plain,
         turns: &[
             ("you", "Add a theme picker to the settings page.", &[], 12),
@@ -484,12 +513,12 @@ const TABS: &[Tab] = &[
             ),
         ],
     },
-    Tab {
+    Start {
         pane: FORM,
         name: "Deploy the preview build",
         repo: "web",
         branch: "abc-201-preview-deploy",
-        state: "waiting",
+        state: TabState::Waiting,
         wait: Some("deploy-tools: a form"),
         minutes_ago: 1,
         // A form of an MCP server's the app can't read, which only its
@@ -533,74 +562,112 @@ pub const THEME_QUESTIONS: [(&str, &str, &[&str]); 2] = [
     ),
 ];
 
+/// A prompt of one question, `asked` telling it from another of the pane's.
+fn prompt(pane: PaneId, asked: &str, question: &str, options: Vec<is::PromptOption>) -> is::Prompt {
+    is::Prompt {
+        id: wire::PromptId(format!("{}:{asked}", pane.0)),
+        pane: wire::PaneId(pane.0),
+        before_session: false,
+        question: question.into(),
+        options,
+        on: None,
+        several: false,
+        words: None,
+        steps: Vec::new(),
+        showing: None,
+        answers: Vec::new(),
+    }
+}
+
+/// Options numbered from 1, each its words and its detail.
+fn options(of: &[(&str, &str)]) -> Vec<is::PromptOption> {
+    (1..)
+        .zip(of)
+        .map(|(number, (words, detail))| is::PromptOption {
+            number,
+            words: words.to_string(),
+            detail: detail.to_string(),
+            ticked: None,
+        })
+        .collect()
+}
+
 /// A prompt of two questions as the server reads one, on step `shown` (the
 /// two questions, then Submit's review), with the option chosen for each
 /// so far, which is the cursor's on a step already answered.
-pub fn theme_prompt(shown: usize, answers: [Option<u64>; 2]) -> Value {
-    let mut steps: Vec<Value> = THEME_QUESTIONS
-        .iter()
-        .zip(answers)
-        .map(|((name, ..), a)| json!({"name": name, "answered": a.is_some(), "submit": false}))
+pub fn theme_prompt(pane: PaneId, shown: usize, answers: [Option<u32>; 2]) -> is::Prompt {
+    let step = |name: &str, answered: bool, submits: bool| is::Step {
+        name: name.into(),
+        answered,
+        submits,
+    };
+    let asked = THEME_QUESTIONS.iter().zip(answers);
+    let mut steps: Vec<is::Step> = asked
+        .clone()
+        .map(|((name, ..), a)| step(name, a.is_some(), false))
         .collect();
-    steps.push(json!({"name": "Submit", "answered": false, "submit": true}));
-    let id = format!(
-        "demo-theme-{shown}-{}-{}",
-        answers[0].unwrap_or(0),
-        answers[1].unwrap_or(0)
-    );
+    steps.push(step("Submit", false, true));
+    let given = answers.map(|a| a.unwrap_or(0));
+    let id = format!("demo-theme-{shown}-{}-{}", given[0], given[1]);
+    let on_step = |p: is::Prompt| is::Prompt {
+        steps: steps.clone(),
+        showing: u32::try_from(shown).ok(),
+        ..p
+    };
     let Some((_, question, labels)) = THEME_QUESTIONS.get(shown) else {
-        let review: Vec<Value> = THEME_QUESTIONS
-            .iter()
-            .zip(answers)
-            .enumerate()
-            .map(|(i, ((_, question, labels), a))| {
-                let label = a.and_then(|a| labels.get(usize::try_from(a - 1).ok()?));
-                json!({"question": question, "answer": label, "step": i})
-            })
-            .collect();
-        return json!({
-            "id": id,
-            "question": "Review your answers",
-            "options": [
-                {"n": 1, "label": "Submit answers", "checked": null, "detail": ""},
-                {"n": 2, "label": "Cancel", "checked": null, "detail": ""},
-            ],
-            "multi": false,
-            "free": null,
-            "cursor": null,
-            "steps": steps,
-            "shown": shown,
-            "review": review,
+        let review = (0..).zip(asked).map(|(i, ((_, question, labels), a))| {
+            let label = a.and_then(|a| labels.get(a as usize - 1));
+            is::Given {
+                question: question.to_string(),
+                answer: label.map(|l| l.to_string()),
+                step: Some(i),
+            }
+        });
+        let ends = options(&[("Submit answers", ""), ("Cancel", "")]);
+        return on_step(is::Prompt {
+            answers: review.collect(),
+            ..prompt(pane, &id, "Review your answers", ends)
         });
     };
-    json!({
-        "id": id,
-        "question": question,
-        "options": labels
-            .iter()
-            .enumerate()
-            .map(|(i, label)| json!({"n": i + 1, "label": label, "checked": null, "detail": ""}))
-            .collect::<Vec<_>>(),
-        "multi": false,
-        "free": null,
-        "cursor": answers[shown].unwrap_or(1),
-        "steps": steps,
-        "shown": shown,
-        "review": [],
+    let labels: Vec<(&str, &str)> = labels.iter().map(|l| (*l, "")).collect();
+    on_step(is::Prompt {
+        on: Some(is::PromptPlace::Option {
+            number: answers[shown].unwrap_or(1),
+        }),
+        ..prompt(pane, &id, question, options(&labels))
     })
 }
 
 /// The pane of the tab with a long conversation, which its channel loads a
-/// screen of turns at a time as it is scrolled up (`remote::turns`'s
-/// `window`).
+/// screen of turns at a time as it is scrolled up (`conversation`).
 const LONG: u32 = 31;
 
 /// How many turns the long conversation has.
 const LONG_TURNS: usize = 64;
 
+/// A message, with no place in its conversation yet (`placed`).
+pub fn said(who: Who, text: impl Into<String>, at: i64) -> Said {
+    Said {
+        place: 0,
+        who,
+        text: text.into(),
+        pictures: Vec::new(),
+        at: Some(at),
+        queued: false,
+    }
+}
+
+/// Each message at its place in the conversation: its place in the list.
+fn placed(mut said: Vec<Said>) -> Vec<Said> {
+    for (place, message) in (0..).zip(&mut said) {
+        message.place = place;
+    }
+    said
+}
+
 /// A long made-up conversation, oldest first: `LONG_TURNS` turns, each
 /// your ask, a few tool calls and Claude's reply, ending five minutes ago.
-fn long_conversation(now_ms: i64) -> Vec<Value> {
+fn long_conversation(now_ms: i64) -> Vec<Said> {
     const FILES: &[&str] = &[
         "exports/csv.rs",
         "exports/schedule.rs",
@@ -613,7 +680,9 @@ fn long_conversation(now_ms: i64) -> Vec<Value> {
         let at = |m: i64| now_ms - m * 60_000;
         let file = FILES[turn % FILES.len()];
         let n = turn + 1;
-        out.push(json!({"who": "you", "text": format!("Step {n}: port the next piece of the billing export, starting from {file}."), "images": [], "at": at(ago)}));
+        let asked =
+            format!("Step {n}: port the next piece of the billing export, starting from {file}.");
+        out.push(said(Who::You, asked, at(ago)));
         for (i, tool) in [
             format!("Read {file}"),
             format!("Edit {file}"),
@@ -622,11 +691,14 @@ fn long_conversation(now_ms: i64) -> Vec<Value> {
         .into_iter()
         .enumerate()
         {
-            out.push(json!({"who": "tool", "text": tool, "images": [], "at": at(ago) + 20_000 * (i as i64 + 1)}));
+            out.push(said(Who::Tool, tool, at(ago) + 20_000 * (i as i64 + 1)));
         }
-        out.push(json!({"who": "claude", "text": format!("Step {n} is done: {file} now writes the export's rows in the new format, and the tests for it pass."), "images": [], "at": at(ago - 2)}));
+        let done = format!(
+            "Step {n} is done: {file} now writes the export's rows in the new format, and the tests for it pass."
+        );
+        out.push(said(Who::Claude, done, at(ago - 2)));
     }
-    out
+    placed(out)
 }
 
 /// A tab nothing but its state places.
@@ -639,91 +711,235 @@ fn looping(t: &mut TabModel, kind: &'static str, round: usize) {
     t.tab_loop = Some(TabLoop::Run(LoopRun { kind, round }));
 }
 
-fn migration_prompt() -> Value {
-    json!({
-        "id": "demo-migration",
-        "question": "Run the migration on the staging database?",
-        "options": [
-            {"n": 1, "label": "Yes", "checked": false, "detail": "Runs migrations/0043_orders_v2.sql against staging."},
-            {"n": 2, "label": "Yes, and don't ask again for migrations", "checked": false, "detail": null},
-            {"n": 3, "label": "No, and tell Claude what to do differently", "checked": false, "detail": null},
-        ],
-        "multi": false,
-        "free": 3,
-    })
+fn migration_prompt(pane: PaneId) -> is::Prompt {
+    let choices = options(&[
+        ("Yes", "Runs migrations/0043_orders_v2.sql against staging."),
+        ("Yes, and don't ask again for migrations", ""),
+        ("No, and tell Claude what to do differently", ""),
+    ]);
+    let question = "Run the migration on the staging database?";
+    is::Prompt {
+        words: Some(3),
+        ..prompt(pane, "demo-migration", question, choices)
+    }
 }
 
-fn checks_prompt() -> Value {
-    json!({
-        "id": "demo-checks",
-        "question": "Which checks should run before the merge?",
-        "options": [
-            {"n": 1, "label": "Unit tests", "checked": true, "detail": null},
-            {"n": 2, "label": "End-to-end tests", "checked": false, "detail": "The browser suite, about 12 minutes."},
-            {"n": 3, "label": "Lighthouse", "checked": false, "detail": null},
-            {"n": 4, "label": "Type something.", "checked": false, "detail": null},
-        ],
-        "multi": true,
-        "free": 4,
-    })
+fn checks_prompt(pane: PaneId) -> is::Prompt {
+    let mut choices = options(&[
+        ("Unit tests", ""),
+        ("End-to-end tests", "The browser suite, about 12 minutes."),
+        ("Lighthouse", ""),
+        ("Type something.", ""),
+    ]);
+    for option in &mut choices {
+        option.ticked = Some(option.number == 1);
+    }
+    let question = "Which checks should run before the merge?";
+    is::Prompt {
+        several: true,
+        words: Some(4),
+        ..prompt(pane, "demo-checks", question, choices)
+    }
 }
 
 /// A question asked by a tab the preview's "Start waiting" button wakes,
 /// its id made from `n` so each is a new one.
-pub fn new_prompt(n: u64) -> Value {
-    json!({
-        "id": format!("demo-asked-{n}"),
-        "question": "Open a PR for this branch?",
-        "options": [
-            {"n": 1, "label": "Yes", "checked": false, "detail": null},
-            {"n": 2, "label": "Not yet", "checked": false, "detail": "Leaves the branch as it is, unpushed."},
-            {"n": 3, "label": "No, and tell Claude what to do differently", "checked": false, "detail": null},
-        ],
-        "multi": false,
-        "free": 3,
-    })
+pub fn new_prompt(pane: PaneId, n: u64) -> is::Prompt {
+    let choices = options(&[
+        ("Yes", ""),
+        ("Not yet", "Leaves the branch as it is, unpushed."),
+        ("No, and tell Claude what to do differently", ""),
+    ]);
+    is::Prompt {
+        words: Some(3),
+        ..prompt(
+            pane,
+            &format!("demo-asked-{n}"),
+            "Open a PR for this branch?",
+            choices,
+        )
+    }
 }
 
 /// What a made-up Claude says when a turn it was working on ends.
 pub const REPLY: &str =
     "Done. I made the change, ran the tests (all passing) and left the branch ready for review.";
 
-/// The made-up tabs as `watch` lists them, `now_ms` being now, in the
-/// sidebar's groups and order.
-pub fn tabs(now_ms: i64) -> Vec<Value> {
-    let mut tabs: Vec<Value> = TABS
-        .iter()
-        .enumerate()
-        .map(|(i, t)| {
-            let last_you = t.turns.iter().rev().find(|(who, ..)| *who == "you");
-            let last_claude = t.turns.iter().rev().find(|(who, ..)| *who == "claude");
-            json!({
-                "tab": format!("@{}", t.pane),
-                "index": i + 1,
-                "name": t.name,
-                "repo": t.repo,
-                "branch": t.branch,
-                "state": t.state,
-                "pinned": false,
-                "since": (now_ms - t.minutes_ago * 60_000) / 1000,
-                "pane": format!("%{}", t.pane),
-                "wait": t.wait,
-                "transcript": null,
-                "turn": last_you.map(|(_, text, _, ago)| json!({
-                    "prompt": text,
-                    "reply": last_claude.map(|(_, reply, ..)| *reply),
-                    "at": now_ms - ago * 60_000,
-                })),
-                "doing": doing_of(t.pane, now_ms),
-                "prompt": t.prompt.map(|p| p()),
-                // The form only its screen shows (`form_screen`).
-                "unread": t.pane == FORM,
-                "tab_views": tab_rows(t.pane),
-            })
-        })
+/// The made-up tabs, `now_ms` being now.
+pub fn tabs(now_ms: i64) -> Vec<Tab> {
+    let made = TABS.iter().enumerate().map(|(i, t)| {
+        let last = |by: &str| t.turns.iter().rev().find(|(who, ..)| *who == by);
+        let reply = last("claude").map(|(_, reply, ..)| reply.to_string());
+        let pane = PaneId(t.pane);
+        // What its start sets a reminder for.
+        let mut shaped = TabModel::new(TabId(t.pane), i + 1, t.name);
+        (t.shape)(&mut shaped, now_ms);
+        Tab {
+            pane,
+            number: i + 1,
+            name: t.name.into(),
+            repo: Some(t.repo.into()),
+            branch: Some(t.branch.into()),
+            state: t.state,
+            since: (now_ms - t.minutes_ago * 60_000) / 1000,
+            wait: t.wait.map(str::to_string),
+            turn: last("you").map(|(_, text, _, ago)| Turn {
+                prompt: text.to_string(),
+                reply,
+                at: Some(now_ms - ago * 60_000),
+                ..Turn::default()
+            }),
+            doing: doing_of(t.pane, now_ms),
+            is_flagged: false,
+            reminder: shaped.remind_at.zip(shaped.remind_note),
+            prompt: t.prompt.map(|p| p(pane)),
+            asks_unread: t.pane == FORM,
+            said: match t.pane {
+                LONG => long_conversation(now_ms),
+                _ => turns_of(t, i + 1, now_ms),
+            },
+        }
+    });
+    made.collect()
+}
+
+/// A tab's first messages.
+fn turns_of(start: &Start, number: usize, now_ms: i64) -> Vec<Said> {
+    let messages = start.turns.iter().map(|(who, text, images, ago)| {
+        let who = match *who {
+            "you" => Who::You,
+            "tool" => Who::Tool,
+            "look" => Who::Showed,
+            _ => Who::Claude,
+        };
+        // A look of two is a before and after.
+        let is_look = who == Who::Showed;
+        let titles = ["Before", "After"].map(|what| crate::ui::pictures::titled(number, what));
+        let pictures = images.iter().zip(titles).map(|(image, title)| is::Picture {
+            id: wire::PictureId(image.to_string()),
+            title: if is_look { title } else { String::new() },
+        });
+        let text = if is_look {
+            "Showed a before and after"
+        } else {
+            text
+        };
+        Said {
+            pictures: pictures.collect(),
+            ..said(who, text, now_ms - ago * 60_000)
+        }
+    });
+    placed(messages.collect())
+}
+
+impl Tab {
+    /// A message added to its conversation, and its last turn set to it.
+    pub fn say(&mut self, message: Said) {
+        let prompt = match message.who {
+            Who::You => message.text.clone(),
+            _ => self.turn.take().map(|t| t.prompt).unwrap_or_default(),
+        };
+        self.turn = Some(Turn {
+            prompt,
+            reply: (message.who == Who::Claude).then(|| message.text.clone()),
+            at: message.at,
+            ..Turn::default()
+        });
+        self.said.push(message);
+        self.said = placed(std::mem::take(&mut self.said));
+    }
+
+    /// Its conversation's last turns, or those before `before`: the messages,
+    /// where they start and whether any come before.
+    pub fn window(&self, before: Option<u64>) -> (Vec<Said>, u64, bool) {
+        let end = before.map_or(self.said.len(), |b| (b as usize).min(self.said.len()));
+        let starts_a_turn = |m: &Said| match m.who {
+            Who::You | Who::Task => true,
+            Who::Tab { .. } => !m.queued,
+            _ => false,
+        };
+        let starts: Vec<usize> = (0..end).filter(|i| starts_a_turn(&self.said[*i])).collect();
+        let first = starts.len().checked_sub(crate::remote::turns::TURNS);
+        let from = first.map_or(0, |i| starts[i]);
+        (self.said[from..end].to_vec(), from as u64, from > 0)
+    }
+
+    /// As the sidebar models it: from its state, wait, flag and reminder,
+    /// and, while its state is the one it started in, what put it in its
+    /// group then.
+    fn model(&self, now_ms: i64) -> TabModel {
+        let mut m = TabModel::new(TabId(self.pane.0), self.number, &self.name);
+        m.state = self.state;
+        m.claude = Some(SessionRef::default());
+        m.claude_pane = Some(self.pane);
+        m.since = Some(self.since);
+        m.wait = self.wait.clone();
+        m.turn = self.turn.clone();
+        m.doing = self.doing.clone();
+        m.repo_dir = self.repo.as_ref().map(|r| format!("~/code/{r}").into());
+        let start = TABS.iter().find(|t| t.pane == self.pane.0);
+        if let Some(start) = start.filter(|t| t.state == self.state) {
+            (start.shape)(&mut m, now_ms);
+        }
+        m.pinned = self.is_flagged;
+        let (at, note) = self.reminder.clone().unzip();
+        m.remind_at = at;
+        m.remind_note = note;
+        m
+    }
+
+    /// Its directory, as `places` takes it.
+    pub fn dir(&self) -> Option<String> {
+        self.repo.as_ref().map(|repo| format!("~/code/{repo}"))
+    }
+}
+
+/// The tabs' part, in the sidebar's groups and order.
+pub fn tabs_held(tabs: &[Tab], now_ms: i64) -> is::Holds {
+    let rules = Rules {
+        now_ms,
+        reminders: true,
+        build_failing: true,
+        waits: true,
+    };
+    let models: Vec<TabModel> = tabs.iter().map(|t| t.model(now_ms)).collect();
+    let staged: Vec<_> = crate::remote::drawer::staged(&models, &rules)
+        .into_iter()
+        .map(|(stage, tab)| (stage, tab.clone()))
         .collect();
-    restage(&mut tabs, now_ms);
-    tabs
+    making::tabs_of(staged.iter().collect(), &rules, |model| {
+        let pane = model.id.0;
+        let tab = tabs.iter().find(|t| t.pane.0 == pane);
+        Beside {
+            is_wait_seen: true,
+            directory: tab.and_then(Tab::dir),
+            branch: tab.and_then(|t| t.branch.clone()),
+            pr: made_up_pr(pane).map(|(facts, _)| pr_id(&facts)),
+            ticket: made_up_ticket(pane).map(|(t, _)| wire::TicketId(t.arg())),
+            note: made_up_note(pane).map(|(note, _)| wire::NoteId(note.into())),
+            panes: vec![wire::PaneId(pane)],
+        }
+    })
+}
+
+/// The tabs' Claude panes.
+pub fn panes_held(tabs: &[Tab]) -> Vec<is::Pane> {
+    let panes = tabs.iter().map(|t| is::Pane {
+        id: wire::PaneId(t.pane.0),
+        tab: wire::TabId(t.pane.0),
+        program: "claude".into(),
+        directory: t.dir(),
+        runs_claude: true,
+        address: None,
+        prompt: t.prompt.as_ref().map(|p| p.id.clone()),
+        // A working tab with no question takes Stop.
+        can_stop: t.state == TabState::Working && t.prompt.is_none(),
+        asks_unread: t.asks_unread,
+        page: None,
+        shown: Vec::new(),
+        commands: Vec::new(),
+    });
+    panes.collect()
 }
 
 /// The made-up places a tab can be opened in, as `remote::places` lists
@@ -750,37 +966,48 @@ pub fn repo_of(place: &str) -> Option<&str> {
     place.strip_prefix("~/code/")?.split('/').next()
 }
 
-/// A made-up tab's directory, as `places` takes it.
-pub fn dir_of(tab: &Value) -> Option<String> {
-    tab["repo"].as_str().map(|repo| format!("~/code/{repo}"))
+/// A made-up tab just opened in a place's repository (`repo`, none for a
+/// directory outside one) on `pane`, its Claude working on `prompt`.
+pub fn opened_tab(
+    pane: PaneId,
+    number: usize,
+    repo: Option<&str>,
+    prompt: &str,
+    now_ms: i64,
+) -> Tab {
+    let prompt = prompt.trim();
+    let is_asked = !prompt.is_empty();
+    let mut tab = Tab {
+        pane,
+        number,
+        name: match is_asked {
+            true => prompt.chars().take(40).collect(),
+            false => "new Claude".into(),
+        },
+        repo: repo.map(str::to_string),
+        branch: repo.map(|_| "main".into()),
+        state: match is_asked {
+            true => TabState::Working,
+            false => TabState::Idle,
+        },
+        since: now_ms / 1000,
+        wait: None,
+        turn: None,
+        doing: None,
+        is_flagged: false,
+        reminder: None,
+        prompt: None,
+        asks_unread: false,
+        said: Vec::new(),
+    };
+    if is_asked {
+        tab.say(said(Who::You, prompt, now_ms));
+    }
+    tab
 }
 
-/// A made-up tab just opened in a place's repository (`repo`, none for a
-/// directory outside one) on pane `pane`, its Claude working on `prompt`,
-/// as `watch` lists one.
-pub fn opened_tab(pane: u32, index: usize, repo: Option<&str>, prompt: &str, now_ms: i64) -> Value {
-    let name = if prompt.trim().is_empty() {
-        "new Claude".to_string()
-    } else {
-        prompt.trim().chars().take(40).collect()
-    };
-    json!({
-        "tab": format!("@{pane}"),
-        "index": index,
-        "name": name,
-        "repo": repo,
-        "branch": repo.map(|_| "main"),
-        "state": if prompt.trim().is_empty() { "idle" } else { "working" },
-        "pinned": false,
-        "since": now_ms / 1000,
-        "pane": format!("%{pane}"),
-        "wait": null,
-        "transcript": null,
-        "turn": (!prompt.trim().is_empty()).then(|| json!({"prompt": prompt.trim(), "reply": null, "at": now_ms})),
-        "doing": null,
-        "prompt": null,
-        "tab_views": [],
-    })
+fn pr_id(facts: &crate::facts::PrFacts) -> wire::PrId {
+    wire::PrId(format!("{}#{}", facts.repo, facts.number))
 }
 
 /// The made-up PR of a tab with one, as the lookups would hold it, and
@@ -853,18 +1080,14 @@ fn made_up_ticket(pane: u32) -> Option<(crate::tickets::Ticket, Value)> {
     Some((crate::tickets::Ticket::Linear(id.into()), issue))
 }
 
-/// The tool call a made-up working tab is on, as the server sends it
-/// (`phone::serve`'s `doing_json`): its tool, its argument's first line and
-/// when it started, in seconds.
-fn doing_of(pane: u32, now_ms: i64) -> Value {
-    match pane {
-        16 => json!({
-            "tool": "Bash",
-            "arg": "cargo test search::page -- --nocapture",
-            "since": now_ms / 1000 - 40,
-        }),
-        _ => Value::Null,
-    }
+/// The tool call a made-up working tab is on.
+fn doing_of(pane: u32, now_ms: i64) -> Option<Doing> {
+    (pane == 16).then(|| Doing {
+        tool: "Bash".into(),
+        arg: "cargo test search::page -- --nocapture".into(),
+        since: now_ms / 1000 - 40,
+        call: String::new(),
+    })
 }
 
 /// The made-up note of a tab with one, its file's name and its text.
@@ -878,553 +1101,52 @@ fn made_up_note(pane: u32) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// What of its PR, ticket and note a made-up tab has, as the server's
-/// snapshot lists them (`remote::tab_views`).
-fn tab_rows(pane: u32) -> Value {
-    use crate::remote::tab_views;
-    let mut rows = Vec::new();
-    if let Some((facts, _)) = made_up_pr(pane) {
-        rows.push(tab_views::pr_row(facts.number, Some(&facts)));
-    }
-    if let Some((ticket, issue)) = made_up_ticket(pane) {
-        rows.push(tab_views::ticket_row(&ticket.short(), Some(&issue)));
-    }
-    if let Some((note, _)) = made_up_note(pane) {
-        rows.push(tab_views::note_row(note));
-    }
-    Value::Array(rows)
+/// The panes of the tabs with something made up beside them.
+fn with<T>(of: fn(u32) -> Option<T>) -> impl Iterator<Item = T> {
+    TABS.iter().filter_map(move |t| of(t.pane))
 }
 
-/// A made-up tab's PR, ticket or note as `phone-tab` answers it, by its
-/// pane's number and the kind; none for one it hasn't.
-pub fn tab_view(pane: &str, kind: &str) -> Option<Value> {
-    use crate::remote::tab_views;
-    let pane: u32 = pane.parse().ok()?;
-    let mut view = match kind {
-        "pr" => made_up_pr(pane)
-            .map(|(f, copy)| tab_views::pr_json(f.number, Some(&f), Some(&copy), None, false)),
-        "ticket" => made_up_ticket(pane).map(|(t, issue)| tab_views::ticket_json(&t, Some(&issue))),
-        "note" => return made_up_note(pane).map(|(note, text)| tab_views::note_json(note, text)),
-        _ => None,
-    }?;
-    // A PR or ticket read again on the computer a moment ago, as the
-    // server says it.
-    view["again"] = json!({ "reading": false, "failed": null, "read_at": crate::util::now_ms() });
-    Some(view)
-}
-
-/// The made-up tabs, as the preview has changed them, placed, marked and
-/// worded again as the sidebar would, and put in its order: each made a
-/// sidebar tab from its state, since, wait, pin and reminder, and, while
-/// its state is the one it started in, what put it in its group then.
-pub fn restage(tabs: &mut Vec<Value>, now_ms: i64) {
-    let r = Rules {
-        now_ms,
-        reminders: true,
-        build_failing: true,
-        waits: true,
-    };
-    let models: Vec<TabModel> = tabs.iter().map(|t| model_of(t, now_ms)).collect();
-    let placed: Vec<Value> = crate::remote::drawer::staged(&models, &r)
-        .into_iter()
-        .filter_map(|(stage, m)| {
-            let at = models.iter().position(|x| std::ptr::eq(x, m))?;
-            let mut tab = tabs[at].clone();
-            // A working tab with no question takes Stop, as the server
-            // tells the phone (`stoppable`).
-            tab["stoppable"] = json!(tab["state"] == "working" && tab["prompt"].is_null());
-            tab.as_object_mut()?
-                .extend(crate::remote::drawer::fields(m, stage, &r));
-            Some(tab)
-        })
-        .collect();
-    *tabs = placed;
-}
-
-/// A made-up tab as the sidebar models it.
-fn model_of(tab: &Value, now_ms: i64) -> TabModel {
-    let pane = tab["pane"].as_str().unwrap_or("").trim_start_matches('%');
-    let made = TABS.iter().find(|t| t.pane.to_string() == pane);
-    let index = tab["index"].as_u64().unwrap_or(0) as usize;
-    let state = tab["state"].as_str().unwrap_or("");
-    let mut m = TabModel::new(
-        TabId(pane.parse().unwrap_or(0)),
-        index,
-        tab["name"].as_str().unwrap_or(""),
-    );
-    m.state = match state {
-        "waiting" => TabState::Waiting,
-        "done" => TabState::Done,
-        "working" => TabState::Working,
-        "background" => TabState::Background,
-        _ => TabState::Idle,
-    };
-    m.claude = Some(SessionRef::default());
-    m.since = tab["since"].as_i64();
-    m.wait = tab["wait"].as_str().map(str::to_string);
-    if let Some(made) = made.filter(|t| t.state == state) {
-        (made.shape)(&mut m, now_ms);
+/// Read again on the computer a moment ago.
+fn just_read() -> is::Read {
+    is::Read {
+        at: Some(crate::util::now_ms()),
+        ..making::NOT_READ
     }
-    m.pinned = tab["pinned"] == true;
-    // A reminder the preview set or cleared over the one it started with.
-    if let Some(remind) = tab.get("remind") {
-        m.remind_at = remind["at"].as_i64();
-        m.remind_note = remind["note"].as_str().map(str::to_string);
-    }
-    m
 }
 
-/// Each made-up tab's turns as `remote::turns` reads them, by its pane
-/// (`%11`).
-pub fn turns(now_ms: i64) -> Vec<(String, Vec<Value>)> {
-    TABS.iter()
-        .enumerate()
-        .map(|(i, t)| {
-            if t.pane == LONG {
-                return (format!("%{}", t.pane), long_conversation(now_ms));
-            }
-            let messages = t
-                .turns
-                .iter()
-                .map(|(who, text, images, ago)| {
-                    let at = now_ms - ago * 60_000;
-                    if *who == "look" {
-                        // A look of two is a before and after.
-                        let look = crate::remote::looks::Look {
-                            at,
-                            images: images.iter().map(|i| i.to_string()).collect(),
-                            titles: ["Before", "After"]
-                                .map(|what| crate::ui::pictures::titled(i + 1, what))
-                                .to_vec(),
-                            before_after: images.len() == 2,
-                        };
-                        return json!(crate::remote::looks::message(&look));
-                    }
-                    json!({"who": who, "text": text, "images": images, "at": at})
-                })
-                .collect();
-            (format!("%{}", t.pane), messages)
-        })
-        .collect()
-}
-
-/// A made-up view's item: its row and its menu's options, each a label
-/// and what the phone does with it (`remote::views::Kind`).
-type MadeUp = (Item, Vec<(&'static str, Kind)>);
-
-/// Mission control's views as the phone's panel lists them (boards 185 to
-/// 187), made up: Landing's train, queue and what landed, Autopilot's tabs,
-/// the PR board's columns, CI's runs, the day's notifications and Usage, each with
-/// options as the server offers them, in the shape `phone::mission` sends.
-pub fn views(now_ms: i64) -> Vec<Value> {
-    let ago = |m: i64| now_ms - m * 60_000;
-    let pr = |n: u32| format!("https://github.com/acme/web/pull/{n}");
-    let go = |pane: u32| Kind::Go(format!("%{pane}"));
-    let run = || Kind::Run(None);
-    let asked = |q: &str| Kind::Run(Some(q.to_string()));
-    let pr_options = |n: u32, pane: Option<u32>| -> Vec<(&'static str, Kind)> {
-        let mut out = Vec::new();
-        if let Some(p) = pane {
-            out.push(("Go to tab, where it is open", go(p)));
+/// The tabs' PRs, each whole.
+pub fn prs() -> Vec<is::WholePr> {
+    let whole = with(made_up_pr).map(|(facts, copy)| {
+        let read = tab_views::read_pr(Some(&facts), None);
+        let checks = tab_views::checks_named(&read, Some(&copy)).into_iter();
+        is::WholePr {
+            pr: making::pr_of(pr_id(&facts).0, &read, true, just_read()),
+            checks: checks.map(making::check_of).collect(),
+            text: copy["body"].as_str().map(str::to_string),
         }
-        out.push((
-            "Work on it in a new tab (wtpr)",
-            asked("Work on it in a new tab (wtpr)?"),
-        ));
-        out.push(("Open it in the browser", Kind::Open(pr(n))));
-        out.push(("Copy its link", Kind::Copy(pr(n))));
-        out
-    };
-    let landing: Vec<MadeUp> = vec![
-        (header("train", "Train 14 · testing", 2), vec![]),
-        (
-            Item::new("q88", "#88 benchmark harness")
-                .detail("tab 5 · 6 checks running")
-                .state(State::Active)
-                .time(ago(4)),
-            vec![
-                ("Open the PR", Kind::Open(pr(88))),
-                ("Copy its link", Kind::Copy(pr(88))),
-            ],
-        ),
-        (
-            Item::new("q91", "#91 fork parity fixture")
-                .detail("tab 7 · 6 checks running")
-                .state(State::Active)
-                .time(ago(4)),
-            vec![
-                ("Open the PR", Kind::Open(pr(91))),
-                ("Copy its link", Kind::Copy(pr(91))),
-            ],
-        ),
-        (header("queue", "In the queue", 2), vec![]),
-        (
-            Item::new("q93", "#93 stable note IDs")
-                .detail("tab 2 · next train")
-                .state(State::Active),
-            vec![
-                ("Go to tab 2", go(12)),
-                ("Move it down in the merge queue", run()),
-                ("Open the PR", Kind::Open(pr(93))),
-                ("Copy its link", Kind::Copy(pr(93))),
-                (
-                    "Take it out of the merge queue",
-                    asked("Take #93 out of the merge queue?"),
-                ),
-            ],
-        ),
-        (
-            Item::new("q94", "#94 full titles")
-                .detail("tab 4 · after it")
-                .state(State::Active),
-            vec![
-                ("Move it up in the merge queue", run()),
-                (
-                    "Take it out of the merge queue",
-                    asked("Take #94 out of the merge queue?"),
-                ),
-            ],
-        ),
-        (header("landed", "Landed today", 1), vec![]),
-        (
-            Item::new("q86", "#86 redraw timing")
-                .detail("train 13 · merged 9:12")
-                .time(ago(31)),
-            vec![("Open the PR", Kind::Open(pr(86)))],
-        ),
-    ];
-    // Its items as mission control files them, Next up first; the phone
-    // lists Waiting on you first (board 200).
-    let autopilot: Vec<MadeUp> = vec![
-        (
-            Item::new("a3", "acme/web#51 FEAT: Pin a channel")
-                .detail("1st")
-                .group("Next up"),
-            vec![
-                ("Skip its item: acme/web#51 FEAT: Pin a channel", run()),
-                (
-                    "Move down (priority 3)",
-                    asked("Label acme/web#51 \"priority: 3\" on GitHub?"),
-                ),
-            ],
-        ),
-        (
-            Item::new("a4", "BUG: Search keeps old results")
-                .detail("2nd")
-                .group("Next up"),
-            vec![("Skip its item: BUG: Search keeps old results", run())],
-        ),
-        (
-            Item::new("a5", "FEAT: Notes in the relay")
-                .detail("after: Pin a channel")
-                .group("Blocked"),
-            vec![("Skip its item: FEAT: Notes in the relay", run())],
-        ),
-        (
-            Item::new("a2", "planning")
-                .detail("tab 1 · Monitor: fork parity")
-                .state(State::Active)
-                .group("Working"),
-            vec![("Go to tab 1", go(11)), ("Skip its item: planning", run())],
-        ),
-        (
-            Item::new("a1", "review PR 41")
-                .detail("tab 6 · asks: which fixture?")
-                .state(State::Attention)
-                .group("Waiting on you"),
-            vec![
-                ("Go to tab 6", go(16)),
-                ("Skip its item: review PR 41", run()),
-            ],
-        ),
-        (
-            Item::new("a6", "stable note IDs")
-                .detail("tab 2 · testing in train 14")
-                .state(State::Active)
-                .group("Landing"),
-            vec![("Go to tab 2", go(12))],
-        ),
-        (
-            Item::new("a7", "BUG: Gap under the composer")
-                .detail("landed 9:12")
-                .group("Landed"),
-            vec![],
-        ),
-        (
-            Item::new("a8", "FEAT: Copy a turn")
-                .detail("skipped by you from autopilot's menu")
-                .group("Skipped"),
-            vec![("Take this item again", run())],
-        ),
-    ];
-    let prs: Vec<MadeUp> = vec![
-        (
-            Item::new("p41", "#41 review PR 41")
-                .detail("tab 6 · 2 comments")
-                .state(State::Attention)
-                .group("Changes asked")
-                .time(ago(60)),
-            pr_options(41, Some(16)),
-        ),
-        (
-            Item::new("p90", "#90 split the parser")
-                .detail("yours · 1 reviewer")
-                .group("In review")
-                .time(ago(180)),
-            pr_options(90, None),
-        ),
-        (
-            Item::new("p87", "#87 theme the picker")
-                .detail("asks your review")
-                .group("In review")
-                .time(ago(1440)),
-            pr_options(87, None),
-        ),
-        (
-            Item::new("p92", "#92 drop the old hook")
-                .detail("tab 8 · checks passed")
-                .group("Approved")
-                .time(ago(20)),
-            pr_options(92, Some(18)),
-        ),
-        (
-            Item::new("p93", "#93 stable note IDs")
-                .detail("tab 2 · 1st")
-                .state(State::Active)
-                .group("Landing"),
-            pr_options(93, Some(12)),
-        ),
-    ];
-    let ci_item = |id: &str, title: &str, detail: &str, state: &str, minutes: i64| {
-        let tone = if state == "failing" {
-            State::Attention
-        } else {
-            State::Idle
-        };
-        Item::new(id, title)
-            .detail(detail)
-            .state(tone)
-            .time(ago(minutes))
-            .data(json!({"ci": {"state": state}}))
-    };
-    let ci: Vec<MadeUp> = vec![
-        (header("failing", "Failing", 1), vec![]),
-        (
-            ci_item(
-                "c90",
-                "#90 Clippy (Linux x86_64)",
-                "split the parser · 1 of 6",
-                "failing",
-                3,
-            ),
-            vec![
-                (
-                    "Start a CI loop on it in tab 11",
-                    asked("Start a CI loop on it in tab 11?"),
-                ),
-                ("Go to tab 11, where it is open", go(11)),
-                (
-                    "Open the failing check in the browser",
-                    Kind::Open(pr(90) + "/checks"),
-                ),
-                ("Open the PR in the browser", Kind::Open(pr(90))),
-                ("Copy its link", Kind::Copy(pr(90))),
-            ],
-        ),
-        (header("running", "Running", 1), vec![]),
-        (
-            ci_item("c-train", "Train 14", "#88, #91 · 6 checks", "running", 4),
-            vec![],
-        ),
-        (header("passing", "Passing", 2), vec![]),
-        (
-            ci_item("c92", "#92 drop the old hook", "6 of 6", "passing", 20),
-            vec![("Open the PR in the browser", Kind::Open(pr(92)))],
-        ),
-        (
-            ci_item("c-main", "main", "after train 13", "passing", 31),
-            vec![],
-        ),
-    ];
-    let dismiss = || ("Dismiss it", Kind::Run(None));
-    let notifications: Vec<MadeUp> = vec![
-        (header("today", "Today", 5), vec![]),
-        (
-            Item::new("n1", "CI failed on #90")
-                .detail("Clippy (Linux x86_64)")
-                .state(State::Attention)
-                .time(ago(3)),
-            vec![
-                ("Open the PR in the browser", Kind::Open(pr(90))),
-                dismiss(),
-            ],
-        ),
-        (
-            Item::new("n2", "Tab 6 asks")
-                .detail("which fixture?")
-                .state(State::Attention)
-                .time(ago(9)),
-            vec![("Go to tab 6", go(16)), dismiss()],
-        ),
-        (
-            Item::new("n3", "#86 landed")
-                .detail("train 13")
-                .time(ago(31)),
-            vec![dismiss()],
-        ),
-        (
-            Item::new("n4", "Tab 8: handoff")
-                .detail("your reminder came due")
-                .state(State::Attention)
-                .time(ago(60)),
-            vec![("Go to tab 8", go(18)), dismiss()],
-        ),
-        (
-            Item::new("n5", "Review asked on #87")
-                .detail("theme the picker")
-                .time(ago(1440)),
-            vec![("Open it in the browser", Kind::Open(pr(87))), dismiss()],
-        ),
-    ];
-    let made = |id: ViewId, title: &str, rows: Vec<MadeUp>, acts: Vec<(&str, Kind)>| {
-        let view = View {
-            id,
-            title: title.to_string(),
-            data: ViewData {
-                items: rows.iter().map(|(i, _)| i.clone()).collect(),
-                ..ViewData::default()
-            },
-            loaded: true,
-        };
-        let options = |item: &Item| -> Vec<Value> {
-            rows.iter()
-                .find(|(i, _)| i.id == item.id)
-                .map(|(_, o)| o.iter().map(|(l, k)| views::option_json(l, k)).collect())
-                .unwrap_or_default()
-        };
-        let acts = acts.iter().map(|(l, k)| views::option_json(l, k)).collect();
-        views::view_json(&view, &options, acts)
-    };
-    vec![
-        made(crate::mission::landing_view::ID, "Landing", landing, vec![]),
-        views::autopilot_json(
-            made(
-                crate::autopilot::mission_view::ID,
-                "Autopilot",
-                autopilot,
-                vec![(views::PAUSE, views::pause_kind(true))],
-            ),
-            autopilot_run(now_ms, false),
-        ),
-        made(
-            crate::mission::board_view::PRS,
-            "PRs",
-            prs,
-            vec![
-                ("Read every PR again now", Kind::Run(None)),
-                (
-                    "Open the PRs waiting on your review on GitHub",
-                    Kind::Open("https://github.com/pulls/review-requested".into()),
-                ),
-            ],
-        ),
-        made(
-            crate::mission::ci_view::ID,
-            "CI",
-            ci,
-            vec![("Read CI again now", Kind::Run(None))],
-        ),
-        made(
-            crate::mission::notifications_view::ID,
-            "Notifications",
-            notifications,
-            vec![],
-        ),
-        usage(now_ms),
-    ]
+    });
+    whole.collect()
 }
 
-/// Autopilot's run as `Autopilot::board` answers it, made up:
-/// three tabs at once, $4.10 of a $20 limit spent, done by about two
-/// hours from now; paused since now when `paused`.
-pub fn autopilot_run(now_ms: i64, paused: bool) -> Value {
-    let done = crate::ui::when::stamp(now_ms + 2 * 3_600_000, &jiff::Zoned::now());
-    json!({
-        "on": true,
-        "note": "Phone app",
-        "paused": paused,
-        "pausedAt": paused.then_some(now_ms / 1000),
-        "away": false,
-        "held": null,
-        "limited": false,
-        "weekly": null,
-        "said": "",
-        "slots": 3,
-        "spent": 4.1,
-        "limit": 20.0,
-        "eta": if paused { String::new() } else { format!("done by about {done} · 7 left · 1 wait on you") },
-        "columns": [["Next up", 2], ["Blocked", 1], ["Working", 1], ["Waiting on you", 1], ["Landing", 1], ["Landed", 1], ["Skipped", 1]],
-        "landedToday": 1,
-        "tabs": [],
-    })
+/// The tabs' tickets, each whole.
+pub fn tickets() -> Vec<is::WholeTicket> {
+    let whole = with(made_up_ticket)
+        .map(|(ticket, issue)| making::ticket_of(&ticket, Some(&issue), just_read()));
+    whole.collect()
 }
 
-/// The Usage view, made up: the 5-hour limit filling past itself at its
-/// pace, the week's comfortably, today's and the week's spend, and the
-/// day's top tabs by spend, one of them closed since.
-fn usage(now_ms: i64) -> Value {
-    use crate::usage::charts::{self, Limit, Model, SpanSpend, TabSpend};
-    let now = now_ms.div_euclid(1000);
-    let tab = |pane: Option<u32>, index: usize, name: &str, spent: f64| TabSpend {
-        key: format!("tab:{index}"),
-        tab: pane,
-        index,
-        name: name.into(),
-        spent,
-        ..TabSpend::default()
-    };
-    let limit = |key: &str, used: f64, left: i64, pace: Option<f64>| Limit {
-        key: key.into(),
-        name: crate::usage::sessions::limit_name(key),
-        used,
-        resets_at: now + left,
-        pace,
-        detail: None,
-    };
-    let model = Model {
-        today: SpanSpend {
-            total: 14.2,
-            tabs: vec![
-                tab(Some(15), 5, "Checkout page layout", 5.1),
-                tab(Some(11), 1, "Migrate the orders table", 3.4),
-                tab(None, 27, "Reword the pricing page", 2.6),
-                tab(Some(13), 3, "Rate limit by token", 1.9),
-                tab(Some(19), 9, "Flaky login test", 1.2),
-            ],
-            ..SpanSpend::default()
-        },
-        week: SpanSpend {
-            total: 86.75,
-            ..SpanSpend::default()
-        },
-        limits: vec![
-            limit("five_hour", 62.0, 2 * 3600 + 600, Some(104.0)),
-            limit("seven_day", 41.0, 3 * 86400, Some(57.0)),
-        ],
-        ..Model::default()
-    };
-    let view = View {
-        id: crate::usage::usage_view::ID,
-        title: "Usage".into(),
-        data: ViewData {
-            items: charts::items(vec![Item::new("spent", "$14.20 today")], &model),
-            ..ViewData::default()
-        },
-        loaded: true,
-    };
-    // The made-up tabs' Claude panes are their own ids.
-    let open = |t: TabId| Some(format!("%{}", t.0));
-    views::usage_json(&view, now, &open)
+/// The tabs' notes, each whole.
+pub fn notes() -> Vec<is::WholeNote> {
+    let mut notes: Vec<is::WholeNote> = Vec::new();
+    for (note, text) in with(made_up_note) {
+        if notes.iter().all(|n| n.note.id.0 != note) {
+            notes.push(is::WholeNote {
+                note: making::note_of(note, text, None),
+                text: text.into(),
+            });
+        }
+    }
+    notes
 }
 
 /// The images the made-up turns name: drawings of a phone's screen, in SVG.
@@ -1448,47 +1170,49 @@ mod tests {
     /// Every group the sidebar has, and each case the issue names.
     #[test]
     fn the_tabs_cover_every_state_and_case() {
-        let tabs = tabs(1_000_000_000);
-        for state in ["waiting", "done", "working", "background", "idle"] {
-            assert!(tabs.iter().any(|t| t["state"] == state), "{state}");
+        const NOW: i64 = 1_000_000_000;
+        let made = tabs(NOW);
+        let is::Holds::Tabs { tabs, .. } = tabs_held(&made, NOW) else {
+            panic!("the tabs' part");
+        };
+        use is::ClaudeState::*;
+        for state in [Waiting, Done, Working, Background, Idle] {
+            assert!(tabs.iter().any(|t| t.claude == state), "{state:?}");
         }
         for stage in &crate::sidebar::model::SETTABLE[..14] {
-            assert!(
-                tabs.iter().any(|t| t["stage"] == stage.key()),
-                "{}",
-                stage.key()
-            );
+            let key = stage.key();
+            assert!(tabs.iter().any(|t| t.group == key), "{key}");
         }
-        assert!(tabs.iter().any(|t| t["words"] == "waiting on 1 shell"));
-        assert!(tabs.iter().any(|t| t["words"] == "in merge queue at 2"));
-        assert!(tabs.iter().any(|t| t["prompt"]["multi"] == false));
-        assert!(tabs.iter().any(|t| t["prompt"]["multi"] == true));
-        assert!(
-            tabs.iter()
-                .any(|t| t["state"] == "waiting" && t["prompt"].is_null() && t["unread"] == true),
-            "one waits on what the app can't read"
-        );
-        assert!(
-            turns(1_000_000_000).iter().flat_map(|(_, m)| m).any(
-                |m| m["who"] == "look" && m["titles"] == json!(["tab-5 Before", "tab-5 After"])
-            )
-        );
-        let turns = turns(1_000_000_000);
-        assert!(
-            turns
-                .iter()
-                .flat_map(|(_, m)| m)
-                .any(|m| !m["images"].as_array().unwrap().is_empty())
-        );
-        for (_, messages) in &turns {
-            for m in messages {
-                for name in m["images"].as_array().unwrap() {
-                    assert!(image(name.as_str().unwrap()).is_some(), "{name}");
-                }
-            }
+        assert!(tabs.iter().any(|t| t.says == "waiting on 1 shell"));
+        assert!(tabs.iter().any(|t| t.says == "in merge queue at 2"));
+        let prompts = || made.iter().filter_map(|t| t.prompt.as_ref());
+        assert!(prompts().any(|p| p.several) && prompts().any(|p| !p.several));
+        let asks_unread = |p: &is::Pane| p.asks_unread && p.prompt.is_none();
+        assert!(panes_held(&made).iter().any(asks_unread));
+        let messages = || made.iter().flat_map(|t| &t.said);
+        let looks = messages().filter(|m| m.who == Who::Showed);
+        let titles: Vec<&str> = looks
+            .flat_map(|m| &m.pictures)
+            .map(|p| p.title.as_str())
+            .collect();
+        assert_eq!(titles, ["tab-5 Before", "tab-5 After"]);
+        for picture in messages().flat_map(|m| &m.pictures) {
+            assert!(image(&picture.id.0).is_some(), "{picture:?}");
         }
         // Needs you first.
-        let first_not = tabs.iter().position(|t| t["needs"] == false).unwrap();
-        assert!(tabs[first_not..].iter().all(|t| t["needs"] == false));
+        assert_eq!(tabs[0].group, "needs");
+        let is_first = |t: &&is::Tab| t.group == "needs";
+        let first = tabs.iter().take_while(is_first).count();
+        assert_eq!(first, tabs.iter().filter(is_first).count());
+    }
+
+    #[test]
+    fn a_long_conversation_is_read_a_window_at_a_time() {
+        let tabs = tabs(1_000_000_000);
+        let long = tabs.iter().find(|t| t.pane.0 == LONG).unwrap();
+        let (last, from, earlier) = long.window(None);
+        assert!(earlier && last[0].place == from && last[0].who == Who::You);
+        let (before, ..) = long.window(Some(from));
+        assert_eq!(before.last().unwrap().place + 1, from);
     }
 }

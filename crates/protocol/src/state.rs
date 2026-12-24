@@ -209,11 +209,12 @@ pub struct Doing {
     pub since: Millis,
 }
 
-/// What you last said to a Claude, and what it said back.
+/// What you last said to a Claude, and what it has said back, nothing yet
+/// as its turn starts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Turn {
     pub prompt: String,
-    pub reply: String,
+    pub reply: Option<String>,
     pub at: Millis,
 }
 
@@ -238,6 +239,11 @@ pub struct Pane {
     /// What other Claudes reach its Claude by.
     pub address: Option<String>,
     pub prompt: Option<PromptId>,
+    /// Whether its Claude works on a turn that `names::STOP` would end now.
+    pub can_stop: bool,
+    /// Whether it waits on something no prompt could be read of, which only
+    /// its screen shows.
+    pub asks_unread: bool,
     /// The address of the web page it shows.
     pub page: Option<String>,
     /// What its Claude showed in this conversation, oldest first.
@@ -338,6 +344,11 @@ pub struct Conversation {
     pub from: u64,
     /// Whether there are messages before these.
     pub earlier: bool,
+    /// Whether the pictures the Claude shows are among them
+    /// (`Who::Showed`), which a setting takes away from a phone. As it
+    /// changes, the conversation comes whole, and the messages held from
+    /// before it are asked for again.
+    pub shows_pictures: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -535,9 +546,12 @@ pub enum Standing {
     NeedsSetup {
         words: String,
     },
-    /// Its last look failed. Its items are the ones from before.
+    /// Its last look failed. Its items are the ones from before; `empty`
+    /// is its words for having had none, null when it has any or never
+    /// loaded.
     Failed {
         words: String,
+        empty: Option<String>,
     },
 }
 

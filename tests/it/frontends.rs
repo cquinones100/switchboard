@@ -5,222 +5,17 @@
 
 use crate::common;
 
-use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 use common::TestServer;
+use common::frontend::{TestFrontend, Wire, refused};
 use serde_json::json;
 use switchboard_protocol::action::{Answer, Asked, Go, Outcome, Target, names};
-use switchboard_protocol::frontend::{
-    Frontend, FrontendMessage, Hello, Last, Looking, OnScreen, Run, Wanted,
-};
+use switchboard_protocol::frontend::{Frontend, FrontendMessage, Last, Looking, OnScreen, Wanted};
 use switchboard_protocol::input::{Held, Input, KeyCode};
-use switchboard_protocol::server::{Change, Reply, ServerMessage, Welcome};
+use switchboard_protocol::server::{Change, Reply, ServerMessage};
 use switchboard_protocol::state::{Holds, Part, PartKind};
-use switchboard_protocol::{
-    ItemId, PaneId, PrId, PromptId, RequestId, TAG, TabId, VERSION, ViewId,
-};
-
-/// Waits this long at most for what is read. macOS refuses it once the server
-/// has closed the connection, when nothing waits.
-fn set_timeout(stream: &UnixStream, timeout: Duration) {
-    let _ = stream.set_read_timeout(Some(timeout));
-}
-
-/// A connection to a test's server, with what is read of the next frame.
-struct Wire {
-    stream: UnixStream,
-    read: Vec<u8>,
-}
-
-impl Wire {
-    fn open(server: &TestServer) -> Wire {
-        let stream = UnixStream::connect(server.socket()).unwrap();
-        let read = Vec::new();
-        Wire { stream, read }
-    }
-
-    fn say(&mut self, message: &impl serde::Serialize) {
-        let payload = serde_json::to_vec(message).unwrap();
-        let length = u32::try_from(payload.len()).unwrap().to_be_bytes();
-        let frame = [&[TAG][..], &length, &payload].concat();
-        self.stream.write_all(&frame).unwrap();
-    }
-
-    /// The next message, `None` at the connection's end or `until`.
-    fn next(&mut self, until: Instant) -> Option<ServerMessage> {
-        loop {
-            if let Some(header) = self.read.get(..5) {
-                assert_eq!(header[0], TAG);
-                let length = u32::from_be_bytes(header[1..].try_into().unwrap()) as usize;
-                if self.read.len() >= 5 + length {
-                    let frame: Vec<u8> = self.read.drain(..5 + length).collect();
-                    return Some(serde_json::from_slice(&frame[5..]).unwrap());
-                }
-            }
-            let left = until.saturating_duration_since(Instant::now());
-            let timeout = left.max(Duration::from_millis(1));
-            set_timeout(&self.stream, timeout);
-            let mut buf = [0; 16 * 1024];
-            match self.stream.read(&mut buf) {
-                Ok(0) | Err(_) => return None,
-                Ok(n) => self.read.extend_from_slice(&buf[..n]),
-            }
-        }
-    }
-
-    /// Whether the server ended the connection, everything read.
-    fn has_ended(&mut self) -> bool {
-        let until = common::deadline(Duration::from_secs(10));
-        let left = until.saturating_duration_since(Instant::now());
-        set_timeout(&self.stream, left);
-        self.read.is_empty() && matches!(self.stream.read(&mut [0; 1]), Ok(0))
-    }
-}
-
-/// A frontend connected to a test's server.
-struct TestFrontend {
-    wire: Wire,
-    welcome: Welcome,
-    asked: u64,
-    /// The number of the last change or state sent.
-    change: u64,
-    /// Messages read while waiting for another.
-    read: Vec<ServerMessage>,
-}
-
-impl TestFrontend {
-    fn connect(server: &TestServer, frontend: Frontend, parts: &[Part]) -> TestFrontend {
-        TestFrontend::connect_again(server, frontend, parts, None)
-    }
-
-    fn connect_again(
-        server: &TestServer,
-        frontend: Frontend,
-        parts: &[Part],
-        last: Option<Last>,
-    ) -> TestFrontend {
-        let mut wire = Wire::open(server);
-        let hello = Hello {
-            frontend,
-            version: VERSION,
-            parts: parts.to_vec(),
-            last,
-        };
-        wire.say(&FrontendMessage::Hello(hello));
-        let until = common::deadline(Duration::from_secs(10));
-        let Some(ServerMessage::Welcome(welcome)) = wire.next(until) else {
-            panic!("no welcome: {}", server.log());
-        };
-        TestFrontend {
-            wire,
-            welcome,
-            asked: 0,
-            change: 0,
-            read: Vec::new(),
-        }
-    }
-
-    fn say(&mut self, message: FrontendMessage) {
-        self.wire.say(&message);
-    }
-
-    /// The first message `pick` takes, those before it kept for later.
-    fn wait<T>(&mut self, what: &str, pick: impl Fn(&ServerMessage) -> Option<T>) -> T {
-        if let Some(at) = self.read.iter().position(|m| pick(m).is_some()) {
-            return pick(&self.read.remove(at)).unwrap();
-        }
-        let until = common::deadline(Duration::from_secs(15));
-        while let Some(message) = self.wire.next(until) {
-            if let ServerMessage::Changed { change, .. } = &message {
-                assert!(*change > self.change, "the numbers only go up");
-            }
-            if let ServerMessage::Changed { change, .. } | ServerMessage::State { change, .. } =
-                &message
-            {
-                self.change = *change;
-            }
-            if let Some(found) = pick(&message) {
-                return found;
-            }
-            self.read.push(message);
-        }
-        panic!("timed out waiting for {what}; read {:#?}", self.read);
-    }
-
-    fn state<T>(&mut self, what: &str, pick: impl Fn(&Holds) -> Option<T>) -> T {
-        self.wait(what, |m| match m {
-            ServerMessage::State { parts, .. } => parts.iter().find_map(&pick),
-            _ => None,
-        })
-    }
-
-    fn changed<T>(&mut self, what: &str, pick: impl Fn(&Change) -> Option<T>) -> T {
-        self.wait(what, |m| match m {
-            ServerMessage::Changed { to, .. } => pick(to),
-            _ => None,
-        })
-    }
-
-    fn run(&mut self, action: &str, on: Target, given: &[(&str, &str)]) -> Outcome {
-        self.asked += 1;
-        let given = given
-            .iter()
-            .map(|(k, v)| (k.to_string(), vec![v.to_string()]))
-            .collect();
-        self.say(FrontendMessage::Run(Run {
-            request: RequestId(self.asked),
-            action: action.into(),
-            on,
-            given,
-        }));
-        self.outcome()
-    }
-
-    fn outcome(&mut self) -> Outcome {
-        let asked = RequestId(self.asked);
-        self.wait("an outcome", |m| match m {
-            ServerMessage::Outcome { request, outcome } if *request == asked => {
-                Some(outcome.clone())
-            }
-            _ => None,
-        })
-    }
-
-    fn ask(&mut self, wanted: Wanted) -> Reply {
-        self.asked += 1;
-        let request = RequestId(self.asked);
-        self.say(FrontendMessage::Ask {
-            request: request.clone(),
-            wanted,
-        });
-        self.wait("a reply", |m| match m {
-            ServerMessage::Reply { request: of, reply } if *of == request => Some(reply.clone()),
-            _ => None,
-        })
-    }
-
-    fn looks(&mut self, tab: &TabId, panes: &[(&PaneId, u16, u16)]) {
-        let panes = panes.iter().map(|(pane, cols, rows)| OnScreen {
-            pane: (*pane).clone(),
-            cols: *cols,
-            rows: *rows,
-        });
-        self.say(FrontendMessage::Looking(Looking {
-            tab: Some(tab.clone()),
-            focused: true,
-            panes: panes.collect(),
-        }));
-    }
-}
-
-fn refused(outcome: Outcome) -> String {
-    match outcome {
-        Outcome::Refused { why } => why,
-        other => panic!("not refused: {other:?}"),
-    }
-}
+use switchboard_protocol::{ItemId, PaneId, PrId, PromptId, RequestId, TabId, VERSION, ViewId};
 
 fn wait_until(server: &TestServer, what: &str, done: impl Fn() -> bool) {
     let deadline = common::deadline(Duration::from_secs(15));
@@ -961,6 +756,13 @@ fn a_claude_starts_in_any_directory_for_a_frontend_on_the_computer() {
         assert!(Instant::now() < until, "{first:?}");
         std::thread::sleep(Duration::from_millis(50));
     }
+    // Offered once, not of the tab as well, as a phone is.
+    let tab = Target::Tab { tab: front.clone() };
+    let offers = frontend.ask(Wanted::Offers { on: tab });
+    let Reply::Offers { offers } = offers else {
+        panic!("{offers:?}");
+    };
+    assert!(offers.iter().all(|o| o.action != names::NEW_CLAUDE));
     let done = frontend.run(names::NEW_CLAUDE, Target::Nothing, &[("place", &place)]);
     let Outcome::Done(done) = done else {
         panic!("{done:?}");

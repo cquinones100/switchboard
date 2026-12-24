@@ -96,6 +96,8 @@
             "runs_claude": true,
             "address": "uds:/tmp/claude/15.sock",
             "prompt": "9f2c41d7",
+            "can_stop": false,
+            "asks_unread": false,
             "page": null,
             "shown": [
               {
@@ -123,6 +125,8 @@
             "runs_claude": false,
             "address": null,
             "prompt": null,
+            "can_stop": false,
+            "asks_unread": false,
             "page": "https://example.com/docs",
             "shown": [],
             "commands": [
@@ -416,7 +420,8 @@
             }
           ],
           "from": 410,
-          "earlier": true
+          "earlier": true,
+          "shows_pictures": true
         }
       },
       {
@@ -707,7 +712,8 @@
             "offers": [],
             "standing": {
               "type": "failed",
-              "words": "Linear couldn't be reached."
+              "words": "Linear couldn't be reached.",
+              "empty": null
             },
             "holds": null
           }
