@@ -150,7 +150,9 @@ macro_rules! forward {
 
 impl Ctx for Server {
     fn side_panel_spare(&self, tab_id: TabId) -> bool {
-        Server::spare_beside(self, tab_id).is_some() && !self.looks_beside(tab_id)
+        Server::spare_beside(self, tab_id).is_some()
+            && !self.looks_beside(tab_id)
+            && !self.app_view_beside(tab_id)
     }
 
     fn parts(&self) -> &Parts {

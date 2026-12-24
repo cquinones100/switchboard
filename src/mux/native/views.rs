@@ -373,6 +373,12 @@ impl Server {
         }
     }
 
+    /// Whether a client has a view beside a tab's pane, where the layout has
+    /// none.
+    pub(crate) fn app_view_beside(&self, tab: TabId) -> bool {
+        self.clients.values().any(|c| c.has_view_beside(tab))
+    }
+
     /// Whether a client's view is in this pane's place now, the pane under it.
     pub(crate) fn is_hidden(&self, id: ClientId, pane: PaneId) -> bool {
         let view = self

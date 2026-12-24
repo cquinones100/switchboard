@@ -289,8 +289,13 @@ impl Server {
         command: Vec<String>,
         client: Option<ClientId>,
     ) -> Option<Result<PaneId>> {
-        let (lone, width) = self.clear_beside(tab_id)?;
-        Some(self.open_in_place_keeping(lone, tool, command, client, Some(width)))
+        if let Some((lone, width)) = self.clear_beside(tab_id) {
+            return Some(self.open_in_place_keeping(lone, tool, command, client, Some(width)));
+        }
+        // A client's own view there goes as the pane opens (`native_view`).
+        let is_an_apps = self.app_view_beside(tab_id) && self.spare_beside(tab_id).is_some();
+        let lone = self.tabs.get(&tab_id).filter(|_| is_an_apps)?.active;
+        Some(self.open_in_place(lone, tool, command, client))
     }
 
     /// Before a view opens beside a narrow lone pane: what is beside the

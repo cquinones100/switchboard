@@ -487,3 +487,42 @@ fn a_view_beside_a_pane_a_narrowed_window_puts_it_over_is_closed_for_the_pane() 
     server.ok(&["press", "behavior-map"]);
     app.wait("the map again", is_closed);
 }
+
+/// The app's view of the PR beside a pane at most 80 wide.
+fn beside_the_pane(fake: &Fake) -> (TestServer, NativeClient, String) {
+    let (server, mut app, pane) = on_the_pr(fake, "80");
+    wait_until(&server, "the PR beside", &|p| {
+        p.iter().any(|p| marked(p, "@pr_view"))
+    });
+    app.send(key("M-v"));
+    wait_until(&server, "it closed", &|p| p.len() == 1);
+    app.send(key("M-v"));
+    app.wait("its view", |c| {
+        is_open(c) && c.screen.view.as_ref().is_some_and(|v| v.x > 80)
+    });
+    (server, app, pane)
+}
+
+#[test]
+fn what_claude_shows_beside_the_pane_leaves_the_apps_view_there() {
+    let fake = github(true);
+    let (server, mut app, pane) = beside_the_pane(&fake);
+    let file = server.home.join("draft.md");
+    std::fs::write(&file, "# A draft\n").unwrap();
+    let file = file.to_string_lossy();
+    let (code, _, why) = server.typed_in(&pane, &["view-beside", &file]);
+    assert!(code != 0 && why.contains("No empty room"), "{code} {why}");
+    app.settle();
+    assert!(is_open(&app));
+}
+
+#[test]
+fn the_failing_checks_take_the_apps_views_place_beside_the_pane() {
+    let fake = github(true);
+    let (server, mut app, pane) = beside_the_pane(&fake);
+    server.ok(&["press", "failing-checks"]);
+    app.wait("the checks in its place", is_closed);
+    let panes = wait_until(&server, "the checks", &|p| p.len() == 2);
+    let its = panes.iter().find(|p| p["id"] == pane.as_str()).unwrap();
+    assert_eq!(its["cols"], 80, "{panes:?}");
+}
