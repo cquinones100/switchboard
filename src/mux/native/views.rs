@@ -53,8 +53,7 @@ pub struct OpenView {
     /// What the lookups last knew of it (`Server::views_follow`), None until
     /// they know it.
     known: Option<String>,
-    /// The keys of the pictures in it, for the client to keep them.
-    pictures: Vec<u64>,
+    pictures: Vec<InView>,
     /// What they hold together, gone with the view, for the work on them to
     /// stop by.
     #[serde(skip)]
@@ -74,6 +73,27 @@ impl OpenView {
             ..self
         }
     }
+
+    /// The picture of a source, or none now, in place of the one it had,
+    /// whose memory is given back.
+    fn put(&mut self, of: &str, picture: Option<InView>) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let held = &self.held.0;
+        for old in self.pictures.extract_if(.., |p| p.of == of) {
+            let _ = held.try_update(Relaxed, Relaxed, |h| Some(h.saturating_sub(old.bytes)));
+        }
+        self.pictures.extend(picture);
+    }
+}
+
+/// A picture in a view, whose key the client is to keep.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct InView {
+    of: String,
+    key: u64,
+    /// What it counts for in `held`, which a restart starts over.
+    #[serde(skip)]
+    bytes: usize,
 }
 
 /// What a view's pictures hold, which no two views are told apart by.
@@ -355,15 +375,18 @@ impl Server {
 
     /// Whether a client's view is in this pane's place, the pane under it.
     pub(crate) fn is_hidden(&self, id: ClientId, pane: PaneId) -> bool {
-        self.app_view(id)
-            .is_some_and(|v| v.over == pane && !v.beside)
+        let view = self
+            .pane_tab(pane)
+            .and_then(|t| self.clients.get(&id)?.view_in(t));
+        view.is_some_and(|v| v.over == pane && !v.beside)
     }
 
     /// Closes the view a client has in this pane's place, so the pane shows
     /// again; whether there was one. For whatever a client asks to see that
     /// is open already, which going to its pane alone would leave hidden.
     pub(crate) fn uncover(&mut self, id: ClientId, pane: PaneId) -> bool {
-        let tab = self.tab_before(id).filter(|_| self.is_hidden(id, pane));
+        // Its own tab, which may not be in front of the client yet.
+        let tab = self.pane_tab(pane).filter(|_| self.is_hidden(id, pane));
         tab.is_some_and(|tab| self.close_app_view(id, tab, None))
     }
 
@@ -496,12 +519,17 @@ impl Server {
             return;
         }
         // None is larger than is sent (`pictures::LONGEST`).
-        let key = image.map(|(content, image)| self.send_picture(client, content, &image, true));
+        let picture = image.map(|(content, image)| InView {
+            of: of.clone(),
+            key: self.send_picture(client, content, &image, true),
+            bytes: image.as_raw().len(),
+        });
         if let Some(c) = self.clients.get_mut(&client)
             && let Some(n) = c.native.as_mut()
             && let Some(view) = n.views.get_mut(&tab)
         {
-            view.pictures.extend(key);
+            let key = picture.as_ref().map(|p| p.key);
+            view.put(&of, picture);
             let said = ToNative::ViewPicture { tab, of, key };
             let _ = c.tx.send(ServerMsg::Native(said));
         }
@@ -511,7 +539,9 @@ impl Server {
     pub(super) fn view_pictures(&self, id: ClientId) -> Vec<u64> {
         let native = self.clients.get(&id).and_then(|c| c.native.as_ref());
         let views = native.into_iter().flat_map(|n| n.views.values());
-        views.flat_map(|v| v.pictures.iter().copied()).collect()
+        views
+            .flat_map(|v| v.pictures.iter().map(|p| p.key))
+            .collect()
     }
 
     /// Whether a client has a view of this open, which reads it though no
@@ -694,6 +724,11 @@ impl Server {
 mod tests {
     use super::*;
 
+    fn picture(of: &str, key: u64, bytes: usize) -> InView {
+        let of = of.into();
+        InView { of, key, bytes }
+    }
+
     #[test]
     fn another_pr_shown_lets_go_of_the_last_ones_pictures() {
         let pr = |pr: &str, own| Viewed::Pr {
@@ -708,12 +743,19 @@ mod tests {
             keys: false,
             offers: Vec::new(),
             known: None,
-            pictures: vec![7],
+            pictures: vec![picture("a", 7, 40)],
             held: Holds::default(),
         };
         let held = Arc::downgrade(&view.held.0);
-        let view = view.showing(pr("acme/web#1", false), None);
-        assert_eq!(view.pictures, [7]);
+        let mut view = view.showing(pr("acme/web#1", false), None);
+        assert_eq!(view.pictures, [picture("a", 7, 40)]);
+        // One drawn again takes the last one's place and its memory.
+        let holds = |v: &OpenView| v.held.0.load(std::sync::atomic::Ordering::Relaxed);
+        view.held.0.store(90, std::sync::atomic::Ordering::Relaxed);
+        view.put("a", Some(picture("a", 8, 50)));
+        assert_eq!((view.pictures.len(), holds(&view)), (1, 50));
+        view.put("a", None);
+        assert_eq!((view.pictures.len(), holds(&view)), (0, 0));
         assert!(held.upgrade().is_some());
         let view = view.showing(pr("acme/web#2", true), None);
         assert!(view.pictures.is_empty() && held.upgrade().is_none());

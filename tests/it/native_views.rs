@@ -416,6 +416,14 @@ fn m_d_brings_back_the_diff_under_the_apps_view() {
     app.wait("the PR over it", is_open);
     app.send(key("M-d"));
     app.wait("it closed", is_closed);
+    // The sidebar's own key for it shows it too.
+    app.send(key("M-v"));
+    app.wait("the PR over it again", is_open);
+    server.ok(&["press", "toggle-sidebar"]);
+    server.ok(&["press", "focus-sidebar"]);
+    app.wait("the sidebar's keys", |c| !has_keys(c));
+    app.send(key("d"));
+    app.wait("it closed again", is_closed);
     let after = wait_until(&server, "the diff", &|p| diff(p).is_some());
     assert_eq!(diff(&after), diff(&panes));
 }

@@ -221,7 +221,8 @@ impl Diff {
     /// sidebar's `d` and `L` do once at the tab.
     pub fn tool_in_front(&mut self, ctx: &mut dyn Ctx, client: ClientId, lazygit: bool) {
         let name = if lazygit { LAZYGIT } else { TOOL };
-        if self.tool_here(ctx, client, name).is_some() {
+        if let Some(tool) = self.tool_here(ctx, client, name) {
+            ctx.uncover(client, tool);
             return;
         }
         if lazygit {
