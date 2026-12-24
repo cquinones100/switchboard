@@ -769,6 +769,8 @@ pub trait Ctx {
     ) -> bool;
     /// Closes it, when it is the one named; whether there was one.
     fn close_app_view(&mut self, client: ClientId, tab: TabId, named: Option<&str>) -> bool;
+    /// Closes the one that hides this pane; whether one did.
+    fn uncover(&mut self, client: ClientId, pane: PaneId) -> bool;
     /// Has each client's own view of a tab's ticket show `ticket`, or close
     /// with none; the clients that had one.
     fn app_views_on_ticket(&mut self, tab: TabId, ticket: Option<&str>) -> Vec<ClientId>;

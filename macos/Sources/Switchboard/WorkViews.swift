@@ -146,8 +146,12 @@ final class WorkViews {
         typing.send(.view(tab: tab, .pictures(diagrams: drawn, links: fetched)))
     }
 
-    /// The server is another build, which doesn't know what the last was asked.
-    func forgetAsks() { open.values.forEach { $0.asked = [:] } }
+    /// The server is another build, which knows nothing of what the last was
+    /// asked, nor what the views say: they are read again.
+    func serverIsNew() {
+        open.values.forEach { $0.asked = [:] }
+        changed(nil)
+    }
 
     func drew(_ of: String, _ key: UInt64?, in tab: Int) {
         guard let model = open[tab]?.model else { return }

@@ -130,6 +130,15 @@ final class WorkViewsTests: XCTestCase {
         XCTAssertEqual(opened, ["https://example.com/a"])
     }
 
+    func testAnotherBuildOfTheServerIsAskedAgain() throws {
+        let view = workspace { _ in "It" }
+        view.take(.view(tab: 1, .pr("acme/web#41", several: false, own: true)))
+        view.take(try screen(tab: 1, view: area))
+        XCTAssertEqual(asked.count, 1)
+        view.take(.hello(version: 7))
+        XCTAssertEqual(asked.count, 2)
+    }
+
     func testOneBackAfterFiveMinutesAwayIsReadAgain() throws {
         let view = workspace { _ in "It" }
         view.take(.view(tab: 1, .pr("acme/web#41", several: false, own: true)))

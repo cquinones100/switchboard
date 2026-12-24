@@ -497,7 +497,10 @@ impl Views {
             return;
         };
         if let Some(open) = self.marked_in(ctx, tab, PR_VIEW) {
-            ctx.kill_pane(open);
+            // One under the client's own view of the ticket comes back.
+            if !ctx.uncover(client, open) {
+                ctx.kill_pane(open);
+            }
             return;
         }
         if ctx.close_app_view(client, tab, Some(commands::PR_VIEW)) {
@@ -674,7 +677,9 @@ impl Views {
         // Closed as M-w closes a pane: a shell in its place when it is the
         // tab's last, so the tab and the ticket chosen for it stay.
         if let Some(open) = self.marked_in(ctx, tab, TICKET_VIEW) {
-            Self::close_view(ctx, open);
+            if !ctx.uncover(client, open) {
+                Self::close_view(ctx, open);
+            }
             return;
         }
         if ctx.close_app_view(client, tab, Some(commands::TICKET_VIEW)) {

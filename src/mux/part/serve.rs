@@ -779,6 +779,7 @@ impl Ctx for Server {
             ticket: Option<String>,
         ) -> bool;
         fn close_app_view(client: ClientId, tab: TabId, named: Option<&str>) -> bool;
+        fn uncover(client: ClientId, pane: PaneId) -> bool;
         fn app_views_on_ticket(tab: TabId, ticket: Option<&str>) -> Vec<ClientId>;
         fn app_view_runs(client: ClientId, offer: &str);
         fn app_views_read(file: &std::path::Path);

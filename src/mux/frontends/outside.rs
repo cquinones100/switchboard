@@ -686,8 +686,9 @@ impl Server {
                 ..ticket_of(&ticket, copy.as_ref(), read)
             };
             read_from(&tx, &ticket.arg(), &file, Some(whole.ticket.clone()));
-            if whole.about.is_some() {
-                texts_from(&tx, &ticket.arg(), whole::ticket_texts(&whole));
+            if let Some(about) = &whole.about {
+                let texts = whole::ticket_texts(whole.text.as_deref(), about);
+                texts_from(&tx, &ticket.arg(), texts);
             }
             Ok(Reply::Ticket { ticket: whole })
         });

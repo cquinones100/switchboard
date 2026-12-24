@@ -183,6 +183,14 @@ fn a_tab_with_no_pr_opens_the_pane_view_in_the_app_too() {
     });
     app.settle();
     assert_eq!(app.views, []);
+    // The ticket's, the app's own, goes over it, and M-v has it back.
+    app.send(key("M-i"));
+    app.wait("the ticket", |c| c.screen.view.is_some());
+    app.send(key("M-v"));
+    app.wait("it closed", is_closed);
+    wait_until(&server, "the branch's CI", &|p| {
+        p.iter().any(|p| marked(p, "@pr_view"))
+    });
 }
 
 #[test]

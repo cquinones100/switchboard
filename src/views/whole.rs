@@ -5,9 +5,7 @@
 
 use serde_json::Value;
 use switchboard_protocol::Millis;
-use switchboard_protocol::state::{
-    Check, CheckCounts, CheckState, PrState, TicketState, WholePr, WholeTicket,
-};
+use switchboard_protocol::state::{Check, CheckCounts, CheckState, PrState, TicketState, WholePr};
 use switchboard_protocol::whole::{
     ChangedFile, CodePlace, Comment, CommentReply, Link, LinkedPr, Merge, MergeState, OtherTicket,
     Person, PrAbout, RelatedTicket, Relation, Reviewer, TicketAbout,
@@ -201,10 +199,20 @@ pub fn pr_texts(pr: &WholePr) -> Vec<Text> {
     texts(pr.text.as_deref(), said).collect()
 }
 
-/// `pr_texts` of a ticket, with what it links to.
-pub fn ticket_texts(ticket: &WholeTicket) -> Vec<Text> {
-    let about = ticket.about.iter();
+/// `pr_texts` of a ticket, with what it is tied to and links to.
+pub fn ticket_texts(text: Option<&str>, about: &TicketAbout) -> Vec<Text> {
+    let about = std::iter::once(about);
     let said = about.clone().flat_map(|a| &a.comments);
+    let others = about.clone().flat_map(|a| {
+        let related = a.related.iter().map(|r| &r.ticket);
+        a.parent.iter().chain(&a.sub_issues).chain(related)
+    });
+    let others = others.filter_map(|t| {
+        Some(Text {
+            from: format!("{} {}", t.name, t.title),
+            text: t.url.clone()?,
+        })
+    });
     let links = about.flat_map(|a| {
         let prs = a.prs.iter().map(|p| (&p.title, &p.url));
         prs.chain(a.links.iter().map(|l| (&l.title, &l.url)))
@@ -213,7 +221,7 @@ pub fn ticket_texts(ticket: &WholeTicket) -> Vec<Text> {
         from: title.clone(),
         text: url.clone(),
     });
-    texts(ticket.text.as_deref(), said).chain(links).collect()
+    texts(text, said).chain(others).chain(links).collect()
 }
 
 fn texts<'a>(
@@ -491,6 +499,19 @@ mod tests {
     fn a_linear_ticket_whole_has_its_threads_and_what_it_is_tied_to() {
         let ticket = Ticket::Linear("AB-1".into());
         let about = ticket_about(&ticket, &super::super::ticket::tests::issue()).unwrap();
+        // Everything it is tied to that opens is among its links.
+        let said = ticket_texts(Some("Slow"), &about);
+        for name in [
+            "AB-0",
+            &about.sub_issues[0].name,
+            &about.related[0].ticket.name,
+        ] {
+            let named = said.iter().find(|t| t.from.starts_with(name));
+            assert!(
+                named.is_some_and(|t| t.text.starts_with("https://")),
+                "{said:?}"
+            );
+        }
         assert_eq!(about.assignees, ["Jo"]);
         assert_eq!(about.priority.as_deref(), Some("High"));
         assert_eq!(about.estimate.as_deref(), Some("3"));

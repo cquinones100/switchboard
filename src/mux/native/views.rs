@@ -301,6 +301,15 @@ impl Server {
         is_it
     }
 
+    /// Closes the view a client has in this pane's place, so the pane shows
+    /// again; whether there was one.
+    pub(crate) fn uncover(&mut self, id: ClientId, pane: PaneId) -> bool {
+        let hides = |v: &&OpenView| v.over == pane && !v.beside;
+        let is_hidden = self.app_view(id).filter(hides).is_some();
+        let tab = self.tab_before(id).filter(|_| is_hidden);
+        tab.is_some_and(|tab| self.close_app_view(id, tab, None))
+    }
+
     fn tell_view(&mut self, id: ClientId, tab: TabId, view: Option<OpenView>) {
         let Some(c) = self.clients.get_mut(&id) else {
             return;
