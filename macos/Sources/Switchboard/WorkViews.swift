@@ -45,7 +45,7 @@ final class WorkViews {
 
     /// How long away has it read again as it comes back (`follow::STALE`).
     static let stale: TimeInterval = 5 * 60
-    /// How long a picture asked for may take before it is asked for again.
+    /// How long a link's picture asked for may take before it is asked for again.
     static let late: TimeInterval = 60
     /// How far a line's key scrolls.
     private static let line = 40.0
@@ -133,20 +133,26 @@ final class WorkViews {
     private func ask(_ its: Open, in tab: Int) {
         guard let (diagrams, links) = its.model.view.page(at: now())?.pictures else { return }
         let (now, had) = (now(), Set(its.model.pictures.map(\.source)))
-        let isNew = { (of: String) in
-            if let last = its.asked[of], had.contains(of) || now.timeIntervalSince(last) < Self.late { return false }
+        let isNew = { (of: String, late: TimeInterval) in
+            if let last = its.asked[of], had.contains(of) || now.timeIntervalSince(last) < late { return false }
             its.asked[of] = now
             return true
         }
-        let (drawn, fetched) = (diagrams.filter(isNew), links.filter(isNew))
+        // A diagram that can't be drawn is said to be, and each is a run of
+        // Chrome that may wait for others, so none is asked for twice.
+        let drawn = diagrams.filter { isNew($0, .infinity) }
+        let fetched = links.filter { isNew($0, Self.late) }
         if drawn.isEmpty && fetched.isEmpty { return }
         typing.send(.view(tab: tab, .pictures(diagrams: drawn, links: fetched)))
     }
 
-    func drew(_ of: String, _ key: UInt64, in tab: Int) {
+    /// The server is another build, which doesn't know what the last was asked.
+    func forgetAsks() { open.values.forEach { $0.asked = [:] } }
+
+    func drew(_ of: String, _ key: UInt64?, in tab: Int) {
         guard let model = open[tab]?.model else { return }
         model.pictures.removeAll { $0.source == of }
-        model.pictures.append(Mission.Diagram(source: of, key: key))
+        if let key { model.pictures.append(Mission.Diagram(source: of, key: key)) }
     }
 
     private func offer(_ its: Open, in tab: Int) {

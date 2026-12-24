@@ -65,9 +65,9 @@ pub struct Drawn {
     client: ClientId,
     tab: TabId,
     of: String,
-    image: Arc<RgbaImage>,
-    /// Made of its pixels, off the task.
-    content: u64,
+    /// With a key made of its pixels, off the task; none for a diagram that
+    /// can't be drawn.
+    image: Option<(u64, Arc<RgbaImage>)>,
 }
 
 /// The most pictures got for a view at one ask.
@@ -359,8 +359,6 @@ impl Server {
         mut diagrams: Vec<String>,
         mut links: Vec<String>,
     ) {
-        /// Held by the one task drawing, since each diagram is a run of Chrome.
-        static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let view = self.clients.get(&client).and_then(|c| c.view_in(tab));
         let Some(is_open) = view.map(|v| Arc::downgrade(&v.is_open)) else {
             return;
@@ -376,33 +374,28 @@ impl Server {
         diagrams.truncate(AT_ONE_ASK);
         links.truncate(AT_ONE_ASK);
         let tx = self.tx.clone();
-        let send = move |of: &str, image: RgbaImage| {
+        let send = move |of: &str, image: Option<RgbaImage>| {
             let drawn = Drawn {
                 client,
                 tab,
                 of: of.to_string(),
-                content: crate::ui::images::picture_key(&image),
-                image: Arc::new(image),
+                image: image.map(|i| (crate::ui::images::picture_key(&i), Arc::new(i))),
             };
             let _ = tx.send(Event::to::<NativeClients>(NativeEvent::ViewPicture(drawn)));
         };
         if !links.is_empty() {
             let (send, is_open) = (send.clone(), is_open.clone());
             tokio::task::spawn_blocking(move || {
-                pictures::fetch_each(&links, || is_open.strong_count() > 0, send);
+                let is_open = || is_open.strong_count() > 0;
+                pictures::fetch_each(&links, is_open, |link, image| send(link, Some(image)));
             });
         }
         if !diagrams.is_empty() {
             tokio::task::spawn_blocking(move || {
-                let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-                if is_open.strong_count() == 0 {
-                    return;
-                }
+                let is_open = || is_open.strong_count() > 0;
                 let light = crate::status::theme::light();
-                pictures::draw_diagrams(&diagrams, light, |source, drawn| {
-                    if let Ok(image) = drawn {
-                        send(source, image);
-                    }
+                pictures::draw_diagrams(&diagrams, light, is_open, |source, drawn| {
+                    send(source, drawn.ok());
                 });
             });
         }
@@ -415,7 +408,6 @@ impl Server {
             tab,
             of,
             image,
-            content,
         } = drawn;
         let is_open = self
             .clients
@@ -425,12 +417,12 @@ impl Server {
             return;
         }
         // None is larger than is sent (`pictures::LONGEST`).
-        let key = self.send_picture(client, content, &image, true);
+        let key = image.map(|(content, image)| self.send_picture(client, content, &image, true));
         if let Some(c) = self.clients.get_mut(&client)
             && let Some(n) = c.native.as_mut()
             && let Some(view) = n.views.get_mut(&tab)
         {
-            view.pictures.push(key);
+            view.pictures.extend(key);
             let said = ToNative::ViewPicture { tab, of, key };
             let _ = c.tx.send(ServerMsg::Native(said));
         }

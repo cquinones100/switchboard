@@ -58,9 +58,9 @@ public enum MarkdownBlock: Equatable {
             } else if let heading = heading(bare) {
                 end()
                 blocks.append(heading)
-            } else if let (link, words) = picture(bare) {
+            } else if let pictures = pictures(bare) {
                 end()
-                blocks.append(.picture(link, words))
+                blocks += pictures
             } else if isRule(bare) {
                 end()
                 blocks.append(.rule)
@@ -86,7 +86,11 @@ public enum MarkdownBlock: Equatable {
                 }
             } else if let item = item(line) {
                 end()
-                blocks.append(item)
+                if case .item(_, _, let said) = item, let pictures = pictures(said) {
+                    blocks += pictures
+                } else {
+                    blocks.append(item)
+                }
             } else if words.isEmpty, line.first == " ", case .item(let depth, let mark, let said) = blocks.last {
                 // A line going on with the item before it.
                 blocks[blocks.count - 1] = .item(depth: depth, mark: mark, said + "\n" + bare)
@@ -95,7 +99,20 @@ public enum MarkdownBlock: Equatable {
             }
         }
         end()
-        return blocks
+        return blocks.map(\.readable)
+    }
+
+    /// With what its words have of HTML and pictures made what is drawn
+    /// inside a line.
+    private var readable: MarkdownBlock {
+        switch self {
+        case .heading(let level, let words): .heading(level, Self.inline(words))
+        case .paragraph(let words): .paragraph(Self.inline(words))
+        case .item(let depth, let mark, let words): .item(depth: depth, mark: mark, Self.inline(words))
+        case .quote(let words): .quote(Self.inline(words))
+        case .table(let rows): .table(rows.map { $0.map(Self.inline) })
+        case .code, .picture, .rule: self
+        }
     }
 
     private static func withoutComments(_ text: String) -> String {
@@ -110,24 +127,84 @@ public enum MarkdownBlock: Equatable {
         return .heading(level, rest.trimmingCharacters(in: .whitespaces))
     }
 
-    /// The picture that is all a line has, as Markdown or as the
-    /// `<img>` GitHub writes for one pasted.
-    private static func picture(_ line: String) -> (link: String, words: String)? {
-        let written = #/!\[([^\]]*)\]\((https:[^\s)]+)(?:\s+"[^"]*")?\)/#
-        let tag = #/<img\s[^>]*?src="(https:[^"]+)"[^>]*>/#
-        let (link, alt): (Substring, Substring)
-        if let found = line.wholeMatch(of: written)?.output {
-            (link, alt) = (found.2, found.1)
-        } else if let found = line.wholeMatch(of: tag)?.output {
-            (link, alt) = (found.1, line.firstMatch(of: #/\salt="([^"]*)"/#)?.output.1 ?? "")
-        } else {
-            return nil
+    private enum Piece {
+        /// What is left as it is written.
+        case text(String)
+        /// A tag that only lays out what is in it.
+        case tag
+        case picture(link: String, alt: String)
+        case link(String, to: String)
+    }
+
+    /// A line's words, with the pictures in it, Markdown's or the `<img>`
+    /// GitHub writes for one pasted, and its other HTML taken apart.
+    private static func pieces(_ text: String) -> [Piece] {
+        let special =
+            #/(?<code>`+[^`]+`+)|\[!\[(?<badge>[^\]]*)\]\([^)]*\)\]\((?<to>[^)\s]+)[^)]*\)|!\[(?<alt>[^\]]*)\]\((?<source>[^)\s]+)[^)]*\)|<img\s(?<image>[^>]*)>|<a\s[^>]*?href="(?<href>[^"]+)"[^>]*>(?<words>[^<]+)<\/a>|(?<break><br\s*\/?>)|<\/?(?:a|b|strong|i|em|p|div|span|center|picture|source|details|summary|sub|sup|kbd)(?:\s[^>]*)?>/#
+            .ignoresCase()
+        var (pieces, at): ([Piece], String.Index) = ([], text.startIndex)
+        for found in text.matches(of: special) {
+            pieces.append(.text(String(text[at..<found.range.lowerBound])))
+            at = found.range.upperBound
+            let it = found.output
+            if it.code != nil {
+                pieces.append(.text(String(it.0)))
+            } else if let badge = it.badge, let to = it.to {
+                pieces.append(.link(said(String(badge)), to: String(to)))
+            } else if let alt = it.alt, let source = it.source {
+                pieces.append(.picture(link: String(source), alt: String(alt)))
+            } else if let image = it.image {
+                let source = image.firstMatch(of: #/\bsrc="([^"]+)"/#)?.output.1 ?? ""
+                let alt = image.firstMatch(of: #/\balt="([^"]*)"/#)?.output.1 ?? ""
+                pieces.append(.picture(link: plain(source), alt: plain(alt)))
+            } else if let href = it.href, let words = it.words {
+                pieces.append(.link(plain(words), to: plain(href)))
+            } else {
+                pieces.append(it.break == nil ? .tag : .text("\n"))
+            }
         }
-        let said = alt.trimmingCharacters(in: .whitespaces)
-        return (
-            String(link).replacingOccurrences(of: "&amp;", with: "&"),
-            said.isEmpty ? "Image →" : "Image: \(said) →"
-        )
+        return pieces + [.text(String(text[at...]))]
+    }
+
+    private static func plain(_ html: Substring) -> String {
+        html.replacingOccurrences(of: "&quot;", with: "\"").replacingOccurrences(of: "&amp;", with: "&")
+    }
+
+    /// The words of a picture that isn't drawn, the terminal views'.
+    private static func said(_ alt: String) -> String {
+        let alt = alt.trimmingCharacters(in: .whitespaces)
+        return alt.isEmpty ? "Image →" : "Image: \(alt) →"
+    }
+
+    /// The pictures of a line that has nothing else.
+    private static func pictures(_ line: String) -> [MarkdownBlock]? {
+        var pictures: [MarkdownBlock] = []
+        for piece in pieces(line) {
+            switch piece {
+            case .picture(let link, let alt) where link.hasPrefix("https:"): pictures.append(.picture(link, said(alt)))
+            case .text(let words) where words.allSatisfy(\.isWhitespace): break
+            case .tag: break
+            default: return nil
+            }
+        }
+        return pictures.isEmpty ? nil : pictures
+    }
+
+    /// A block's words in Markdown alone, a picture among them a link to it.
+    private static func inline(_ text: String) -> String {
+        pieces(text).map { piece in
+            switch piece {
+            case .text(let words): words
+            case .tag: ""
+            case .picture(let link, let alt): linked(said(alt), to: link)
+            case .link(let words, let to): linked(words, to: to)
+            }
+        }.joined()
+    }
+
+    private static func linked(_ words: String, to link: String) -> String {
+        let written = words.replacing(#/[\[\]\\`*_<]/#) { "\\" + $0.output }
+        return "[\(written)](<\(link)>)"
     }
 
     private static func isRule(_ line: String) -> Bool {

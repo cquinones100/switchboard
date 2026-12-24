@@ -774,7 +774,7 @@ pub trait Ctx {
     fn app_views_on_ticket(&mut self, tab: TabId, ticket: Option<&str>) -> Vec<ClientId>;
     /// The one in front of a client, by the name its commands start with, and
     /// whether it has the keys.
-    fn app_view_shown(&self, client: ClientId) -> Option<(&'static str, bool)>;
+    fn app_view_shown(&self, client: ClientId) -> Option<(&super::native::wire::Viewed, bool)>;
     /// Tells the clients' own views of a read that has answered.
     fn app_views_read(&mut self, file: &std::path::Path);
     /// Has the one in front do something of its own menu's.

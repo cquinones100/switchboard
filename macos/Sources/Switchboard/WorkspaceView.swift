@@ -129,7 +129,8 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
             placeWork()
         case .viewRun(let tab, let offer): work.run(offer, in: tab)
         case .viewPicture(let tab, let of, let key): work.drew(of, key, in: tab)
-        case .commands, .palette, .output, .exit, .hello, .mission, .openView, .closeViews, .notice, .waiting, .preview, .spotlight,
+        case .hello: work.forgetAsks()
+        case .commands, .palette, .output, .exit, .mission, .openView, .closeViews, .notice, .waiting, .preview, .spotlight,
             .tabsChanged, .other:
             break
         }

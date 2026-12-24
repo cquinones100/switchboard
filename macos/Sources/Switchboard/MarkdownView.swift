@@ -32,12 +32,8 @@ struct MarkdownView: View {
         let how = AttributedString.MarkdownParsingOptions(
             interpretedSyntax: .inlineOnlyPreservingWhitespace,
             failurePolicy: .returnPartiallyParsedIfPossible)
-        var said = (try? AttributedString(markdown: text, options: how)) ?? AttributedString(text)
-        // A picture among words is its own words, which open it.
-        for run in said.runs where run.link == nil {
-            if let picture = run.imageURL { said[run.range].link = picture }
-        }
-        return Text(marked(said))
+        let said = try? AttributedString(markdown: text, options: how)
+        return Text(marked(said ?? AttributedString(text)))
     }
 
     static func linked(_ words: String, to link: String) -> AttributedString {

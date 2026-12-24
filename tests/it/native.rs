@@ -191,7 +191,7 @@ impl NativeClient {
             ServerMsg::Native(ToNative::View { shown, .. }) => self.views.push(shown),
             ServerMsg::Native(ToNative::ViewRun { offer, .. }) => self.view_runs.push(offer),
             ServerMsg::Native(ToNative::ViewPicture { of, key, .. }) => {
-                self.view_pictures.push((of, key))
+                self.view_pictures.push((of, key.unwrap()))
             }
             ServerMsg::Native(_) => {}
             ServerMsg::NativeData { what, bytes } => match what {

@@ -193,9 +193,12 @@ impl Ctx for Server {
         self.panes.remove(&id)
     }
 
-    fn app_view_shown(&self, client: ClientId) -> Option<(&'static str, bool)> {
+    fn app_view_shown(
+        &self,
+        client: ClientId,
+    ) -> Option<(&crate::mux::native::wire::Viewed, bool)> {
         let view = self.app_view(client)?;
-        Some((view.shown.view(), self.app_view_has_keys(client)))
+        Some((&view.shown, self.app_view_has_keys(client)))
     }
 
     fn clients(&self) -> &BTreeMap<ClientId, Client> {

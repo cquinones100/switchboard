@@ -343,10 +343,12 @@ impl Extras {
             .map(|(k, _)| *k)
             .collect();
         keys.sort_by_key(Key::notation);
-        // Never to a pane whose picture shown full size has the keys,
-        // which keeps every key from the program under it.
+        // Never to a pane whose picture shown full size has the keys, or
+        // under a view the client draws itself that has them, which keep
+        // every key from the program under them.
         let pane = ctx
             .current_pane(client)
+            .filter(|_| !Self::app_view_has_keys(ctx, client))
             .filter(|p| !Self::picture_has_keys(ctx, client, *p));
         if let (Some(key), Some(pane)) = (keys.first().copied(), pane) {
             self.key_to_pane(ctx, pane, key);

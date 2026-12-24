@@ -407,19 +407,26 @@ pub fn diagram(source: &str, light: bool, renderer: &Renderer) -> Result<RgbaIma
 /// of its own (mission control's boards, on the server): from the image
 /// cache while Settings' `image_cache` is on, else by Mermaid in Chrome in
 /// a folder made for the run and removed after it, each handed to `got` as
-/// it is had, and the cache held to its limit at the end. It reads files
-/// and runs Chrome, so never on the server's own task.
+/// it is had, until none is `wanted` any more, and the cache held to its
+/// limit at the end. One batch is drawn at a time, in the one folder. It
+/// reads files and runs Chrome, so never on the server's own task.
 pub fn draw_diagrams(
     sources: &[String],
     light: bool,
+    wanted: impl Fn() -> bool,
     mut got: impl FnMut(&str, Result<RgbaImage, String>),
 ) {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    if !wanted() {
+        return;
+    }
     let renderer = Renderer {
         chrome: render::find_chrome(),
         work: private_dir(std::process::id()),
         cache: settings::is_on(Key::IMAGE_CACHE).then(Cache::here),
     };
-    for source in sources {
+    for source in sources.iter().take_while(|_| wanted()) {
         got(source, diagram(source, light, &renderer).map(shrunk));
     }
     let _ = std::fs::remove_dir_all(&renderer.work);

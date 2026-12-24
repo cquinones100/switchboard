@@ -1188,12 +1188,14 @@ impl Views {
             let arg = ctx.pane(view)?.opts.get(TICKET_ID)?;
             Ticket::parse(arg).filter(|t| t.source().is_on())
         };
+        let (of_the_app, has_keys) = Self::ticket_of_the_app(ctx, client);
         // A link view reading a ticket opens the link it reads, in the
         // workspace it names.
         let link_view = ctx
             .pane(pane)
             .is_some_and(|s| s.opts.get(LINK_VIEW).is_some_and(|v| v == "1"));
         if link_view
+            && !has_keys
             && shown_in(pane).is_some()
             && let Some(url) = ctx.pane(pane).and_then(|s| s.opts.get(LINK_URL)).cloned()
         {
@@ -1203,7 +1205,8 @@ impl Views {
         // The tab's ticket view counts only while it is on screen: a
         // zoomed tab shows its pane in front alone.
         let zoomed = ctx.tab(tab).is_some_and(|t| t.zoomed);
-        let shown = shown_in(pane).or_else(|| {
+        let focused = shown_in(pane).filter(|_| !has_keys);
+        let shown = focused.or(of_the_app).or_else(|| {
             Self::ticket_views_shown(ctx, tab)
                 .into_iter()
                 .filter(|_| !zoomed)

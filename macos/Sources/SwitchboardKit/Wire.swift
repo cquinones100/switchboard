@@ -343,8 +343,9 @@ public enum FromServer: Equatable {
     case view(tab: Int, Viewed?)
     /// Something of its menu's for that view to do, by its name.
     case viewRun(tab: Int, offer: String)
-    /// A picture that view asked for, and the key of its pixels.
-    case viewPicture(tab: Int, of: String, key: UInt64)
+    /// A picture that view asked for, and the key of its pixels, none for a
+    /// diagram that can't be drawn.
+    case viewPicture(tab: Int, of: String, key: UInt64?)
     /// One the app has no use for, or a later server's.
     case other
 }

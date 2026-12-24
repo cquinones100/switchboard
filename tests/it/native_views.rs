@@ -9,7 +9,8 @@
 use serde_json::json;
 
 use crate::common::frontend::TestFrontend;
-use crate::common::{TestServer, http::Fake};
+use crate::common::stand_in::{self, OPENERS};
+use crate::common::{TempDir, TestServer, http::Fake};
 use crate::native::{NativeClient, key};
 use crate::tab_beside::beside::{
     github, marked, new_tab, server, wait_for_pr, wait_until, widgets,
@@ -302,4 +303,34 @@ fn a_view_is_sent_the_pictures_it_asks_for_by_their_link() {
         c.view_pictures.last().is_some_and(|(of, _)| of == other)
     });
     assert_eq!(app.view_pictures.len(), 2);
+}
+
+#[test]
+fn m_l_opens_the_ticket_the_apps_view_shows_whatever_is_checked_out() {
+    let fake = github(true);
+    let dir = TempDir::new("m-l");
+    let opened = dir.0.join("opened");
+    let (server, mut app, pane) = on_the_pr(&fake, "off");
+    let tools = server.home.join("bin");
+    std::fs::create_dir_all(&tools).unwrap();
+    stand_in::desktop(&tools, OPENERS, &opened, &dir.0.join("clipboard"));
+    app.send(key("M-i"));
+    app.wait("the ticket", |c| {
+        matches!(c.views.last(), Some(Some(Viewed::Ticket(_))))
+    });
+    server.ok(&[
+        "send-keys",
+        "-t",
+        &pane,
+        "git switch -c issue/13-other",
+        "Enter",
+    ]);
+    let head = server.dir.path().join("widgets/.git/HEAD");
+    app.wait("the other branch", |_| {
+        std::fs::read_to_string(&head).is_ok_and(|h| h.contains("issue/13-other"))
+    });
+    app.send(key("M-l"));
+    let said = || std::fs::read_to_string(&opened).unwrap_or_default();
+    app.wait("its link opened", |_| said().contains("/issues/"));
+    assert!(said().contains("/issues/12"), "{}", said());
 }

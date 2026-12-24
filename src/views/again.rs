@@ -23,9 +23,11 @@ use super::serve::{
 };
 use crate::diff::in_place::IN_PLACE;
 use crate::mux::PaneId;
+use crate::mux::native::wire::Viewed;
 use crate::mux::part::{Ctx, CtxExt};
 use crate::mux::server::ClientId;
 use crate::settings::{self, Key};
+use crate::tickets::Ticket;
 
 /// What a view offers its reading again as.
 const READ_AGAIN: &str = "read-again";
@@ -117,6 +119,16 @@ impl Views {
         Some((view, service(&ctx.pane(view)?.opts)))
     }
 
+    /// The ticket the client's own view shows, which no pane says it does,
+    /// while its service is on, and whether that view has the keys.
+    pub(super) fn ticket_of_the_app(ctx: &dyn Ctx, client: ClientId) -> (Option<Ticket>, bool) {
+        let Some((Viewed::Ticket(id), has_keys)) = ctx.app_view_shown(client) else {
+            return (None, false);
+        };
+        let ticket = Ticket::parse(id).filter(|t| t.source().is_on());
+        (ticket, has_keys)
+    }
+
     /// Whether it is the view the client draws itself that is acted on: one
     /// with the keys, or in front of a focused pane that is no such view.
     fn is_the_apps(ctx: &dyn Ctx, client: ClientId) -> bool {
@@ -133,7 +145,7 @@ impl Views {
             // A ticket's service is said, off, as it is refused.
             let is_pr = ctx
                 .app_view_shown(client)
-                .is_some_and(|(v, _)| v == super::commands::PR_VIEW);
+                .is_some_and(|(v, _)| v.view() == super::commands::PR_VIEW);
             return !is_pr || settings::is_on(Key::GITHUB);
         }
         Self::again_view(ctx, client)
@@ -172,7 +184,10 @@ impl Views {
             .iter()
             .find(|(a, _)| *a == app)
             .map_or("", |(_, w)| w);
-        if ctx.app_view_shown(client) == Some((app, true)) {
+        if ctx
+            .app_view_shown(client)
+            .is_some_and(|(v, keys)| keys && v.view() == app)
+        {
             return self.run_in_app(ctx, client, offer);
         }
         let view = Self::view_in_front(ctx, client).filter(|(_, a)| *a == app);

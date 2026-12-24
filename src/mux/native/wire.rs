@@ -211,8 +211,13 @@ pub enum ToNative {
     /// its name.
     ViewRun { tab: TabId, offer: String },
     /// A picture the view open in a tab asked for, by its source or its
-    /// link, and the key its pixels are sent by.
-    ViewPicture { tab: TabId, of: String, key: u64 },
+    /// link, and the key its pixels are sent by, none for a diagram that
+    /// can't be drawn.
+    ViewPicture {
+        tab: TabId,
+        of: String,
+        key: Option<u64>,
+    },
 }
 
 /// The key the app takes as `M-`, the values of Settings' `mac_meta_key`.

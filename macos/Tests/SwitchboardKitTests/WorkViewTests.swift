@@ -147,6 +147,31 @@ final class WorkViewTests: XCTestCase {
             [["https://x.test/a.png", "Image: A shot →"], ["https://x.test/b?c=1&d=2", "Image: b →"]])
     }
 
+    func testAPictureAmongWordsIsALinkToIt() {
+        let image = #"<img width="8" src="https://x.test/b" alt="new [1]" />"#
+        let text = """
+            - \(image)
+            - See \(image) and `<img src="x">`
+            > ![c](https://x.test/c.png)
+
+            <p>\(image) ![](https://x.test/d.png)</p>
+            [![build](https://x.test/e.svg)](https://x.test/ci) <a href="https://x.test/f">docs</a>
+
+            | Before | \(image) |
+            """
+        let link = #"[Image: new \[1\] →](<https://x.test/b>)"#
+        XCTAssertEqual(
+            MarkdownBlock.parse(text),
+            [
+                .picture("https://x.test/b", "Image: new [1] →"),
+                .item(depth: 0, mark: "•", "See \(link) and `<img src=\"x\">`"),
+                .quote("[Image: c →](<https://x.test/c.png>)"),
+                .picture("https://x.test/b", "Image: new [1] →"), .picture("https://x.test/d.png", "Image →"),
+                .paragraph("[Image: build →](<https://x.test/ci>) [docs](<https://x.test/f>)"),
+                .table([["Before", link]]),
+            ])
+    }
+
     func testTheKeysThatMoveScroll() {
         var view = WorkView(.ticket("ABC-121"))
         for (name, by) in [
@@ -169,6 +194,8 @@ final class WorkViewTests: XCTestCase {
             try read(#"{"Native":{"ViewRun":{"tab":3,"offer":"open"}}}"#), .viewRun(tab: 3, offer: "open"))
         XCTAssertEqual(
             try read(#"{"Native":{"ViewPicture":{"tab":3,"of":"pie","key":9}}}"#), .viewPicture(tab: 3, of: "pie", key: 9))
+        XCTAssertEqual(
+            try read(#"{"Native":{"ViewPicture":{"tab":3,"of":"pie","key":null}}}"#), .viewPicture(tab: 3, of: "pie", key: nil))
         for (said, json) in [
             (ToServer.ViewSaid.closed, #""Closed""#), (.clicked, #""Clicked""#),
             (.offers(["open"]), #"{"Offers":["open"]}"#),

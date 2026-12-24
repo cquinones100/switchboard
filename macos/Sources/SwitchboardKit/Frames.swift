@@ -126,7 +126,7 @@ public enum Frames {
             struct ViewPicture: Decodable {
                 let tab: Int
                 let of: String
-                let key: UInt64
+                let key: UInt64?
             }
             let ViewRun: ViewRun?
             let ViewPicture: ViewPicture?
