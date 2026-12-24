@@ -37,7 +37,7 @@ struct TabHeader: View {
         let command: String
         let isLit: Bool
         let isOffered: Bool
-        /// While `M-` is held.
+        /// In the Mac's marks, empty with none.
         let key: String
 
         var id: String { command }
@@ -81,8 +81,11 @@ struct TabHeader: View {
             .padding(.leading, leading).frame(height: Self.firstRow)
             // Its keys hang over the second row.
             .zIndex(1)
-            HStack(spacing: 2) { ForEach(segments) { segment($0) } }
-                .padding(2).background(look.lit.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+            ViewThatFits(in: .horizontal) {
+                SegmentRow(segments: segments, fit: .roomy, run: run)
+                SegmentRow(segments: segments, fit: .tight, run: run)
+                SegmentRow(segments: segments, fit: .keysAlone, run: run)
+            }
         }
         .padding(.top, Self.firstRowMiddle - Self.firstRow / 2).padding(.leading, 18).padding(.trailing, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -121,17 +124,49 @@ struct TabHeader: View {
         }
         .buttonStyle(Bare()).focusable(false).lit().help(says).accessibilityLabel(says)
     }
+}
 
-    private func segment(_ its: Segment) -> some View {
+/// The views of the tab, each with its key before its word.
+private struct SegmentRow: View {
+    enum Fit {
+        case roomy, tight
+        /// The words left to the mouse over them, but for one with no key.
+        case keysAlone
+    }
+
+    @Environment(\.look) private var look
+    let segments: [TabHeader.Segment]
+    let fit: Fit
+    let run: (String) -> Void
+
+    var body: some View {
+        HStack(spacing: fit == .roomy ? 2 : 0) { ForEach(segments) { segment($0) } }
+            .padding(2).background(look.lit.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func segment(_ its: TabHeader.Segment) -> some View {
         Button { run(its.command) } label: {
-            Text(its.title).font(.system(size: 12, weight: .medium))
-                .foregroundStyle(its.isLit ? look.text : look.quiet)
-                .padding(.horizontal, 12).frame(height: 24)
-                .background(its.isLit ? look.lit : .clear, in: RoundedRectangle(cornerRadius: 6))
+            HStack(spacing: fit == .roomy ? 5 : 2) {
+                if !its.key.isEmpty { cap(its) }
+                if fit != .keysAlone || its.key.isEmpty {
+                    Text(its.title).font(.system(size: fit == .roomy ? 12 : 10, weight: .medium))
+                }
+            }
+            .lineLimit(1).fixedSize()
+            .foregroundStyle(its.isLit ? look.text : look.quiet)
+            .padding(.horizontal, fit == .roomy ? 8 : fit == .tight ? 3.5 : 2).frame(height: 24)
+            .background(its.isLit ? look.lit : .clear, in: RoundedRectangle(cornerRadius: 6))
         }
         .buttonStyle(Bare()).focusable(false).lit().disabled(!its.isOffered)
         .opacity(its.isOffered ? 1 : 0.45)
-        .overlay(alignment: .bottom) { KeyChip(key: its.key).offset(y: 14) }
+        .help(its.title).accessibilityLabel(its.title)
+    }
+
+    private func cap(_ its: TabHeader.Segment) -> some View {
+        Text(its.key).font(.system(size: fit == .roomy ? 11 : 10, weight: .semibold))
+            .foregroundStyle(its.isLit ? .white : look.quiet)
+            .padding(.horizontal, fit == .roomy ? 4 : 2).frame(height: 16)
+            .background(its.isLit ? look.ring : look.lit, in: RoundedRectangle(cornerRadius: 4))
     }
 }
 

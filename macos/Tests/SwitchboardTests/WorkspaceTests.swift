@@ -514,6 +514,49 @@ final class WorkspaceTests: XCTestCase {
         try wait("none") { self.workspace.sidebar.notices.isEmpty }
     }
 
+    func testTheHeadersButtonsShowTheirKeysWithNothingHeld() throws {
+        let server = try startServer()
+        try open(server)
+        let front = { self.workspace.client?.inOrder.first { $0.id == self.workspace.on?.tab } }
+        let keys = {
+            Dictionary(uniqueKeysWithValues: self.workspace.segments(of: front()).map { ($0.title, $0.key) })
+        }
+        let usual = [
+            "Claude": "⌥C", "Diff": "⌥D", "PR": "⌥V", "Ticket": "⌥I", "Note": "⌥E", "History": "⌥H", "Artifacts": "⌥K",
+        ]
+        try wait("their keys") { keys() == usual }
+        XCTAssertEqual(workspace.segments(of: front()).last?.title, "Artifacts")
+        XCTAssertFalse(workspace.isMetaHeld)
+        workspace.takeFlags(try flags(.option))
+        try wait("the keys on the other buttons") { self.workspace.isMetaHeld }
+        XCTAssertEqual(keys(), usual)
+        try picture("header-keys")
+        workspace.takeFlags(try flags([]))
+
+        // As the server's table has them, at once.
+        run(server, ["setting", "mac_meta_key", "cmd"])
+        try wait("them with Cmd") { keys()["Diff"] == "⌘D" && keys()["Claude"] == "⌃⌘C" }
+        run(server, ["setting", "mac_meta_key", "option"])
+        try wait("them with Option") { keys() == usual }
+        try #"{"root":{"M-d":null,"M-y":"diff","M-h":null}}"#.write(
+            to: home.appending(path: ".config/switchboard/keys.json"), atomically: true, encoding: .utf8)
+        try wait("the keys of your own") { keys()["Diff"] == "⌥Y" && keys()["History"] == "" }
+
+        // Lit while a page is open in the tab, whatever has the keys.
+        let isLit = { self.workspace.segments(of: front()).last { $0.title == "Artifacts" }?.isLit }
+        XCTAssertEqual(isLit(), false)
+        let first = try XCTUnwrap(panes().first)
+        type("'\(server.binary.path)' browse http://127.0.0.1:9/")
+        try wait("the page") { isLit() == true }
+        workspace.pressed(first.pane)
+        XCTAssertEqual(isLit(), true)
+
+        run(server, ["setting", "browser_view", "off"])
+        try wait("no Artifacts") { keys()["Artifacts"] == nil }
+        run(server, ["setting", "browser_view", "on"])
+        try wait("Artifacts again") { keys()["Artifacts"] == "⌥K" }
+    }
+
     private func showCoordinator(hasKeys: Bool) throws {
         let boxes = """
             {"front":"Main","shown":[{"id":0,"window":"Main","about":null,"what":{"Cells":{"cols":50,"rows":30,
