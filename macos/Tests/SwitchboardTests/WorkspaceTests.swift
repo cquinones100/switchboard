@@ -349,12 +349,15 @@ final class WorkspaceTests: XCTestCase {
 
     /// Whether a key pressed while a page has the keys is kept from it.
     private func pageTakes(_ code: UInt16, _ typed: String, _ held: NSEvent.ModifierFlags = []) throws -> Bool {
-        workspace.pageTakes(
-            try XCTUnwrap(
-                NSEvent.keyEvent(
-                    with: .keyDown, location: .zero, modifierFlags: held, timestamp: 0,
-                    windowNumber: window.windowNumber, context: nil, characters: typed,
-                    charactersIgnoringModifiers: typed, isARepeat: false, keyCode: code)))
+        workspace.pageTakes(try keyDown(code, typed, held))
+    }
+
+    private func keyDown(_ code: UInt16, _ typed: String, _ held: NSEvent.ModifierFlags = []) throws -> NSEvent {
+        try XCTUnwrap(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: held, timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: typed,
+                charactersIgnoringModifiers: typed, isARepeat: false, keyCode: code))
     }
 
     func testTheKeysThatMoveBetweenPanesDoFromAPage() throws {
@@ -380,13 +383,28 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertFalse(try pageTakes(4, "h"))
         XCTAssertEqual(sent.count, before + 2)
 
+        // So it does as macOS hands the keys over, the second again as WebKit
+        // sends one the page has no use for.
+        let second = try keyDown(13, "w", .control)
+        for event in [try keyDown(13, "w", .control), second, second] { NSApp.sendEvent(event) }
+        XCTAssertEqual(sent.count, before + 4)
+        XCTAssertFalse(try pageTakes(4, "h"))
+
         XCTAssertTrue(try pageTakes(13, "w", .control))
         XCTAssertTrue(try pageTakes(4, "h"))
         try wait("the keys in the pane beside it") { self.workspace.on?.pane == first.pane && !page.hasKeys }
 
-        // At the right edge, round to the sidebar, as from a terminal pane.
+        // One pressed in another pane leads nothing in the page.
+        press("w", Mods(ctrl: true))
         workspace.pressed(beside.pane)
         try wait("the keys in the page again") { page.hasKeys }
+        XCTAssertFalse(try pageTakes(4, "h"))
+        workspace.pressed(first.pane)
+        press("x")
+        workspace.pressed(beside.pane)
+        try wait("the keys in the page once it is done") { page.hasKeys }
+
+        // At the right edge, round to the sidebar, as from a terminal pane.
         press("w", Mods(ctrl: true))
         press("l")
         try wait("where a terminal pane's go") { self.workspace.on?.pane != beside.pane }
