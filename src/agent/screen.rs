@@ -773,6 +773,18 @@ pub fn footer_shown(text: &str) -> bool {
         .any(|l| FOOTER.is_match(l.replace(['│', '┃'], " ").trim_end()))
 }
 
+/// Whether the screen shows a numbered menu, which takes an option's number
+/// as it is typed: a prompt read as one (`options_in`), or, with no prompt
+/// box on the screen, a numbered option with the ❯ on it, as a picker or
+/// dialog that isn't read draws its own.
+pub fn numbered_menu_shown(text: &str) -> bool {
+    let is_chosen_option = |line: &str| {
+        let line = line.replace(['│', '┃'], " ");
+        line.trim_start().starts_with(['❯', '›']) && OPTION.is_match(&line)
+    };
+    options_in(text).is_some() || (!shows_prompt_box(text) && text.lines().any(is_chosen_option))
+}
+
 /// What a Bash permission's prompt asks to run, as the screen shows it: the
 /// command's lines and the description under it, whole. `None` for any
 /// other prompt, and for one of more lines than its id is made of

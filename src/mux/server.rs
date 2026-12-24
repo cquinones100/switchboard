@@ -1408,9 +1408,11 @@ impl Server {
                     self.restore_layout_asked(super::persist::Asker::Command(reply), file);
                     return;
                 }
-                // Previews, notes' index, a worktree's removal: off this task.
+                // Previews, notes' index, a worktree's removal: off this task;
+                // a Claude pane's keys, once the last is pressed.
                 let Some(reply) = super::native::asked(&args, &cwd, &self.tx, reply)
                     .and_then(|r| self.respawn_asked(&args, &cwd, pane.as_deref(), r))
+                    .and_then(|r| self.keys_asked(&args, pane.as_deref(), by_hand, r))
                 else {
                     return;
                 };

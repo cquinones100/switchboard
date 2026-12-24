@@ -388,3 +388,26 @@ fn the_step_shown_on_2_1_341_is_read_from_its_reversed_cell() {
     read_shown(&mut found, &[row]);
     assert_eq!(found.shown, Some(1));
 }
+
+#[test]
+fn a_numbered_menu_is_told_from_the_prompt_box() {
+    for (version, name) in [
+        ("2.1.335", "multi-select"),
+        ("2.1.341", "single-select"),
+        ("2.1.341", "two-questions-submit-answered"),
+        ("2.1.355", "permission-rule-override"),
+    ] {
+        assert!(numbered_menu_shown(&screen(version, name)), "{name}");
+    }
+    let picker = "Select a model\n\n  1. Fast\n❯ 2. Careful ✔\n\nPress a number\n";
+    assert!(options_in(picker).is_none(), "a menu that isn't read");
+    assert!(numbered_menu_shown(picker));
+    let rule = "─".repeat(20);
+    let at_its_box = |typed: &str| {
+        format!(
+            "⏺ Two ways:\n  1. Fast\n  2. Careful\n\n{rule}\n❯ {typed}\n{rule}\n  ? for shortcuts\n"
+        )
+    };
+    assert!(!numbered_menu_shown(&at_its_box("")), "a list in a reply");
+    assert!(!numbered_menu_shown(&at_its_box("1. a draft")));
+}

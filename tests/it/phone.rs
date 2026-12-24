@@ -6663,6 +6663,87 @@ fn the_phone_reads_a_claude_panes_screen_and_presses_keys_in_it() {
     assert!(err.contains("off in Settings"), "{err}");
 }
 
+/// Text typed with Enter after it (`claude-keys -l -e`), as the screen
+/// view's Send asks: a long message is submitted whole and once, and the
+/// asker answered only after the Enter, so what it presses next lands after
+/// it; a number with no menu showing is submitted; on a numbered menu it is
+/// typed alone; and text refused leaves nothing typed nor entered.
+#[test]
+fn text_sent_from_the_phones_screen_is_submitted_but_for_a_number_on_a_menu() {
+    let server = TestServer::start();
+    let mut client = server.attach(100, 30);
+    client.wait_text("$");
+    let pane = claude_pane(&server);
+    // Each line entered is printed again between brackets, so what was
+    // submitted is told from what was only typed.
+    let listen = r#"while read -r l; do printf "<%s>\n" "$l"; done"#;
+    let shows = |what: &str| {
+        let line = format!("{CLEAR}; printf '{what}\nready\n'; {listen}");
+        server.ok(&["send-keys", "-t", &pane, "-l", &line]);
+        server.ok(&["send-keys", "-t", &pane, "Enter"]);
+        wait_until(&server, "the screen shown", || {
+            screen(&server, &pane).lines().any(|l| l.trim() == "ready")
+        });
+    };
+    let send = |text: &str| {
+        server.ok(&[
+            "claude-keys",
+            "-t",
+            &pane,
+            "-s",
+            "phone",
+            "-l",
+            "-e",
+            "--",
+            text,
+        ]);
+    };
+    let entered = |text: &str| {
+        let shown = screen(&server, &pane).replace('\n', "");
+        shown.matches(&format!("<{text}>")).count()
+    };
+
+    shows("");
+    let long = "how we looking ".repeat(30).trim().to_string();
+    send(&long);
+    // Pressed as soon as it is answered: on a line of its own.
+    server.ok(&["claude-keys", "-t", &pane, "-l", "--", "next"]);
+    wait_until(&server, "the message submitted", || entered(&long) == 1);
+    server.ok(&["claude-keys", "-t", &pane, "--", "Enter"]);
+    wait_until(&server, "the next words entered", || entered("next") == 1);
+    assert_eq!(entered(&long), 1, "once");
+
+    send("2");
+    wait_until(&server, "a number submitted", || entered("2") == 1);
+
+    let (code, _, err) = server.run(&[
+        "claude-keys",
+        "-t",
+        &pane,
+        "-u",
+        "1",
+        "-l",
+        "-e",
+        "--",
+        "late",
+    ]);
+    assert_eq!(code, 1);
+    assert!(err.contains("too late to press"), "{err}");
+    let (code, _, err) = server.run(&["claude-keys", "-t", &pane, "-e", "--", "Up"]);
+    assert_eq!(code, 1, "Enter follows only text");
+    assert!(err.contains("-l"), "{err}");
+
+    server.ok(&["claude-keys", "-t", &pane, "--", "C-c"]);
+    show_prompt(&server, &pane);
+    send("2");
+    // Longer than the Enter would take to follow.
+    std::thread::sleep(Duration::from_millis(600));
+    let shown = screen(&server, &pane);
+    let last = shown.lines().rfind(|l| !l.trim().is_empty()).unwrap();
+    assert_eq!(last.trim(), "2", "typed once, not entered: {shown}");
+    assert!(!shown.contains("late"), "{shown}");
+}
+
 /// The screen view (assets/phone/app.js's `openScreen`), run in Node over a
 /// page of its own: a tab waiting with no prompt the app can read offers
 /// "Show the screen" in its channel and its ⋯ menu; the view draws the
@@ -6670,7 +6751,8 @@ fn the_phone_reads_a_claude_panes_screen_and_presses_keys_in_it() {
 /// button shows them, its arrows press ↑, Ctrl lit then `c` typed presses
 /// Ctrl-C and puts Ctrl out, as hiding the keys does, the keys stay as they
 /// are pressed and the end of the screen stays in view as they show and hide
-/// when it was, the field types its words without Enter, and ‹ closes it and stops reading; with Settings'
+/// when it was, Send and the keyboard's return key each send the field's
+/// words to be typed and submitted, an empty field nothing, and ‹ closes it and stops reading; with Settings'
 /// `phone_screen` off neither the button nor the option shows; skipped
 /// without Node.
 #[test]
@@ -6741,7 +6823,12 @@ const out = [];
   field.value = "2";
   view.querySelector("button.send").click();
   await tick();
-  out.push("posted=" + posted.join(" | "));
+  out.push("posted=" + posted.splice(0).join(" | "));
+  field.value = "how we looking";
+  field.dispatchEvent(Object.assign(new Event("keydown", { key: "Enter" }), { preventDefault() {} }));
+  view.querySelector("button.send").click();
+  await tick();
+  out.push("return=" + posted.join(" | ") + " field=" + JSON.stringify(field.value));
   out.push("after keys=" + looks());
   button("‹").click();
   out.push("closed=" + !document.body.querySelector(".term-screen"));
@@ -6776,7 +6863,8 @@ const out = [];
             "keys=hidden,Show the keys,false,false ctrl=false scroll=300",
             "lit=true",
             "after=false field=\"\"",
-            r#"posted=/api/tabs/5/keys {"keys":["Up"]} | /api/tabs/5/keys {"keys":["C-c"]} | /api/tabs/5/keys {"text":"2"}"#,
+            r#"posted=/api/tabs/5/keys {"keys":["Up"]} | /api/tabs/5/keys {"keys":["C-c"]} | /api/tabs/5/keys {"text":"2","enter":true}"#,
+            r#"return=/api/tabs/5/keys {"text":"how we looking","enter":true} field="""#,
             "after keys=shown,Hide the keys,true,true",
             "closed=true",
             "again hidden=true",

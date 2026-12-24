@@ -3642,8 +3642,9 @@ function composer() {
 // Enter), are hidden as it opens, and the keyboard button at the field's left
 // shows and hides them. Ctrl lights on a tap and goes with the next key
 // alone, a button or a letter typed, and a second tap puts it out. The field
-// types what is given into the pane as it is, without Enter. The server
-// refuses both once Claude has left the pane, and the view says why.
+// types what is given into the pane as it is, and the computer presses Enter
+// after it, but for a number at a numbered menu, which takes it at once. The
+// server refuses both once Claude has left the pane, and the view says why.
 
 // How long a read or a press of the screen may take before it is given up,
 // a press given up dropping the ones after it.
@@ -3707,14 +3708,14 @@ function openScreen(n) {
     enterkeyhint: "send",
     placeholder: "Type into the screen",
   });
-  const typeIt = el("button", { class: "icon send", "aria-label": "Type it" }, "➤");
+  const typeIt = el("button", { class: "icon send", "aria-label": "Send" }, "➤");
   const typeNow = () => {
     const text = field.value;
     if (!text) return;
     field.value = "";
     lightCtrl(false);
     // Given back to the tab's field when it doesn't land (`givenBack`).
-    sendKeys({ text }, (p) => p.lost.push(text));
+    sendKeys({ text, enter: true }, (p) => p.lost.push(text));
   };
   typeIt.addEventListener("click", typeNow);
   field.addEventListener("keydown", (e) => {
