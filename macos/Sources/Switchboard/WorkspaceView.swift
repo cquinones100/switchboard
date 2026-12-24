@@ -1185,10 +1185,10 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
 
     // MARK: The keyboard
 
-    /// One a page has no use for comes here from the views in it, and was
-    /// the page's.
+    /// A key a page has no use for comes here from the views in it, where one
+    /// bound still does what it is bound to, but not the page's own `C-w`.
     override func keyDown(with event: NSEvent) {
-        if pages.values.contains(where: \.hasKeys) { return }
+        if event === leadGivenToPage { return }
         super.keyDown(with: event)
     }
 
