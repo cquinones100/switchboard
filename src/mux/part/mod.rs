@@ -761,23 +761,21 @@ pub trait Ctx {
     /// place of a pane; false where the client draws none, or none of this.
     fn open_app_view(
         &mut self,
-        client: crate::mux::server::ClientId,
-        tab: crate::mux::TabId,
-        pane: crate::mux::PaneId,
+        client: ClientId,
+        tab: TabId,
+        pane: PaneId,
         ticket: Option<String>,
     ) -> bool;
     /// Closes it, when it is the one named; whether there was one.
-    fn close_app_view(
-        &mut self,
-        client: crate::mux::server::ClientId,
-        tab: crate::mux::TabId,
-        named: Option<&str>,
-    ) -> bool;
+    fn close_app_view(&mut self, client: ClientId, tab: TabId, named: Option<&str>) -> bool;
+    /// Has each client's own view of a tab's ticket show `ticket`, or close
+    /// with none; the clients that had one.
+    fn app_views_on_ticket(&mut self, tab: TabId, ticket: Option<&str>) -> Vec<ClientId>;
     /// The one in front of a client, by the name its commands start with, and
     /// whether it has the keys.
-    fn app_view_shown(&self, client: crate::mux::server::ClientId) -> Option<(&'static str, bool)>;
+    fn app_view_shown(&self, client: ClientId) -> Option<(&'static str, bool)>;
     /// Has the one in front do something of its own menu's.
-    fn app_view_runs(&mut self, client: crate::mux::server::ClientId, offer: &str);
+    fn app_view_runs(&mut self, client: ClientId, offer: &str);
     /// Brings the first of the tabs just opened to the front.
     fn front(&mut self, client: crate::mux::server::ClientId, tabs: &[crate::mux::TabId]);
     fn mission_redraw(&mut self);

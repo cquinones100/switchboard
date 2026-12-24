@@ -97,6 +97,27 @@ final class WorkViewsTests: XCTestCase {
         }
     }
 
+    func testAChangeToOneOutOfSightIsReadOnceItIsBack() throws {
+        let view = workspace { _ in "It" }
+        view.take(.view(tab: 1, .pr("acme/web#41", several: false, own: true)))
+        view.take(try screen(tab: 1, view: area))
+        view.take(try screen(tab: 2, view: "null"))
+        view.work.changed(.pr("acme/web#41"))
+        XCTAssertEqual(asked.count, 1)
+        view.take(try screen(tab: 1, view: area))
+        XCTAssertEqual(asked.count, 2)
+        view.take(try screen(tab: 1, view: area))
+        XCTAssertEqual(asked.count, 2)
+    }
+
+    func testAnotherViewInItsPlaceSaysWhatItsMenuCanDoThoughItIsTheSame() throws {
+        let view = workspace { _ in "It" }
+        view.take(.view(tab: 1, .pr("acme/web#41", several: false, own: true)))
+        view.take(.view(tab: 1, .pr("acme/web#42", several: false, own: true)))
+        let offers = ToServer.view(tab: 1, .offers(["open", "read-again"]))
+        XCTAssertEqual(sent, [offers, offers])
+    }
+
     func testOnlyTheWorkspacesOwnKeysReachTheServerWhileItHasTheKeys() throws {
         let view = workspace { _ in "It" }
         try keys(view)

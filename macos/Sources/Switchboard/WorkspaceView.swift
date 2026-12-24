@@ -247,10 +247,25 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
         view.frame = frame
     }
 
+    /// Where the app's own view of a PR or a ticket is drawn.
+    private var workArea: NSRect? {
+        screen?.view.flatMap { $0.covered ? nil : rect($0.x, $0.y, $0.cols, $0.rows) }
+    }
+
+    /// Whether the mouse is on it, whose empty parts pass on what they are
+    /// given, which is never the pane's under it.
+    private func isOnWork(_ event: NSEvent) -> Bool {
+        workArea?.contains(convert(event.locationInWindow, from: nil)) == true
+    }
+
     private func placeWork() {
-        let area = screen?.view.flatMap { $0.covered ? nil : $0 }
+        let area = screen?.view
+        if let workArea {
+            // One scrolled back is drawn over everything.
+            for (pane, view) in scrolled where view.frame.intersects(workArea) { endScroll(pane) }
+        }
         work.place(
-            area.map { rect($0.x, $0.y, $0.cols, $0.rows) }, in: screen?.tab,
+            workArea, in: screen?.tab,
             hasKeys: area?.focused == true, look: Look(theme: painter.theme))
     }
 
@@ -538,7 +553,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
     /// At the cursor, or where it last was while the program hides it,
     /// moved left to fit the window.
     override var composedRect: NSRect {
-        if let inBox = boxes?.composedRect { return inBox }
+        if let inBox = boxes?.composedRect ?? work.composedRect { return inBox }
         // A box drawn in cells over the panes has a cursor of its own.
         let isUnderBox = screen?.cursor == nil && screen?.panes.contains { $0.covered } == true
         let cursor = (isUnderBox ? cells.fieldCursor : nil) ?? lastCursor
@@ -550,11 +565,12 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
 
     override func redrawComposed() {
         boxes?.compose(composed)
+        work.compose(composed)
         if !composed.isEmpty { setNeedsDisplay(composedRect) }
     }
 
     private func drawComposed() {
-        if composed.isEmpty || boxes?.composedRect != nil { return }
+        if composed.isEmpty || boxes?.composedRect != nil || work.composedRect != nil { return }
         let rect = composedRect
         painter.theme.background.nsColor.setFill()
         rect.fill()
@@ -610,11 +626,12 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
 
     // MARK: Drops
 
-    /// The pane a drop would be typed into: none under a box, which would
-    /// hide it.
+    /// The pane a drop would be typed into: none under a box or a view of
+    /// the app's own, which would hide it.
     private func target(of drag: NSDraggingInfo) -> Int? {
-        guard boxes?.isBlocking != true else { return nil }
-        let area = pane(at: convert(drag.draggingLocation, from: nil))
+        let point = convert(drag.draggingLocation, from: nil)
+        if boxes?.isBlocking == true || workArea?.contains(point) == true { return nil }
+        let area = pane(at: point)
         return area.flatMap { $0.covered ? nil : $0.pane }
     }
 
@@ -679,6 +696,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
             if button == .left { pressBar(event) }
             return
         }
+        if isOnWork(event) { return }
         commitComposed()
         let mouse = mouse(.press, button, event)
         let area = pane(at: convert(event.locationInWindow, from: nil))
@@ -701,7 +719,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
 
     /// Sent once for each cell it comes to.
     private func move(_ kind: Mouse.Kind, _ button: Mouse.Button, _ event: NSEvent) {
-        if kind == .drag ? !held.contains(button) : isOnBar(event) { return }
+        if kind == .drag ? !held.contains(button) : isOnBar(event) || isOnWork(event) { return }
         let mouse = mouse(kind, button, event)
         if let lastMove, (lastMove.col, lastMove.row) == (mouse.col, mouse.row) { return }
         lastMove = mouse
@@ -740,6 +758,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging {
     /// other place, and a mouse's wheel, goes a notch at a time, as from a
     /// terminal.
     override func scrollWheel(with event: NSEvent) {
+        if isOnWork(event) { return }
         let isOneOff = event.phase.isEmpty && event.momentumPhase.isEmpty
         if event.phase.contains(.began) || isOneOff {
             let area = pane(at: convert(event.locationInWindow, from: nil))

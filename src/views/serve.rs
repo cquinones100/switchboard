@@ -907,6 +907,11 @@ impl Views {
                                 }
                             }
                         }
+                        // The macOS app's own shows no project.
+                        let is_project = matches!(chosen, Some(Ticket::Project(_)));
+                        let arg = chosen.as_ref().filter(|_| !is_project).map(Ticket::arg);
+                        let in_app = server.app_views_on_ticket(tab, arg.as_deref());
+                        let open = open || is_project && in_app.contains(&client);
                         if !parked.is_empty() {
                             let again = chosen.clone().or_else(|| {
                                 let dir = server.tab_path(tab)?.to_path_buf();
@@ -954,9 +959,11 @@ impl Views {
                         let replaced = was_open.is_some_and(|v| server.panes().contains_key(&v));
                         match pane {
                             Some(pane) if !replaced && (open || was_open.is_some()) => {
-                                server.with(|this: &mut crate::views::Views, ctx| {
-                                    this.open_ticket_view(ctx, pane, chosen)
-                                });
+                                if arg.is_none() || !server.open_app_view(client, tab, pane, arg) {
+                                    server.with(|this: &mut crate::views::Views, ctx| {
+                                        this.open_ticket_view(ctx, pane, chosen)
+                                    });
+                                }
                             }
                             _ => server.say(
                                 Some(client),

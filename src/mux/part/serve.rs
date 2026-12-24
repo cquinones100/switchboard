@@ -775,6 +775,7 @@ impl Ctx for Server {
             ticket: Option<String>,
         ) -> bool;
         fn close_app_view(client: ClientId, tab: TabId, named: Option<&str>) -> bool;
+        fn app_views_on_ticket(tab: TabId, ticket: Option<&str>) -> Vec<ClientId>;
         fn app_view_runs(client: ClientId, offer: &str);
         fn mission_redraw();
         fn open_mission(client: ClientId, how: crate::mission::serve::Opening);

@@ -299,7 +299,7 @@ extension Core {
 
 extension Core {
     public struct Read: Codable, Equatable {
-        public let at: Millis?
+        public var at: Millis?
         public let reading: Bool
         public let failed: String?
     }
@@ -313,7 +313,7 @@ extension Core {
         public let inMergeQueue: Bool
         public let review: Review?
         public let checks: CheckCounts
-        public let read: Read
+        public var read: Read
     }
 
     public enum PrState: String, Codable { case draft, open, merged, closed }
@@ -351,7 +351,7 @@ extension Core {
         public let url: String?
         public let line: String
         public let state: TicketState?
-        public let read: Read
+        public var read: Read
     }
 
     public enum TicketState: String, Codable { case open, working, done, dropped }

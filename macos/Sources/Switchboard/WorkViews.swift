@@ -24,8 +24,10 @@ final class WorkViews {
         let host: KeyView
         /// What the server was last told its menu can do.
         var offers: [String]?
-        /// When it was last left for something else.
+        /// When it was last left for something else, and whether what it
+        /// shows has changed since.
         var left: Date?
+        var isBehind = false
 
         init(_ shown: Viewed, _ typing: Typing) {
             model = WorkModel(WorkView(shown))
@@ -67,6 +69,8 @@ final class WorkViews {
         guard let shown else { return close(tab) }
         if let its = open[tab] {
             its.model.view.show(shown)
+            // The server's view is another, which has none yet.
+            its.offers = nil
         } else {
             open[tab] = Open(shown, typing)
         }
@@ -77,10 +81,15 @@ final class WorkViews {
         if let offer = WorkView.Offer(rawValue: offer) { perform([.offer(offer)], in: tab) }
     }
 
-    /// What one of them shows may have changed, or any does.
+    /// What one of them shows has changed, or may have in any. One out of
+    /// sight is read as it is next looked at.
     func changed(_ target: Core.Target?) {
-        for (tab, its) in open where target == nil || its.model.view.shown.target == target { read(tab) }
+        for (tab, its) in open where target == nil || its.model.view.shown.target == target {
+            if isLookedAt(tab) { read(tab) } else { its.isBehind = true }
+        }
     }
+
+    private func isLookedAt(_ tab: Int) -> Bool { tab == front && isAppInFront }
 
     func clear() { open.keys.forEach(close) }
 
@@ -94,6 +103,7 @@ final class WorkViews {
 
     private func read(_ tab: Int) {
         guard let its = open[tab] else { return }
+        its.isBehind = false
         let target = its.model.view.shown.target
         whole(target) { [weak self, weak its] answer in
             guard let self, let its, its.model.view.shown.target == target else { return }
@@ -141,12 +151,11 @@ final class WorkViews {
     /// Reads one again that comes back after long enough away.
     private func look() {
         for (tab, its) in open {
-            let isLookedAt = tab == front && isAppInFront
-            if !isLookedAt {
+            if !isLookedAt(tab) {
                 its.left = its.left ?? now()
             } else if let left = its.left {
                 its.left = nil
-                if now().timeIntervalSince(left) >= Self.stale { read(tab) }
+                if its.isBehind || now().timeIntervalSince(left) >= Self.stale { read(tab) }
             }
         }
     }
@@ -183,6 +192,14 @@ final class WorkViews {
         if hit?.isDescendant(of: its.host) == true, !its.model.hasKeys {
             typing.send(.view(tab: front, .clicked))
         }
+    }
+
+    /// Shows what an input method is composing in the search, and where.
+    func compose(_ text: String) { search?.lent = text }
+    var composedRect: NSRect? { search.map { workspace.convert($0.lentRect, from: $0) } }
+
+    private var search: KeyView? {
+        front.flatMap { open[$0] }.flatMap { $0.model.hasKeys && $0.model.view.typing != nil ? $0.host : nil }
     }
 
     private func holds(_ host: NSView) -> Bool {

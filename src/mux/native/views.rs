@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use switchboard_protocol::PrId;
 
 use super::wire::{ToNative, ViewArea, ViewSaid, Viewed};
+use crate::mux::header::Shown;
 use crate::mux::keys::Action;
 use crate::mux::layout::Layout;
 use crate::mux::proto::ServerMsg;
@@ -60,6 +61,20 @@ impl Client {
     /// Whether the view beside a tab's pane has the keys its pane would.
     pub(in crate::mux) fn view_beside_has_keys(&self, tab: TabId) -> bool {
         self.view_in(tab).is_some_and(|v| v.beside && v.keys)
+    }
+
+    /// The view that is what a tab shows, with `active` its current pane.
+    pub(in crate::mux) fn view_shown(&self, tab: TabId, active: PaneId) -> Option<Shown> {
+        let view = self.view_in(tab)?;
+        let is_it = if view.beside {
+            view.keys
+        } else {
+            view.over == active
+        };
+        is_it.then_some(match view.shown {
+            Viewed::Pr { .. } => Shown::Pr,
+            Viewed::Ticket(_) => Shown::Ticket,
+        })
     }
 
     pub(crate) fn has_view_beside(&self, tab: TabId) -> bool {
@@ -124,6 +139,30 @@ impl Server {
             self.tell_view(id, tab, Some(view));
         }
         true
+    }
+
+    /// Has each client's ticket view open in a tab show `ticket`, the tab's
+    /// now, or close with none; the clients that had one.
+    pub(crate) fn app_views_on_ticket(
+        &mut self,
+        tab: TabId,
+        ticket: Option<&str>,
+    ) -> Vec<ClientId> {
+        let is_ticket = |v: &&OpenView| matches!(v.shown, Viewed::Ticket(_));
+        let open = self.clients.iter().filter_map(|(id, c)| {
+            let view = c.view_in(tab).filter(is_ticket)?;
+            Some((*id, view.clone()))
+        });
+        let open: Vec<(ClientId, OpenView)> = open.collect();
+        let had = open.iter().map(|(client, _)| *client).collect();
+        for (client, view) in open {
+            let now = ticket.map(|t| OpenView {
+                shown: Viewed::Ticket(t.to_string()),
+                ..view
+            });
+            self.tell_view(client, tab, now);
+        }
+        had
     }
 
     /// Closes the view a client has open in a tab, the one named or any;

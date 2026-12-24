@@ -167,7 +167,7 @@ pub(crate) fn ticket_of(ticket: &Ticket, copy: Option<&Value>, read: is::Read) -
             .body
             .map(|t| whole::ticket_text(ticket, t))
             .or_else(|| is_read.then(String::new)),
-        about: copy.and_then(|c| whole::ticket_about(ticket, c)),
+        about: None,
     }
 }
 
@@ -621,14 +621,19 @@ impl Server {
         self.frontend_reads(to, request, move || {
             let file = ticket.cache_file();
             let mut read = read_of(&reader.read(Doc::Ticket(ticket.clone()), &file));
-            let file_copy = util::read_json(&file);
-            let copy = tab_views::newer(held, file_copy.clone());
+            let whole_copy = util::read_json(&file);
+            // What the Tickets view holds has none of it.
+            let about = whole_copy.as_ref().filter(|_| audience == Audience::Full);
+            let about = about.and_then(|c| whole::ticket_about(&ticket, c));
+            let copy = tab_views::newer(held, whole_copy.clone());
             // The time is the file's, which isn't the copy given.
-            if copy != file_copy {
+            if copy != whole_copy {
                 read.at = None;
             }
-            let mut whole = ticket_of(&ticket, copy.as_ref(), read);
-            whole.about = whole.about.filter(|_| audience == Audience::Full);
+            let whole = is::WholeTicket {
+                about,
+                ..ticket_of(&ticket, copy.as_ref(), read)
+            };
             read_from(&tx, &ticket.arg(), &file, Some(whole.ticket.clone()));
             Ok(Reply::Ticket { ticket: whole })
         });

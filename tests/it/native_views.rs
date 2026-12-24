@@ -203,3 +203,21 @@ fn a_view_of_the_apps_is_still_open_after_an_upgrade() {
     app.send(key("M-v"));
     app.wait("it closed", is_closed);
 }
+
+#[test]
+fn letting_the_tabs_ticket_go_closes_the_apps_view_of_it() {
+    let fake = github(true);
+    let (server, mut app, pane) = on_the_pr(&fake, "off");
+    server.ok(&["set", "-t", &pane, "@tab_ticket", "acme/widgets#13"]);
+    app.send(key("M-i"));
+    app.wait(
+        "the ticket chosen",
+        |c| matches!(c.views.last(), Some(Some(Viewed::Ticket(id))) if id == "acme/widgets#13"),
+    );
+    app.send(FromNative::Run("choose-ticket".into()));
+    app.wait("the list", |c| {
+        format!("{:?}", c.boxes).contains("Automatic")
+    });
+    app.send(key("Enter"));
+    app.wait("it closed", is_closed);
+}
