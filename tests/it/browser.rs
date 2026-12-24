@@ -117,6 +117,8 @@ fn a_view_draws_only_while_a_terminal_has_its_tab_in_front() {
     assert_eq!(told(&mut other), Some(ToView::Wake));
     server.ok(&["set", "-t", &first(0, "pane"), "@allow_passthrough", "1"]);
     let white = common::jpeg_of(64, |_, _| [255, 255, 255]);
+    // Its window behind another, the terminal still shows the page.
+    client.send(b"\x1b[O");
     common::send_frame(&mut view, 7, 8, 4, &white);
     client.wait_sent("the frame", b"a=T,U=1,f=24,s=64,v=64,q=2,i=7");
     // Another tab over it: told to stop, and a frame still on its way is

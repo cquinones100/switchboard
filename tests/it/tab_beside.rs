@@ -560,6 +560,23 @@ pub mod beside {
     }
 
     #[test]
+    fn a_page_opens_in_a_terminal_behind_another_window() {
+        let fake = github(false);
+        let server = server(
+            &fake,
+            json!({"browser_view": true, "views_in_browser": true}),
+        );
+        let work = widgets(&server);
+        let mut client = server.attach(240, 36);
+        client.wait_text("$");
+        client.send(b"\x1b[O");
+        new_tab(&server, &work);
+        wait_until(&server, "the ticket's page beside", &|p| {
+            p.len() == 2 && marked(&p[1], "@browse_view")
+        });
+    }
+
+    #[test]
     fn a_tab_opened_behind_opens_its_page_once_it_is_shown() {
         let fake = github(false);
         let server = server(

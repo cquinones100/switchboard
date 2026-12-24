@@ -1040,10 +1040,10 @@ pub trait Ctx {
     /// A source's notifications kept in the history as dismissed without the
     /// sidebar ever showing them (what a setting keeps quiet), and none of
     fn notices_put_away(&mut self, source: &str, items: Vec<crate::items::Item>);
-    /// Whether a tab is the one in front in a session someone is looking at
-    /// (tmux's `window_active` and `session_attached`).
+    /// Whether a tab is the one in front in a session someone is looking at,
+    /// a terminal behind another window not counted.
     fn tab_in_front(&self, tab: crate::mux::TabId) -> bool;
-    /// Whether a client shows a tab, the macOS app without the focus too.
+    /// Whether a client shows a tab, one without the focus too.
     fn tab_on_screen(&self, tab: crate::mux::TabId) -> bool;
 
     /// Mission control's Landing view, with the view_landing setting on:
