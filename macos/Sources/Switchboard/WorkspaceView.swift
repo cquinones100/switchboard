@@ -726,6 +726,11 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         return its.runsClaude ? "Claude" : its.page != nil ? "Page" : its.program.isEmpty ? "Terminal" : its.program
     }
 
+    private var unread: Int? {
+        if case .on(false) = client?.parts.settings["sidebar_notifications"] { return nil }
+        return client?.parts.views["notifications"]?.needsYou ?? 0
+    }
+
     private func drawAround() {
         let width = listWidth
         sidebarView.isHidden = !isSidebarOn
@@ -742,7 +747,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
                 sidebar: sidebar, isWindowKey: hasKeys, front: desk.front,
                 panes: Dictionary((front?.panes ?? []).map { ($0, name(of: $0)) }) { _, last in last },
                 shown: arrangement?.shown ?? [],
-                unread: client?.parts.views["notifications"]?.needsYou ?? 0,
+                unread: unread,
                 keys: SidebarView.Keys(
                     tabs: Dictionary(tabs.map { ($0.number, tabKey($0.number)) }) { _, last in last }
                         .filter { !$0.value.isEmpty },

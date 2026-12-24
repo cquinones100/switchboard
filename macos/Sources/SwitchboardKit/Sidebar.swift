@@ -41,6 +41,8 @@ public struct Sidebar: Equatable {
     public private(set) var folded: Set<String>
     private var parts = Core.Parts()
     private var front: Core.TabId?
+    /// A tab gone to that isn't listed yet.
+    private var awaited: Core.TabId?
 
     public init(folded: Set<String> = []) { self.folded = folded }
 
@@ -49,6 +51,7 @@ public struct Sidebar: Equatable {
         let known = Set(parts.groups.map(\.key))
         if parts.tabs.values.allSatisfy({ known.contains($0.group) }) { self.parts = parts }
         self.front = front
+        awaited.map { reveal($0) }
         list()
     }
 
@@ -228,8 +231,9 @@ public struct Sidebar: Equatable {
         }
     }
 
-    /// Unfolds the group of a tab gone to.
+    /// Unfolds the group of a tab gone to, one just opened once it is listed.
     public mutating func reveal(_ tab: Core.TabId) {
+        awaited = parts.tabs[tab] == nil ? tab : nil
         guard let group = parts.tabs[tab]?.group, folded.remove(group) != nil else { return }
         list()
     }

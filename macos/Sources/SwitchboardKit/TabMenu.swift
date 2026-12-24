@@ -64,7 +64,8 @@ extension OptionsMenu {
     ) -> [Option] {
         let options = offers.map { offer in
             let action = actions.first { $0.name == offer.action && $0.on == .tab }
-            let name = named[offer.action] ?? offer.action
+            // The app's command of this name evens out its own panes.
+            let name = offer.action == "default-width" ? nil : named[offer.action] ?? offer.action
             let command =
                 commands.first { $0.actions.contains(offer.action) && !$0.hidden }
                 ?? commands.first { $0.name == name && !$0.hidden }

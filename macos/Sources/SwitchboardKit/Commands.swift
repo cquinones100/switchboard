@@ -163,7 +163,10 @@ extension [Command] {
                 its.key.map { keys?.bound[$0.normalized] ?? $0.normalized } == key.normalized
             }
             return its?.pressed(keys) ?? ""
-        case .mac: return "⌘\((event.charactersIgnoringModifiers ?? "").uppercased())"
+        case .mac:
+            let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            if held != .command { return "" }
+            return "⌘\((event.charactersIgnoringModifiers ?? "").uppercased())"
         case .program, .text: return ""
         }
     }

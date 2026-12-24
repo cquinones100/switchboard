@@ -73,7 +73,8 @@ struct SidebarView: View {
     /// The panes of the tab in front, by what they run, and those on screen.
     let panes: [Core.PaneId: String]
     let shown: [Core.PaneId]
-    let unread: Int
+    /// None with the notifications off, and so no bell.
+    let unread: Int?
     let keys: Keys
     let stopped: [String]
     /// Where the row lit was last drawn, which its menu goes beside.
@@ -85,7 +86,7 @@ struct SidebarView: View {
             HStack(spacing: 14) {
                 WindowDrag()
                 HealthLight(stopped: stopped) { act(.run("health")) }
-                bell
+                if let unread { bell(unread) }
                 icon("plus", "New tab") { act(.run("new-claude-tab")) }
                     .overlay(alignment: .bottom) { KeyChip(key: keys.newTab).offset(y: 14) }
             }
@@ -119,7 +120,7 @@ struct SidebarView: View {
         .background(look.side)
     }
 
-    private var bell: some View {
+    private func bell(_ unread: Int) -> some View {
         Button { act(.run("notifications")) } label: {
             HStack(spacing: 4) {
                 Image(systemName: "bell").font(.system(size: 13)).foregroundStyle(look.quiet)

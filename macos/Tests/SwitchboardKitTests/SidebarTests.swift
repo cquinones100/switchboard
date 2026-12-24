@@ -103,6 +103,15 @@ final class SidebarTests: XCTestCase {
         sidebar.reveal(3)
         XCTAssertEqual(sidebar.folded, [])
         XCTAssertTrue(sidebar.rows.contains(.tab(3)))
+        // One just opened is listed a moment after it is gone to.
+        sidebar.fold("working")
+        sidebar.reveal(9)
+        XCTAssertEqual(sidebar.folded, ["working"])
+        sidebar.hold(try parts([tab(1, "planning", in: "working"), tab(9, "new", in: "working")]), front: 9)
+        XCTAssertEqual(sidebar.folded, [])
+        sidebar.fold("working")
+        sidebar.hold(try usual(), front: 1)
+        XCTAssertEqual(sidebar.folded, ["working"], "once")
     }
 
     func testFindATabFiltersByName() throws {
