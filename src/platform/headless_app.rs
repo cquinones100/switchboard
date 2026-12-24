@@ -22,15 +22,17 @@
 //! two of one identifier by which it listed first, so an update to yours
 //! could leave the copy first and links opening in it. The copy is taken off
 //! that list once it runs (`HeadlessApp`'s drop), which leaves it running,
-//! and a new copy several times in the minute after it is made, since macOS lists it only some
-//! seconds after its first run has started, by when the view that started it
-//! may have closed (so a process of its own does it, `platform::macos`).
+//! and several times over the minute after, since macOS lists it on every
+//! run, some seconds after it starts, by when whatever started it may have
+//! closed (so a process of its own does it, `unlist_app_for_a_minute`).
 //!
 //! On Linux a program is run by its path alone, so it is run as it is.
 
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use crate::mux::procinfo;
 
@@ -51,9 +53,7 @@ impl HeadlessApp {
             Some(copied) => {
                 // From now rather than once its Chrome has ended, since a
                 // view closed while it draws ends without waiting for it.
-                if copied.new {
-                    super::os::unlist_app_for_a_minute(&copied.app);
-                }
+                unlist_for_a_minute(&copied.app);
                 HeadlessApp {
                     program: copied.program.clone(),
                     copy: Some(copied),
@@ -95,11 +95,21 @@ impl Drop for HeadlessApp {
     }
 }
 
-/// A copy of an app, the program in it, and whether it was made just now.
+/// A copy of an app, and the program in it.
 struct Copied {
     app: PathBuf,
     program: PathBuf,
-    new: bool,
+}
+
+/// Has the copy taken off macOS's list over the next minute, by a process
+/// this one's others share while it has most of the minute left.
+fn unlist_for_a_minute(app: &Path) {
+    static BEGAN: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut began = BEGAN.lock().unwrap_or_else(|e| e.into_inner());
+    if began.is_none_or(|b| b.elapsed() > Duration::from_secs(20)) {
+        super::os::unlist_app_for_a_minute(app);
+        *began = Some(Instant::now());
+    }
 }
 
 /// Where the copies are kept: in your cache, and a unit test's in the
@@ -148,7 +158,6 @@ fn copy_in(dir: &Path, program: &Path) -> Option<Copied> {
     let copied = Copied {
         program: copy.join(&inside),
         app: copy,
-        new: false,
     };
     if copied.program.is_file() {
         return Some(copied);
@@ -171,10 +180,7 @@ fn copy_in(dir: &Path, program: &Path) -> Option<Copied> {
     if made {
         remove_unused(dir, &key);
     }
-    Some(Copied {
-        new: made,
-        ..copied
-    })
+    Some(copied)
 }
 
 /// What the folder of a copy being made starts with, its maker's pid after.
@@ -274,7 +280,7 @@ mod tests {
         let link = chrome.0.join("Linked.app");
         std::os::unix::fs::symlink(chrome.app(), &link).unwrap();
         let program = link.join("Contents/MacOS/Some Chrome");
-        let Some(Copied { app, program, .. }) = copy_in(&chrome.copies(), &program) else {
+        let Some(Copied { app, program }) = copy_in(&chrome.copies(), &program) else {
             assert!(!cfg!(target_os = "macos"));
             return;
         };
