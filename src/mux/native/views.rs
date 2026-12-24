@@ -348,7 +348,8 @@ impl Server {
     }
 
     /// Closes the view a client has in this pane's place, so the pane shows
-    /// again; whether there was one.
+    /// again; whether there was one. For whatever a client asks to see that
+    /// is open already, which going to its pane alone would leave hidden.
     pub(crate) fn uncover(&mut self, id: ClientId, pane: PaneId) -> bool {
         let tab = self.tab_before(id).filter(|_| self.is_hidden(id, pane));
         tab.is_some_and(|tab| self.close_app_view(id, tab, None))

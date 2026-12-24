@@ -748,6 +748,7 @@ impl Extras {
             ctx.press(pane, paste);
         }
         ctx.select_tab(&model.session, tab);
+        ctx.uncover(client, pane);
         ctx.focus_pane(pane);
         // A tab in another session brings this client there, as going to
         // a tab from mission control does.

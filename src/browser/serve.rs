@@ -184,6 +184,7 @@ fn new_browser(ctx: &mut dyn Ctx, client: ClientId) {
         return;
     };
     if let Some(view) = open_in(ctx, tab) {
+        ctx.uncover(client, view);
         ctx.focus_pane(view);
         return;
     }
@@ -422,6 +423,9 @@ pub fn open(
             crate::mux::native::tell_page_again(c, tab);
         }
         if opening == Opening::ByYou {
+            if let Some(client) = client {
+                ctx.uncover(client, old);
+            }
             ctx.focus_pane(old);
         }
         return Ok(old);

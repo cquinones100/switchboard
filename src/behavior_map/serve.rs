@@ -111,6 +111,9 @@ pub fn open(
             mark(ctx, old);
         }
         if opening == Opening::ByYou {
+            if let Some(client) = client {
+                ctx.uncover(client, old);
+            }
             ctx.focus_pane(old);
         }
         return Ok(());

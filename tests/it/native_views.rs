@@ -31,7 +31,10 @@ const PR: &str = "acme/widgets#41";
 /// A server with the PR's tab in front of an app of its own, its lone pane
 /// at most `width` wide, and that pane.
 fn on_the_pr(fake: &Fake, width: &str) -> (TestServer, NativeClient, String) {
-    let server = server(fake, json!({ "lone_pane_width": width }));
+    let server = server(
+        fake,
+        json!({ "lone_pane_width": width, "behavior_map": true }),
+    );
     let work = widgets(&server);
     let mut app = NativeClient::attach(&server, 240, 36);
     app.wait_text("$");
@@ -409,4 +412,21 @@ fn m_d_brings_back_the_diff_under_the_apps_view() {
     app.wait("it closed", is_closed);
     let after = wait_until(&server, "the diff", &|p| diff(p).is_some());
     assert_eq!(diff(&after), diff(&panes));
+}
+
+#[test]
+fn the_behavior_map_asked_for_again_comes_out_from_under_the_apps_view() {
+    let fake = github(true);
+    let (server, mut app, _) = on_the_pr(&fake, "off");
+    server.ok(&["press", "behavior-map"]);
+    wait_until(&server, "the map", &|p| {
+        p.iter().any(|p| marked(p, "@behavior_map"))
+    });
+    app.send(key("M-v"));
+    app.wait("the PR over it", is_open);
+    server.ok(&["press", "behavior-map"]);
+    app.wait("it closed", is_closed);
+    wait_until(&server, "the map", &|p| {
+        p.iter().any(|p| marked(p, "@behavior_map"))
+    });
 }
