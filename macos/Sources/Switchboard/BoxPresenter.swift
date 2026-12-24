@@ -59,6 +59,9 @@ final class BoxPresenter {
     /// Whether a box has the window's keys and its mouse.
     var isBlocking: Bool { !shown.isEmpty }
 
+    /// Whether what is typed goes on past every box, to what is under them.
+    var passesKeys: Bool { shown.allSatisfy(\.passesKeys) }
+
     /// The box on top, when it leaves the keys to the window it is in.
     private var typedInto: ComposingBox? {
         switch shown.last.flatMap({ holders[$0.id] }) {
@@ -87,10 +90,7 @@ final class BoxPresenter {
     func show(_ boxes: Boxes?) {
         let theme = painter().theme
         shown = (boxes?.shown ?? []).filter { box in
-            guard box.window == name else { return false }
-            if case .looks = box.what { return false }
-            if case .cells(let cells) = box.what, cells.seat != nil { return false }
-            return box.what != .other
+            box.window == name && !box.isAmongPanes && box.what != .other
         }
         // One sheet shows at a time, and the box on top has the keys: a
         // question under another box comes back once that has closed.

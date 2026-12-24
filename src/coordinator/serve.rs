@@ -642,6 +642,14 @@ impl Coordinator {
         }
     }
 
+    /// Gives it the keys back, where it still shows.
+    pub(crate) fn focus(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        if let Some(shown) = self.shown.get_mut(&client) {
+            shown.focused = true;
+            redraw(ctx);
+        }
+    }
+
     /// Takes the keys from it, as a picture chosen beside the pane does.
     pub(crate) fn unfocus(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
         if let Some(shown) = self.shown.get_mut(&client)

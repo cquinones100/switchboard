@@ -57,7 +57,7 @@ final class Actions {
 
     var inFront = InFront() { didSet { if inFront != oldValue { look() } } }
     /// Whether the workspace's window has the keys, or what is up over it:
-    /// over mission control's, its tab isn't looked at.
+    /// under mission control, its tab isn't looked at.
     var isWorkspaceInFront = false { didSet { if isWorkspaceInFront != oldValue { look() } } }
     var commands: [Command] = [] { didSet { updatePalette() } }
 

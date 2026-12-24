@@ -9,7 +9,9 @@ use crate::common::frontend::TestFrontend;
 use crate::common::{self, TestServer};
 #[cfg(feature = "net")]
 use crate::mission::all_settings;
-use crate::mission::{ask_where_to_send_held, slack_connector, slack_with, slack_with_a_message};
+use crate::mission::{
+    ask_where_to_send_held, slack_connector, slack_saying, slack_with, slack_with_a_message,
+};
 use crate::native::NativeClient;
 use crate::tabs::git;
 use switchboard::mission::described::{Act, Entry, Mission};
@@ -414,9 +416,14 @@ fn a_client_that_draws_the_views_is_told_which_to_open_and_says_what_it_shows() 
     native.wait("the view again", |c| c.opened.len() == 3);
     assert_eq!(native.opened[2], left);
 
-    // A tab's key goes to the tab, closing it.
+    // A tab's key goes to the tab, closing it, and says so of the one it was
+    // over, so the app's sidebar has the keys no more.
+    native.gone_to.clear();
     key(&mut native, "M-1");
     native.wait("it closed", |c| c.closed == 2);
+    native.wait("the tab gone to", |c| !c.gone_to.is_empty());
+    assert_eq!(native.gone_to[0].tab, native.tab.unwrap());
+    assert_eq!(native.gone_to[0].pane, None);
     native.type_text("echo typed''-again\n");
     native.wait_text("typed-again");
 }
@@ -445,6 +452,35 @@ fn a_command_run_over_a_view_the_client_draws_reads_it_or_closes_it() {
     native.run("search-everything");
     native.wait_text("Search");
     assert_eq!(native.closed, 1);
+}
+
+/// The tab a view names, gone to from it, has the keys though it was in
+/// front: the app is told of it, and its sidebar lets them go.
+#[test]
+fn a_command_going_from_a_view_to_the_tab_in_front_names_it() {
+    let server = slack_saying("channel", false, "a question for tab 1");
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    native.run("mission-slack");
+    native.wait("its window on Slack", |c| c.opened.len() == 1);
+    native.settle();
+    native.gone_to.clear();
+    // It names none until Slack's messages have been read.
+    let deadline = common::deadline(Duration::from_secs(10));
+    loop {
+        native.run("go-to-mentioned-tab");
+        native.wait("what it says", |c| !c.boxes.shown.is_empty());
+        if !format!("{:?}", native.boxes.shown).contains("No tabs named") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the message never came");
+        key(&mut native, "Escape");
+        native.wait("no box", |c| c.boxes.shown.is_empty());
+    }
+    native.wait("the tab gone to", |c| {
+        c.closed == 1 && !c.gone_to.is_empty()
+    });
+    assert_eq!(native.gone_to[0].tab, native.tab.unwrap());
 }
 
 /// What the app's Tabs menu runs for the next tab that needs you.

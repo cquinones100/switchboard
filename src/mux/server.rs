@@ -3523,7 +3523,7 @@ impl Server {
         // A key typed in a box over mission control (the Slack reply box's)
         // changes the box alone, so mission control stands rather than
         // building every view again on each key.
-        let (parsed, held) = match self.overlay_input(id, parsed) {
+        let (parsed, held) = match self.boxes_or_own_view(id, parsed) {
             crate::ui::Handed::Left(parsed) => (parsed, false),
             crate::ui::Handed::Held(parsed) => (parsed, true),
             crate::ui::Handed::Took { only_itself } => {
@@ -3651,13 +3651,7 @@ impl Server {
                 self.page_claude(id, &action);
                 return;
             }
-            #[cfg(feature = "coordinator")]
-            self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.action(ctx, id, &action));
-            if let Action::SelectTab(n) = action {
-                self.select_tab_key(id, n);
-                return;
-            }
-            self.act(id, action);
+            self.act_on_key(id, action);
             return;
         }
         // Nor one a native client's own view has no use for.

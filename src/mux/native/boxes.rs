@@ -59,7 +59,8 @@ pub struct Told {
 /// A box a client is sent, before its pictures are.
 enum Held {
     Said(What),
-    Drawn(Box<Frame>, Rect, Option<Seat>),
+    /// With its place among the panes, and whether it passes keys on.
+    Drawn(Box<Frame>, Rect, Option<Seat>, bool),
     /// The pictures of a tab, asked for from a pane of it that holds them.
     Panel(crate::ui::pictures::Panel, TabId, Option<PaneId>),
 }
@@ -104,7 +105,7 @@ impl Server {
                 pane: None,
                 has_keys: coordinator.focused(id),
             };
-            let drawn = Held::Drawn(Box::new(frame), area, Some(seat));
+            let drawn = Held::Drawn(Box::new(frame), area, Some(seat), false);
             held.push((COORDINATOR, Window::Main, None, drawn));
         }
         let Some(c) = self.clients.get_mut(&id) else {
@@ -155,7 +156,8 @@ impl Server {
                         pane: Some(p.pane),
                         has_keys: p.focused,
                     });
-                    Held::Drawn(Box::new(frame), area, seat)
+                    let passes = layer.overlay.lets_through() || layer.overlay.kind() == "tip";
+                    Held::Drawn(Box::new(frame), area, seat, passes)
                 };
                 held.push((layer.id, window, layer.about.clone(), what));
             }
@@ -165,10 +167,11 @@ impl Server {
         for (box_id, window, about, what) in held {
             let what = match what {
                 Held::Said(what) => what,
-                Held::Drawn(frame, area, seat) => {
+                Held::Drawn(frame, area, seat, passes_keys) => {
                     cut.insert(box_id, (area.x, area.y));
                     What::Cells(Cells {
                         seat,
+                        passes_keys,
                         ..self.cells_of(id, *frame, area, &mut keys)
                     })
                 }
@@ -280,6 +283,7 @@ impl Server {
             }),
             pictures,
             seat: None,
+            passes_keys: false,
         }
     }
 

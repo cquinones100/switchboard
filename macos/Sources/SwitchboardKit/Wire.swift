@@ -340,7 +340,7 @@ public enum FromServer: Equatable {
     case boxes(Boxes)
     /// Mission control, `nil` once it has closed.
     case mission(Mission?)
-    /// Mission control was asked for: the app opens its own window on a view.
+    /// Mission control was asked for: the app opens its own on a view.
     case openView(Viewing)
     case closeViews
     case notice(Notice)

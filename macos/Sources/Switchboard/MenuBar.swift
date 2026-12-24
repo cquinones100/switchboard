@@ -8,13 +8,17 @@ import SwitchboardKit
 ///
 /// A command every Mac app has a key for (`Command.macs`) has that one, its
 /// own written after its name. ⌘W closes the tab while the workspace has the
-/// keys, and the window in front while another does or no server runs.
+/// keys, mission control while that is over it, and the window in front while
+/// another does or no server runs.
 final class MenuBar: NSObject {
     let menu = NSMenu()
     /// Runs a command, by its name.
     var run: (String) -> Void = { _ in }
     /// Opens the app's palette.
     var openPalette: () -> Void = {}
+    /// Closes what ⌘W closes before the window in front; whether there was
+    /// any.
+    var closeView: () -> Bool = { false }
     /// The bar is opening.
     var opening: () -> Void = {}
 
@@ -31,11 +35,11 @@ final class MenuBar: NSObject {
     private var commands: [Command] = []
     private var shown = CommandMenus([])
     private var keys: KeyTable?
-    /// Whether the workspace's window has the keys, so ⌘W is its tab's.
+    /// Whether the workspace has the keys, so ⌘W is its tab's.
     var isWorkspaceInFront = false {
         didSet { if isWorkspaceInFront != oldValue { shareCloseKey() } }
     }
-    private let close = MenuBar.item("Close", #selector(NSWindow.performClose(_:)), "w")
+    private let close = MenuBar.item("Close", #selector(chooseClose), "w")
     private let closeWindow = MenuBar.item("Close Window", #selector(NSWindow.performClose(_:)), "w")
     private var closeTab: NSMenuItem?
     private let palette = MenuBar.item("Command Palette…", #selector(choosePalette))
@@ -64,7 +68,7 @@ final class MenuBar: NSObject {
             help,
         ]
         closeWindow.keyEquivalentModifierMask = [.command, .shift]
-        palette.target = self
+        (palette.target, close.target) = (self, self)
         palette.allowsAutomaticKeyEquivalentLocalization = false
         let hideOthers = Self.item(
             "Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h")
@@ -179,6 +183,10 @@ final class MenuBar: NSObject {
 
     @objc private func choosePalette() { openPalette() }
 
+    @objc private func chooseClose(_ sender: NSMenuItem) {
+        if !closeView() { NSApp.sendAction(#selector(NSWindow.performClose(_:)), to: nil, from: sender) }
+    }
+
     private static func item(_ title: String, _ action: Selector, _ key: String = "") -> NSMenuItem {
         NSMenuItem(title: title, action: action, keyEquivalent: key)
     }
@@ -193,8 +201,9 @@ final class MenuBar: NSObject {
 
 extension MenuBar: NSMenuItemValidation {
     /// Asked of the commands in the app's menu, whose other items macOS
-    /// enables, and of the palette, which needs a server.
+    /// enables, of Close, and of the palette, which needs a server.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item === close { return true }
         if item === palette { return keys != nil }
         return shown.app.first { $0.name == item.representedObject as? String }?.hidden == false
     }

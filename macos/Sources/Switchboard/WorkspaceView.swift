@@ -62,7 +62,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     /// app again when the page has no use for it.
     private var leadGivenToPage: NSEvent?
     /// What was typed of a tab's number that could go on.
-    private var tabDigits: (digits: String, until: Date)?
+    private var tabDigits: (digits: String, typed: Date)?
     /// The key being typed is one of the two, which nothing in the window
     /// takes.
     private var isTheServers = false
@@ -87,7 +87,14 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     /// The boxes with a place among the panes: the coordinator, a picture
     /// over the pane of its note.
     private var seated: [(id: UInt64, seat: Seat, view: CellsView)] = []
-    private var boxes: BoxPresenter?
+    private(set) var boxes: BoxPresenter?
+    /// Mission control while it is open, over all but the boxes: what is under
+    /// it goes on out of sight.
+    private var cover: NSView?
+    /// What had the window's keys as it opened.
+    private weak var hadKeys: NSView?
+    /// What was typed in it, when it is a field, and what of it was selected.
+    private var halfTyped: (text: String, selected: NSRange)?
     /// The app's own views of the tabs' PRs and tickets.
     private(set) lazy var work = WorkViews(
         over: self, typing: typing, pictures: pictures,
@@ -144,7 +151,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         ) { [weak self] event in
             guard let self else { return event }
             takeFlags(event)
-            if event.type == .flagsChanged { return event }
+            if event.type == .flagsChanged || cover != nil { return event }
             leaveSeated(event)
             work.sees(event)
             return pdfTakes(event) || pageTakes(event) ? nil : event
@@ -325,6 +332,48 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         forgetComposed()
         pictures.clear()
         show(nil)
+    }
+
+    // MARK: Mission control over it
+
+    /// Puts a view over all of it but the boxes, and gives it the keys.
+    func cover(with view: NSView) {
+        if cover == nil {
+            commitComposed()
+            let had = window?.firstResponder
+            let editor = (had as? NSTextView).flatMap { $0.isFieldEditor ? $0 : nil }
+            let edited = editor?.delegate as? NSTextField
+            hadKeys = edited ?? had as? NSView
+            halfTyped = edited == nil ? nil : editor.map { ($0.string, $0.selectedRange()) }
+        }
+        cover = view
+        view.frame = bounds
+        view.autoresizingMask = [.width, .height]
+        addSubview(view, positioned: .above, relativeTo: listEdge)
+        window?.makeFirstResponder(view)
+        arrange()
+    }
+
+    /// Takes it off, and gives the keys back to what had them, unless they
+    /// have since gone to another pane.
+    func uncover() {
+        guard let view = cover else { return }
+        let (had, typed, page) = (hadKeys, halfTyped, pageWithKeys)
+        (cover, hadKeys, halfTyped) = (nil, nil, nil)
+        view.removeFromSuperview()
+        arrange()
+        guard pageWithKeys == page else { return }
+        if let had, had.isDescendant(of: self), !had.isHiddenOrHasHiddenAncestor {
+            // A page's address, once left, shows as where the page is.
+            let field = had as? NSTextField
+            if let field, let typed { field.stringValue = typed.text }
+            window?.makeFirstResponder(had)
+            if let typed { field?.currentEditor()?.selectedRange = typed.selected }
+        } else if let its = page.flatMap({ panes[$0]?.page }) {
+            its.takeKeys()
+        } else {
+            window?.makeFirstResponder(self)
+        }
     }
 
     // MARK: What only this window does
@@ -557,12 +606,12 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             dividers.append(view)
             addSubview(view, positioned: .below, relativeTo: sidebarView)
         }
-        for (view, gap) in zip(dividers, gaps) { (view.frame, view.isAcross) = (gap.rect, gap.isAcross) }
+        for (view, gap) in zip(dividers, gaps) { (view.frame, view.isAcross, view.isHidden) = (gap.rect, gap.isAcross, cover != nil) }
         goToSought()
         placeLooks(looksPlace)
         // A pane it covers goes on out of sight.
-        for (pane, view) in panes { view.isHidden = workPlace != nil && places[pane] == workPlace }
-        work.place(workPlace, in: front, hasKeys: isOnWork, look: look)
+        for (pane, view) in panes { view.isHidden = cover != nil || (workPlace != nil && places[pane] == workPlace) }
+        work.place(cover == nil ? workPlace : nil, in: front, hasKeys: isOnWork, look: look)
         work.sayStands()
         placeSeated(places)
         drawAround()
@@ -714,8 +763,9 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
 
     private func drawAround() {
         let width = listWidth
-        sidebarView.isHidden = !isSidebarOn
-        listEdge.isHidden = !isSidebarOn
+        sidebarView.isHidden = !isSidebarOn || cover != nil
+        listEdge.isHidden = sidebarView.isHidden
+        header.isHidden = cover != nil
         sidebarView.frame = NSRect(x: 0, y: 0, width: width, height: bounds.height)
         listEdge.frame = NSRect(x: width - 3, y: 0, width: 6, height: bounds.height)
         header.frame = NSRect(x: width, y: 0, width: max(0, bounds.width - width), height: TabHeader.height)
@@ -899,6 +949,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             // Over the panes, under the boxes.
             if view.superview == nil { addSubview(view, positioned: .below, relativeTo: sidebarView) }
             view.frame = place
+            view.isHidden = cover != nil
         }
     }
 
@@ -909,6 +960,15 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             boxes?.isBlocking != true, let its = withKeys, its.seat.pane == nil,
             !its.view.frame.contains(convert(event.locationInWindow, from: nil))
         else { return }
+        outside.send(.act(box: its.id, .close))
+    }
+
+    /// Gives the keys back to the panes from the sidebar and what is beside
+    /// them, for a tab gone to.
+    func leaveBeside() {
+        sidebar.leave()
+        changed()
+        guard let its = seated.last(where: { $0.seat.hasKeys && $0.seat.pane == nil }) else { return }
         outside.send(.act(box: its.id, .close))
     }
 
@@ -929,6 +989,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             looksView = view
         }
         view.frame = place
+        view.isHidden = cover != nil
         view.show(
             LooksView(
                 looks: looks.held, pictures: pictures, scroller: pdfScroller,
@@ -962,6 +1023,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     /// Gives a page the keys as its pane gets them, and takes them back as
     /// another does.
     private func keepKeys() {
+        if cover != nil { return }
         let page = withKeys == nil && !isOnWork ? on?.pane.flatMap { pane in panes[pane]?.page.map { (pane, $0) } } : nil
         // A page closed with the keys leaves them to no view.
         if page == nil, window?.firstResponder === window { window?.makeFirstResponder(self) }
@@ -1013,9 +1075,12 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         return isWorkspaces
     }
 
-    /// The next digit of a tab's number, while the server waits for one.
-    private func tabsDigit(_ press: KeyMap.Press, _ event: NSEvent) -> Key? {
-        guard press == .text, let until = tabDigits?.until, until > .now,
+    /// The next digit of a tab's number, while the server waits for one:
+    /// it couldn't come back to the page after.
+    func tabsDigit(_ press: KeyMap.Press, _ event: NSEvent) -> Key? {
+        var wait = 0.5
+        if case .text(let set) = client?.parts.settings["tab_digit_delay"], let set = Double(set) { wait = set / 1000 }
+        guard press == .text, let last = tabDigits?.typed, last > .now - wait,
             let key = KeyMap.keys(typing: event.characters ?? "").first,
             case .char(let scalar) = key.code, "0"..."9" ~= scalar
         else { return nil }
@@ -1036,7 +1101,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
 
     // MARK: The panes' screens
 
-    var hasKeys: Bool { window?.isKeyWindow == true || boxes?.owns(NSApp.keyWindow) == true }
+    var hasKeys: Bool { cover == nil && (window?.isKeyWindow == true || boxes?.owns(NSApp.keyWindow) == true) }
 
     func pressed(_ pane: Core.PaneId) {
         commitComposed()
@@ -1141,11 +1206,15 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         grid.settle()
     }
 
+    /// Longer than the longest the server waits for a digit: one it has as it
+    /// waits no more goes on to the pane.
+    private static let longestWait = 1.2
+
     /// Whether a key is a digit of a tab's number after its first, which the
     /// server waits for while an open tab's could still grow
     /// (src/mux/tab_digits.rs).
     private func isTabs(_ key: Key?, after wasLed: Bool) -> Bool {
-        let before = tabDigits.flatMap { $0.until > .now ? $0.digits : nil }
+        let before = tabDigits.flatMap { $0.typed > .now - Self.longestWait ? $0.digits : nil }
         tabDigits = nil
         guard let key else { return false }
         var digits = keys?.tab(key).map(String.init)
@@ -1154,10 +1223,14 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         }
         guard let digits else { return false }
         let grows = client?.inOrder.contains { String($0.number).hasPrefix(digits) && String($0.number) != digits }
-        // Longer than the longest the server waits.
-        if grows == true { tabDigits = (digits, .now + 1.2) }
+        if grows == true { tabDigits = (digits, .now) }
         return before != nil && key.mods == Mods()
     }
+
+    /// A key goes to the server from mission control over it, or a page: the
+    /// first digit of a tab's number may close the one, and leaves the keys
+    /// with the other, for the next.
+    func willSend(_ key: Key) { _ = isTabs(key, after: false) }
 
     override func takes(_ key: Key) -> Bool {
         if boxes?.isBlocking == true || withKeys != nil || isTheServers { return false }
@@ -1209,7 +1282,8 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     @objc func copy(_ sender: Any?) { if !isOnWork { focused?.grid.copySelection() } }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        switch item.action {
+        if cover != nil { return false }
+        return switch item.action {
         case #selector(paste): NSPasteboard.general.string(forType: .string) != nil
         case #selector(cut): typing.isEasy()
         case #selector(copy(_:)): !isOnWork && focused?.grid.hasSelection == true

@@ -88,7 +88,7 @@ final class ActionsTests: XCTestCase {
         let server = try startServer()
         var connection: Connection?
         var sent: [ToServer] = []
-        var mission: MissionControlWindow?
+        var mission: MissionControlPresenter?
         var front = Actions.InFront()
         let actions = Actions(
             Actions.Outside(
@@ -101,11 +101,13 @@ final class ActionsTests: XCTestCase {
                 }, drew: { _, _ in }, go: { _, _ in }))
         let kept = try XCTUnwrap(UserDefaults(suiteName: home.lastPathComponent))
         defer { kept.removePersistentDomain(forName: home.lastPathComponent) }
-        let window = MissionControlWindow(
-            MissionControlWindow.Outside(
+        let workspace = WorkspaceView(pictures: Pictures(), defaults: kept)
+        stage.contentView = workspace
+        let window = MissionControlPresenter(
+            MissionControlPresenter.Outside(
                 send: { sent.append($0) }, on: { On(tab: 1, pane: nil) }, actions: actions, keys: { nil },
-                showWorkspace: {}, openLink: { _ in }),
-            pictures: Pictures(), in: stage, kept: kept)
+                openLink: { _ in }, changed: {}),
+            pictures: Pictures(), over: workspace, kept: kept)
         mission = window
         connection = Connection(
             to: server, size: GridSize(cols: 90, rows: 24, xpixel: 1440, ypixel: 840), home: home,

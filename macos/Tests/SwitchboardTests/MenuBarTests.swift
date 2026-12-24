@@ -75,6 +75,17 @@ final class MenuBarTests: XCTestCase {
         XCTAssertEqual(try shown(bar, "Tabs"), tabs)
         bar.show([], keys: nil)
         XCTAssertEqual(try shown(bar, "Window")[1], "Close | ⌘w")
+        var closed = 0
+        bar.closeView = {
+            closed += 1
+            return true
+        }
+        let window = try XCTUnwrap(bar.menu.item(withTitle: "Window")?.submenu)
+        window.update()
+        let close = window.indexOfItem(withTitle: "Close")
+        XCTAssertEqual(window.item(at: close)?.isEnabled, true)
+        window.performActionForItem(at: close)
+        XCTAssertEqual(closed, 1, "mission control goes before the window")
     }
 
     func testWithCmdABindingKeepsItsKey() throws {
