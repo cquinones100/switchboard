@@ -1553,6 +1553,58 @@ const was = { who: "claude", text: "Ready.", at: 1, offset: 10 };
     );
 }
 
+/// Work done on the computer is waited for past a minute while its stream
+/// lives, and a look isn't; the reminder's sheet says why it has no times;
+/// skipped without Node.
+#[test]
+fn work_on_the_computer_is_waited_for_and_a_look_that_fails_says_so() {
+    let script = [CHANNEL_PAGE, COMPUTER, LOADED, r##"
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const minutes = [];
+const later = ctx.setTimeout;
+ctx.setTimeout = (f, ms) => (ms === 60000 ? minutes.push(f) : later(f, ms));
+const minute = () => minutes.splice(0).forEach((f) => f());
+(async () => {
+  vm.runInContext(`state.me = { paired: true, computer: "mac" }; listen();`, ctx);
+  tell([{ pane: "%5", index: 2, name: "phone", state: "idle" }]);
+  computer.answer = () => null;
+  ctx.heard = [];
+  vm.runInContext(`
+    runAction("priority", { type: "item", view: "autopilot", item: "1" }).then((o) => heard.push(o.say), (e) => heard.push(e.message));
+    askFor({ type: "offers", on: { type: "nothing" } }).then(() => heard.push("offers"), (e) => heard.push(e.message));
+  `, ctx);
+  await wait(5);
+  minute();
+  await wait(5);
+  console.log("a minute=" + ctx.heard.splice(0).join("|") + " waits=" + minutes.length);
+  heard({ messages: [{ type: "outcome", request: vm.runInContext("[...line.waiting.keys()][0]", ctx), outcome: done("High now.") }] });
+  await wait(5);
+  console.log("two=" + ctx.heard.join("|"));
+  document.body = new Node("body");
+  vm.runInContext("state.reminders = true; state.remindTimes = []; remindSheet('5')", ctx);
+  await wait(5);
+  minute();
+  await wait(5);
+  console.log("times=" + document.body.querySelector(".refused").textContent);
+  process.exit(0);
+})();
+"##]
+    .concat();
+    let Some(stdout) = run_app_js(&script) else {
+        return;
+    };
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "a minute=Lost the computer before it answered. waits=1",
+            "two=High now.",
+            "times=Lost the computer before it answered.",
+        ],
+        "{stdout}"
+    );
+}
+
 /// The app started while the computer's server is down says so, and opens
 /// the tab it was started for once its tabs come; skipped without Node.
 #[test]

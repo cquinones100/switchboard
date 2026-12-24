@@ -785,7 +785,7 @@ const conversationOf = (pane) => holding.conversations[pane] || null;
 // each thing the app says.
 let line = null;
 let asked = 0; // numbers what is asked, each its own
-const ANSWER_MS = 60000; // how long an answer is waited for
+const ANSWER_MS = 60000; // how long an answer is waited for, something done longer while its stream lives
 
 const PLAIN = { type: "nothing" };
 const onPane = (n) => ({ type: "pane", pane: Number(n) });
@@ -868,8 +868,14 @@ async function say(message, again) {
   const on = await streamNamed();
   const number = ++asked;
   const answered = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => lost(on, number), ANSWER_MS);
-    on.waiting.set(number, { resolve, reject, timer });
+    const one = { resolve, reject, timer: null };
+    // Work done on the computer answers as it ends, however long it takes.
+    const isWork = message.type !== "ask";
+    const wait = () => {
+      one.timer = setTimeout(() => (isWork && line === on && state.live ? wait() : lost(on, number)), ANSWER_MS);
+    };
+    wait();
+    on.waiting.set(number, one);
   });
   answered.catch(() => {});
   try {
@@ -1996,7 +2002,7 @@ async function stopTab(n) {
 // affirmative choice is, sets it, a typed time over a chosen one; a time the
 // computer can't read is answered under the field and the sheet stays open.
 // On a tab with a reminder it is Change the reminder, its note filled in.
-function remindSheet(n) {
+async function remindSheet(n) {
   const tab = state.tabs.find((t) => number(t) === n);
   if (!tab) return closeMenu();
   // A sheet over the rows, as the tab's is, so its row stays under the veil.
@@ -2054,10 +2060,13 @@ function remindSheet(n) {
   layer(box);
   // The clock times as they are now, in place of those last asked.
   const wereOffered = JSON.stringify(offered);
-  readRemindTimes(n).then(
-    () => JSON.stringify(state.remindTimes) !== wereOffered && betweenTouches(() => offer(state.remindTimes)),
-    () => {},
-  );
+  try {
+    await readRemindTimes(n);
+    if (JSON.stringify(state.remindTimes) !== wereOffered) betweenTouches(() => offer(state.remindTimes));
+  } catch (e) {
+    // With none to choose, why; one can still be typed.
+    if (!offered.length) betweenTouches(() => (refused.textContent = String(e.message || e)));
+  }
 }
 
 async function readRemindTimes(n) {
