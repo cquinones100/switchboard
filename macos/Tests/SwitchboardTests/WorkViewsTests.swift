@@ -55,7 +55,7 @@ final class WorkViewsTests: XCTestCase {
                 tag: 2,
                 payload: Data(
                     """
-                    {"Native":{"Keys":{"meta":"option","kept":[],"bound":[],"palette":{"key":null,"written":""},
+                    {"Native":{"Keys":{"meta":"option","kept":[],"bound":[],"edges":[],"palette":{"key":null,"written":""},
                     "plain":[{"code":{"Char":"w"},"mods":{"shift":false,"alt":false,"ctrl":true}}],
                     "starts":[{"code":{"Char":"w"},"mods":{"shift":false,"alt":false,"ctrl":true}}]}}}
                     """.utf8)))

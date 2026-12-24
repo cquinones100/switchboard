@@ -703,11 +703,7 @@ pub trait Ctx {
     /// it).
     fn notes_show(&mut self, tab: crate::mux::TabId);
     /// The palette, with what the app in front answered (`front`).
-    fn open_palette_with(
-        &mut self,
-        client: crate::mux::server::ClientId,
-        front: Option<crate::ui::palette::Answered>,
-    );
+    fn open_palette_with(&mut self, client: ClientId, front: Option<crate::ui::palette::Answered>);
     /// The app in front of a native client answered for its menu bar.
     fn native_answered(
         &mut self,
@@ -720,11 +716,7 @@ pub trait Ctx {
     fn beside_done(&mut self, tab: crate::mux::TabId);
     /// `break_pane`, the new tab made current only with `select` (tmux's
     /// `break-pane -d` without it).
-    fn break_pane_to(
-        &mut self,
-        pane: crate::mux::PaneId,
-        select: bool,
-    ) -> anyhow::Result<crate::mux::TabId>;
+    fn break_pane_to(&mut self, pane: PaneId, select: bool) -> anyhow::Result<TabId>;
     /// The directory a pane is in, for a picker that offers it first.
     fn dir_of(&self, pane: crate::mux::PaneId) -> Option<std::path::PathBuf>;
     /// Draws again every client of a tab's session, whichever tab it shows:
