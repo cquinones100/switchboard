@@ -3634,9 +3634,10 @@ function composer() {
 // prompt, a dialog, an MCP server's form): read from `claude-screen` every
 // half second while it is open and never while it is closed, its width fitted
 // to the phone in a monospaced font, a pinch zooming it and a drag panning it,
-// the pane itself never resized. Over the keyboard, the keys a phone's lacks:
-// Esc, Ctrl, ↑ and ↓ always in sight, then Tab, Shift-Tab, ← , → and Enter,
-// which scroll sideways. Ctrl lights on a tap and goes with the next key
+// the pane itself never resized. The keys a phone's keyboard lacks, in two
+// rows over the field (Esc, Ctrl, Tab and Shift-Tab, then ←, ↑, ↓, → and
+// Enter), are hidden as it opens, and the keyboard button at the field's left
+// shows and hides them. Ctrl lights on a tap and goes with the next key
 // alone, a button or a letter typed, and a second tap puts it out. The field
 // types what is given into the pane as it is, without Enter. The server
 // refuses both once Claude has left the pane, and the view says why.
@@ -3648,7 +3649,7 @@ const SCREEN_WAIT_MS = 5000;
 let screenClock = 0;
 const SCREEN_MS = 500; // how often the open screen is read again
 const SCREEN_ZOOM_MOST = 4;
-let screenShown = null; // { n, index, box, pan, term, error, ctrl, ctrlLit, field, timer, reading, again, said, zoom, data, pinch }
+let screenShown = null; // { n, index, box, pan, term, error, keys, keysButton, ctrl, ctrlLit, field, timer, reading, again, said, zoom, data, pinch }
 
 // "Show the screen", a button of the channel's, while Settings offers it.
 function screenButton(tab) {
@@ -3689,9 +3690,10 @@ function openScreen(n) {
   const keys = el(
     "div",
     { class: "keys" },
-    el("div", { class: "kept" }, key("Esc", "Escape", "Escape"), ctrl, key("↑", "Up", "Up"), key("↓", "Down", "Down")),
-    el("div", { class: "scrolling" }, key("Tab", "Tab"), key("⇧Tab", "BTab", "Shift-Tab"), key("←", "Left", "Left"), key("→", "Right", "Right"), key("Enter", "Enter")),
+    el("div", { class: "key-row" }, key("Esc", "Escape", "Escape"), ctrl, key("Tab", "Tab"), key("⇧Tab", "BTab", "Shift-Tab")),
+    el("div", { class: "key-row" }, key("←", "Left", "Left"), key("↑", "Up", "Up"), key("↓", "Down", "Down"), key("→", "Right", "Right"), key("Enter", "Enter")),
   );
+  const keysButton = el("button", { class: "icon keys-button", onclick: () => showKeys(screenShown.keys.hidden) });
   const field = el("input", {
     type: "text",
     name: "typed",
@@ -3735,8 +3737,9 @@ function openScreen(n) {
     el("span", { class: "title" }, "Tab " + tab.index + " · " + (tab.name || "")),
     el("span", { class: "chip" }, "screen"),
   );
-  const box = el("div", { class: "screen term-screen" }, head, pan, error, el("div", { class: "term-keys" }, keys, el("div", { class: "composer" }, field, typeIt)));
-  screenShown = { n, index: tab.index, box, pan, term, error, ctrl, ctrlLit: false, field, timer: null, reading: false, again: false, said: "", zoom: 1, data: null, pinch: null };
+  const box = el("div", { class: "screen term-screen" }, head, pan, error, el("div", { class: "term-keys" }, keys, el("div", { class: "composer" }, keysButton, field, typeIt)));
+  screenShown = { n, index: tab.index, box, pan, term, error, keys, keysButton, ctrl, ctrlLit: false, field, timer: null, reading: false, again: false, said: "", zoom: 1, data: null, pinch: null };
+  showKeys(false);
   givenBack(n);
   pinchable(pan);
   document.body.append(box);
@@ -3753,6 +3756,20 @@ function closeScreen() {
   screenShown = null;
   // A reload held while it was open comes now.
   setTimeout(reloadIfFree, 0);
+}
+
+// The keys shown over the field or hidden, the end of the screen kept in view
+// when it was. Ctrl goes out with them, since nothing would show it lit.
+function showKeys(on) {
+  if (!screenShown) return;
+  const { pan, keys, keysButton } = screenShown;
+  const atEnd = isAtEnd(pan, pan.clientHeight);
+  if (!on) lightCtrl(false);
+  keys.hidden = !on;
+  keysButton.classList.toggle("lit", on);
+  keysButton.setAttribute("aria-expanded", String(on));
+  keysButton.setAttribute("aria-label", on ? "Hide the keys" : "Show the keys");
+  if (atEnd) pan.scrollTop = pan.scrollHeight;
 }
 
 function lightCtrl(on) {

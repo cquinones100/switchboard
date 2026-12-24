@@ -925,16 +925,32 @@ body.refused p { color: var(--dim); }
   padding: 10px var(--s4);
 }
 .term-keys input::placeholder { color: var(--faint); }
-.keys { display: flex; gap: var(--s1); padding: var(--s2) var(--s2) 0; }
-.keys .kept, .keys .scrolling { display: flex; gap: var(--s1); }
-.keys .kept { flex: none; }
-.keys .scrolling { flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.keys .scrolling::-webkit-scrollbar { display: none; }
+/* The button at the field's left that shows the keys, its keyboard drawn in
+   the button's own color. */
+.keys-button::before {
+  content: "";
+  width: 24px;
+  height: 24px;
+  background: currentColor;
+  --keyboard: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Crect x='2' y='5' width='20' height='14' rx='2.5'/%3E%3Cpath d='M6 9.5h.01M10 9.5h.01M14 9.5h.01M18 9.5h.01M6 14.5h.01M10 14.5h4M18 14.5h.01'/%3E%3C/svg%3E");
+  -webkit-mask: var(--keyboard) center / contain no-repeat;
+  mask: var(--keyboard) center / contain no-repeat;
+}
+.keys { display: flex; flex-direction: column; gap: var(--s1); padding: var(--s2) var(--s2) 0; }
+.keys[hidden] { display: none; }
+.key-row { display: flex; flex: 1; gap: var(--s1); }
+/* On its side a phone has the width for one row, and over its keyboard not
+   the height for two. */
+@media (orientation: landscape) and (min-width: 560px) {
+  .keys { flex-direction: row; }
+  .key-row:first-child { flex-grow: 4; }
+  .key-row:last-child { flex-grow: 5; }
+}
 .key {
-  flex: none;
+  flex: 1 1 0;
   min-width: var(--tap);
   min-height: var(--tap);
-  padding: 0 var(--s3);
+  padding: 0;
   border-radius: var(--round);
   background: var(--raised);
   font-size: var(--read);

@@ -6627,9 +6627,11 @@ fn the_phone_reads_a_claude_panes_screen_and_presses_keys_in_it() {
 /// The screen view (assets/phone/app.js's `openScreen`), run in Node over a
 /// page of its own: a tab waiting with no prompt the app can read offers
 /// "Show the screen" in its channel and its ⋯ menu; the view draws the
-/// screen in its colors with the cursor, its arrows press ↑, Ctrl lit then
-/// `c` typed presses Ctrl-C and puts Ctrl out, the field types its words
-/// without Enter, and ‹ closes it and stops reading; with Settings'
+/// screen in its colors with the cursor, its keys hidden until the keyboard
+/// button shows them, its arrows press ↑, Ctrl lit then `c` typed presses
+/// Ctrl-C and puts Ctrl out, as hiding the keys does, the keys stay as they
+/// are pressed and the end of the screen stays in view as they show and hide
+/// when it was, the field types its words without Enter, and ‹ closes it and stops reading; with Settings'
 /// `phone_screen` off neither the button nor the option shows; skipped
 /// without Node.
 #[test]
@@ -6673,9 +6675,23 @@ const out = [];
   const rows = view.querySelectorAll(".term .term-row");
   out.push("rows=" + rows.length + " first=" + rows[0].textContent + " " + JSON.stringify(rows[0].children[0].style) + " " + rows[0].children[0].className);
   out.push("cursor=" + rows[1].children.map((c) => c.textContent + ":" + JSON.stringify(c.style)).join("|"));
+  const keys = view.querySelector(".keys");
+  const keysButton = view.querySelector("button.keys-button");
+  const pan = view.querySelector(".term-pan");
+  const looks = () => [keys.hidden ? "hidden" : "shown", keysButton["aria-label"], keysButton["aria-expanded"], keysButton.classList.has("lit")].join(",");
+  out.push("keys=" + looks());
+  pan.scrollTop = 900;
+  keysButton.click();
+  out.push("keys=" + looks() + " kept at end=" + (pan.scrollTop >= 900));
+  out.push("rows=" + keys.children.map((r) => r.children.map((k) => k.textContent).join(" ")).join(" / "));
+  pan.scrollTop = 300;
+  const ctrl = button("Ctrl");
+  ctrl.click();
+  keysButton.click();
+  out.push("keys=" + looks() + " ctrl=" + ctrl.classList.has("lit") + " scroll=" + pan.scrollTop);
+  keysButton.click();
   button("↑").click();
   await tick();
-  const ctrl = button("Ctrl");
   ctrl.click();
   out.push("lit=" + ctrl.classList.has("lit"));
   const field = view.querySelector("input");
@@ -6687,8 +6703,12 @@ const out = [];
   view.querySelector("button.send").click();
   await tick();
   out.push("posted=" + posted.join(" | "));
+  out.push("after keys=" + looks());
   button("‹").click();
   out.push("closed=" + !document.body.querySelector(".term-screen"));
+  button("Show the screen").click();
+  out.push("again hidden=" + document.body.querySelector(".term-screen .keys").hidden);
+  button("‹").click();
   update(false);
   out.push("off card=" + !button("Show the screen"));
   app.querySelector(".head button.tab-menu").click();
@@ -6711,10 +6731,16 @@ const out = [];
             "open=true reads=1",
             r##"rows=2 first=hi {"color":"#ff0000"} t-b"##,
             r##"cursor=ab:{}| :{"color":"var(--term-bg)","background":"var(--term-fg)"}"##,
+            "keys=hidden,Show the keys,false,false",
+            "keys=shown,Hide the keys,true,true kept at end=true",
+            "rows=Esc Ctrl Tab ⇧Tab / ← ↑ ↓ → Enter",
+            "keys=hidden,Show the keys,false,false ctrl=false scroll=300",
             "lit=true",
             "after=false field=\"\"",
             r#"posted=/api/tabs/5/keys {"keys":["Up"]} | /api/tabs/5/keys {"keys":["C-c"]} | /api/tabs/5/keys {"text":"2"}"#,
+            "after keys=shown,Hide the keys,true,true",
             "closed=true",
+            "again hidden=true",
             "off card=true",
             "off menu=true",
         ],
