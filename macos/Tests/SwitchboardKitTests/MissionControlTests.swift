@@ -227,6 +227,21 @@ final class MissionControlTests: XCTestCase {
         XCTAssertEqual(press("?", in: &control), .keys)
     }
 
+    func testTheSectionsOfATerminalsBoardsAreGoneBetweenSideways() throws {
+        var control = MissionControl()
+        let two = [("One", [item("a", "First"), item("b", "Second")]), ("Two", [item("c", "Third")])]
+        let views = ["prs", "calendar"].map { view($0, under: "Code", groups: two) }
+        control.hold(try parts(views, listed: ["prs", "calendar"]))
+        control.show("prs")
+        press("jl", in: &control)
+        XCTAssertEqual(chosen(control), "Third")
+        press("h", in: &control)
+        XCTAssertEqual(chosen(control), "First")
+        control.show("calendar")
+        press("l", in: &control)
+        XCTAssertEqual(chosen(control), "First")
+    }
+
     func testWhatIsChosenStaysAsItsViewChanges() throws {
         var control = try control()
         control.show("inbox")

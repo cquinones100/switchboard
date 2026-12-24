@@ -11,6 +11,10 @@ public struct MissionControl: Equatable {
     /// The boards what is chosen is read beside, whose items no filter hides.
     private static let boards: Set<Core.ViewId> = ["prs", "tickets"]
 
+    /// The views a terminal draws as columns, whose sections `h` and `l` go
+    /// between as they do there.
+    private static let columned: Set<Core.ViewId> = [tabs, "prs", "tickets", "autopilot", "settings", "keys"]
+
     /// What has the keys; Tab goes round them in this order.
     public enum Focus: Int, CaseIterable {
         case views, filter, list, beside, menu
@@ -565,7 +569,7 @@ public struct MissionControl: Equatable {
     }
 
     private mutating func sideways(_ by: Int) {
-        guard focus == .list, isBoard(front), let now = chosen(in: front),
+        guard focus == .list, Self.columned.contains(front), let now = chosen(in: front),
             let at = column(by: 0)?.rows.firstIndex(where: { $0.id == now.id }), let next = column(by: by)
         else { return }
         choose(next.rows[min(at, next.rows.count - 1)].id, in: front)
