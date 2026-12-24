@@ -203,22 +203,4 @@ final class DeskTests: XCTestCase {
         next.go(to: 1)
         XCTAssertEqual(next.arrangement?.panes, [2], "the pane closed since is gone")
     }
-
-    func testTheListOfTabsGoesByItsKeys() throws {
-        let tabs = [try tab(1, [1]), try tab(2, [5, 6])]
-        var list = TabList()
-        list.hold(tabs, front: 2)
-        XCTAssertEqual(list.rows, [.tab(1), .tab(2), .pane(5, of: 2), .pane(6, of: 2)])
-        XCTAssertEqual(list.press(Key(.char("j"))), .notIts)
-        list.takeKeys(at: 2)
-        XCTAssertEqual(list.press(Key(.char("j"))), .moved)
-        XCTAssertEqual(list.on, On(tab: 2, pane: 5))
-        XCTAssertEqual(list.press(Key(.char("x"))), .takeOff(5))
-        XCTAssertEqual(list.press(Key(.named("Enter"))), .go(2, 5))
-        list.hold(tabs, front: 1)
-        XCTAssertEqual(list.chosen, .tab(2), "the nearest row left")
-        XCTAssertEqual(list.press(Key(.char("k"))), .moved)
-        XCTAssertEqual(list.press(Key(.named("Enter"))), .go(1, nil))
-        XCTAssertEqual(list.press(Key(.named("Esc"))), .leave)
-    }
 }

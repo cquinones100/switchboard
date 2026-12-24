@@ -9,12 +9,26 @@ public struct OptionsMenu: Equatable {
             case action(Core.Offer, on: Core.Target)
             case goTo(Core.TabId)
             case nextNeedy, several, settings
+            /// Answers what a Claude asks, by an option's number.
+            case answer(Core.PromptId, Int)
         }
 
         public let words: String
+        /// More on it, under the words.
+        public let detail: String
         public let does: Does
+        /// The key that runs it, in the Mac's marks, or an answer's number.
+        public let key: String
+        /// Why it can't be done now.
+        public let whyNot: String?
+        public var isAnswer: Bool { if case .answer = does { true } else { false } }
 
-        public init(_ words: String, _ does: Does) { (self.words, self.does) = (words, does) }
+        public init(
+            _ words: String, _ does: Does, detail: String = "", key: String = "", whyNot: String? = nil
+        ) {
+            (self.words, self.does, self.detail, self.key) = (words, does, detail, key)
+            self.whyNot = whyNot
+        }
 
         /// What is offered of a thing now, those it doesn't allow left out.
         public static func offered(_ offers: [Core.Offer], on target: Core.Target) -> [Option] {
@@ -25,6 +39,12 @@ public struct OptionsMenu: Equatable {
     public enum Outcome: Equatable { case close, take(Option) }
 
     public let title: String
+    /// More of it, under the title, and what is said of that.
+    public let detail: String
+    public let note: String
+    /// Whether a number picks by the place in the list, rather than what has
+    /// it as its key.
+    public let isNumbered: Bool
     /// None until the server has said.
     public private(set) var options: [Option]?
     public private(set) var filter: TypedLine?
@@ -33,7 +53,13 @@ public struct OptionsMenu: Equatable {
     /// Return came before the options: it takes the first.
     private var takesFirst = false
 
-    public init(_ title: String) { self.title = title }
+    public init(_ title: String) {
+        (self.title, detail, note, isNumbered) = (title, "", "", true)
+    }
+
+    init(_ title: String, detail: String, note: String) {
+        (self.title, self.detail, self.note, isNumbered) = (title, detail, note, false)
+    }
 
     public var shown: [Option] {
         let terms = (filter?.text ?? "").lowercased().split(whereSeparator: \.isWhitespace)
@@ -48,6 +74,12 @@ public struct OptionsMenu: Equatable {
         self.options = options
         return takesFirst ? options.first.map(Outcome.take) : nil
     }
+
+    /// Its options so far, one of them chosen.
+    public mutating func start(_ options: [Option], choosing at: Int) { (self.options, self.at) = (options, at) }
+
+    /// The rest of them, after those.
+    public mutating func add(_ options: [Option]) { self.options = (self.options ?? []) + options }
 
     public mutating func light(_ at: Int) { self.at = at }
 
@@ -78,8 +110,9 @@ public struct OptionsMenu: Equatable {
         case Key(.named("Esc")), Key(.char("q")), Key(.char("w"), Mods(alt: true)): return .close
         case Key(.char("c"), Mods(ctrl: true)): return .close
         default:
-            guard key.mods == Mods(), case .char(let scalar) = key.code,
-                let number = Int(String(Character(scalar))), shown.indices.contains(number - 1)
+            guard key.mods == Mods(), case .char(let scalar) = key.code else { return nil }
+            if !isNumbered { return shown.first { $0.key == String(Character(scalar)) }.map(Outcome.take) }
+            guard let number = Int(String(Character(scalar))), shown.indices.contains(number - 1)
             else { return nil }
             return .take(shown[number - 1])
         }

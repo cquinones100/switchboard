@@ -1094,8 +1094,9 @@ impl Server {
                 .diagrams
                 .not_drawn(crate::status::theme::light()),
             notice_counts: Self::notice_history_on().then(|| {
+                let kept = self.part::<Notices>().kept();
                 super::history::counts(
-                    &self.part::<Notices>().history.newest_first(),
+                    &kept.iter().map(|e| &**e).collect::<Vec<_>>(),
                     util::local_now().date(),
                     &jiff::tz::TimeZone::system(),
                 )
@@ -1287,14 +1288,15 @@ impl Server {
     }
 
     /// What needs you in a view: its items, headings left out, whose state
-    /// is `Attention`, in its order. The phone's list of views counts them
-    /// and marks a view as the first of them.
+    /// is `Attention`, or in the Notifications view those unread, in its
+    /// order. The phone's list of views and the macOS app's bell count them.
     pub(crate) fn needing_you(view: &View) -> Vec<&Item> {
-        view.data
-            .items
-            .iter()
-            .filter(|i| !views::is_header(i) && i.state == crate::items::State::Attention)
-            .collect()
+        let needs = |i: &Item| match view.id {
+            super::notifications_view::ID => super::history::unread(i),
+            _ => i.state == crate::items::State::Attention,
+        };
+        let items = view.data.items.iter();
+        items.filter(|i| !views::is_header(i) && needs(i)).collect()
     }
 
     /// Every view after the tabs, each only while its setting is on (the

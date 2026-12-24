@@ -6,7 +6,7 @@ import SwitchboardKit
 /// one in front, and that tab's panes as the app has them arranged, each
 /// drawn from its own screen. It keeps the keys for all of them, so what is
 /// typed goes to the server with the tab and the pane it is for, but for what
-/// only this window has: the list of tabs, a prompt's card and copy mode.
+/// only this window has: the sidebar, a prompt's card and copy mode.
 final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, PaneHost {
     /// What the app does for it.
     struct Outside {
@@ -18,6 +18,10 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         var openPalette: () -> Void = {}
         /// Opens the menu of what can be done to the tab in front.
         var openMenu: (NSView) -> Void = { _ in }
+        /// Opens the menu of a tab in the sidebar, on going to it or not, at a
+        /// place on the screen.
+        var openTabMenu: (Core.TabId, Bool, NSPoint?) -> Void = { _, _, _ in }
+        var say: (String) -> Void = { _ in }
         /// What the window has in front changed.
         var looks: (Actions.InFront) -> Void = { _ in }
         /// The server first knows what the window has in front.
@@ -35,7 +39,12 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     let pasteboard: NSPasteboard
     private var desk: Desk
     private var kept: Desk.Kept
-    private var list = TabList()
+    private(set) var sidebar: Sidebar
+    /// Settings' `sidebar`, as the server last said it.
+    private(set) var isSidebarOn = true
+    /// What `M-S` last asked of the setting, which goes until the server's
+    /// settings, sent a moment later, have it.
+    private var sidebarAsked: (isOn: Bool, ask: UUID)?
     private var panes: [Core.PaneId: PaneView] = [:]
     /// Each pane's page, kept as its tab goes behind.
     private var pages: [Core.PaneId: PageView] = [:]
@@ -64,7 +73,9 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     /// What the health light names.
     private var stopped: [String] = []
 
-    private let listView = NSHostingView(rootView: AnyView(EmptyView()))
+    private lazy var sidebarView = KeyView(typing: typing, takesKeys: false)
+    /// Where the sidebar's row lit is.
+    private let litRow = Caret()
     private let header = NSHostingView(rootView: AnyView(EmptyView()))
     private let listEdge = DividerView()
 
@@ -93,7 +104,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     /// What had the keys when last looked, for a page to be given them once.
     private var pageWithKeys: Core.PaneId?
 
-    private static let deskKey = "desk", widthKey = "tabsWidth", hiddenKey = "tabsHidden"
+    private static let deskKey = "desk", widthKey = "tabsWidth", foldedKey = "tabsFolded"
     private static let usualWidth = 268.0
     private static let widths = 180.0...480.0
     private let defaults: UserDefaults
@@ -105,6 +116,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         kept = defaults.data(forKey: Self.deskKey)
             .flatMap { try? JSONDecoder().decode(Desk.Kept.self, from: $0) } ?? Desk().kept
         desk = Desk(kept)
+        sidebar = Sidebar(folded: Set(defaults.stringArray(forKey: Self.foldedKey) ?? []))
         painter = CellPainter(font: FontChoice.current, scale: 2, theme: .dark)
         super.init(frame: .zero)
         typing = Typing(
@@ -113,12 +125,12 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             on: { [weak self] in self?.on })
         wantsLayer = true
         clipsToBounds = true
-        for view in [listView, header] {
-            view.sizingOptions = []
-            // They go under the title bar.
-            view.safeAreaRegions = []
-            addSubview(view)
-        }
+        sidebarView.fills()
+        header.sizingOptions = []
+        // It goes under the title bar.
+        header.safeAreaRegions = []
+        addSubview(sidebarView)
+        addSubview(header)
         listEdge.moved = { [weak self] in self?.widen(by: $0) }
         listEdge.doubleClicked = { [weak self] in self?.setWidth(Self.usualWidth) }
         addSubview(listEdge)
@@ -158,7 +170,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
 
     /// The tab in front and the pane typed in: none while the tabs have the
     /// keys.
-    var on: On? { desk.on.map { list.chosen == nil ? $0 : On(tab: $0.tab, pane: nil) } }
+    var on: On? { desk.on.map { !sidebar.hasKeys ? $0 : On(tab: $0.tab, pane: nil) } }
 
     /// The app's own view by the pane in front.
     private var workHere: AppView? {
@@ -166,7 +178,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     }
     private var workBeside: AppView? { workHere.flatMap { $0.covers ? nil : $0 } }
     /// Whether what is typed goes to it.
-    private var isOnWork: Bool { workHere?.keys == true && list.chosen == nil && withKeys == nil }
+    private var isOnWork: Bool { workHere?.keys == true && !sidebar.hasKeys && withKeys == nil }
 
     private func give(workKeys: Bool) { desk.front.map { work.give(keys: workKeys, in: $0) } }
 
@@ -179,7 +191,8 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             tell()
             work.serverIsNew()
         case .go(let tab, let pane):
-            list.leave()
+            sidebar.leave()
+            sidebar.reveal(tab)
             desk.go(to: tab, pane)
             changed()
         case .show(let tab, let pane, let place):
@@ -189,7 +202,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         case .perform(let name): perform(name)
         case .view(let tab, let view):
             work.show(view, in: tab)
-            if view?.keys == true, tab == desk.front { list.leave() }
+            if view?.keys == true, tab == desk.front { sidebar.leave() }
             changed()
         case .viewLeft(let tab):
             work.give(keys: false, in: tab)
@@ -236,7 +249,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             defaults.set(try? JSONEncoder().encode(kept), forKey: Self.deskKey)
         }
         // A client connecting again has yet to be told of any tab.
-        if let client, client.isReady { list.hold(client.inOrder, front: desk.front) }
+        if let client, client.isReady { hold(client.parts) }
         tell()
         // The ones a zoomed pane hides too, so they are there as they are back.
         client?.follow(arrangement?.panes ?? [])
@@ -245,6 +258,17 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             pagesTold = client
             pages.values.forEach { $0.sayAgain() }
         }
+    }
+
+    private func hold(_ parts: Core.Parts) {
+        if case .on(let isOn) = parts.settings[Self.setting] {
+            if sidebarAsked?.isOn == isOn { sidebarAsked = nil }
+            isSidebarOn = sidebarAsked?.isOn ?? isOn
+        }
+        if !isSidebarOn { sidebar.leave() }
+        sidebar.hold(parts, front: desk.front)
+        let folded = sidebar.folded.sorted()
+        if folded != defaults.stringArray(forKey: Self.foldedKey) ?? [] { defaults.set(folded, forKey: Self.foldedKey) }
     }
 
     /// Whether the server knows what is in front, and so takes what is chosen
@@ -293,7 +317,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         (sentSize, sentOn, sentFocus, pageWithKeys) = (nil, nil, nil, nil)
         (panes.values.map { $0 as NSView } + pages.values.map { $0 as NSView } + dividers).forEach { $0.removeFromSuperview() }
         (panes, away, pages, cards, gone, dividers) = ([:], [:], [:], [:], [:], [])
-        list = TabList()
+        (sidebar, sidebarAsked) = (Sidebar(folded: sidebar.folded), nil)
         work.clear()
         desk = Desk(kept)
         forgetComposed()
@@ -324,16 +348,19 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         if parts.first == "resize", parts.count == 3, let side = side(parts[1]), let cells = Int(parts[2]) {
             return resize(side, cells)
         }
-        // What the panes do takes the keys back from the list.
-        if ["next-pane", "last-pane", "zoom", "copy-mode", "tool-beside", "tool-alone"].contains(name) { list.leave() }
+        // What the panes do takes the keys back from the sidebar.
+        if ["next-pane", "last-pane", "zoom", "copy-mode", "tool-beside", "tool-alone"].contains(name) { sidebar.leave() }
         switch name {
         case "close-here", "toggle-pin", "copy-reply":
-            // With no row, the tab in front's pane isn't listed yet.
-            guard let row = list.on ?? (name == "close-here" ? nil : desk.on) else { return Beep.play() }
+            // A heading is no tab, and without the keys the tab in front's
+            // pane isn't listed yet.
+            let row = sidebar.hasKeys ? sidebar.on : name == "close-here" ? nil : desk.on
+            guard let row else { return Beep.play() }
             outside.send(.listed(name, on: row))
-        case "focus-sidebar" where list.chosen != nil:
-            list.leave()
+        case "focus-sidebar" where sidebar.hasKeys:
+            sidebar.leave()
             changed()
+        case "focus-sidebar" where !isSidebarOn, "sidebar-select" where !isSidebarOn: outside.say("The sidebar is off")
         case "next-pane":
             if workBeside?.keys == false { give(workKeys: true) } else {
                 desk.arrange { $0.focusNext() }
@@ -349,28 +376,46 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             changed()
             focused?.grid.startCopyMode()
         case "focus-sidebar", "sidebar-select":
-            isListHidden = false
-            list.takeKeys(at: desk.front)
+            sidebar.takeKeys()
             changed()
         case "toggle-sidebar":
-            isListHidden.toggle()
-            if isListHidden { list.leave() }
-            changed()
+            guard let client else { return Beep.play() }
+            turnSidebar(on: !isSidebarOn, client)
         case "sidebar-default-width": setWidth(Self.usualWidth)
-        case "default-width": list.chosen == nil ? arrange { $0.evenOut() } : setWidth(Self.usualWidth)
+        case "default-width": !sidebar.hasKeys ? arrange { $0.evenOut() } : setWidth(Self.usualWidth)
         case "tool-beside": arrange { $0.putBeside(true) }
         case "tool-alone": arrange { $0.putBeside(false) }
-        // The list shows every tab.
+        // The sidebar has no repository to go by.
         default: Beep.play()
         }
     }
 
-    /// To the pane on a side, coming round past an edge, the list being the
+    /// Changes the setting, the app's own sidebar at once.
+    private func turnSidebar(on isOn: Bool, _ client: CoreClient) {
+        let ask = UUID()
+        sidebarAsked = (isOn, ask)
+        hold(client.parts)
+        changed()
+        let settle = { [weak self, weak client] in
+            guard let self, let client, sidebarAsked?.ask == ask else { return }
+            sidebarAsked = nil
+            hold(client.parts)
+            changed()
+        }
+        client.run("set", on: .setting(Self.setting), given: ["value": [String(isOn)]]) { outcome in
+            // Its settings follow within a second or so; changed elsewhere
+            // since, they never have what was asked.
+            if case .refused = outcome { settle() } else { DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: settle) }
+            return false
+        }
+    }
+
+    /// To the pane on a side, coming round past an edge, the sidebar being the
     /// one left of them all.
     private func go(_ side: Arrangement.Side) {
-        if list.chosen != nil {
+        if sidebar.hasKeys {
             if side == .right {
-                list.leave()
+                sidebar.leave()
                 desk.arrange { [room] in $0.enterFromLeft(in: room) }
                 if workBeside != nil { give(workKeys: false) }
             }
@@ -380,8 +425,10 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             desk.arrange { $0.focus(pane) }
             // Its pane is on its left.
             if workBeside != nil { give(workKeys: side == .left) }
-        } else if side == .left || side == .right, !isListHidden, arrangement?.isZoomed != true {
-            list.takeKeys(at: desk.front)
+        } else if side == .left || side == .right, isSidebarOn, arrangement?.isZoomed != true {
+            sidebar.takeKeys()
+        } else if side == .left, !isSidebarOn {
+            return
         } else if let pane = arrangement?.wrapped(side, in: room) {
             desk.arrange { $0.focus(pane) }
             if workBeside != nil { give(workKeys: side == .left) }
@@ -393,7 +440,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
 
     private func resize(_ side: Arrangement.Side, _ cells: Int) {
         let metrics = painter.metrics
-        if list.chosen != nil {
+        if sidebar.hasKeys {
             let by = CGFloat(cells) * metrics.width
             if side == .left { widen(by: -by) }
             if side == .right { widen(by: by) }
@@ -404,29 +451,50 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         arrange { [room] in $0.resize(side, by: points, in: room) }
     }
 
-    private func does(_ what: TabList.Does) {
+    private func does(_ what: Sidebar.Does) {
         switch what {
         case .notIts, .moved: break
-        case .leave: list.leave()
+        case .leave: sidebar.leave()
         case .go(let tab, let pane):
-            list.leave()
+            sidebar.leave()
+            sidebar.reveal(tab)
             pane.map(work.reveal)
             desk.go(to: tab, pane)
         case .takeOff(let pane): desk.arrange { $0.takeOff(pane) }
-        case .menu(let tab): openMenu(of: tab)
+        case .menu(let tab, let toGo): outside.openTabMenu(tab, toGo, besideLitRow)
         }
         changed()
     }
 
-    // MARK: Its places
-
-    private var isListHidden: Bool {
-        get { defaults.bool(forKey: Self.hiddenKey) }
-        set { defaults.set(newValue, forKey: Self.hiddenKey) }
+    private func act(_ act: SidebarView.Act) {
+        switch act {
+        case .does(let what): return does(what)
+        case .menu(let tab):
+            // A right click leaves the keys to another window, over which the
+            // menu would open.
+            window?.makeKeyAndOrderFront(nil)
+            return outside.openTabMenu(tab, false, NSEvent.mouseLocation)
+        case .run(let command): return run(command)
+        case .fold(let group): sidebar.fold(group)
+        case .find:
+            commitComposed()
+            sidebar.find()
+        }
+        changed()
     }
 
+    /// On the screen, at the sidebar's edge, level with the row lit. SwiftUI
+    /// says where it drew that from its window's top left.
+    private var besideLitRow: NSPoint? {
+        window.map { $0.convertPoint(toScreen: NSPoint(x: listWidth + 6, y: $0.frame.height - litRow.rect.minY)) }
+    }
+
+    // MARK: Its places
+
+    private static let setting = "sidebar"
+
     private var listWidth: CGFloat {
-        if isListHidden { return 0 }
+        if !isSidebarOn { return 0 }
         let kept = defaults.double(forKey: Self.widthKey)
         return min(kept == 0 ? Self.usualWidth : kept, max(0, bounds.width - 240))
     }
@@ -484,7 +552,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             }
             view.doubleClicked = { [weak self] in self?.arrange { $0.evenOut() } }
             dividers.append(view)
-            addSubview(view, positioned: .below, relativeTo: listView)
+            addSubview(view, positioned: .below, relativeTo: sidebarView)
         }
         for (view, gap) in zip(dividers, gaps) { (view.frame, view.isAcross) = (gap.rect, gap.isAcross) }
         goToSought()
@@ -516,7 +584,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             let view = panes[pane] ?? away.removeValue(forKey: pane) ?? PaneView(pane: pane, host: self)
             if panes[pane] == nil {
                 panes[pane] = view
-                addSubview(view, positioned: .below, relativeTo: listView)
+                addSubview(view, positioned: .below, relativeTo: sidebarView)
                 if let grid = client?.grid(of: pane) { view.grid.take(grid, IndexSet()) }
                 view.grid.refresh()
             }
@@ -658,32 +726,35 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         return its.runsClaude ? "Claude" : its.page != nil ? "Page" : its.program.isEmpty ? "Terminal" : its.program
     }
 
+    private var unread: Int? {
+        if case .on(false) = client?.parts.settings["sidebar_notifications"] { return nil }
+        return client?.parts.views["notifications"]?.needsYou ?? 0
+    }
+
     private func drawAround() {
         let width = listWidth
-        listView.isHidden = isListHidden
-        listEdge.isHidden = isListHidden
-        listView.frame = NSRect(x: 0, y: 0, width: width, height: bounds.height)
+        sidebarView.isHidden = !isSidebarOn
+        listEdge.isHidden = !isSidebarOn
+        sidebarView.frame = NSRect(x: 0, y: 0, width: width, height: bounds.height)
         listEdge.frame = NSRect(x: width - 3, y: 0, width: 6, height: bounds.height)
         header.frame = NSRect(x: width, y: 0, width: max(0, bounds.width - width), height: TabHeader.height)
         let tabs = client?.inOrder ?? []
         let front = tabs.first { $0.id == desk.front }
         window?.title = front?.name ?? "Switchboard"
         let look = look
-        listView.rootView = AnyView(
-            TabListView(
-                list: list, tabs: tabs, front: desk.front,
+        sidebarView.show(
+            SidebarView(
+                sidebar: sidebar, isWindowKey: hasKeys, front: desk.front,
                 panes: Dictionary((front?.panes ?? []).map { ($0, name(of: $0)) }) { _, last in last },
                 shown: arrangement?.shown ?? [],
-                keys: Dictionary(tabs.map { ($0.number, tabKey($0.number)) }) { _, last in last },
-                notificationsKey: heldKey("notifications"), newTabKey: heldKey("new-claude-tab"),
-                missionKey: heldKey("mission-control"), stopped: stopped,
-                openHealth: { [weak self] in self?.run("health") },
-                does: { [weak self] in self?.does($0) },
-                openNotifications: { [weak self] in self?.run("notifications") },
-                newTab: { [weak self] in self?.run("new-claude-tab") },
-                openMission: { [weak self] in self?.run("mission-control") },
-                menu: { [weak self] in self?.openMenu(of: $0) }
-            ).environment(\.look, look))
+                unread: unread,
+                keys: SidebarView.Keys(
+                    tabs: Dictionary(tabs.map { ($0.number, tabKey($0.number)) }) { _, last in last }
+                        .filter { !$0.value.isEmpty },
+                    find: isMetaHeld || sidebar.hasKeys ? "/" : "", notifications: heldKey("notifications"),
+                    newTab: heldKey("new-claude-tab"), mission: heldKey("mission-control")),
+                stopped: stopped, lit: litRow, act: { [weak self] in self?.act($0) }),
+            look: look)
         header.rootView = AnyView(headerView(front).environment(\.look, look))
         let (focused, shown) = (on?.pane, arrangement?.shown ?? [])
         let areKeysBeside = withKeys.map { $0.seat.pane == nil } ?? isOnWork
@@ -692,9 +763,6 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             draw(card: pane, in: view)
         }
     }
-
-    /// The menu of a tab, as the sidebar's right click opens it.
-    private func openMenu(of tab: Core.TabId) { outside.send(.menu(tab: tab)) }
 
     private func tabKey(_ number: Int) -> String {
         guard let keys, keys.tabs.indices.contains(number - 1) else { return "" }
@@ -732,8 +800,8 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             ],
             listKey: heldKey("toggle-sidebar"),
             paletteKey: isMetaHeld ? keys?.palette.written ?? "" : "",
-            leading: isListHidden ? 72 : 0,
-            stopped: isListHidden ? stopped : [],
+            leading: isSidebarOn ? 0 : 72,
+            stopped: isSidebarOn ? [] : stopped,
             run: { [weak self] in self?.run($0) },
             openLink: { [weak self] in self?.outside.openLink($0, nil) },
             menu: { [weak self] in self?.outside.openMenu($0) },
@@ -860,15 +928,15 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         }.first
         let had = withKeys?.id
         seat(now?.shown ?? [])
-        // It took them from the list too.
-        if let taking = seated.last(where: \.seat.hasKeys), taking.seat.pane == nil, taking.id != had { list.leave() }
+        // It took them from the sidebar too.
+        if let taking = seated.last(where: \.seat.hasKeys), taking.seat.pane == nil, taking.id != had { sidebar.leave() }
         changed()
         boxes?.show(now)
     }
 
     /// The box with a place among the panes that has the keys.
     private var withKeys: (id: UInt64, seat: Seat, view: CellsView)? {
-        list.chosen == nil ? seated.last { $0.seat.hasKeys } : nil
+        !sidebar.hasKeys ? seated.last { $0.seat.hasKeys } : nil
     }
 
     private func seat(_ shown: [Box]) {
@@ -904,7 +972,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
                     height: min(wanted.height, whole.height))
             }
             // Over the panes, under the boxes.
-            if view.superview == nil { addSubview(view, positioned: .below, relativeTo: listView) }
+            if view.superview == nil { addSubview(view, positioned: .below, relativeTo: sidebarView) }
             view.frame = place
         }
     }
@@ -932,7 +1000,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             view.layer?.cornerRadius = 10
             view.layer?.masksToBounds = true
             // Over the panes, under the boxes.
-            addSubview(view, positioned: .below, relativeTo: listView)
+            addSubview(view, positioned: .below, relativeTo: sidebarView)
             looksView = view
         }
         view.frame = place
@@ -1010,7 +1078,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
 
     func pressed(_ pane: Core.PaneId) {
         commitComposed()
-        list.leave()
+        sidebar.leave()
         desk.arrange { $0.focus(pane) }
         if workBeside != nil { give(workKeys: false) }
         changed()
@@ -1061,6 +1129,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             work.isAppInFront = isInFront
         }
         panes.values.forEach { $0.grid.keysChanged() }
+        if sidebar.hasKeys { drawAround() }
     }
 
     // MARK: What is being composed
@@ -1074,6 +1143,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     override var composedRect: NSRect {
         if let inBox = boxes?.composedRect { return inBox }
         if let its = withKeys?.view { return convert(its.lentRect, from: its) }
+        if sidebar.filter != nil { return convert(sidebarView.lentRect, from: sidebarView) }
         if let card = cardTypedInto { return convert(card.lentRect, from: card) }
         if let inWork = work.composedRect { return inWork }
         guard let grid = focused?.grid else { return .zero }
@@ -1084,6 +1154,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         boxes?.compose(composed)
         let typedInto = boxes?.composedRect == nil ? withKeys?.id : nil
         for its in seated { its.view.lent = its.id == typedInto ? composed : "" }
+        sidebarView.lent = sidebar.filter != nil && boxes?.composedRect == nil ? composed : ""
         for view in panes.values { view.cardView?.lent = view.cardView === cardTypedInto ? composed : "" }
         work.compose(boxes?.composedRect == nil ? composed : "")
         focused?.grid.needsDisplay = true
@@ -1098,7 +1169,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         isLed = !wasLed && key.map { keys?.leads($0) == true } == true
         isTheServers = isTabs(key, after: wasLed) || wasLed || isLed
         if isTheServers || key.map({ keys?.isBound($0) == true }) == true { return }
-        guard list.chosen == nil, boxes?.isBlocking != true, withKeys == nil, !isOnWork, let grid = focused?.grid, grid.copyMode == nil
+        guard !sidebar.hasKeys, boxes?.isBlocking != true, withKeys == nil, !isOnWork, let grid = focused?.grid, grid.copyMode == nil
         else { return }
         grid.settle()
     }
@@ -1126,8 +1197,8 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         if scrollsPDF(key) { return true }
         // A chosen picture has the keys, and the `M-` ones are the server's.
         if looks?.held.chosen != nil || key.mods.alt { return false }
-        if list.chosen != nil {
-            let what = list.press(key)
+        if sidebar.hasKeys {
+            let what = sidebar.press(key)
             if what == .notIts { return false }
             does(what)
             return true
@@ -1143,7 +1214,11 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
 
     override func takes(pasted text: String) -> Bool {
         if boxes?.isBlocking == true || withKeys != nil || looks?.held.chosen != nil { return false }
-        if list.chosen != nil { return true }
+        if sidebar.hasKeys {
+            sidebar.paste(text.split(whereSeparator: \.isNewline).joined(separator: " "))
+            changed()
+            return true
+        }
         if isOnWork {
             work.paste(text)
             return true

@@ -66,6 +66,13 @@ final class Actions {
     private var asked: Set<Core.Target> = []
     private var paletteWatch: Any?
 
+    /// The menu of a tab in the sidebar.
+    private(set) lazy var tabMenu = TabMenuPanel(
+        TabMenuPanel.Outside(
+            window: outside.window, client: { [weak self] in self?.client }, commands: { [weak self] in self?.commands ?? [] },
+            take: { [weak self] in self?.take($0, on: $1) }, go: { [weak self] in self?.outside.go($0, nil) },
+            say: { [weak self] in self?.say($0, isWrong: true) }))
+
     /// A form, or the question asked first of those waiting: one sheet shows
     /// at a time.
     private(set) var form: (panel: KeyPanel, model: FormModel)?
@@ -105,6 +112,7 @@ final class Actions {
         (server, client, retry, started) = (nil, nil, nil, [])
         (inFront, commands) = (InFront(), [])
         closePalette()
+        tabMenu.close()
         closeForm()
         questions = []
         showQuestion()
@@ -130,7 +138,8 @@ final class Actions {
     private func ended(_ why: Connection.End) {
         started = client?.started ?? []
         client = nil
-        // Its questions went with it.
+        // Its questions went with it, and what a tab's menu has yet to list.
+        tabMenu.close()
         questions = []
         showQuestion()
         said.jobs = []
@@ -468,7 +477,9 @@ final class Actions {
             let given = offer.choices.mapValues { $0.prefix(1).map(\.value) }
             return client.run(offer.action, on: target, given: given)
         }
-        show(ActionForm(action, on: target, choices: offer.choices), for: nil)
+        var form = ActionForm(action, on: target, choices: offer.choices)
+        if case .tab(let tab) = target { form.start(remindedOf: client.tab(tab)?.reminder?.note) }
+        show(form, for: nil)
     }
 
     /// Says which of the server's commands runs, just before it does.
@@ -543,7 +554,7 @@ final class Actions {
         showQuestion()
     }
 
-    private static let notAnswering = "The server isn't answering. Try again in a moment."
+    static let notAnswering = "The server isn't answering. Try again in a moment."
 
     private func runForm() {
         guard let model = form?.model else { return }
@@ -653,6 +664,7 @@ final class Actions {
         }
         guard question == nil, form == nil, let next = questions.first else { return }
         closePalette()
+        tabMenu.close()
         let model = AskModel(next)
         let panel = KeyPanel(.sheet, AskView(model: model) { [weak self] in self?.answer($0) })
         panel.press = { [weak self] in self?.questionPress($0) ?? false }

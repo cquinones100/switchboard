@@ -155,7 +155,7 @@ extension Core {
 
     public enum ClaudeState: String, Codable { case waiting, done, working, background, idle }
 
-    public enum Badge: String, Codable {
+    public enum Badge: String, Codable, CaseIterable {
         case waiting, done, working, background, review, ci, queue, deploy, scheduled, monitor, idle
         case queued, merged, landing, failing, flagged, later, reminder, slot
     }

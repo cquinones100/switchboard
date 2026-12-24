@@ -35,10 +35,6 @@ const NATIVE: &[(&str, Covered)] = &[
         "FromNative.Open",
         Instead("the frontend's own tab in front, which `Looking` says"),
     ),
-    (
-        "FromNative.Menu",
-        Instead("a menu of the frontend's own, from `Wanted::Offers` for the tab"),
-    ),
     ("FromNative.Answer", Action("answer")),
     // `answer` with words instead, for a prompt that could be read.
     ("FromNative.Reply", Action("decline-and-say")),

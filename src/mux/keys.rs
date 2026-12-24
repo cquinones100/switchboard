@@ -630,7 +630,7 @@ impl Action {
                 "In the sidebar, the arrows or j and k move between tabs and Enter goes to one; pressed again, the focus goes back to the pane.".into()
             }
             Action::ToggleSidebar => {
-                "Flips Settings' sidebar setting, for every tab. A window narrower than 90 columns has none either way.".into()
+                "Flips Settings' sidebar setting, for every tab. A terminal narrower than 90 columns has none either way.".into()
             }
             #[cfg(feature = "coordinator")]
             Action::Coordinator => {

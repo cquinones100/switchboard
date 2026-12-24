@@ -10,6 +10,7 @@
 //! `<source>\t<id>` and its data its source's, with the history's own
 //! under `notice` (`sidebar`, `led_to`, `kind`).
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use serde_json::{Value, json};
@@ -246,6 +247,25 @@ fn date_of(ms: i64, tz: &jiff::tz::TimeZone) -> Option<jiff::civil::Date> {
         .map(|t| t.to_zoned(tz.clone()).date())
 }
 
+/// A notification as the sidebar has it now, given its source's list: one
+/// kept as shown that the source hasn't given since the server started (its
+/// meeting over by then, its source off) has gone.
+pub fn as_listed<'a>(e: &'a Entry, list: Option<&[Item]>) -> Cow<'a, Entry> {
+    let is_listed = || list.is_some_and(|items| items.iter().any(|i| i.id == e.id));
+    if e.sidebar != Sidebar::Shown || is_listed() {
+        return Cow::Borrowed(e);
+    }
+    let mut gone = e.clone();
+    gone.sidebar = Sidebar::Older;
+    Cow::Owned(gone)
+}
+
+/// Whether a row's notification waits to be read: the sidebar still shows
+/// it, or no history is kept, which lists only what the sidebar shows.
+pub fn unread(item: &Item) -> bool {
+    notice_of(item).is_none() || shown(item)
+}
+
 /// A notification as a folded source's heading counts it, by its id and
 /// time alone: its words and data are never drawn there, so they aren't
 /// copied.
@@ -308,6 +328,17 @@ mod tests {
 
     fn titles(rows: &[Item]) -> Vec<&str> {
         rows.iter().map(|r| r.title.as_str()).collect()
+    }
+
+    #[test]
+    fn one_its_source_no_longer_lists_is_not_unread() {
+        let meeting = entry("meeting", "a", NOW, Sidebar::Shown);
+        let listed = [Item::new("a", "")];
+        assert!(unread(&row_of(&as_listed(&meeting, Some(&listed)))));
+        assert!(!unread(&row_of(&as_listed(&meeting, Some(&[])))));
+        assert!(!unread(&row_of(&as_listed(&meeting, None))));
+        let read = entry("meeting", "a", NOW, Sidebar::Read);
+        assert_eq!(as_listed(&read, None).sidebar, Sidebar::Read);
     }
 
     #[test]

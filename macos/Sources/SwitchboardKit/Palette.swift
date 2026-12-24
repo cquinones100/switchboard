@@ -70,7 +70,6 @@ public struct Palette {
     /// What `run-in-app` is and needs (crates/protocol, `names::RUN_IN_APP`).
     public static let runInApp = "run-in-app"
     public static let commandNeed = "command"
-    static let remind = "remind"
 
     public private(set) var place: Place
     /// In the server's order: the front app's, then the rest, and the ones not
@@ -155,11 +154,7 @@ public struct Palette {
             !action.needs.isEmpty
         else { return nil }
         var form = ActionForm(action, on: on, choices: offer(name, on: on)?.choices ?? [:])
-        if name == Self.remind, let words = place.remindedOf {
-            for at in form.fields.indices where form.fields[at].need.takes == .words {
-                form.fields[at].typed = words
-            }
-        }
+        form.start(remindedOf: place.remindedOf)
         return form
     }
 

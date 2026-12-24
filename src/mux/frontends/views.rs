@@ -350,9 +350,16 @@ pub(crate) fn view_of(
         _ => None,
     };
     let needs_you = limits_near.unwrap_or(needing.len());
-    let first = needing.first().copied();
+    // The unread ones are of every state, and those read keep theirs.
+    let is_notifications = view.id == crate::mission::notifications_view::ID;
+    let attention = needing.iter().find(|i| i.state == State::Attention);
+    let first = attention
+        .filter(|_| is_notifications)
+        .or(needing.first())
+        .copied();
     let stands = groups.first().and_then(|(_, stands, _)| *stands);
-    let first = first.or_else(|| groups.first().and_then(|(_, _, g)| g.first().copied()));
+    let listed_first = groups.first().and_then(|(_, _, g)| g.first().copied());
+    let first = first.or(listed_first.filter(|_| !is_notifications));
     let mut places = 0..;
     is::View {
         id: wire::ViewId(view.key()),
@@ -684,6 +691,40 @@ mod tests {
         // The phone's keeps mission control's columns.
         let phones = view_of(Audience::Phone, &view, None, Vec::new(), &|_, _| Vec::new());
         assert_eq!(phones.groups[0].title, "Draft");
+    }
+
+    #[test]
+    fn the_notifications_that_need_you_are_the_unread() {
+        let row = |id: &str, state, sidebar: &str| {
+            Item::new(id, id)
+                .state(state)
+                .data(serde_json::json!({ "notice": { "sidebar": sidebar } }))
+        };
+        let items = vec![
+            row("new", State::Active, "shown"),
+            row("asks", State::Attention, "shown"),
+            row("read", State::Attention, "read"),
+            row("dismissed", State::Attention, "dismissed"),
+            row("older", State::Attention, "older"),
+        ];
+        let view = View {
+            id: crate::mission::notifications_view::ID,
+            title: "Notifications".into(),
+            data: crate::items::ViewData {
+                items,
+                ..Default::default()
+            },
+            loaded: true,
+        };
+        let sent =
+            |view: &View| view_of(Audience::Full, view, None, Vec::new(), &|_, _| Vec::new());
+        assert_eq!(sent(&view).needs_you, 2);
+        assert_eq!(sent(&view).state, is::ItemState::NeedsYou);
+        // Once those are read, none asks for you.
+        let mut read = view;
+        read.data.items.drain(..2);
+        assert_eq!(sent(&read).needs_you, 0);
+        assert_eq!(sent(&read).state, is::ItemState::Idle);
     }
 
     #[test]

@@ -1,0 +1,225 @@
+import XCTest
+
+@testable import SwitchboardKit
+
+/// The sidebar's list and a tab's menu, from parts as the server sends them.
+final class SidebarTests: XCTestCase {
+    private func tab(
+        _ id: Int, _ name: String, in group: String, at place: Int = 0, session: String = "main", panes: [Int]? = nil
+    ) -> String {
+        """
+        {"id":\(id),"number":\(id),"name":"\(name)","session":"\(session)","group":"\(group)","place":\(place),
+         "claude":"idle","badge":"idle","says":"","seen":true,"flagged":false,"panes":\(panes ?? [id * 10])}
+        """
+    }
+
+    private func prompt(
+        _ id: String, in pane: Int, _ question: String, words: Int? = nil, more: String = #""several":false,"more_in_pane":false"#
+    ) -> String {
+        let own = words.map { #","words":\#($0)"# } ?? ""
+        return """
+            {"id":"\(id)","pane":\(pane),"before_session":false,"question":"\(question)","options":[
+             {"number":1,"words":"Yes","detail":""},{"number":2,"words":"No","detail":"Stops"},
+             {"number":3,"words":"Type something","detail":""}],\(more),"steps":[],"answers":[]\(own)}
+            """
+    }
+
+    private func parts(_ tabs: [String], prompts: [String] = []) throws -> Core.Parts {
+        let groups = """
+            [{"key":"needs","name":"Needs you"},{"key":"working","name":"Working"},{"key":"idle","name":"Idle"}]
+            """
+        var parts = Core.Parts()
+        for part in [
+            #"{"type":"tabs","groups":\#(groups),"tabs":[\#(tabs.joined(separator: ","))]}"#,
+            #"{"type":"prompts","prompts":[\#(prompts.joined(separator: ","))]}"#,
+        ] {
+            parts.hold(try Core.decoder.decode(Core.Holds.self, from: Data(part.utf8)))
+        }
+        return parts
+    }
+
+    private func usual() throws -> Core.Parts {
+        try parts([
+            tab(1, "planning", in: "working", at: 1), tab(2, "note ids", in: "needs", panes: [5, 6]),
+            tab(3, "review", in: "working"), tab(4, "elsewhere", in: "idle", session: "other"),
+        ])
+    }
+
+    func testItListsTheTabsOfTheSessionInFrontInTheServersGroups() throws {
+        var sidebar = Sidebar()
+        sidebar.hold(try usual(), front: 1)
+        XCTAssertEqual(sidebar.sections.map(\.group.name), ["Needs you", "Working"], "none left empty")
+        XCTAssertEqual(sidebar.rows, [.group("needs"), .tab(2), .group("working"), .tab(3), .tab(1)])
+        sidebar.hold(try usual(), front: 2)
+        XCTAssertEqual(sidebar.rows.prefix(4), [.group("needs"), .tab(2), .pane(5, of: 2), .pane(6, of: 2)])
+        sidebar.hold(try usual(), front: 4)
+        XCTAssertEqual(sidebar.rows, [.group("idle"), .tab(4)])
+    }
+
+    func testItsKeysMoveGoAndOpenMenus() throws {
+        var sidebar = Sidebar()
+        sidebar.hold(try usual(), front: 2)
+        XCTAssertEqual(sidebar.press(Key(.char("j"))), .notIts)
+        sidebar.takeKeys()
+        XCTAssertEqual(sidebar.chosen, .tab(2))
+        XCTAssertEqual(sidebar.press(Key(.named("Enter"))), .menu(2, toGo: true))
+        XCTAssertEqual(sidebar.press(Key(.char("m"))), .menu(2, toGo: false))
+        XCTAssertEqual(sidebar.press(Key(.char("j"))), .moved)
+        XCTAssertEqual(sidebar.on, On(tab: 2, pane: 5))
+        XCTAssertEqual(sidebar.press(Key(.char("x"))), .takeOff(5))
+        XCTAssertEqual(sidebar.press(Key(.named("Enter"))), .go(2, 5))
+        sidebar.hold(try usual(), front: 1)
+        XCTAssertEqual(sidebar.chosen, .group("working"), "the nearest row left")
+        XCTAssertNil(sidebar.on)
+        XCTAssertEqual(sidebar.press(Key(.char("G"))), .moved)
+        XCTAssertEqual(sidebar.press(Key(.char("l"))), .go(1, nil))
+        XCTAssertEqual(sidebar.press(Key(.named("Right"))), .go(1, nil))
+        XCTAssertEqual(sidebar.press(Key(.named("Esc"))), .leave)
+        // A tab that moves to another group stays the one lit.
+        let moved = try parts([tab(1, "planning", in: "needs"), tab(3, "review", in: "working")])
+        sidebar.hold(moved, front: 3)
+        XCTAssertEqual(sidebar.chosen, .tab(1))
+        XCTAssertEqual(sidebar.rows, [.group("needs"), .tab(1), .group("working"), .tab(3)])
+        // As it does while its new group is yet to come.
+        let early = try parts([tab(1, "planning", in: "flagged"), tab(3, "review", in: "working")])
+        sidebar.hold(early, front: 3)
+        XCTAssertEqual(sidebar.chosen, .tab(1))
+    }
+
+    func testGroupsFoldAndATabGoneToUnfoldsItsOwn() throws {
+        var sidebar = Sidebar()
+        sidebar.hold(try usual(), front: 1)
+        sidebar.takeKeys()
+        XCTAssertEqual(sidebar.press(Key(.char("z"))), .moved)
+        XCTAssertEqual(sidebar.rows, [.group("needs"), .tab(2), .group("working")])
+        XCTAssertEqual(sidebar.chosen, .group("working"))
+        XCTAssertEqual(sidebar.press(Key(.char("l"))), .moved)
+        XCTAssertEqual(sidebar.chosen, .tab(3), "its first tab, which stays where it is")
+        sidebar.fold("working")
+        sidebar.leave()
+        sidebar.takeKeys()
+        XCTAssertEqual(sidebar.chosen, .group("working"), "which has the tab in front")
+        XCTAssertEqual(Sidebar(folded: sidebar.folded).folded, ["working"])
+        sidebar.reveal(3)
+        XCTAssertEqual(sidebar.folded, [])
+        XCTAssertTrue(sidebar.rows.contains(.tab(3)))
+        // One just opened is listed a moment after it is gone to.
+        sidebar.fold("working")
+        sidebar.reveal(9)
+        XCTAssertEqual(sidebar.folded, ["working"])
+        sidebar.hold(try parts([tab(1, "planning", in: "working"), tab(9, "new", in: "working")]), front: 9)
+        XCTAssertEqual(sidebar.folded, [])
+        sidebar.fold("working")
+        sidebar.hold(try usual(), front: 1)
+        XCTAssertEqual(sidebar.folded, ["working"], "once")
+    }
+
+    func testFindATabFiltersByName() throws {
+        var sidebar = Sidebar(folded: ["working"])
+        sidebar.hold(try usual(), front: 2)
+        sidebar.takeKeys()
+        for key in KeyMap.keys(typing: "/NN") { XCTAssertEqual(sidebar.press(key), .moved) }
+        XCTAssertEqual(sidebar.filter?.text, "NN")
+        XCTAssertEqual(sidebar.rows, [.tab(1)], "folded or not")
+        XCTAssertEqual(sidebar.press(Key(.named("Enter"))), .go(1, nil))
+        sidebar.fold("needs")
+        XCTAssertEqual(sidebar.folded, ["working"], "not out of sight")
+        XCTAssertEqual(sidebar.press(Key(.char("x"))), .moved)
+        XCTAssertEqual(sidebar.rows, [])
+        XCTAssertTrue(sidebar.hasKeys)
+        XCTAssertEqual(sidebar.press(Key(.named("Esc"))), .moved)
+        XCTAssertNil(sidebar.filter)
+        XCTAssertNotNil(sidebar.chosen)
+        sidebar.find()
+        sidebar.paste("rev")
+        XCTAssertEqual(sidebar.rows, [.tab(3)])
+        sidebar.leave()
+        XCTAssertEqual(sidebar.rows.first, .group("needs"), "every tab again")
+    }
+
+    func testATabsMenuAnswersWhatItsClaudeAsks() throws {
+        let parts = try parts(
+            [tab(1, "planning", in: "working"), tab(2, "note ids", in: "needs", panes: [5, 6])],
+            prompts: [
+                prompt("b", in: 6, "Second?"),
+                prompt("a", in: 5, "Claude wants to run a command\\ngit push origin", words: 3),
+            ])
+        let (quiet, asking) = (try XCTUnwrap(parts.tabs[1]), try XCTUnwrap(parts.tabs[2]))
+        XCTAssertNil(parts.prompt(of: quiet))
+        XCTAssertEqual(OptionsMenu(of: quiet, asking: nil).title, "1 planning")
+        XCTAssertEqual(OptionsMenu.first(of: quiet, asking: nil, keys: nil).map(\.does), [.goTo(1)])
+
+        let prompt = try XCTUnwrap(parts.prompt(of: asking))
+        XCTAssertEqual(prompt.id, "a", "the first pane's")
+        var menu = OptionsMenu(of: asking, asking: prompt)
+        XCTAssertEqual(menu.title, "Claude wants to run a command")
+        XCTAssertEqual(menu.detail, "git push origin")
+        menu.start(OptionsMenu.first(of: asking, asking: prompt, keys: nil), choosing: 2)
+        XCTAssertEqual(menu.options?.map(\.words), ["Yes", "No", "Go to tab"], "but the one in words of your own")
+        guard case .take(let gone) = menu.press(Key(.named("Enter"))) else { return XCTFail("not taken") }
+        XCTAssertEqual(gone.does, .goTo(2))
+        guard case .take(let answered) = menu.press(Key(.char("2"))) else { return XCTFail("not taken") }
+        XCTAssertEqual(answered.does, .answer("a", 2))
+        XCTAssertNil(menu.press(Key(.char("3"))), "a number is an answer's alone")
+    }
+
+    func testAPromptTheMenuCantShowWholeIsAnsweredInTheTab() throws {
+        let asking = tab(2, "note ids", in: "needs", panes: [5])
+        for its in [
+            prompt("a", in: 5, "Which?", more: #""several":true,"more_in_pane":false"#),
+            prompt("a", in: 5, "Which?", more: #""several":false,"more_in_pane":true"#),
+            prompt("a", in: 5, "Run?\\n" + String(repeating: "x", count: 600)),
+        ] {
+            let parts = try parts([asking], prompts: [its])
+            let tab = try XCTUnwrap(parts.tabs[2]), prompt = parts.prompt(of: tab)
+            XCTAssertNotNil(prompt)
+            XCTAssertEqual(OptionsMenu.first(of: tab, asking: prompt, keys: nil).map(\.does), [.goTo(2)])
+            XCTAssertFalse(OptionsMenu(of: tab, asking: prompt).note.isEmpty)
+        }
+    }
+
+    func testWhatIsOfferedOfATabHasItsKeyOrWhyNot() throws {
+        let decoder = Core.decoder
+        let offers = try decoder.decode(
+            [Core.Offer].self,
+            from: Data(
+                """
+                [{"action":"unflag","words":"Unflag","allowed":false,"why_not":"It isn't flagged.","asks":false,"choices":{}},
+                 {"action":"flag","words":"Flag","allowed":true,"asks":false,"choices":{}},
+                 {"action":"rename-tab","words":"Rename it","allowed":true,"asks":false,"choices":{}},
+                 {"action":"open-diff","words":"Its diff (M-d)","allowed":true,"asks":false,"choices":{}}]
+                """.utf8))
+        let commands = try JSONDecoder().decode(
+            [Command].self,
+            from: Data(
+                """
+                [{"name":"toggle-pin","words":"Flag","menu":"tabs","written":"⌥F",
+                  "key":{"code":{"Char":"f"},"mods":{"shift":false,"alt":true,"ctrl":false}},
+                  "hidden":false,"detail":"","tags":[],"actions":["flag","unflag"],"own":false,"in_app":null},
+                 {"name":"diff","words":"Open the diff","menu":"git","written":"⌥D",
+                  "key":{"code":{"Char":"d"},"mods":{"shift":false,"alt":true,"ctrl":false}},
+                  "hidden":false,"detail":"","tags":[],"actions":[],"own":false,"in_app":null}]
+                """.utf8))
+        let options = OptionsMenu.offered(offers, of: 2, actions: [], commands: commands, keys: nil)
+        XCTAssertEqual(options.map(\.words), ["Flag", "Rename it", "Its diff", "Unflag"])
+        XCTAssertEqual(options.map(\.key), ["⌥F", "", "⌥D", ""])
+        XCTAssertEqual(options.map(\.whyNot), [nil, nil, nil, "It isn't flagged."])
+        // Of a pane, only what its Claude is told is in the menu too.
+        let ofPane = try decoder.decode(
+            [Core.Offer].self,
+            from: Data(
+                """
+                [{"action":"message","words":"Send Claude a message","allowed":true,"asks":false,"choices":{}},
+                 {"action":"stop","words":"Stop","allowed":false,"why_not":"It isn't working.","asks":false,"choices":{}},
+                 {"action":"end-pane","words":"Close it","allowed":true,"asks":true,"choices":{}}]
+                """.utf8))
+        let told = OptionsMenu.Option.offered(ofPane, on: .pane(5)).filter(OptionsMenu.isTold)
+        XCTAssertEqual(told.map(\.words), ["Send Claude a message"])
+        XCTAssertFalse(OptionsMenu.isTold(options[0]))
+        var menu = OptionsMenu("2 note ids")
+        menu.start([], choosing: 0)
+        menu.add(options)
+        XCTAssertEqual(menu.option(by: "⌥F"), options[0])
+        XCTAssertNil(menu.option(by: ""))
+    }
+}

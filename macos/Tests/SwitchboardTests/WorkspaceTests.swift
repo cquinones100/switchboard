@@ -7,6 +7,16 @@ import XCTest
 /// The workspace's window against a real server: its own arrangement of the
 /// panes, what is typed, selected and asked in them, by its keys and mouse.
 final class WorkspaceTests: XCTestCase {
+    /// Puts nothing on the screen.
+    private final class Stage: NSWindow {
+        override func makeKeyAndOrderFront(_ sender: Any?) {}
+        override var isKeyWindow: Bool { true }
+        override func addChildWindow(_ child: NSWindow, ordered place: NSWindow.OrderingMode) {}
+        override func beginSheet(
+            _ sheet: NSWindow, completionHandler handler: ((NSApplication.ModalResponse) -> Void)? = nil
+        ) {}
+    }
+
     private var home: URL!
     private var process: Process?
     private var defaults: UserDefaults!
@@ -19,6 +29,8 @@ final class WorkspaceTests: XCTestCase {
     private var sent: [ToServer] = []
     private var told: [ToServer?] = []
     private var looking = Actions.InFront()
+    private var saying: [String] = []
+    private var boxesUp = 0
 
     override func setUpWithError() throws {
         _ = NSApplication.shared
@@ -84,7 +96,7 @@ final class WorkspaceTests: XCTestCase {
 
     private func open(_ server: Server) throws {
         workspace = WorkspaceView(pictures: Pictures(), defaults: defaults, pasteboard: pasteboard)
-        window = NSWindow(
+        window = Stage(
             contentRect: NSRect(x: 0, y: 0, width: 1232, height: 826),
             styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
@@ -108,6 +120,8 @@ final class WorkspaceTests: XCTestCase {
             self?.looking = $0
             self?.actions.inFront = $0
         }
+        workspace.outside.openTabMenu = { [weak self] in self?.actions.tabMenu.open(of: $0, toGo: $1, at: $2) }
+        workspace.outside.say = { [weak self] in self?.saying.append($0) }
         workspace.outside.told = { [weak self] in self?.told.append(self?.sent.last) }
         window.contentView = workspace
         window.makeFirstResponder(workspace)
@@ -115,7 +129,8 @@ final class WorkspaceTests: XCTestCase {
             to: server, size: workspace.grid(in: window), home: home,
             receive: { [weak self] message in
                 guard let self else { return }
-                if case .commands(let commands) = message { workspace.commands = commands }
+                if case .commands(let commands) = message { (workspace.commands, actions.commands) = (commands, commands) }
+                if case .boxes(let boxes) = message { boxesUp = boxes.shown.count }
                 workspace.take(message)
                 if case .look = message, workspace.client == nil { actions.connect(to: server) }
             }, end: { _ in })
@@ -126,9 +141,9 @@ final class WorkspaceTests: XCTestCase {
 
     /// Keeps a picture of the window, for a person to look at, where
     /// `SWITCHBOARD_TEST_PICTURES` names a folder.
-    private func picture(_ name: String) throws {
+    private func picture(_ name: String, of its: NSView? = nil) throws {
         guard let folder = ProcessInfo.processInfo.environment["SWITCHBOARD_TEST_PICTURES"],
-            let view = workspace, let image = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+            let view = its ?? workspace, let image = view.bitmapImageRepForCachingDisplay(in: view.bounds)
         else { return }
         view.layoutSubtreeIfNeeded()
         view.displayIfNeeded()
@@ -260,13 +275,13 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(panes().map(\.pane), [first.pane])
         workspace.take(.perform("zoom"))
 
-        // Left of them all is the list, which puts a pane back on the screen.
+        // Left of them all is the sidebar, which puts a pane back on the screen.
         workspace.take(.perform("select-pane-left"))
         XCTAssertNil(workspace.on?.pane)
         press("j")
         press("x")
         XCTAssertEqual(panes().map(\.pane), [second.pane], "the first is left running")
-        try picture("list")
+        try picture("sidebar")
         workspace.sendKey(.key(Key(.named("Enter"))))
         XCTAssertEqual(workspace.on?.pane, first.pane)
         XCTAssertEqual(panes().count, 2)
@@ -288,7 +303,7 @@ final class WorkspaceTests: XCTestCase {
         workspace.take(.perform("sidebar-repo"))
         XCTAssertEqual(beeps, 1)
 
-        // Tabs yet to come over a new connection leave the list its keys.
+        // Tabs yet to come over a new connection leave the sidebar its keys.
         workspace.take(.perform("focus-sidebar"))
         let client = workspace.client
         workspace.client = nil
@@ -298,7 +313,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertNil(workspace.on?.pane)
 
         // The coordinator goes beside the panes, and takes the keys from the
-        // list; without them, what is typed is the panes' again.
+        // sidebar; without them, what is typed is the panes' again.
         let right = try XCTUnwrap(panes().last).frame.maxX
         try showCoordinator(hasKeys: true)
         let its = try XCTUnwrap(workspace.subviews.compactMap { $0 as? CellsView }.first)
@@ -320,6 +335,90 @@ final class WorkspaceTests: XCTestCase {
         next.changed()
         XCTAssertEqual(next.on, workspace.on)
         next.client = nil
+    }
+
+    private func key(_ named: String) { workspace.sendKey(.key(Key(.named(named)))) }
+
+    private func menuKey(_ code: UInt16, _ typed: String = "", _ held: NSEvent.ModifierFlags = []) throws {
+        let event = try XCTUnwrap(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: held, timestamp: 0, windowNumber: 0, context: nil,
+                characters: typed, charactersIgnoringModifiers: typed, isARepeat: false, keyCode: code))
+        XCTAssertEqual(actions.tabMenu.shown?.panel.press(event), true)
+    }
+
+    func testTheSidebarListsFindsAndActsOnTabs() throws {
+        let server = try startServer()
+        try open(server)
+        let first = try XCTUnwrap(workspace.on?.tab)
+        run(server, ["new-tab", "-d", "-n", "beta"])
+        try wait("the other tab") { self.workspace.sidebar.sections.flatMap(\.tabs).count == 2 }
+        let second = try XCTUnwrap(workspace.client?.inOrder.last?.id)
+        let badges = Core.Badge.allCases.map(\.mark.symbol)
+        XCTAssertEqual(badges.filter { NSImage(systemSymbolName: $0, accessibilityDescription: nil) == nil }, [])
+
+        // Found by its name, and gone to.
+        workspace.take(.perform("focus-sidebar"))
+        workspace.insertText("/bet", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(workspace.sidebar.rows, [.tab(second)])
+        try picture("find")
+        key("Enter")
+        XCTAssertEqual(workspace.on?.tab, second)
+        XCTAssertFalse(workspace.sidebar.hasKeys)
+
+        // The menu of a tab that isn't in front, on going there, then on what
+        // flags it.
+        workspace.take(.perform("select-pane-left"))
+        press("k")
+        XCTAssertEqual(workspace.sidebar.on, On(tab: first, pane: nil))
+        key("Enter")
+        try wait("what can be done") { (self.actions.tabMenu.shown?.model.menu.options?.count ?? 0) > 3 }
+        let menu = try XCTUnwrap(actions.tabMenu.shown?.model.menu)
+        XCTAssertEqual(menu.shown[menu.chosen].does, .goTo(first))
+        XCTAssertEqual(menu.shown[menu.chosen].key, "⌥1")
+        let panel = try XCTUnwrap(actions.tabMenu.shown?.panel), top = panel.frame.maxY
+        try wait("room for them") { panel.frame.height > 300 }
+        XCTAssertEqual(panel.frame.maxY, top, accuracy: 1, "its top where it was")
+        try picture("menu", of: actions.tabMenu.shown?.panel.contentView)
+        let flag = try XCTUnwrap(menu.options?.first { $0.words.hasPrefix("Flag") }, "\(menu)")
+        XCTAssertFalse(flag.key.isEmpty)
+        try menuKey(3, "f", .option)
+        XCTAssertNil(actions.tabMenu.shown)
+        try wait("it flagged") { self.workspace.client?.tab(first)?.flagged == true }
+        try wait("the tip on flagging") { self.boxesUp == 1 }
+        key("Esc")
+        try wait("it gone") { self.boxesUp == 0 }
+        XCTAssertTrue(workspace.sidebar.hasKeys, "which it keeps")
+        key("Enter")
+        try menuKey(18, "1", .option)
+        XCTAssertEqual(workspace.on?.tab, first)
+
+        // Hidden and shown by the setting, for the terminals too.
+        let settings = home.appending(path: ".config/switchboard/settings.json")
+        let isOn = {
+            let all = (try? Data(contentsOf: settings)).flatMap { try? JSONSerialization.jsonObject(with: $0) }
+            return (all as? [String: Any])?["sidebar"] as? Bool
+        }
+        let left = try XCTUnwrap(panes().first).frame.minX
+        workspace.take(.perform("toggle-sidebar"))
+        XCTAssertFalse(workspace.isSidebarOn, "at once")
+        workspace.take(.perform("toggle-sidebar"))
+        XCTAssertTrue(workspace.isSidebarOn, "each press counts")
+        workspace.take(.perform("toggle-sidebar"))
+        try wait("it hidden for the terminals") { isOn() == false }
+        XCTAssertFalse(workspace.isSidebarOn)
+        XCTAssertLessThan(try XCTUnwrap(panes().first).frame.minX, left)
+        workspace.take(.perform("focus-sidebar"))
+        XCTAssertEqual(saying, ["The sidebar is off"])
+        let on = workspace.on
+        workspace.take(.perform("select-pane-left"))
+        XCTAssertEqual(workspace.on, on)
+        XCTAssertFalse(workspace.sidebar.hasKeys)
+        run(server, ["setting", "sidebar", "on"])
+        try wait("it shown") { self.workspace.isSidebarOn }
+
+        run(server, ["kill-tab", "-t", "@\(second)"])
+        try wait("one tab") { self.workspace.sidebar.sections.flatMap(\.tabs).map(\.id) == [first] }
     }
 
     private func showCoordinator(hasKeys: Bool) throws {
@@ -414,5 +513,16 @@ final class WorkspaceTests: XCTestCase {
         workspace.sendKey(.key(Key(.named("Up"))))
         workspace.sendKey(.key(Key(.named("Enter"))))
         try wait("the option pressed") { self.words(pane).contains { $0.hasPrefix("3 ") } }
+
+        // Answered from the tab's menu too, once it asks again.
+        workspace.take(.perform("focus-sidebar"))
+        press("m")
+        let menu = try XCTUnwrap(actions.tabMenu.shown?.model.menu)
+        XCTAssertEqual(menu.title, "Which layout should the settings page use?")
+        XCTAssertEqual(menu.options?.map(\.words), ["Sidebar", "Top bar", "Single page", "Go to tab"])
+        try picture("asks", of: actions.tabMenu.shown?.panel.contentView)
+        try menuKey(19, "2")
+        XCTAssertNil(actions.tabMenu.shown)
+        try wait("the option pressed there") { self.words(pane).contains { $0.contains("2") && !$0.contains("Top") } }
     }
 }

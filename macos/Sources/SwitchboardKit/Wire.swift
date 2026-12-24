@@ -5,7 +5,7 @@ import Foundation
 /// from 0 at the top left.
 public enum Wire {
     /// The version of the protocol the app speaks (`native::VERSION`).
-    public static let version = 9
+    public static let version = 10
 }
 
 public struct Mods: Codable, Hashable {
@@ -101,7 +101,7 @@ public struct GridSize: Encodable, Equatable {
 /// run is for.
 public struct On: Codable, Equatable {
     public let tab: Int
-    /// None while the list of tabs has the keys.
+    /// None while the sidebar has the keys.
     public let pane: Int?
 
     public init(tab: Int, pane: Int?) { (self.tab, self.pane) = (tab, pane) }
@@ -122,7 +122,7 @@ public enum ToServer: Encodable, Equatable {
     case commands
     /// A command chosen in the menu bar, by its name.
     case run(String, on: On?)
-    /// A command of the row chosen in the list of tabs, for what it lists.
+    /// A command of the row chosen in the sidebar, for what it lists.
     case listed(String, on: On)
     /// The command the app's palette ran something of.
     case picked(String)
@@ -130,8 +130,6 @@ public enum ToServer: Encodable, Equatable {
     case notices(Bool)
     /// A tab to bring to the front.
     case open(tab: Int)
-    /// The menu of a tab, in front or not.
-    case menu(tab: Int)
     /// An answer chosen on a notification, and a reply typed on one, for the
     /// prompt it was shown for.
     case answer(pane: Int, prompt: String, reply: String)
@@ -185,7 +183,7 @@ public enum ToServer: Encodable, Equatable {
 
     private enum Outer: String, CodingKey { case Attach, Resize, Native }
     private enum Inner: String, CodingKey {
-        case Here, Key, Program, Paste, Focus, Run, Listed, Picked, Notices, Open, Menu, Answer, Reply
+        case Here, Key, Program, Paste, Focus, Run, Listed, Picked, Notices, Open, Answer, Reply
         case Front, Act, Over, Mission, Viewing, View
     }
 
@@ -274,7 +272,6 @@ public enum ToServer: Encodable, Equatable {
         case .focus(let has): try inner.encode(has, forKey: .Focus)
         case .notices(let can): try inner.encode(can, forKey: .Notices)
         case .open(let tab): try inner.encode(tab, forKey: .Open)
-        case .menu(let tab): try inner.encode(tab, forKey: .Menu)
         case .answer(let pane, let prompt, let reply):
             try inner.encode(Answer(pane: pane, prompt: prompt, reply: reply), forKey: .Answer)
         case .reply(let pane, let prompt, let text):

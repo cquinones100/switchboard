@@ -11,6 +11,9 @@ final class KeyPanel: NSPanel {
 
     /// Whether it did something with a key.
     var press: (NSEvent) -> Bool = { _ in false }
+    /// Puts it back in its place, what it holds having grown or shrunk.
+    fileprivate var putBack: () -> Void = {}
+    private var resizing: Any?
 
     init(_ style: Style, _ view: some View) {
         let mask: NSWindow.StyleMask =
@@ -29,7 +32,12 @@ final class KeyPanel: NSPanel {
         hosting.sizingOptions = [.minSize, .intrinsicContentSize, .maxSize]
         contentView = hosting
         setContentSize(hosting.fittingSize)
+        resizing = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResizeNotification, object: self, queue: nil
+        ) { [weak self] _ in self?.putBack() }
     }
+
+    deinit { resizing.map(NotificationCenter.default.removeObserver) }
 
     override var canBecomeKey: Bool { true }
 
@@ -53,6 +61,38 @@ final class KeyPanel: NSPanel {
         else { return false }
         if key == "a" { return NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: self) }
         return !(key.first.map(Self.passed.contains) ?? false)
+    }
+}
+
+extension KeyPanel {
+    /// As large as what it holds, its top left at a place on the screen, else
+    /// in the middle of a window, and there still as what it holds changes.
+    func place(over window: NSWindow, at place: NSPoint?) {
+        putBack = { [weak self, weak window] in window.map { self?.putBack(over: $0, at: place) } }
+        contentView.map { setContentSize($0.fittingSize) }
+        putBack()
+    }
+
+    private func putBack(over window: NSWindow, at place: NSPoint?) {
+        let (over, size) = (window.frame, frame.size)
+        let wanted = place.map { NSPoint(x: $0.x, y: $0.y - size.height) }
+            ?? NSPoint(x: over.midX - size.width / 2, y: over.midY - size.height / 2)
+        setFrameOrigin(
+            NSPoint(
+                x: max(over.minX + 8, min(wanted.x, over.maxX - size.width - 8)),
+                y: max(over.minY + 8, min(wanted.y, over.maxY - size.height - 8))))
+    }
+
+    /// Has a click elsewhere in the app close it; going to another app leaves
+    /// it.
+    func watchClicksElsewhere(_ close: @escaping () -> Void) -> Any {
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification, object: self, queue: .main
+        ) { [weak self] _ in
+            DispatchQueue.main.async {
+                if let self, NSApp.isActive, self.parent != nil, !self.isKeyWindow { close() }
+            }
+        }
     }
 }
 

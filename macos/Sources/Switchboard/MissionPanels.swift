@@ -29,9 +29,21 @@ struct OptionsView: View {
 
     var body: some View {
         let menu = model.menu
+        // What is answered here is shown whole.
+        let hasAnswers = menu.options?.contains(where: \.isAnswer) == true
         VStack(alignment: .leading, spacing: 4) {
             Text(menu.title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                .lineLimit(1).padding(.horizontal, 10).padding(.top, 4)
+                .lineLimit(hasAnswers ? nil : menu.note.isEmpty ? 1 : 3).fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 10).padding(.top, 4)
+            if !menu.detail.isEmpty {
+                Text(menu.detail).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
+                    .lineLimit(menu.note.isEmpty ? nil : 10).fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 10).padding(.bottom, 4)
+            }
+            if !menu.note.isEmpty {
+                Text(menu.note).font(.system(size: 11)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 10).padding(.bottom, 4)
+            }
             if let filter = menu.filter {
                 TypedText(typed: filter.typed, placeholder: "Filter", hasKeys: menu.isFiltering)
                     .font(.system(size: 13)).padding(.horizontal, 10).frame(height: 26)
@@ -42,6 +54,11 @@ struct OptionsView: View {
                 line(menu.options == [] ? "Nothing can be done with it here." : "Nothing matches")
             } else {
                 options(menu)
+            }
+            if menu.options?.contains(where: { $0.whyNot != nil }) == true {
+                Text(menu.shown.isEmpty ? " " : menu.shown[menu.chosen].whyNot ?? " ")
+                    .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2, reservesSpace: true)
+                    .padding(.horizontal, 10)
             }
         }
         .padding(6).frame(width: 340, alignment: .leading)
@@ -54,26 +71,38 @@ struct OptionsView: View {
     }
 
     private func options(_ menu: OptionsMenu) -> some View {
-        ScrollViewReader { scroll in
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(Array(menu.shown.enumerated()), id: \.offset) { at, option in
-                        row(option, at, isChosen: at == menu.chosen).id(at)
+        let shown = Array(menu.shown.enumerated())
+        // Answers are shown whole, however long.
+        let answers = shown.filter { $0.element.isAnswer }, rest = shown.filter { !$0.element.isAnswer }
+        return VStack(spacing: 0) {
+            ForEach(answers, id: \.offset) { row($1, $0, isChosen: $0 == menu.chosen) }
+            if !answers.isEmpty, !rest.isEmpty { Divider().padding(.horizontal, 10).padding(.vertical, 4) }
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(rest, id: \.offset) { row($1, $0, isChosen: $0 == menu.chosen).id($0) }
                     }
                 }
+                .frame(height: CGFloat(min(rest.count, Self.most)) * 30)
+                .onChange(of: menu.chosen) { _, now in scroll.scrollTo(now) }
             }
-            .frame(height: CGFloat(min(menu.shown.count, Self.most)) * 30)
-            .onChange(of: menu.chosen) { _, now in scroll.scrollTo(now) }
         }
     }
 
     private func row(_ option: OptionsMenu.Option, _ at: Int, isChosen: Bool) -> some View {
         HStack(spacing: 8) {
-            Text(option.words.withMacKeys).lineLimit(1)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(option.isAnswer ? option.words : option.words.withMacKeys)
+                if !option.detail.isEmpty { Text(option.detail).font(.system(size: 11)).opacity(0.75) }
+            }
+            .lineLimit(option.isAnswer ? nil : 1).fixedSize(horizontal: false, vertical: option.isAnswer)
             Spacer(minLength: 8)
-            if at < 9 { Text("\(at + 1)").font(.system(size: 11)).opacity(0.6) }
+            let key = model.menu.isNumbered && at < 9 ? "\(at + 1)" : option.key
+            Text(key).font(.system(size: 11)).opacity(0.6)
         }
-        .font(.system(size: 13)).padding(.horizontal, 10).frame(height: 30)
+        .font(.system(size: 13)).padding(.horizontal, 10).padding(.vertical, option.isAnswer ? 5 : 0)
+        .frame(minHeight: 30, maxHeight: option.isAnswer ? nil : 30)
+        .opacity(option.whyNot == nil ? 1 : 0.5)
         .foregroundStyle(isChosen ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
         .background(isChosen ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 7))
         .contentShape(Rectangle())
