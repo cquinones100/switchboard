@@ -8,6 +8,7 @@ public struct MissionControl: Equatable {
     /// The view the app makes itself, of the tabs.
     public static let tabs: Core.ViewId = "tabs"
     static let settings: Core.ViewId = "settings"
+    static let notifications: Core.ViewId = "notifications"
     /// The boards what is chosen is read beside, whose items no filter hides.
     private static let boards: Set<Core.ViewId> = ["prs", "tickets"]
 
@@ -82,6 +83,7 @@ public struct MissionControl: Equatable {
         public var part: String?
         /// A notification the sidebar no longer shows.
         public var isDimmed = false
+        var time: Core.Millis?
         let words: String
     }
 
@@ -307,7 +309,7 @@ public struct MissionControl: Equatable {
             right: pr?.status.words ?? value ?? stands.joined(separator: " · "), rightState: pr?.status.state,
             state: item.state, number: nil, target: setting ?? .item(view: view, item: item.id),
             whole: Self.boards.contains(view) ? whole : nil, part: item.part,
-            isDimmed: item.notice.map { $0.sidebar != .shown } ?? false, words: words)
+            isDimmed: item.notice.map { $0.sidebar != .shown } ?? false, time: item.time, words: words)
     }
 
     private static func setting(_ id: Core.ItemId) -> Core.Target? {
@@ -318,9 +320,20 @@ public struct MissionControl: Equatable {
 
     public func chosen(in view: Core.ViewId) -> Row? {
         let rows = sections(of: view).flatMap(\.rows)
-        guard let place = places[view] else { return rows.first }
+        guard let place = places[view] else {
+            // A split source lists its parts first, which may hold older ones.
+            return view == Self.notifications ? Self.newest(of: rows) : rows.first
+        }
         // One that has gone leaves its place to what came there.
         return rows.first { $0.id == place.id } ?? (rows.isEmpty ? nil : rows[min(place.at, rows.count - 1)])
+    }
+
+    /// The newest row, the first listed of equal ones.
+    private static func newest(of rows: [Row]) -> Row? {
+        rows.reduce(nil) { newest, row in
+            guard let newest else { return row }
+            return (row.time ?? .min) > (newest.time ?? .min) ? row : newest
+        }
     }
 
     /// What is read beside the view in front.

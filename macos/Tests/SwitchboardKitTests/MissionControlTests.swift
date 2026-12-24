@@ -284,6 +284,20 @@ final class MissionControlTests: XCTestCase {
         XCTAssertEqual(sections[1].parts.map(\.title), [nil])
     }
 
+    func testNotificationsOpensOnTheNewestWhereverItsSourceListsIt() throws {
+        let slack = [
+            item("a", "Ship it?", more: ##","time":20,"part":"#general""##),
+            item("b", "Water the plants", more: #","time":30,"part":"Other""#),
+        ]
+        let views = [view("notifications", under: "Day", groups: [("Slack", slack)])]
+        var control = MissionControl()
+        control.hold(try parts(views, listed: ["notifications"]))
+        control.show("notifications")
+        XCTAssertEqual(chosen(control), "Water the plants")
+        press("k", in: &control)
+        XCTAssertEqual(chosen(control), "Ship it?")
+    }
+
     func testUsageListsWhatEachTabSpentAndAutopilotHoldsItsRun() throws {
         let usage = view(
             "usage", under: "System",
