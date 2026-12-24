@@ -371,17 +371,29 @@ public struct MissionControl: Equatable {
         show(wanted.view)
         (filter, isFiltering) = (nil, false)
         if let typed = wanted.filter, !typed.isEmpty, canFilter(front) { filter = TypedLine(typed) }
-        if let item = wanted.item { places[front] = Place(id: item, at: place(of: item)) }
+        if let item = wanted.item {
+            places[front] = Place(id: item, at: place(of: item))
+        } else if front == Self.notifications {
+            places[front] = nil
+        }
         settle()
     }
 
     /// Brings a view to the front, alone unless it is one of several shown.
     public mutating func show(_ view: Core.ViewId) {
+        startsAfresh([view])
         if several?.views.contains(view) == false { several = nil }
         if view != front { (filter, isFiltering) = (nil, false) }
         (front, naming) = (view, nil)
         if focus != .views { focus = .list }
         settle()
+    }
+
+    /// Notifications starts on its newest each time it comes to be shown, where
+    /// the other views stay on what was chosen in them.
+    private mutating func startsAfresh(_ views: [Core.ViewId]) {
+        let isNew = views.contains(Self.notifications) && !shownViews.contains(Self.notifications)
+        if isNew { places[Self.notifications] = nil }
     }
 
     public mutating func showSeveral(_ now: Several) {
@@ -390,6 +402,7 @@ public struct MissionControl: Equatable {
             several = nil
             return show(first)
         }
+        startsAfresh(now.views)
         (several, front, filter, isFiltering, focus) = (now, first, nil, false, .list)
         settle()
     }

@@ -296,6 +296,23 @@ final class MissionControlTests: XCTestCase {
         XCTAssertEqual(chosen(control), "Water the plants")
         press("k", in: &control)
         XCTAssertEqual(chosen(control), "Ship it?")
+
+        // One that comes while it is shown leaves what is chosen, and is
+        // chosen once it is opened again.
+        let newer = [item("c", "Deployed", more: #","time":40,"part":"Other""#)]
+        let later = try parts(
+            [view("notifications", under: "Day", groups: [("Slack", slack + newer)])], listed: ["notifications"])
+        control.hold(later)
+        control.show("notifications")
+        XCTAssertEqual(chosen(control), "Ship it?")
+        control.open(Viewing(view: "notifications"))
+        XCTAssertEqual(chosen(control), "Deployed")
+        press("k", in: &control)
+        control.show("tabs")
+        control.show("notifications")
+        XCTAssertEqual(chosen(control), "Deployed")
+        control.open(Viewing(view: "notifications", item: "a"))
+        XCTAssertEqual(chosen(control), "Ship it?")
     }
 
     func testUsageListsWhatEachTabSpentAndAutopilotHoldsItsRun() throws {
