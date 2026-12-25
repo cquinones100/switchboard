@@ -267,7 +267,8 @@ private struct OneView: View {
                         .foregroundStyle(view.front ? look.accent : look.dim)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 14).padding(.top, 10)
-                        .onClick { act(.cell(view.cell)) }
+                        // It only gives the view the keys, so the arrow stays.
+                        .contentShape(Rectangle()).onTapGesture { act(.cell(view.cell)) }
                 }
                 ForEach(Array(view.says.enumerated()), id: \.offset) { _, said in
                     WordsView(words: [said], lines: nil).font(.system(size: 13))

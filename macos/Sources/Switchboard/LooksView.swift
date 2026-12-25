@@ -106,7 +106,7 @@ struct LooksView: View {
         .contentShape(Rectangle())
         .onTapGesture { act(.go(at)) }
         // A PDF's pages have cursors of their own.
-        .pointed(when: !item.pdf && !isChosen)
+        .pointed(when: !isChosen && (!item.pdf || pictures.unreadable[item.key] != nil))
         .onRightClick { act(.take(at)) }
     }
 

@@ -189,7 +189,8 @@ struct MissionControlView: View {
                 Text(control.line(of: view)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }
             .padding(.horizontal, 16).padding(.top, 10)
-            .onClick { act(.show(view)) }
+            // It only gives the view the keys, so the arrow stays.
+            .contentShape(Rectangle()).onTapGesture { act(.show(view)) }
             ViewItems(control: control, view: view, listing: control.listing(of: view), act: act)
         }
         .opacity(isFront ? 1 : 0.7)
