@@ -179,6 +179,10 @@ fn a_due_routine_runs_headless_records_its_reply_and_cost_and_resumes_its_sessio
         "Run Daily check"
     );
     assert_eq!(routine(&server)["session"], "sess-1");
+    assert_eq!(
+        routine(&server)["output"],
+        "The build is green.\nMore below."
+    );
 
     // The next run resumes its session.
     reply(&server, json!({"result": "Green again."}));

@@ -601,6 +601,7 @@ impl Routines {
                     r.session_dir = r.dir.clone();
                 }
                 r.needs = reply.denied.clone();
+                r.keep_output(&reply.text);
                 if !reply.denied.is_empty() {
                     let words = format!("needs {}", reply.denied.join(", "));
                     (Outcome::Failed, words, reply.cost)
@@ -622,6 +623,7 @@ impl Routines {
                 }
             }
             Err(why) => {
+                r.output.clear();
                 // A session Claude Code no longer has is let go, so the
                 // next run starts one.
                 if why.contains("No conversation found") {
@@ -881,6 +883,7 @@ impl Routines {
             paused: was.as_ref().is_some_and(|w| w.paused),
             // Kept with where it was made, `resumable` resuming it only there.
             session: was.as_ref().map(|w| w.session.clone()).unwrap_or_default(),
+            output: was.as_ref().map(|w| w.output.clone()).unwrap_or_default(),
             session_dir: was
                 .as_ref()
                 .map(|w| w.session_dir.clone())

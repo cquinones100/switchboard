@@ -24,6 +24,7 @@ use jiff::tz::TimeZone;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 use serde_json::{Value, json};
+use switchboard_protocol::state as is;
 
 use super::routine::{Routine, Run, WhenMissed};
 use super::{LATE_BY, Live};
@@ -46,6 +47,11 @@ const PANE_SHARE: usize = 62;
 const PANE_LEAST: usize = 34;
 /// What the view says with no routine.
 pub const EMPTY: &str = "No routines yet. n makes one: a prompt of yours run on a schedule by a headless Claude, opening no tab.";
+
+/// The list's sections, by `section`.
+const SECTIONS: [&str; 3] = ["Recurring", "Once", "Ran once"];
+/// How many of a routine's runs a frontend is told.
+const RUNS_TOLD: usize = 20;
 
 /// What the server holds that the items are made from.
 pub struct Facts<'a> {
@@ -126,6 +132,7 @@ pub fn items(routines: &[Routine], f: &Facts<'_>) -> Vec<Item> {
             let describe = r.schedule.describe(&f.now);
             let next_words = next.map(|n| when::stamp(n * 1000, &f.now)).unwrap_or_default();
             let mut item = Item::new(format!("routine:{}", r.id), r.name.clone());
+            item.group = Some(SECTIONS[usize::from(section(r, &tz))].to_string());
             let mut detail = vec![describe.clone()];
             if r.paused {
                 detail.push("paused".into());
@@ -160,6 +167,7 @@ pub fn items(routines: &[Routine], f: &Facts<'_>) -> Vec<Item> {
                 "missed": match r.when_missed { WhenMissed::OnWaking => "waking", WhenMissed::Skip => "skip" },
                 "session": !r.resumable().is_empty(),
                 "live": live,
+                "output": r.output,
                 "last": last,
                 "week": week,
                 "runs": runs.iter().rev().map(|run| run_json(run)).collect::<Vec<_>>(),
@@ -182,6 +190,63 @@ fn section_of(item: &Item) -> u64 {
         .get("section")
         .and_then(Value::as_u64)
         .unwrap_or(0)
+}
+
+/// An item's routine as the core protocol tells it.
+pub fn told(item: &Item) -> Option<is::Routine> {
+    id_of(item)?;
+    let list = |key: &str| item.data[key].as_array().map_or(&[][..], Vec::as_slice);
+    let run = |run: &Value| {
+        Some(is::RoutineRun {
+            at: run["at"].as_i64()? * 1000,
+            outcome: outcome_told(run["mark"].as_str()?)?,
+            words: run["words"].as_str().unwrap_or_default().to_string(),
+            seconds: u32::try_from(run["secs"].as_i64()?).unwrap_or_default(),
+            spent: run["cost"].as_f64().unwrap_or_default(),
+        })
+    };
+    let day = |marks: &Value| {
+        let mut runs: Vec<is::RoutineRuns> = Vec::new();
+        let marks = marks.as_array().into_iter().flatten();
+        for outcome in marks.filter_map(|m| outcome_told(m.as_str()?)) {
+            match runs.iter_mut().find(|r| r.outcome == outcome) {
+                Some(same) => same.count += 1,
+                None => runs.push(is::RoutineRuns { outcome, count: 1 }),
+            }
+        }
+        runs
+    };
+    Some(is::Routine {
+        schedule: s(item, "describe").to_string(),
+        repeats: section_of(item) == 0,
+        paused: b(item, "paused"),
+        going: match s(item, "live") {
+            "running" => Some(is::RoutineGoing::Running),
+            "waiting" => Some(is::RoutineGoing::Waiting),
+            _ => None,
+        },
+        directory: s(item, "dir").to_string(),
+        prompt: s(item, "prompt").to_string(),
+        tools: tools(item),
+        runs: list("runs")
+            .iter()
+            .filter_map(run)
+            .take(RUNS_TOLD)
+            .collect(),
+        week: list("week").iter().map(day).collect(),
+        output: Some(s(item, "output").to_string()).filter(|o| !o.is_empty()),
+    })
+}
+
+/// How a run went, by its mark (`Outcome::mark`).
+fn outcome_told(mark: &str) -> Option<is::RoutineOutcome> {
+    Some(match mark {
+        "✓" => is::RoutineOutcome::Ran,
+        "◌" => is::RoutineOutcome::Late,
+        "–" => is::RoutineOutcome::Skipped,
+        "✕" => is::RoutineOutcome::Failed,
+        _ => return None,
+    })
 }
 
 /// The routine's id an item is.
@@ -385,7 +450,7 @@ fn list(
         return (out, 0, starts);
     }
     let mut chosen_line = 0;
-    for (sec, label) in [(0, "Recurring"), (1, "Once"), (2, "Ran once")] {
+    for (sec, label) in (0..).zip(SECTIONS) {
         let these: Vec<usize> = (0..items.len())
             .filter(|i| section_of(&items[*i]) == sec)
             .collect();
@@ -1149,6 +1214,7 @@ mod tests {
             paused: false,
             session: String::new(),
             session_dir: String::new(),
+            output: String::new(),
             handled: 0,
         }
     }

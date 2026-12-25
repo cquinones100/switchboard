@@ -1,7 +1,7 @@
 import SwiftUI
 import SwitchboardKit
 
-/// Mission control (boards 249 and 250): the list of views, and the view in
+/// Mission control (boards 249, 250 and 256): the list of views, and the view in
 /// front, or several at once. It says what the mouse does; what is chosen and
 /// what has the keys are the model's.
 struct MissionControlView: View {
@@ -10,6 +10,9 @@ struct MissionControlView: View {
         case press(row: String, in: Core.ViewId)
         case rowMenu(row: String, in: Core.ViewId)
         case itemMenu
+        /// The first of these a routine's menu offers, by what it does.
+        case take([String], routine: String)
+        case newRoutine
         case viewMenu(Core.ViewId)
         case filter, read
         case scroll(Int)
@@ -58,12 +61,16 @@ struct MissionControlView: View {
         let (control, view) = (model.control, model.control.front)
         let listing = control.listing(of: view)
         let reading = control.reading(beside: listing)
-        HStack(spacing: 0) {
-            ViewItems(control: control, view: view, listing: listing, act: act)
-                .frame(width: reading == nil ? nil : control.widths.list(view))
-            if let reading {
-                Edge(width: control.widths.list(view)) { act(.list($0)) }
-                beside(reading, of: listing.chosen).id(reading)
+        if view == MissionControl.routines, control.says(view) == nil {
+            RoutinesView(control: control, listing: listing, act: act)
+        } else {
+            HStack(spacing: 0) {
+                ViewItems(control: control, view: view, listing: listing, act: act)
+                    .frame(width: reading == nil ? nil : control.widths.list(view))
+                if let reading {
+                    Edge(width: control.widths.list(view)) { act(.list($0)) }
+                    beside(reading, of: listing.chosen).id(reading)
+                }
             }
         }
     }
@@ -110,12 +117,16 @@ struct MissionControlView: View {
     }
 
     private var foot: some View {
-        let isTabs = model.control.front == MissionControl.tabs
         let isLog = if case .checkLog = model.control.reading { true } else { false }
-        let log = isLog ? ["Run or check j k", "Scroll the log J K", "Into the log ⌃W l"] : []
-        let keys = ["Actions ↩", isTabs ? "Go to a tab M-1–9" : nil] + log + ["The view's menu m", "Keys ?"]
+        let own =
+            switch model.control.front {
+            case MissionControl.tabs: ["Go to a tab M-1–9"]
+            case MissionControl.routines: ["New routine n", "Pause or resume p", "Run now r"]
+            default: isLog ? ["Run or check j k", "Scroll the log J K", "Into the log ⌃W l"] : []
+            }
+        let keys = ["Actions ↩"] + own + ["The view's menu m", "Keys ?"]
         return Text(
-            (model.control.isChoosingPane ? ["⌃W, then h l w: panes · j k: sections"] : keys.compactMap { $0 })
+            (model.control.isChoosingPane ? ["⌃W, then h l w: panes · j k: sections"] : keys)
                 .joined(separator: " · ").replacingOccurrences(of: "M-1", with: "M-1".withMacKeys)
         )
         .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -137,8 +148,10 @@ extension Core.ItemState {
 }
 
 /// An edge dragged to give what is at its left another width.
-private struct Edge: View {
+struct Edge: View {
     let width: Double
+    /// Whether what it resizes is at its right instead.
+    var isAtRight = false
     let resize: (Double) -> Void
     @State private var from: Double?
 
@@ -150,7 +163,7 @@ private struct Edge: View {
                     .onChanged { drag in
                         let start = from ?? width
                         from = start
-                        resize(start + drag.translation.width)
+                        resize(start + (isAtRight ? -1 : 1) * drag.translation.width)
                     }
                     .onEnded { _ in from = nil })
     }
@@ -221,6 +234,17 @@ private struct ViewBar: View {
                     TypedText(typed: naming.typed, placeholder: "a view's name")
                 }
                 .frame(width: 220)
+            }
+            if control.front == MissionControl.routines {
+                Button { act(.newRoutine) } label: {
+                    HStack(spacing: 8) {
+                        Text("New Routine…").fontWeight(.medium)
+                        Text("n").font(.system(size: 11, weight: .medium)).foregroundStyle(.tertiary)
+                    }
+                    .padding(.horizontal, 12).frame(height: 28)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
+                }
+                .buttonStyle(Bare()).focusable(false).lit()
             }
             if control.canFilter(control.front) { filter }
             Button { act(.viewMenu(control.front)) } label: {
@@ -360,7 +384,7 @@ private struct ViewItems: View {
     }
 }
 
-private struct ItemMouse: ViewModifier {
+struct ItemMouse: ViewModifier {
     let id: String
     let isChosen: Bool
     let press: () -> Void

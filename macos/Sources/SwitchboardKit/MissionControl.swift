@@ -1,6 +1,6 @@
 import Foundation
 
-/// Mission control as the app draws it (boards 249 and 250), from the core
+/// Mission control as the app draws it (boards 249, 250 and 256), from the core
 /// protocol's views and tabs: what is listed, what is chosen in each view and
 /// what has the keys, and what each key of the guide's table does to them.
 /// What a key asks of the rest of the app comes back as an `Effect`.
@@ -11,6 +11,8 @@ public struct MissionControl: Equatable {
     static let notifications: Core.ViewId = "notifications"
     /// The boards what is chosen is read beside, whose items no filter hides.
     private static let boards: Set<Core.ViewId> = ["prs", "tickets"]
+    /// Those whose list takes the room its pane beside leaves.
+    private static let tables: Set<Core.ViewId> = [routines]
 
     /// The views a terminal draws as columns, whose sections `h` and `l` go
     /// between as they do there.
@@ -28,6 +30,12 @@ public struct MissionControl: Equatable {
         case itemMenu, viewMenu
         /// The list of these keys.
         case keys
+        /// Something offered of an item or a view, with no menu opened.
+        case take(Core.Offer, on: Core.Target)
+        /// An option of the view's own menu, by what it does there, which the
+        /// server lists only once asked.
+        case takeFromMenu(String, of: Core.ViewId)
+        case say(String)
     }
 
     /// Several views shown at once.
@@ -84,6 +92,8 @@ public struct MissionControl: Equatable {
         /// A notification the sidebar no longer shows.
         public var isDimmed = false
         var time: Core.Millis?
+        /// The routine it is, which is read beside the list.
+        var routine: Core.Routine?
         let words: String
         /// What it is in the CI view.
         public var ci: CiRow?
@@ -186,6 +196,8 @@ public struct MissionControl: Equatable {
 
         public init() {}
         public func list(_ view: Core.ViewId) -> Double { lists[view] ?? (view == MissionControl.ci ? 432 : 372) }
+        /// The pane beside a list that takes the rest, kept as the lists are.
+        public func beside(_ view: Core.ViewId) -> Double { lists[view] ?? 362 }
 
         mutating func resizeViews(to width: Double) { views = min(max(width, 150), 360) }
         mutating func resizeList(of view: Core.ViewId, to width: Double) {
@@ -323,6 +335,9 @@ public struct MissionControl: Equatable {
         let pr = view == "prs" ? item.pr.flatMap { parts.prs[$0] } : nil
         let words = [item.title, item.detail, item.searchText].joined(separator: " ").lowercased()
         let whole = item.pr.map(Core.Wanted.pr) ?? item.ticket.map(Core.Wanted.ticket)
+        let own = Core.Target.item(view: view, item: item.id)
+        // A routine's item holds all that is read beside it.
+        let beside = item.routine != nil ? Core.Wanted.offers(on: own) : Self.boards.contains(view) ? whole : nil
         // A setting's own actions are on the setting, its row only showing it.
         let setting = view == Self.settings ? Self.setting(item.id) : nil
         var value: String?
@@ -333,9 +348,10 @@ public struct MissionControl: Equatable {
             id: item.id, title: pr?.title ?? item.title,
             under: [detail, item.notice?.ledTo ?? ""].filter { !$0.isEmpty },
             right: pr?.status.words ?? value ?? stands.joined(separator: " · "), rightState: pr?.status.state,
-            state: item.state, number: nil, target: setting ?? .item(view: view, item: item.id),
-            whole: Self.boards.contains(view) ? whole : nil, part: item.part,
-            isDimmed: item.notice.map { $0.sidebar != .shown } ?? false, time: item.time, words: words)
+            state: item.state, number: nil, target: setting ?? own,
+            whole: beside, part: item.part,
+            isDimmed: item.notice.map { $0.sidebar != .shown } ?? false, time: item.time,
+            routine: item.routine, words: words)
     }
 
     private static func setting(_ id: Core.ItemId) -> Core.Target? {
@@ -581,6 +597,7 @@ public struct MissionControl: Equatable {
             }
             return nil
         }
+        if front == Self.routines, focus != .views, let effect = routineEffect(of: key) { return effect }
         switch key.code {
         case .char("j"), .named("Down"): move(1)
         case .char("k"), .named("Up"): move(-1)
@@ -747,7 +764,8 @@ public struct MissionControl: Equatable {
         if focus == .views {
             resizeViews(to: widths.views + by)
         } else if reading != nil {
-            resizeList(to: widths.list(front) + by)
+            let isTable = Self.tables.contains(front)
+            resizeList(to: isTable ? widths.beside(front) - by : widths.list(front) + by)
         }
     }
 }

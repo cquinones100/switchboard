@@ -14,6 +14,9 @@ use serde::{Deserialize, Serialize};
 use super::schedule::Schedule;
 use crate::{paths, util};
 
+/// The most characters of a reply that are kept.
+const OUTPUT_MOST: usize = 4000;
+
 /// What a run missed while the computer slept does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -60,6 +63,10 @@ pub struct Routine {
     pub session: String,
     #[serde(default)]
     pub session_dir: String,
+    /// What Claude replied in its last run, cut to `OUTPUT_MOST`; empty when
+    /// that gave no reply.
+    #[serde(default)]
+    pub output: String,
     /// The time (seconds) of the last run it handled, run or not; when it
     /// was made, before its first.
     pub handled: i64,
@@ -74,6 +81,15 @@ impl Routine {
             &self.session
         } else {
             ""
+        }
+    }
+
+    /// Keeps a run's reply.
+    pub fn keep_output(&mut self, reply: &str) {
+        let reply = reply.trim();
+        self.output = reply.chars().take(OUTPUT_MOST).collect();
+        if self.output.len() < reply.len() {
+            self.output.push('…');
         }
     }
 
@@ -351,6 +367,7 @@ mod tests {
             paused: false,
             session: String::new(),
             session_dir: String::new(),
+            output: String::new(),
             handled: 1_000,
         }
     }

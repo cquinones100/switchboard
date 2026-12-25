@@ -66,6 +66,7 @@ fn routines(home: &Path, dir: &Path, now_ms: i64) -> Result<()> {
             paused: true,
             session: String::new(),
             session_dir: String::new(),
+            output: String::new(),
             handled: now_ms / 1000,
         })
     };
@@ -77,7 +78,7 @@ fn routines(home: &Path, dir: &Path, now_ms: i64) -> Result<()> {
         &["Bash(gh pr list:*)", "Bash(gh pr view:*)"],
         &[],
     )?;
-    let triage = made(
+    let mut triage = made(
         "r-ticket-triage",
         "Triage new tickets",
         "weekdays at 9:30",
@@ -85,6 +86,7 @@ fn routines(home: &Path, dir: &Path, now_ms: i64) -> Result<()> {
         &["Read", "Grep"],
         &["Bash(gh issue list:*)"],
     )?;
+    triage.keep_output("I need `gh issue list` to read the new tickets, and this routine allows only Read and Grep.");
     for r in [&digest, &triage] {
         routine::save(dir, r)?;
     }
