@@ -7,8 +7,8 @@ import SwitchboardKit
 struct ReopenView: View {
     let control: MissionControl
     let listing: MissionControl.Listing
-    /// The chosen closed tab's last lines, once they have come.
-    let screen: [String]?
+    /// The chosen closed tab's last screen, once it has come.
+    let screen: Core.Reply?
     let act: (MissionControlView.Act) -> Void
 
     var body: some View {
@@ -159,11 +159,8 @@ private struct BroughtBack: View {
     let row: MissionControl.Row
     let reopens: Core.Reopens
     let showsMerged: Bool
-    let screen: [String]?
+    let screen: Core.Reply?
     let act: (MissionControlView.Act) -> Void
-
-    /// As many lines of a screen as a terminal's pane shows.
-    private static let lines = 8
 
     private var button: String {
         switch reopens.kind {
@@ -192,7 +189,7 @@ private struct BroughtBack: View {
                 .buttonStyle(Bare()).focusable(false).lit().padding(.top, 12)
             }
             .frame(maxWidth: reopens.hasScreen ? 270 : .infinity, alignment: .leading)
-            if reopens.hasScreen { LastScreen(lines: (screen ?? []).suffix(Self.lines)) }
+            if reopens.hasScreen { LastScreen(reply: screen) }
         }
         .padding(.horizontal, 22).padding(.top, 14).padding(.bottom, 16)
         .frame(maxWidth: .infinity, minHeight: 166, alignment: .topLeading)
@@ -201,11 +198,22 @@ private struct BroughtBack: View {
 }
 
 private struct LastScreen: View {
-    let lines: ArraySlice<String>
+    let reply: Core.Reply?
+
+    /// As many of its lines as a terminal's pane shows.
+    private static let shown = 8
+
+    private var lines: [String] {
+        if case .lastScreen(let lines) = reply { lines.suffix(Self.shown) } else { [] }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in Text(line).lineLimit(1) }
+            if case .refused(let why) = reply {
+                Text(why).foregroundStyle(.secondary)
+            } else {
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in Text(line).lineLimit(1) }
+            }
         }
         .font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
         .padding(14)

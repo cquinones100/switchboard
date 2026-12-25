@@ -577,7 +577,6 @@ pub(crate) fn view_of(
             .map(|(title, items)| Titled {
                 title: title.into(),
                 heading: None,
-                stands: None,
                 items,
             })
             .collect()

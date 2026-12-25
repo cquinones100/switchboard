@@ -94,7 +94,7 @@ pub struct Closing {
     /// its menu opens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
-    /// The branch its directory was on.
+    /// The branch it was on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
 }
@@ -122,6 +122,7 @@ pub struct TabNow {
     pub sealed: Option<PathBuf>,
     pub sealed_fetch: bool,
     pub note: Option<String>,
+    pub branch: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -199,6 +200,7 @@ impl Closed {
                 now.outcome = was.now.outcome.clone();
             }
             if now.panes == 0 {
+                now.branch = now.branch.or_else(|| was.now.branch.clone());
                 now.panes = was.now.panes;
             }
             if now.opened.is_none() {
@@ -229,7 +231,6 @@ impl Closed {
             super::shots::write(state, &name, shot);
             name
         });
-        let place = was.now.path.as_deref().and_then(crate::tabs::git::locate);
         let event = Closing {
             at,
             id: tab.to_string(),
@@ -253,7 +254,7 @@ impl Closed {
             sealed_fetch: was.now.sealed_fetch,
             screen,
             note: was.now.note,
-            branch: place.filter(|p| p.on_branch()).map(|p| p.branch),
+            branch: was.now.branch,
         };
         self.push(state, event);
     }
@@ -487,6 +488,7 @@ mod tests {
             sealed: None,
             sealed_fetch: false,
             note: None,
+            branch: None,
         }
     }
 
@@ -631,21 +633,26 @@ mod tests {
     }
 
     #[test]
-    fn a_closing_has_the_branch_its_directory_was_on() {
-        let scratch = crate::tabs::git::tests::Scratch::new("closed-branch");
-        let repo = scratch.0.join("app");
-        crate::tabs::git::tests::repo(&repo);
-        let state = scratch.0.join("state");
+    fn a_closing_has_the_branch_its_tab_was_last_on() {
+        let state = temp("branch");
         let mut closed = Closed::default();
         let now = util::now_ms();
-        for (n, dir, session) in [(1, &repo, "1111"), (2, &scratch.0, "2222")] {
-            let dir = dir.to_string_lossy();
-            closed.seen(tab(n, "a tab", &dir, Some(session)), now - 60_000);
+        let on = |n, session, branch: Option<&str>, panes| TabNow {
+            branch: branch.map(str::to_string),
+            panes,
+            ..tab(n, "a tab", "/code/app", Some(session))
+        };
+        // Its panes gone as it closes, it was on the branch last seen; one
+        // that left its branch while it was open was on none.
+        for (n, session, last) in [(1, "1111", 0), (2, "2222", 1)] {
+            closed.seen(on(n, session, Some("billing"), 1), now - 60_000);
+            closed.seen(on(n, session, None, last), now - 1000);
             closed.closed(&state, TabId(n), now, None);
         }
         let mut branch = |session| closed.find(&state, session, &[]).unwrap().branch;
-        assert_eq!(branch("1111").as_deref(), Some("main"));
+        assert_eq!(branch("1111").as_deref(), Some("billing"));
         assert_eq!(branch("2222"), None);
+        let _ = fs::remove_dir_all(&state);
     }
 
     #[test]

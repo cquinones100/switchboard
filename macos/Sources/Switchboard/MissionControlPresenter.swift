@@ -10,12 +10,12 @@ final class MissionControlModel: ObservableObject {
     /// The web page beside Autopilot's board.
     @Published fileprivate(set) var page: PageView?
 
-    /// The chosen closed tab's last screen, once it has come.
+    /// The chosen closed tab's last screen, or why there is none, once it has come.
     @Published fileprivate(set) var screen: Screen?
 
     struct Screen: Equatable {
         let of: Core.ItemId
-        let lines: [String]
+        let reply: Core.Reply
     }
 
     struct Whole: Equatable {
@@ -25,7 +25,7 @@ final class MissionControlModel: ObservableObject {
 
     init(_ control: MissionControl) { self.control = control }
 
-    func lines(of item: Core.ItemId) -> [String]? { screen?.of == item ? screen?.lines : nil }
+    func screen(of item: Core.ItemId) -> Core.Reply? { screen?.of == item ? screen?.reply : nil }
     func read(of target: Core.Wanted) -> Core.Reply? { whole?.of == target ? whole?.reply : nil }
 }
 
@@ -240,8 +240,8 @@ final class MissionControlPresenter {
         if now == askedScreen { return }
         askedScreen = now
         outside.actions.lastScreen(of: row.id) { [weak self] reply in
-            guard let self, askedScreen == now, case .lastScreen(let lines) = reply else { return }
-            model.screen = MissionControlModel.Screen(of: now.item, lines: lines)
+            guard let self, askedScreen == now else { return }
+            model.screen = MissionControlModel.Screen(of: now.item, reply: reply)
         }
     }
 

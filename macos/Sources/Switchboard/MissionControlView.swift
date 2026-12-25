@@ -120,7 +120,7 @@ struct MissionControlView: View {
             prs(listing)
         } else if control.isTable(view), control.says(view) == nil {
             ReopenView(
-                control: control, listing: listing, screen: listing.chosen.flatMap { model.lines(of: $0.id) },
+                control: control, listing: listing, screen: listing.chosen.flatMap { model.screen(of: $0.id) },
                 act: act)
         } else {
             GeometryReader { room in

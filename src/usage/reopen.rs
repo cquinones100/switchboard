@@ -144,7 +144,7 @@ fn tab_row(key: &str, c: &Closing, turns: Option<usize>, now_ms: i64) -> Item {
         .time(c.at)
         .target(Target::Dir(dir.clone()))
         .data(json!({
-            "search": c.prompt,
+            "search": format!("{} {}", c.branch.as_deref().unwrap_or_default(), c.prompt),
             "session": session,
             "tabName": c.tab_name,
             "closed": { "key": key, "at": c.at },
@@ -302,7 +302,7 @@ fn worktree_row(map: &Item) -> Item {
     let when = d["when"].as_i64().unwrap_or(0) * 1000;
     let prompt = s("prompt");
     let place = paths::tilde(&tree);
-    Item::new(format!("worktree:{}", tree.display()), name)
+    let mut row = Item::new(format!("worktree:{}", tree.display()), name)
         .detail(detail(&[
             repo.clone(),
             pr.0.clone(),
@@ -313,7 +313,6 @@ fn worktree_row(map: &Item) -> Item {
                 .unwrap_or_default(),
             place.clone(),
         ]))
-        .time(when)
         .target(Target::Dir(tree.clone()))
         .data(json!({
             "search": format!("{} {} {prompt}", s("branch"), repo),
@@ -332,7 +331,10 @@ fn worktree_row(map: &Item) -> Item {
                 "merged": merged,
                 "closed": when,
             },
-        }))
+        }));
+    // One no Claude has worked in has no time it was last used.
+    row.time = (when > 0).then_some(when);
+    row
 }
 
 /// Leaves out the merged worktrees while their fold line is folded.
@@ -680,7 +682,7 @@ mod tests {
             map_row("/w/rate-limits", Some("#12345"), "Approved", false, 200),
             map_row("/w/condensed", None, "no PR", false, 300),
             map_row("/w/retry", Some("#12345"), "Merged", true, 100),
-            map_row("/w/mute", Some("#81"), "Merged", true, 50),
+            map_row("/w/mute", Some("#81"), "Merged", true, 0),
         ];
         let mut items = worktrees(&map);
         assert_eq!(
@@ -703,6 +705,8 @@ mod tests {
         assert_eq!(rate["commits"], "2 commits to push");
         assert_eq!(of(&items[1]).unwrap()["pr"], "no PR");
         assert_eq!(of(&items[3]).unwrap()["count"], 2);
+        let times = [items[4].time, items[5].time];
+        assert_eq!(times, [Some(100_000), None], "never used by Claude");
         assert_eq!(
             brings_back(rate),
             "a tab in /w/rate-limits with its last Claude session resumed, or a new one"

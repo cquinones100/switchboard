@@ -491,8 +491,10 @@ public struct MissionControl: Equatable {
         let own = Core.Target.item(view: view, item: item.id)
         // A routine's item holds all that is read beside it.
         let beside = item.routine != nil ? Core.Wanted.offers(on: own) : isReadBeside(view) ? whole : nil
-        let reopens = item.reopens
-        let detail = pr.map { "\($0.id.numbered) · \($0.id.repository)" } ?? reopens?.prompt ?? item.detail
+        // A table has the rest of what its line says in columns, and under it.
+        let prompt = isTable(view) ? item.reopens?.prompt : nil
+        let detail = pr.map { "\($0.id.numbered) · \($0.id.repository)" } ?? prompt ?? item.detail
+
         let stands = [item.notice?.sidebar.rawValue, item.time.map { Core.when($0) }].compactMap { $0 }
         return Row(
             id: item.id, title: pr?.title ?? item.title,
@@ -502,7 +504,7 @@ public struct MissionControl: Equatable {
             beside: beside.map(Beside.whole), part: item.part,
             isDimmed: item.notice.map { $0.sidebar != .shown } ?? false, time: item.time,
             routine: item.routine, option: item.option, words: words, board: item.board,
-            reopens: reopens, usual: item.offers.first { Self.reopening.contains($0.action) && $0.allowed })
+            reopens: item.reopens, usual: item.offers.first { Self.reopening.contains($0.action) && $0.allowed })
     }
 
     private static let reopening: Set<String> = ["reopen", "resume-session", "open-tab-here"]

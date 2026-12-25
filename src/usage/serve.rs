@@ -834,6 +834,11 @@ impl Usage {
             name: ctx.tab_label(tab),
             tab_name: ctx.tab_own_name(tab).map(str::to_string),
             path: Self::tab_reopen_path(ctx, tab),
+            // A tab about another directory than its panes' is on that one's
+            // branch, not on that of the directory it opens in again.
+            branch: ctx
+                .tab_branch(tab)
+                .filter(|_| opt(crate::mux::server::TAB_DIR).is_none()),
             tab_dir: ctx
                 .tab(tab)
                 .and_then(|t| t.opts.get(crate::mux::server::TAB_DIR))
