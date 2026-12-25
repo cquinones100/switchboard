@@ -433,6 +433,8 @@ extension Core {
         public let detail: String
         public let time: Millis?
         public let state: ItemState
+        /// The tab it leads to (a reminder's).
+        public let tab: TabId?
         /// The PR or the ticket it is about, which `Wanted` asks for whole.
         public let pr: PrId?
         public let ticket: TicketId?

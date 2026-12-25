@@ -599,6 +599,9 @@ pub struct Item {
     /// When it happened or is due.
     pub time: Option<Millis>,
     pub state: ItemState,
+    /// The tab it leads to (a reminder's), which the `tabs` part may lack:
+    /// the phone's has only those running Claude.
+    pub tab: Option<TabId>,
     /// The PR or the ticket it is about, which `Wanted` asks for whole.
     pub pr: Option<PrId>,
     pub ticket: Option<TicketId>,

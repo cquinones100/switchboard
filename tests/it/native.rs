@@ -1736,6 +1736,7 @@ fn an_app_behind_the_clients_own_view_has_no_commands_listed() {
         item: None,
         filter: None,
         others: Vec::new(),
+        day: None,
     };
     native.send(FromNative::Viewing(Some(viewing("tabs"))));
     native.wait("Notes' commands gone", |c| !of_notes(c));

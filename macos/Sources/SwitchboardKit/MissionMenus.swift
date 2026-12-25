@@ -9,6 +9,8 @@ public struct OptionsMenu: Equatable {
             case action(Core.Offer, on: Core.Target)
             case goTo(Core.TabId)
             case nextNeedy, several, settings
+            /// Chooses today in Reminders' month.
+            case today
             /// Answers what a Claude asks, by an option's number.
             case answer(Core.PromptId, Int)
         }

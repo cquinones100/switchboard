@@ -518,8 +518,9 @@ pub trait MissionView: Sync {
     fn view_act(&self, _s: &mut Server, _client: ClientId, _act: &str) {}
 
     /// Whether an option of its menus (`act`, `view_act`) does its work
-    /// without mission control's own state, so the macOS app, which draws
-    /// the view itself, offers it too.
+    /// without mission control's own state but what `Server::own_mission`
+    /// has of the app's (the time and Reminders' day), so the macOS app,
+    /// which draws the view itself, offers it too.
     fn acts_in_the_app(&self, _act: &str) -> bool {
         false
     }

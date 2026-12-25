@@ -142,6 +142,14 @@ pub(super) fn pr_about(item: &Item) -> Option<wire::PrId> {
     TabPr::parse(&format!("{repo}#{number}")).map(|pr| wire::PrId(pr.key()))
 }
 
+/// The tab an item leads to.
+fn tab_about(item: &Item) -> Option<wire::TabId> {
+    match item.target {
+        Target::Tab(tab) => Some(tab_id(tab)),
+        _ => None,
+    }
+}
+
 fn ticket_about(item: &Item) -> Option<wire::TicketId> {
     let ticket = Ticket::parse(item.data["ticket"].as_str()?)?;
     Some(wire::TicketId(ticket.arg()))
@@ -461,6 +469,7 @@ pub(crate) fn view_of(
                         detail: item.detail.clone(),
                         time: item.time,
                         state: state_in(stands, item),
+                        tab: tab_about(item),
                         pr: pr_about(item),
                         ticket: ticket_about(item),
                         search_text: item.data["search"].as_str().unwrap_or_default().into(),

@@ -295,11 +295,14 @@ public struct Viewing: Codable, Equatable {
     public let filter: String?
     /// The views shown beside it, with several at once.
     public let others: [Core.ViewId]
+    /// The day chosen in Reminders' month (`2026-11-10`), none for today.
+    public let day: String?
 
     public init(
-        view: Core.ViewId, item: String? = nil, filter: String? = nil, others: [Core.ViewId] = []
+        view: Core.ViewId, item: String? = nil, filter: String? = nil, others: [Core.ViewId] = [],
+        day: String? = nil
     ) {
-        (self.view, self.item, self.filter, self.others) = (view, item, filter, others)
+        (self.view, self.item, self.filter, self.others, self.day) = (view, item, filter, others, day)
     }
 }
 

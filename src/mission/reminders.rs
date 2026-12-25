@@ -211,21 +211,27 @@ impl MissionView for RemindersView {
     }
 
     fn view_act(&self, s: &mut Server, client: ClientId, act: &str) {
-        let Some(m) = s.mission_mut(client) else {
-            return;
-        };
         match act {
             REMIND_ON => {
-                let day = chosen_day(m);
+                let drawn = s.mission_mut(client).map(|m| chosen_day(m));
+                let day = drawn.unwrap_or_else(|| chosen_day(&s.own_mission(client)));
                 remind_on_day(s, client, day);
             }
             TODAY => {
+                let Some(m) = s.mission_mut(client) else {
+                    return;
+                };
                 let day = today(m);
                 choose_day(m, day);
                 m.taken_at = None;
             }
             _ => {}
         }
+    }
+
+    /// The macOS app goes to today by itself.
+    fn acts_in_the_app(&self, act: &str) -> bool {
+        act == REMIND_ON
     }
 
     /// With its month drawn: h and l a day, j and k a week, H and L a

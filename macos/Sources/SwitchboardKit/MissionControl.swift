@@ -10,6 +10,7 @@ public struct MissionControl: Equatable {
     static let settings: Core.ViewId = "settings"
     static let notifications: Core.ViewId = "notifications"
     public static let landing: Core.ViewId = "landing"
+    public static let reminders: Core.ViewId = "reminders"
     /// The boards whose items no filter hides.
     private static let boards: Set<Core.ViewId> = ["prs", "tickets"]
     /// Those whose list takes the room its pane beside leaves.
@@ -18,7 +19,7 @@ public struct MissionControl: Equatable {
     private static let readBeside = boards.union([landing])
 
     /// The lists that start wider than the others, in points.
-    private static let lists: [Core.ViewId: Double] = [ci: 432, landing: 570]
+    private static let lists: [Core.ViewId: Double] = [ci: 432, landing: 570, reminders: 560]
 
     /// The views a terminal draws as columns, whose sections `h` and `l` go
     /// between as they do there.
@@ -194,7 +195,23 @@ public struct MissionControl: Equatable {
     /// Points: the list of views, and the list beside each pane.
     public private(set) var widths: Widths
     private var places: [Core.ViewId: Place] = [:]
-    private var read: Core.Wanted?
+    private var read: Beside?
+
+    /// What stands beside the list, whose scrolling starts over with another.
+    private enum Beside: Equatable {
+        case page(Core.Wanted)
+        case reminder(Core.Target?)
+    }
+
+    /// The day chosen in Reminders' month, as its year, month and day, so it is
+    /// that day still in a time zone gone to; none for today, which goes on with
+    /// the clock.
+    private var day: DateComponents?
+    /// The Mac's, as its time zone changes too.
+    var calendar = Calendar.autoupdatingCurrent
+    /// The time it is, for a test.
+    var clock: Date?
+    var now: Date { clock ?? .now }
 
     public struct Widths: Codable, Equatable {
         public private(set) var views = 212.0
@@ -243,6 +260,7 @@ public struct MissionControl: Equatable {
             let read = shown.readAt.map { "read \(WorkPage.ago($0, .now))" }
             return [shown.line, read ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         }
+        if view == Self.reminders, parts.views[view]?.standing.type == .loaded { return remindersLine }
         guard view == Self.tabs else { return parts.views[view]?.line ?? "" }
         let open = "\(parts.tabs.count) open"
         return switch parts.needy.count {
@@ -313,10 +331,14 @@ public struct MissionControl: Equatable {
             target: .tab(tab.id), whole: nil, words: words.joined(separator: " ").lowercased())
     }
 
-    private func itemSections(of view: Core.ViewId) -> [Section] {
+    func itemSections(of view: Core.ViewId) -> [Section] {
         if case .usage(let usage) = parts.views[view]?.holds {
             let rows = usage.tabs.enumerated().map { at, one in row(of: one, at: at) }
             return rows.isEmpty ? [] : [Section(title: "Today, by tab", state: .idle, rows: rows)]
+        }
+        if view == Self.reminders {
+            let items = parts.views[view]?.groups.flatMap(\.items) ?? []
+            return Self.reminderSections(items, tabs: parts.tabs, now: now, in: calendar)
         }
         return view == Self.ci ? ciSections() : grouped(view)
     }
@@ -376,6 +398,10 @@ public struct MissionControl: Equatable {
     public func chosen(in view: Core.ViewId) -> Row? { listing(of: view).chosen }
 
     private func chosen(of rows: [Row], in view: Core.ViewId) -> Row? {
+        if view == Self.reminders, showsMonth {
+            let onDay = rows.filter { isOnChosenDay($0) }
+            return onDay.first { $0.id == places[view]?.id } ?? onDay.first
+        }
         guard let place = places[view] else {
             // A split source lists its parts first, which may hold older ones.
             return view == Self.notifications ? Self.newest(of: rows) : rows.first
@@ -401,6 +427,27 @@ public struct MissionControl: Equatable {
     /// The same, of the listing of the view in front.
     public func reading(beside listing: Listing) -> Core.Wanted? { isAlone ? listing.chosen?.whole : nil }
 
+    /// Whether Reminders is in front by itself, whose keys go by the days of
+    /// the month beside its list.
+    public var showsMonth: Bool { isAlone && front == Self.reminders && parts.views[front] != nil }
+
+    var chosenDay: Date { calendar.startOfDay(for: day.flatMap(gregorian.date(from:)) ?? now) }
+
+    /// What a chosen day is kept and told to the server by, whatever calendar
+    /// the Mac goes by.
+    private var gregorian: Calendar {
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        return gregorian
+    }
+
+    private func isOnChosenDay(_ row: Row) -> Bool {
+        calendar.isDate(Core.date(row.time ?? 0), inSameDayAs: chosenDay)
+    }
+
+    /// Whether a pane stands beside the list.
+    private var hasBeside: Bool { showsMonth || reading != nil }
+
     /// The view that what is typed goes to.
     public var named: Core.ViewId? {
         guard let typed = naming?.text.lowercased(), !typed.isEmpty else { return nil }
@@ -414,15 +461,31 @@ public struct MissionControl: Equatable {
         let row = chosen(in: front)
         return Viewing(
             view: front, item: row?.ci?.item ?? row?.id, filter: typed.isEmpty ? nil : typed,
-            others: several?.views.filter { $0 != front } ?? [])
+            others: several?.views.filter { $0 != front } ?? [],
+            day: showsMonth ? day.map(dayId) : nil)
+    }
+
+    /// A day as the server is told it.
+    private func dayId(_ day: DateComponents) -> String {
+        String(format: "%04d-%02d-%02d", day.year ?? 0, day.month ?? 0, day.day ?? 0)
     }
 
     // MARK: What changes it
 
     public mutating func hold(_ now: Core.Parts) {
         // What is chosen stays so while others come and go around it.
-        for view in Set(shownViews) { chosen(in: view).map { choose($0.id, in: view) } }
+        // Among several views a reminder nobody chose is only the first listed.
+        let hasReminder = showsMonth || shownViews.contains(Self.reminders) && places[Self.reminders] != nil
+        for view in Set(shownViews) where view != Self.reminders || hasReminder {
+            chosen(in: view).map { place($0.id, in: view) }
+        }
+        // One asked for before the view had come is chosen as it does.
+        let hadView = parts.views[Self.reminders] != nil
+        let chosenThere = hasReminder ? chosen(in: Self.reminders).flatMap { isOnChosenDay($0) ? $0.id : nil } : nil
+        let reminder = hadView ? chosenThere : places[Self.reminders]?.id
         parts = now
+        // A reminder on the chosen day set to another takes the day with it.
+        if let reminder, let row = row(reminder, in: Self.reminders) { choose(row.id, in: Self.reminders) }
         settle()
     }
 
@@ -436,9 +499,18 @@ public struct MissionControl: Equatable {
         if let typed = wanted.filter, !typed.isEmpty, canFilter(front) { filter = TypedLine(typed) }
         // Whichever of several is in front.
         places[Self.notifications] = nil
+        // Today, as each opening of a terminal's mission control has it.
+        (day, places[Self.reminders]) = (nil, nil)
         // The server knows a run, not the check of it that was chosen.
         let chosen = chosen(in: front)?.ci?.item
-        if let item = wanted.item, item != chosen { places[front] = Place(id: item, at: place(of: item)) }
+        if let item = wanted.item, item != chosen { choose(item, in: front) }
+        settle()
+    }
+
+    /// Goes to a view with its filter typed, mission control staying as it is.
+    public mutating func show(_ view: Core.ViewId, filteredBy typed: String) {
+        show(view)
+        if canFilter(front) { (filter, isFiltering) = (TypedLine(typed), false) }
         settle()
     }
 
@@ -470,9 +542,40 @@ public struct MissionControl: Equatable {
         settle()
     }
 
-    public mutating func choose(_ row: String, in view: Core.ViewId) {
+    private mutating func place(_ row: String, in view: Core.ViewId) {
         places[view] = Place(id: row, at: place(of: row, in: view))
+    }
+
+    public mutating func choose(_ row: String, in view: Core.ViewId) {
+        place(row, in: view)
+        if view == Self.reminders, let time = self.row(row, in: view)?.time { go(to: Core.date(time)) }
         settle()
+    }
+
+    private func row(_ id: String, in view: Core.ViewId) -> Row? {
+        sections(of: view).flatMap(\.rows).first { $0.id == id }
+    }
+
+    private mutating func go(to date: Date) {
+        let isToday = calendar.isDate(date, inSameDayAs: now)
+        day = isToday ? nil : gregorian.dateComponents([.year, .month, .day], from: date)
+    }
+
+    /// Chooses a day of Reminders' month, and its first reminder.
+    public mutating func choose(day: Date) {
+        go(to: day)
+        places[Self.reminders] = nil
+        (focus, isFiltering) = (.list, false)
+        settle()
+    }
+
+    public mutating func chooseToday() { choose(day: now) }
+
+    public mutating func moveMonth(_ by: Int) { moveDay(.month, by) }
+
+    /// A month on keeps the day within that month.
+    private mutating func moveDay(_ unit: Calendar.Component, _ by: Int) {
+        if let to = calendar.date(byAdding: unit, value: by, to: chosenDay) { choose(day: to) }
     }
 
     /// A row pressed with the mouse: its view has the keys, and it is chosen.
@@ -505,7 +608,7 @@ public struct MissionControl: Equatable {
     }
 
     private mutating func settle() {
-        let now = reading
+        let now = showsMonth ? Beside.reminder(chosen(in: front)?.target) : reading.map(Beside.page)
         if now != read { (read, beside) = (now, Scroll()) }
         if !stops.contains(focus) { focus = .list }
     }
@@ -514,7 +617,7 @@ public struct MissionControl: Equatable {
         Focus.allCases.filter {
             switch $0 {
             case .filter: canFilter(front)
-            case .beside: reading != nil
+            case .beside: hasBeside
             case .views, .list, .menu: true
             }
         }
@@ -566,8 +669,8 @@ public struct MissionControl: Equatable {
         case Key(.named("Enter")):
             isFiltering = false
             if filter?.text.isEmpty == true { filter = nil }
-        case Key(.named("Down")), Key(.char("n"), Mods(ctrl: true)): step(1)
-        case Key(.named("Up")), Key(.char("p"), Mods(ctrl: true)): step(-1)
+        case Key(.named("Down")), Key(.char("n"), Mods(ctrl: true)): stepRow(1)
+        case Key(.named("Up")), Key(.char("p"), Mods(ctrl: true)): stepRow(-1)
         case let key:
             let before = filter?.text
             guard filter?.take(key) == true else {
@@ -575,7 +678,10 @@ public struct MissionControl: Equatable {
                 return nil
             }
             // What is found is chosen from its top.
-            if filter?.text != before { places[front] = nil }
+            if filter?.text != before {
+                places[front] = nil
+                if showsMonth, let found = sections(of: front).first?.rows.first { choose(found.id, in: front) }
+            }
         }
         return Taken()
     }
@@ -594,8 +700,8 @@ public struct MissionControl: Equatable {
     private mutating func pressPlain(_ key: Key) -> Effect? {
         if key.mods == Mods(ctrl: true) {
             switch key.code {
-            case .char("n"): move(1)
-            case .char("p"): move(-1)
+            case .char("n"): moveRow(1)
+            case .char("p"): moveRow(-1)
             case .char("d"): half(1)
             case .char("u"): half(-1)
             case .char("w"): isChoosingPane = true
@@ -612,6 +718,8 @@ public struct MissionControl: Equatable {
         case .char("l"), .named("Right"): sideways(1)
         case .char("g"): end(-1)
         case .char("G"): end(1)
+        case .char("H") where showsMonth: moveMonth(-1)
+        case .char("L") where showsMonth: moveMonth(1)
         case .char("J"): beside.move(by: 1)
         case .char("K"): beside.move(by: -1)
         case .char("]"): goToView(1)
@@ -648,7 +756,9 @@ public struct MissionControl: Equatable {
         case .views: focus = .list
         case .filter: startFilter()
         case .menu: return .viewMenu
-        case .list, .beside: return chosen(in: front) == nil ? nil : .itemMenu
+        case .list, .beside:
+            if chosen(in: front) != nil { return .itemMenu }
+            return showsMonth ? .say("No reminder on \(chosenDayWords). m sets one.") : nil
         }
         return nil
     }
@@ -663,9 +773,29 @@ public struct MissionControl: Equatable {
         }
     }
 
-    /// Chooses the row this many on, a board's within its column.
+    /// The same, but by its reminders where `j` and `k` go by the month's weeks.
+    private mutating func moveRow(_ by: Int) {
+        guard showsMonth, focus != .views, focus != .beside else { return move(by) }
+        focus = .list
+        stepRow(by)
+    }
+
+    /// The row this many on, or in Reminders' month the week.
     private mutating func step(_ by: Int) {
+        if showsMonth { moveDay(.day, 7 * by) } else { stepRow(by) }
+    }
+
+    /// Chooses the row this many on, a board's within its column.
+    private mutating func stepRow(_ by: Int) {
         let rows = isBoard(front) ? column(by: 0)?.rows : sections(of: front).flatMap(\.rows)
+        if showsMonth, chosen(in: front) == nil {
+            // From a day with none, the nearest that way.
+            let start = chosenDay
+            let isBefore = { (row: Row) in Core.date(row.time ?? 0) < start }
+            let nearest = by > 0 ? rows?.first { !isBefore($0) } : rows?.last(where: isBefore)
+            if let nearest { choose(nearest.id, in: front) }
+            return
+        }
         guard let rows, let now = chosen(in: front), let at = rows.firstIndex(where: { $0.id == now.id })
         else { return }
         choose(rows[min(max(at + by, 0), rows.count - 1)].id, in: front)
@@ -682,6 +812,7 @@ public struct MissionControl: Equatable {
     }
 
     private mutating func sideways(_ by: Int) {
+        if showsMonth, focus != .views { return moveDay(.day, by) }
         guard focus == .list, Self.columned.contains(front), let now = chosen(in: front),
             let at = column(by: 0)?.rows.firstIndex(where: { $0.id == now.id }), let next = column(by: by)
         else { return }
@@ -702,7 +833,9 @@ public struct MissionControl: Equatable {
     /// than it shows, else of the list.
     private mutating func half(_ way: Int) {
         if focus == .views { return }
-        if focus == .beside || reading != nil && beside.last > 0 { return beside.moveHalf(way) }
+        if focus == .beside || hasBeside && beside.last > 0 { return beside.moveHalf(way) }
+        // Half of the month's six weeks.
+        if showsMonth { return step(3 * way) }
         step(way * max(1, shownRows / 2))
     }
 
@@ -725,7 +858,7 @@ public struct MissionControl: Equatable {
     /// The second key of `C-w`: whether it was one.
     private mutating func goToPane(_ key: Key) -> Bool {
         guard case .char(let char) = key.code, !key.mods.alt else { return false }
-        let panes = [Focus.views, .list] + (reading == nil ? [] : [.beside])
+        let panes = [Focus.views, .list] + (hasBeside ? [.beside] : [])
         let at = panes.firstIndex(of: focus) ?? 1
         switch char {
         case "h": focus = panes[max(at - 1, 0)]
@@ -760,7 +893,7 @@ public struct MissionControl: Equatable {
     /// Whether a resize key has an edge to move: the list of views keeps the
     /// keys it moves by, whatever is bound to them.
     private func hasEdge(for key: Key) -> Bool {
-        if focus != .views { return reading != nil }
+        if focus != .views { return hasBeside }
         if case .function = key.code { return true }
         return key.mods.alt
     }
@@ -770,7 +903,7 @@ public struct MissionControl: Equatable {
         let by = Double(columns) * 7
         if focus == .views {
             resizeViews(to: widths.views + by)
-        } else if reading != nil {
+        } else if hasBeside {
             let isTable = Self.tables.contains(front)
             resizeList(to: isTable ? widths.beside(front) - by : widths.list(front) + by)
         }

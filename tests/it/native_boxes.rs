@@ -391,6 +391,7 @@ fn a_client_that_draws_the_views_is_told_which_to_open_and_says_what_it_shows() 
         item: item.map(str::to_string),
         filter: filter.map(str::to_string),
         others: Vec::new(),
+        day: None,
     };
     server.ok(&["press", "mission-control"]);
     native.wait("its window opened", |c| c.opened.len() == 1);
@@ -547,6 +548,7 @@ fn slacks_messages_a_filter_hid_are_still_new() {
         item: None,
         filter: Some(filter.into()),
         others: Vec::new(),
+        day: None,
     };
     let seen = |name: &str| server.state.join(name).exists();
     native.send(FromNative::Viewing(Some(slack("nothing has this"))));

@@ -191,6 +191,8 @@ struct ViewsPickerView: View {
 struct MissionKeysView: View {
     private static let keys = [
         ("h j k l, arrows, ⌃N ⌃P", "Move between cards or rows"),
+        ("h l, j k, ⇧H ⇧L", "In Reminders: a day, a week, a month"),
+        ("⌃N ⌃P", "In Reminders: the next or the previous reminder"),
         ("g G", "The first or the last"),
         ("⌃D ⌃U", "Half a page down or up"),
         ("J K", "Scroll the pane beside a line"),

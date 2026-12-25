@@ -24,6 +24,10 @@ struct MissionControlView: View {
         case views(Double)
         case list(Double)
         case open(URL)
+        /// A day of Reminders' month, and a month on or back.
+        case day(Date), month(Int)
+        case goTo(Core.TabId)
+        case changeReminder, remindOnDay
     }
 
     @ObservedObject var model: MissionControlModel
@@ -63,6 +67,15 @@ struct MissionControlView: View {
         let reading = control.reading(beside: listing)
         if view == MissionControl.routines, control.says(view) == nil {
             RoutinesView(control: control, listing: listing, act: act)
+        } else if control.showsMonth {
+            GeometryReader { room in
+                let width = min(control.widths.list(view), max(240, room.size.width - 300))
+                HStack(spacing: 0) {
+                    ViewItems(control: control, view: view, listing: listing, act: act).frame(width: width)
+                    Edge(width: width) { act(.list($0)) }
+                    RemindersBeside(control: control, act: act)
+                }
+            }
         } else {
             GeometryReader { room in
                 // A narrow window leaves the pane beside its part.
@@ -128,6 +141,7 @@ struct MissionControlView: View {
         let own =
             switch control.front {
             case MissionControl.tabs: ["Go to a tab M-1–9"]
+            case MissionControl.reminders where control.showsMonth: ["Day, week h j k l", "Month ⇧H ⇧L"]
             case MissionControl.routines: ["New routine n", "Pause or resume p", "Run now r"]
             case MissionControl.landing:
                 ["Move j k"] + (control.isAlone ? ["Repository ⇥"] : [])
@@ -329,6 +343,8 @@ private struct ViewItems: View {
                             LandingList(
                                 repositories: landing, chosen: view == control.front ? listing.chosen?.id : nil,
                                 hasKeys: hasKeys, mouse: item)
+                        } else if view == MissionControl.reminders {
+                            reminders(sections)
                         } else {
                             list(sections)
                         }
@@ -384,6 +400,19 @@ private struct ViewItems: View {
                         }
                         .modifier(item(row))
                     }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func reminders(_ sections: [MissionControl.Section]) -> some View {
+        if !sections.isEmpty { RemindersTitle(count: sections.reduce(0) { $0 + $1.rows.count }) }
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(sections, id: \.title) { section in
+                SectionTitle(section: section).font(.system(size: 11)).padding(.horizontal, 12).frame(height: 26)
+                    .padding(.top, 8)
+                ForEach(section.rows) { row in
+                    ReminderRow(row: row, isChosen: isChosen(row), hasKeys: hasKeys).modifier(item(row))
                 }
             }
         }
