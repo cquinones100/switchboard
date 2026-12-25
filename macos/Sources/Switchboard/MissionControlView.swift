@@ -1,7 +1,7 @@
 import SwiftUI
 import SwitchboardKit
 
-/// Mission control (boards 249, 250 and 256): the list of views, and the view in
+/// Mission control (boards 249, 250, 256 and 265): the list of views, and the view in
 /// front, or several at once. It says what the mouse does; what is chosen and
 /// what has the keys are the model's.
 struct MissionControlView: View {
@@ -13,6 +13,8 @@ struct MissionControlView: View {
         /// The first of these a routine's menu offers, by what it does.
         case take([String], routine: String)
         case newRoutine
+        /// Shows Usage's week, or its today.
+        case usage(ofWeek: Bool)
         case viewMenu(Core.ViewId)
         case filter, read
         case scroll(Int)
@@ -82,6 +84,8 @@ struct MissionControlView: View {
                     RemindersBeside(control: control, act: act)
                 }
             }
+        } else if view == MissionControl.usage, control.says(view) == nil, let board = UsageBoard(control, listing) {
+            UsageView(control: control, board: board, act: act)
         } else {
             GeometryReader { room in
                 // A narrow window leaves the pane beside its part.
@@ -158,6 +162,7 @@ struct MissionControlView: View {
                 case MissionControl.reminders where control.showsMonth: ["Day, week h j k l", "Month ⇧H ⇧L"]
                 case MissionControl.settings:
                     (control.showsCategories ? ["Category h l", "Option j k"] : []) + ["Search every category /"]
+                case MissionControl.usage: ["Tab or service j k", "Section ⇥"]
                 case MissionControl.routines: ["New routine n", "Pause or resume p", "Run now r"]
                 case MissionControl.landing:
                     ["Move j k"] + (control.isAlone ? ["Repository ⇥"] : [])
@@ -292,6 +297,11 @@ private struct ViewBar: View {
                     .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
                 }
                 .buttonStyle(Bare()).focusable(false).lit()
+            }
+            if control.front == MissionControl.usage {
+                Segments(all: [false, true], chosen: control.isUsageOfWeek) { $0 ? "Week" : "Today" } choose: {
+                    act(.usage(ofWeek: $0))
+                }
             }
             if control.canFilter(control.front) { filter }
             Button { act(.viewMenu(control.front)) } label: {

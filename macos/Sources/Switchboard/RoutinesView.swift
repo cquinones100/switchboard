@@ -193,7 +193,7 @@ private struct WeekView: View {
                 }
             }
             .font(.system(size: 12.5)).monospacedDigit().padding(.horizontal, 14).padding(.vertical, 5)
-            .modifier(Card())
+            .modifier(Boxed())
             legend.font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.top, 3)
         }
     }
@@ -226,7 +226,7 @@ private struct WeekView: View {
     }
 }
 
-private struct HeadLine: View {
+struct HeadLine: View {
     let title: String
     var right = ""
 
@@ -240,7 +240,7 @@ private struct HeadLine: View {
     }
 }
 
-private struct Card: ViewModifier {
+struct Boxed: ViewModifier {
     func body(content: Content) -> some View {
         content.frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
@@ -290,7 +290,7 @@ private struct RoutinePane: View {
             }
             part("Prompt") {
                 Text(detail.prompt).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 14).padding(.vertical, 11).modifier(Card())
+                    .padding(.horizontal, 14).padding(.vertical, 11).modifier(Boxed())
             }
             part("Allowed Tools") {
                 if detail.tools.isEmpty { Text("None").foregroundStyle(.secondary) }
@@ -332,7 +332,7 @@ private struct RoutinePane: View {
         }
         .font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled)
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, 14).padding(.vertical, 11).modifier(Card())
+        .padding(.horizontal, 14).padding(.vertical, 11).modifier(Boxed())
     }
 }
 
@@ -346,8 +346,8 @@ private struct Chip: View {
 }
 
 /// Its views one after another, on as many lines as they take.
-private struct Flow: Layout {
-    private static let gap = 6.0
+struct Flow: Layout {
+    var gap = 6.0
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? .infinity
@@ -368,8 +368,8 @@ private struct Flow: Layout {
         return subviews.map { view in
             var size = view.sizeThatFits(.unspecified)
             size.width = min(size.width, width)
-            if x > 0, x + size.width > width { (x, y) = (0, y + size.height + Self.gap) }
-            defer { x += size.width + Self.gap }
+            if x > 0, x + size.width > width { (x, y) = (0, y + size.height + gap) }
+            defer { x += size.width + gap }
             return CGRect(origin: CGPoint(x: x, y: y), size: size)
         }
     }

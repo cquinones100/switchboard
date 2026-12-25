@@ -926,6 +926,109 @@ pub struct Usage {
     pub spent_this_week: f64,
     /// Today's tabs by what they spent, the most first.
     pub tabs: Vec<Spender>,
+    /// What went when, which the phone isn't sent.
+    pub charts: Option<UsageCharts>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UsageCharts {
+    /// Today, a step a quarter hour.
+    pub today: UsageSpan,
+    /// The last seven days, a step a day.
+    pub week: UsageSpan,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UsageSpan {
+    pub spent: f64,
+    /// When each step starts.
+    pub steps: Vec<Millis>,
+    /// Those that spent in it, the most first.
+    pub tabs: Vec<TabUse>,
+    /// Those that spent in it, the most first, then the open ones that
+    /// didn't. A tab's steps are its sessions'.
+    pub sessions: Vec<SessionUse>,
+    /// None while requests aren't counted.
+    pub requests: Option<Requests>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TabUse {
+    /// Its row's in a terminal's view.
+    pub id: ItemId,
+    /// None once it has closed.
+    pub tab: Option<TabId>,
+    /// The tab's number, kept once it has closed, where it is known.
+    pub number: Option<u32>,
+    pub name: String,
+    pub spent: f64,
+    /// When it first spent in the span, and its dollars an hour since.
+    pub since: Option<Millis>,
+    pub rate: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionUse {
+    pub id: ItemId,
+    /// The last prompt you gave it, or its tab's name where that isn't known.
+    pub title: String,
+    /// The `TabUse` it ran in, which tab that is while it is open, and its
+    /// name.
+    pub ran_in: ItemId,
+    pub tab: Option<TabId>,
+    pub tab_name: String,
+    pub spent: f64,
+    pub since: Option<Millis>,
+    pub rate: Option<f64>,
+    /// The prompts you gave it over its whole life, where that is known.
+    pub turns: Option<u32>,
+    /// What it spent with each model, the most first.
+    pub models: Vec<ModelUse>,
+    /// How full an open one's context is, in percent.
+    pub context: Option<f64>,
+    /// The steps it spent in, in order.
+    pub steps: Vec<StepSpent>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelUse {
+    pub name: String,
+    pub spent: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StepSpent {
+    /// Its place in the span's steps.
+    pub step: u32,
+    pub spent: f64,
+}
+
+/// The requests made to services outside the computer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Requests {
+    /// When each step of theirs starts: an hour of today, or a day.
+    pub steps: Vec<Millis>,
+    /// The busiest first.
+    pub services: Vec<ServiceUse>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceUse {
+    pub id: ItemId,
+    pub name: String,
+    pub count: u32,
+    /// How it was reached, the most first.
+    pub protocols: Vec<Counted>,
+    /// What made the requests, the most first.
+    pub sources: Vec<Counted>,
+    /// How many in each step.
+    pub steps: Vec<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Counted {
+    pub name: String,
+    pub count: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

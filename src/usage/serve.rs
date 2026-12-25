@@ -34,6 +34,7 @@ use crate::mux::keys::Action;
 use crate::mux::part::{Ctx, Part};
 use crate::mux::server::{ClientId, Event};
 use crate::mux::{PaneId, TabId};
+use crate::sidebar::text::cut;
 use crate::ui::palette::Entry;
 use crate::{agent, paths, settings, util};
 
@@ -52,6 +53,8 @@ const FILES_EVERY: Duration = Duration::from_secs(4);
 /// is in front, and how long a look may take.
 const SESSIONS_EVERY: Duration = Duration::from_secs(30);
 const SESSIONS_TIMEOUT: Duration = Duration::from_secs(30);
+/// How much of its last prompt a session is named by in the Usage view.
+const SESSION_NAME: usize = 80;
 /// How long after a tab reopens its `claude --resume` is typed: its shell
 /// has drawn its prompt by then (persist.rs's wait).
 const TYPE_AFTER: Duration = Duration::from_millis(500);
@@ -252,6 +255,8 @@ impl Usage {
                 self.sessions_busy = false;
                 if let Some(rows) = rows {
                     self.sessions = rows;
+                    // Usage says what each was asked, so it is due again.
+                    self.asked.remove(&ViewKind::Usage);
                     self.refresh(ctx, ViewKind::Reopen);
                 }
             }
@@ -484,6 +489,14 @@ impl Usage {
                 let audit = settings::is_on(Key::REQUEST_AUDIT);
                 let open = Self::tabs_seen(ctx);
                 let tabs = self.claude_tabs(ctx);
+                let told: charts::Told = self
+                    .sessions
+                    .iter()
+                    .map(|s| {
+                        let prompt = s.prompt.lines().next().unwrap_or_default();
+                        (s.id.clone(), (cut(prompt, SESSION_NAME), s.turns))
+                    })
+                    .collect();
                 tokio::task::spawn_blocking(move || {
                     let now = util::now_ms();
                     let local = util::local_at_ms(now);
@@ -500,7 +513,7 @@ impl Usage {
                         crate::integrations::github::tightest_limit()
                             .map(|l| (l.remaining, l.limit)),
                     );
-                    let model = charts::model(&state, now, &open, requests);
+                    let model = charts::model(&state, now, &open, &told, requests);
                     let mut items = charts::items(base, &model);
                     items.extend(sessions::sessions_section(
                         &tabs,
@@ -766,14 +779,17 @@ impl Usage {
         });
     }
 
-    /// They read again for a frontend that follows the views, when they
+    /// They read again for a frontend that follows the views (Reopen's rows,
+    /// and what Usage says each session was asked), when they
     /// haven't been within `every`, by the server itself: nothing a
     /// frontend is sent starts a process.
     pub(crate) fn keep_sessions_within(&mut self, ctx: &mut dyn Ctx, every: Duration) {
         let is_fresh = self.sessions_at.is_some_and(|at| at.elapsed() < every);
         if is_fresh
             || self.sessions_busy
-            || !settings::is_on(ViewKind::Reopen.setting())
+            || ![ViewKind::Reopen, ViewKind::Usage]
+                .iter()
+                .any(|kind| settings::is_on(kind.setting()))
             || tokio::runtime::Handle::try_current().is_err()
         {
             return;

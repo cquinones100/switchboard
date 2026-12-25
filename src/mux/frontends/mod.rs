@@ -54,6 +54,7 @@ mod options;
 mod outside;
 mod restart;
 mod state;
+mod usage;
 mod views;
 mod wire;
 
@@ -66,7 +67,8 @@ pub(crate) mod making {
     pub(crate) use super::limits::Audience;
     pub(crate) use super::outside::{NOT_READ, note_of, pr_of, ticket_of};
     pub(crate) use super::state::{Beside, tabs_of};
-    pub(crate) use super::views::{run_of, usage_of, view_of};
+    pub(crate) use super::usage::usage_of;
+    pub(crate) use super::views::{run_of, view_of};
 }
 
 pub use handing::Handed;

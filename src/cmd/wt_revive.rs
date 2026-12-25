@@ -25,7 +25,8 @@
 //! Reopen view: each of the last two weeks (a subagent's left out) with its
 //! id, the directory it ended in, when it was last used, its last prompt and
 //! how many prompts you gave it, leaving out one that ended in someone
-//! else's PR's worktree. Which of them a tab still runs is the view's to
+//! else's PR's worktree. One with no folder left to resume it from is
+//! `gone`, for the Usage view, which says what each was asked. Which of them a tab still runs is the view's to
 //! say.
 //!
 //! What a transcript says (its last directory, last prompt and prompts
@@ -335,10 +336,13 @@ pub struct SessionRow {
     /// The prompts you gave it.
     pub turns: usize,
     /// Where `claude --resume` finds it: the folder its transcript's
-    /// project is named from (`claude_here::resume_dir`); a session with
-    /// none there any more isn't listed.
+    /// project is named from (`claude_here::resume_dir`).
     #[serde(default)]
     pub resume: String,
+    /// No such folder is there any more, so it can't be resumed: Reopen
+    /// leaves it out, and Usage still says what it was asked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
 }
 
 /// The prompts you gave a transcript, a line at a time: what `prompts_in`
@@ -379,6 +383,7 @@ fn session_rows(is_untrusted: fn(&Path) -> bool) -> Vec<SessionRow> {
     // projects' folders that can be resumed, the sessions coming newest
     // first.
     let mut listed = HashSet::new();
+    let mut gone: Vec<SessionRow> = Vec::new();
     for s in &mut sessions {
         let path = PathBuf::from(&s.file);
         let top = path
@@ -421,16 +426,18 @@ fn session_rows(is_untrusted: fn(&Path) -> bool) -> Vec<SessionRow> {
             .parent()
             .and_then(|project| crate::cmd::claude_here::resume_dir(first, s.cwd(), project))
             .unwrap_or_default();
-        // Nor one `claude --resume` can't find, no folder its project is
-        // named from being there any more, as claude-here leaves it out,
-        // nor one whose resuming would start Claude in an untrusted folder.
-        if resume.is_empty() || is_untrusted(Path::new(&resume)) {
+        // Nor one whose resuming would start Claude in an untrusted folder,
+        // though that folder is gone.
+        let started_in = first.unwrap_or(s.cwd());
+        let resumes_in = if resume.is_empty() {
+            started_in
+        } else {
+            &resume
+        };
+        if is_untrusted(Path::new(resumes_in)) {
             continue;
         }
-        // Its newest copy Claude can resume it from, an older one in a
-        // folder still there standing in for one whose folder is gone.
-        listed.insert(id.clone());
-        rows.push(SessionRow {
+        let row = SessionRow {
             id,
             dir: s.cwd().to_string(),
             when: (s.active_ms() / 1000.0).floor() as i64,
@@ -441,9 +448,24 @@ fn session_rows(is_untrusted: fn(&Path) -> bool) -> Vec<SessionRow> {
                 .unwrap_or("")
                 .to_string(),
             turns: s.entry.get("turns").and_then(Value::as_u64).unwrap_or(0) as usize,
+            gone: resume.is_empty(),
             resume,
-        });
+        };
+        // Its newest copy Claude can resume it from, an older one in a
+        // folder still there standing in for one whose folder is gone.
+        if row.gone {
+            gone.push(row);
+        } else {
+            listed.insert(row.id.clone());
+            rows.push(row);
+        }
     }
+    for row in gone {
+        if listed.insert(row.id.clone()) {
+            rows.push(row);
+        }
+    }
+    rows.sort_by_key(|row| std::cmp::Reverse(row.when));
     let kept: Map<String, Value> = sessions
         .into_iter()
         .map(|s| (s.file, Value::Object(s.entry)))
@@ -599,7 +621,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
         for row in session_rows(crate::trust::is_untrusted) {
             if json {
                 println!("{}", util::json_compact(&row));
-            } else {
+            } else if !row.gone {
                 println!(
                     "{}\t{}\t{}",
                     row.id,

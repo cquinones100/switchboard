@@ -246,6 +246,33 @@ pub struct TabSpend {
     pub rate: Option<f64>,
 }
 
+/// A session's spend over a span, or an open one's that spent nothing in it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SessionSpend {
+    pub id: String,
+    /// The last prompt you gave it, where it is known.
+    pub title: Option<String>,
+    /// The tab it ran in, as `TabSpend` has it.
+    pub tab_key: String,
+    pub tab: Option<u32>,
+    pub tab_name: String,
+    pub spent: f64,
+    pub first_ms: Option<i64>,
+    pub rate: Option<f64>,
+    /// The prompts you gave it, over its whole life.
+    pub turns: Option<usize>,
+    /// What it spent with each model, the most first.
+    pub models: Vec<(String, f64)>,
+    /// How full an open one's context is, in percent.
+    pub context: Option<f64>,
+    /// The bins it spent in, each by its place and its dollars.
+    pub bins: Vec<(usize, f64)>,
+}
+
+/// What a session's transcript says of it: its last prompt and how many you
+/// gave it.
+pub type Told = HashMap<String, (String, usize)>;
+
 /// A span's spend: the total, its bins (each tab's dollars, in `tabs`'
 /// order), the first bin's start and each one's length.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -255,6 +282,9 @@ pub struct SpanSpend {
     pub bin_ms: i64,
     pub bins: Vec<Vec<f64>>,
     pub tabs: Vec<TabSpend>,
+    /// The most spent first.
+    #[serde(default)]
+    pub sessions: Vec<SessionSpend>,
 }
 
 /// A rate limit's window as the statusline last saw it, and where it ends
@@ -337,8 +367,16 @@ fn limits(state: &Path, now: i64) -> Vec<Limit> {
     out
 }
 
-/// A day's log: each line's time (ms), session and dollars.
-fn read_log(state: &Path, day: &str) -> Vec<(i64, String, f64)> {
+/// A line of a day's log.
+#[derive(Clone)]
+struct Logged {
+    at: i64,
+    session: String,
+    dollars: f64,
+    model: Option<String>,
+}
+
+fn read_log(state: &Path, day: &str) -> Vec<Logged> {
     let text = fs::read_to_string(spent_file(state, day)).unwrap_or_default();
     text.lines()
         .filter_map(|line| {
@@ -346,7 +384,13 @@ fn read_log(state: &Path, day: &str) -> Vec<(i64, String, f64)> {
             let at: i64 = f.next()?.trim().parse().ok()?;
             let session = f.next()?.to_string();
             let dollars: f64 = f.next()?.trim().parse().ok()?;
-            (dollars > 0.0).then_some((at * 1000, session, dollars))
+            let model = f.next().map(str::trim).filter(|m| !m.is_empty());
+            (dollars > 0.0).then(|| Logged {
+                at: at * 1000,
+                session,
+                dollars,
+                model: model.map(str::to_string),
+            })
         })
         .collect()
 }
@@ -481,7 +525,7 @@ fn tab_of(session: &str, open: &[TabSeen], kept: &[(String, TabSeen)]) -> TabSpe
 #[allow(clippy::too_many_arguments)]
 fn span(
     totals: &[(String, f64)],
-    logged: &[(i64, String, f64)],
+    logged: &[Logged],
     start_ms: i64,
     bin_ms: i64,
     bins: usize,
@@ -506,7 +550,13 @@ fn span(
     }
     let mut placed: Vec<(usize, usize, f64)> = Vec::new();
     let mut logged_sum: HashMap<usize, f64> = HashMap::new();
-    for (at, session, dollars) in logged {
+    for Logged {
+        at,
+        session,
+        dollars,
+        ..
+    } in logged
+    {
         let i = at_of(session, &mut tabs);
         tabs[i].first_ms = Some(tabs[i].first_ms.map_or(*at, |f: i64| f.min(*at)));
         *logged_sum.entry(i).or_insert(0.0) += dollars;
@@ -533,10 +583,7 @@ fn span(
         .into_iter()
         .map(|mut t| {
             t.share = if total > 0.0 { t.spent / total } else { 0.0 };
-            t.rate = t.first_ms.map(|first| {
-                let hours = ((now_ms - first) as f64 / 3_600_000.0).max(RATE_FLOOR_HOURS);
-                t.spent / hours
-            });
+            t.rate = t.first_ms.map(|first| rate(t.spent, first, now_ms));
             t
         })
         .collect::<Vec<_>>();
@@ -546,16 +593,130 @@ fn span(
         bin_ms,
         bins: grid,
         tabs,
+        sessions: Vec::new(),
     }
+}
+
+/// Each session of a span by its spend: its logged amounts in their bins,
+/// what its total has past them under the model it runs now (and in the bin
+/// `rest_in`, where one holds a whole day), and the open ones that spent
+/// nothing.
+struct Sessions<'a> {
+    state: &'a Path,
+    open: &'a [TabSeen],
+    told: &'a Told,
+    tab: &'a dyn Fn(&str) -> TabSpend,
+    now_ms: i64,
+}
+
+impl Sessions<'_> {
+    fn of(
+        &self,
+        totals: &[(String, f64)],
+        logged: &[Logged],
+        bin_of: &dyn Fn(i64) -> Option<usize>,
+        rest_in: Option<usize>,
+    ) -> Vec<SessionSpend> {
+        let is_open = |id: &str| self.open.iter().any(|t| t.session == id);
+        let mut found: Vec<SessionSpend> = Vec::new();
+        let mut at_of: HashMap<String, usize> = HashMap::new();
+        let ids = totals.iter().map(|(id, _)| id.as_str());
+        let ids = ids.chain(logged.iter().map(|l| l.session.as_str()));
+        let open = self.open.iter().map(|t| t.session.as_str());
+        for id in ids.chain(open).filter(|id| !id.is_empty()) {
+            if at_of.contains_key(id) {
+                continue;
+            }
+            let tab = (self.tab)(id);
+            let told = self.told.get(id);
+            at_of.insert(id.to_string(), found.len());
+            found.push(SessionSpend {
+                id: id.to_string(),
+                title: told.map(|(t, _)| t.clone()).filter(|t| !t.is_empty()),
+                tab_key: tab.key,
+                tab: tab.tab,
+                tab_name: tab.name,
+                turns: told.map(|(_, turns)| *turns),
+                ..SessionSpend::default()
+            });
+        }
+        let add = |s: &mut SessionSpend, model: &str, dollars: f64| match s
+            .models
+            .iter_mut()
+            .find(|(m, _)| m == model)
+        {
+            Some((_, spent)) => *spent += dollars,
+            None => s.models.push((model.to_string(), dollars)),
+        };
+        let place = |s: &mut SessionSpend, bin: usize, dollars: f64| match s
+            .bins
+            .iter_mut()
+            .find(|(b, _)| *b == bin)
+        {
+            Some((_, spent)) => *spent += dollars,
+            None => s.bins.push((bin, dollars)),
+        };
+        let mut unnamed: HashMap<usize, f64> = HashMap::new();
+        for line in logged {
+            let Some(&i) = at_of.get(&line.session) else {
+                continue;
+            };
+            let s = &mut found[i];
+            s.spent += line.dollars;
+            s.first_ms = Some(s.first_ms.map_or(line.at, |f| f.min(line.at)));
+            match &line.model {
+                Some(model) => add(s, model, line.dollars),
+                None => *unnamed.entry(i).or_insert(0.0) += line.dollars,
+            }
+            if let Some(bin) = bin_of(line.at) {
+                place(s, bin, line.dollars);
+            }
+        }
+        for (id, total) in totals {
+            let Some(&i) = at_of.get(id) else { continue };
+            let s = &mut found[i];
+            let rest = total - s.spent;
+            if rest <= 0.000_05 {
+                continue;
+            }
+            s.spent = *total;
+            *unnamed.entry(i).or_insert(0.0) += rest;
+            if let Some(bin) = rest_in {
+                place(s, bin, rest);
+            }
+        }
+        for (i, s) in found.iter_mut().enumerate() {
+            let (used, model) = context_of(self.state, &s.id);
+            if is_open(&s.id) {
+                s.context = used;
+            }
+            if let Some(rest) = unnamed.get(&i) {
+                let model = model.filter(|m| m != "null");
+                add(s, model.as_deref().unwrap_or(NO_MODEL), *rest);
+            }
+            s.models.sort_by(|a, b| b.1.total_cmp(&a.1));
+            s.bins.sort_by_key(|(bin, _)| *bin);
+            s.rate = s.first_ms.map(|first| rate(s.spent, first, self.now_ms));
+        }
+        found.sort_by(|a, b| b.spent.total_cmp(&a.spent).then(a.id.cmp(&b.id)));
+        found
+    }
+}
+
+/// Dollars an hour since `first_ms`.
+fn rate(spent: f64, first_ms: i64, now_ms: i64) -> f64 {
+    spent / ((now_ms - first_ms) as f64 / 3_600_000.0).max(RATE_FLOOR_HOURS)
 }
 
 /// The board's model at `now_ms`: today by quarter hour from the hour of
 /// its first logged spend, the week by day, each tab's spend, share and
-/// rate, the limits with their pace, and the requests when audited.
+/// rate, each session's (`told` naming it), the limits with their pace, and
+/// the requests when audited.
 pub fn model(
     state: &Path,
     now_ms: i64,
     open: &[TabSeen],
+    told: &Told,
     requests: Option<(Tally, Tally)>,
 ) -> Model {
     let now = util::local_at_ms(now_ms);
@@ -564,11 +725,7 @@ pub fn model(
     let tab = |session: &str| tab_of(session, open, &kept);
     let shares = shares_today(state, &today);
     let log_today = read_log(state, &today);
-    let first = log_today
-        .iter()
-        .map(|(at, _, _)| *at)
-        .min()
-        .unwrap_or(now_ms);
+    let first = log_today.iter().map(|l| l.at).min().unwrap_or(now_ms);
     // The hour as the local clock has it, and at least `MIN_HOURS` of the
     // day, so a morning's first quarter isn't the whole chart.
     let offset_ms = now.offset().seconds() as i64 * 1000;
@@ -579,10 +736,21 @@ pub fn model(
     let first = first.min((now_ms - (MIN_HOURS - 1) * 3_600_000).max(midnight));
     let start = first - (first + offset_ms).rem_euclid(3_600_000);
     let bins = (((now_ms - start) / QUARTER_MS) as usize + 1).min(96);
-    let quarter = |at: i64| (at >= start).then(|| ((at - start) / QUARTER_MS) as usize);
-    let today_span = span(
-        &shares, &log_today, start, QUARTER_MS, bins, &quarter, now_ms, &tab,
-    );
+    let quarter =
+        |at: i64| (at >= start).then(|| (((at - start) / QUARTER_MS) as usize).min(bins - 1));
+    let sessions = Sessions {
+        state,
+        open,
+        told,
+        tab: &tab,
+        now_ms,
+    };
+    let today_span = SpanSpend {
+        sessions: sessions.of(&shares, &log_today, &quarter, None),
+        ..span(
+            &shares, &log_today, start, QUARTER_MS, bins, &quarter, now_ms, &tab,
+        )
+    };
 
     // The week by the calendar, so a day of 23 or 25 hours is one day.
     let date_back = |back: i64| now.date().checked_sub(jiff::Span::new().days(back)).ok();
@@ -607,36 +775,45 @@ pub fn model(
         let Some(day) = date_back(back) else {
             continue;
         };
-        for (at, session, dollars) in read_log(state, &ymd(day)) {
-            *week_totals.entry(session.clone()).or_insert(0.0) += dollars;
-            week_log.push((at, session, dollars));
+        for line in read_log(state, &ymd(day)) {
+            *week_totals.entry(line.session.clone()).or_insert(0.0) += line.dollars;
+            week_log.push(line);
         }
     }
+    let every_line = [week_log.clone(), log_today.clone()].concat();
     // Today's bin holds today's totals, which the log may not have whole.
     let mut today_in_week = Vec::new();
     for (session, spent) in &shares {
         *week_totals.entry(session.clone()).or_insert(0.0) += spent;
         let first_today = log_today
             .iter()
-            .filter(|(_, s, _)| s == session)
-            .map(|(at, _, _)| *at)
+            .filter(|l| l.session == *session)
+            .map(|l| l.at)
             .min()
             .unwrap_or(midnight.max(now_ms - 1));
-        today_in_week.push((first_today, session.clone(), *spent));
+        today_in_week.push(Logged {
+            at: first_today,
+            session: session.clone(),
+            dollars: *spent,
+            model: None,
+        });
     }
     week_log.extend(today_in_week);
     let mut week_totals: Vec<(String, f64)> = week_totals.into_iter().collect();
     week_totals.sort_by(|a, b| a.0.cmp(&b.0));
-    let week_span = span(
-        &week_totals,
-        &week_log,
-        week_start,
-        DAY_MS,
-        7,
-        &day_of,
-        now_ms,
-        &tab,
-    );
+    let week_span = SpanSpend {
+        sessions: sessions.of(&week_totals, &every_line, &day_of, Some(6)),
+        ..span(
+            &week_totals,
+            &week_log,
+            week_start,
+            DAY_MS,
+            7,
+            &day_of,
+            now_ms,
+            &tab,
+        )
+    };
 
     let limits_at = fs::metadata(usage_dir(state).join("limits"))
         .and_then(|m| m.modified())
@@ -832,6 +1009,44 @@ mod tests {
     }
 
     #[test]
+    fn each_session_has_its_bins_its_models_and_what_it_was_told() {
+        let state = temp("sessions");
+        let now = at(12, 7);
+        let today = util::ymd(&util::local_at_ms(now));
+        let yesterday = util::ymd(&util::local_at_ms(at(10, 0) - DAY_MS));
+        let usage = usage_dir(&state);
+        fs::create_dir_all(state.join("context")).unwrap();
+        fs::write(state.join("context/a"), "40\tSonnet").unwrap();
+        fs::write(usage.join("spend-a"), format!("{today}\t3.0000\t3\t1\t2")).unwrap();
+        let line = |ms: i64, spent: &str| format!("{}\ta\t{spent}\tOpus\n", ms / 1000);
+        let log = line(at(10, 5), "0.5") + &line(at(10, 10), "1.5");
+        fs::write(usage.join(format!("spent-{today}.tsv")), log).unwrap();
+        let before = line(at(10, 0) - DAY_MS, "4.0");
+        fs::write(usage.join(format!("spent-{yesterday}.tsv")), before).unwrap();
+        let told = Told::from([("a".into(), ("Plan it".into(), 7))]);
+        let open = [
+            seen("a", Some(7), 7, "api"),
+            seen("idle", Some(8), 8, "docs"),
+        ];
+        let model = model(&state, now, &open, &told, None);
+        let [a, idle] = &model.today.sessions[..] else {
+            panic!("{:?}", model.today.sessions)
+        };
+        assert_eq!((a.title.as_deref(), a.turns), (Some("Plan it"), Some(7)));
+        assert_eq!((a.tab_key.as_str(), a.context), ("tab:7", Some(40.0)));
+        // From 9:00; what the log doesn't have is under the model it runs now.
+        assert_eq!(a.bins, [(4, 2.0)]);
+        assert_eq!(a.models, [("Opus".into(), 2.0), ("Sonnet".into(), 1.0)]);
+        assert_eq!((idle.id.as_str(), idle.spent), ("idle", 0.0));
+        let week = &model.week.sessions[0];
+        assert_eq!(
+            (week.spent, &week.bins[..]),
+            (7.0, &[(5, 4.0), (6, 3.0)][..])
+        );
+        let _ = fs::remove_dir_all(&state);
+    }
+
+    #[test]
     fn the_model_bins_today_by_quarter_hour_and_tab_with_each_tab_s_share_and_rate() {
         let state = temp("model");
         let now = at(12, 7);
@@ -851,7 +1066,13 @@ mod tests {
         fs::write(usage.join(format!("spent-{today}.tsv")), text).unwrap();
         // b's tab has closed: the tabs' file still names it.
         keep_tabs(&state, now, &[seen("b", Some(3), 3, "docs")]);
-        let model = model(&state, now, &[seen("a", Some(7), 7, "api")], None);
+        let model = model(
+            &state,
+            now,
+            &[seen("a", Some(7), 7, "api")],
+            &Told::new(),
+            None,
+        );
         let day = &model.today;
         // From 9:00, four hours of the day at least, to the quarter now is in.
         assert_eq!(day.start_ms, at(9, 0));
@@ -882,7 +1103,10 @@ mod tests {
         let today = util::ymd(&util::local_at_ms(now));
         let usage = usage_dir(&state);
         // Nothing spent yet: no model.
-        assert_eq!(model(&state, now, &[], None).by_model, Vec::new());
+        assert_eq!(
+            model(&state, now, &[], &Told::new(), None).by_model,
+            Vec::new()
+        );
         // Session a changed model through the day; b's lines are from
         // before the log named one, so they count under the model it runs
         // now; c has neither a model logged nor a context file.
@@ -895,7 +1119,7 @@ mod tests {
         let context = crate::usage::sessions::context_dir(&state);
         fs::create_dir_all(&context).unwrap();
         fs::write(context.join("b"), "12\tOpus 5.5").unwrap();
-        let model = model(&state, now, &[], None);
+        let model = model(&state, now, &[], &Told::new(), None);
         let rows: Vec<(&str, f64, i64)> = model
             .by_model
             .iter()
@@ -1021,7 +1245,13 @@ mod tests {
         fs::write(usage.join("spend-new"), format!("{today}\t2.0000\t2\t2\t2")).unwrap();
         // The tab ran "old" first, then "new", and is still open.
         keep_tabs(&state, now, &[seen("old", Some(7), 7, "api")]);
-        let model = model(&state, now, &[seen("new", Some(7), 7, "api")], None);
+        let model = model(
+            &state,
+            now,
+            &[seen("new", Some(7), 7, "api")],
+            &Told::new(),
+            None,
+        );
         let tabs = &model.today.tabs;
         assert_eq!(tabs.len(), 1, "{tabs:?}");
         assert_eq!(tabs[0].key, "tab:7");
@@ -1029,23 +1259,29 @@ mod tests {
         // Its Claude has ended and the tab, renamed, stays open: still
         // that tab; a tab of another server with the same id isn't.
         keep_tabs(&state, now, &[seen("new", Some(7), 7, "api")]);
-        let model = super::model(&state, now, &[seen("", Some(7), 7, "renamed")], None);
+        let model = super::model(
+            &state,
+            now,
+            &[seen("", Some(7), 7, "renamed")],
+            &Told::new(),
+            None,
+        );
         assert_eq!(model.today.tabs.len(), 1, "{:?}", model.today.tabs);
         assert_eq!(model.today.tabs[0].name, "renamed");
         let other = TabSeen {
             server: 2,
             ..seen("", Some(7), 7, "api")
         };
-        let model = super::model(&state, now, &[other], None);
+        let model = super::model(&state, now, &[other], &Told::new(), None);
         assert!(model.today.tabs.iter().all(|t| t.tab.is_none()));
         // Closed, its two sessions under two names are one tab, its latest.
-        let model = super::model(&state, now, &[], None);
+        let model = super::model(&state, now, &[], &Told::new(), None);
         let tabs = &model.today.tabs;
         assert_eq!(tabs.len(), 1, "{tabs:?}");
         assert_eq!(tabs[0].key, "closed:1:7");
         // Renamed while no Claude runs in it, then closed: its new name.
         keep_tabs(&state, now, &[seen("", Some(7), 7, "renamed")]);
-        let model = super::model(&state, now, &[], None);
+        let model = super::model(&state, now, &[], &Told::new(), None);
         assert_eq!(model.today.tabs[0].name, "renamed");
         let _ = fs::remove_dir_all(&state);
     }

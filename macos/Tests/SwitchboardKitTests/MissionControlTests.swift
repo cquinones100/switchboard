@@ -323,18 +323,12 @@ final class MissionControlTests: XCTestCase {
         XCTAssertEqual(chosen(control), "Deployed", "beside the one it opened on")
     }
 
-    func testUsageListsWhatEachTabSpentAndAutopilotHoldsItsRun() throws {
-        let usage = view(
-            "usage", under: "System",
-            more: #","holds":{"type":"usage","limits":[{"key":"five","name":"5 hours","used":41,"state":"near"}],"spent_today":3.5,"spent_this_week":9,"tabs":[{"tab":2,"number":2,"name":"note ids","spent":3},{"number":9,"name":"gone","spent":0.5}]}"#)
+    func testAutopilotHoldsItsRun() throws {
         let autopilot = view(
             "autopilot", under: "Work",
             more: #","holds":{"type":"autopilot","run":{"note":"Web","paused":false,"away":false,"said":"Started 2","tabs_at_once":3,"spent":1,"done_by":"","landed_today":4,"tabs":[]}}"#)
         var control = MissionControl()
-        control.hold(try parts([usage, autopilot], listed: ["autopilot", "usage"]))
-        let rows = control.sections(of: "usage").flatMap(\.rows)
-        XCTAssertEqual(rows.map(\.right), ["$3.00", "$0.50"])
-        XCTAssertEqual(rows.map(\.target), [.tab(2), .nothing])
+        control.hold(try parts([autopilot], listed: ["autopilot"]))
         guard case .autopilot(let run?) = control.parts.views["autopilot"]?.holds else { return XCTFail("no run") }
         XCTAssertEqual(run.landedToday, 4)
     }

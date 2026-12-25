@@ -19,7 +19,7 @@ use switchboard_protocol::frontend::{Frontend, FrontendMessage, Last, Looking, O
 use switchboard_protocol::input::{Held, Input, KeyCode};
 use switchboard_protocol::server::{Change, Reply, ServerMessage};
 use switchboard_protocol::state::{
-    Holds, Part, PartKind, RoutineOutcome, SettingControl, View, ViewHolds,
+    Holds, Part, PartKind, RoutineOutcome, SettingControl, UsageSpan, View, ViewHolds,
 };
 use switchboard_protocol::{ItemId, PaneId, PrId, PromptId, RequestId, TabId, VERSION, ViewId};
 
@@ -1798,6 +1798,60 @@ fn a_routines_session_opens_from_the_app_with_slack_beside_it() {
     let done = app.run("act-on-item", on, &[("act", "open-session")]);
     assert!(matches!(done, Outcome::Done(_)), "{done:?}");
     assert_eq!(tabs_of(&server).len(), before + 1);
+}
+
+#[test]
+fn usage_comes_with_what_each_session_and_service_used_but_not_to_the_phone() {
+    let server = started();
+    let now = switchboard::util::now_ms() / 1000;
+    let today = switchboard::util::ymd(&switchboard::util::local_now());
+    let usage = server.state.join("usage");
+    let requests = server.state.join("requests");
+    std::fs::create_dir_all(&usage).unwrap();
+    std::fs::create_dir_all(&requests).unwrap();
+    std::fs::write(usage.join("spend-s1"), format!("{today}\t2.5\t2.5\t\t2")).unwrap();
+    std::fs::write(
+        usage.join(format!("spent-{today}.tsv")),
+        format!("{now}\ts1\t2.5000\tOpus\n"),
+    )
+    .unwrap();
+    let asked = format!("{now}\tGitHub\tREST\tCI\n").repeat(3);
+    std::fs::write(requests.join(format!("{today}.tsv")), asked).unwrap();
+    let held = |frontend: Frontend| {
+        let mut app = TestFrontend::connect(&server, frontend, &[Part::Views]);
+        let read = |views: &[View]| {
+            views.iter().find_map(|v| match &v.holds {
+                Some(ViewHolds::Usage(usage)) if usage.spent_today > 0.0 => Some(usage.clone()),
+                _ => None,
+            })
+        };
+        app.wait("the day's use", |m| match m {
+            ServerMessage::State { parts, .. } => parts.iter().find_map(|p| match p {
+                Holds::Views { views } => read(views),
+                _ => None,
+            }),
+            ServerMessage::Changed { to, .. } => match &**to {
+                Change::View { view } => read(std::slice::from_ref(view)),
+                _ => None,
+            },
+            _ => None,
+        })
+    };
+    let charts = held(Frontend::Mac).charts.expect("the app's charts");
+    let session = &charts.today.sessions[0];
+    assert_eq!((session.id.0.as_str(), session.spent), ("session:s1", 2.5));
+    assert_eq!(session.models[0].name, "Opus");
+    let step = session.steps[0].step as usize;
+    assert!(charts.today.steps[step] <= now * 1000);
+    let service = |span: &UsageSpan| {
+        let services = &span.requests.as_ref().expect("the requests").services;
+        let of = services.iter().find(|s| s.name == "GitHub").unwrap();
+        of.steps.iter().sum::<u32>()
+    };
+    assert!(service(&charts.today) >= 3);
+    assert_eq!(charts.week.steps.len(), 7);
+    assert!(service(&charts.week) >= 3);
+    assert_eq!(held(Frontend::Phone).charts, None);
 }
 
 #[test]

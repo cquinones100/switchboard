@@ -156,6 +156,7 @@ final class ActionsTests: XCTestCase {
         try wait("the view's menu") { window.menu?.model.menu.options != nil }
         let all = try XCTUnwrap(window.menu?.model.menu.options)
         XCTAssertEqual(all.suffix(2).map(\.words), ["Several views at once…", "This view's settings"])
+        XCTAssertEqual(all.first?.words, "Show this week")
         for _ in 1..<all.count { _ = window.menu?.panel.press(try key(125)) }
         XCTAssertEqual(window.menu?.panel.press(try key(enter)), true)
         XCTAssertEqual(window.model.control.viewing.view, "settings")

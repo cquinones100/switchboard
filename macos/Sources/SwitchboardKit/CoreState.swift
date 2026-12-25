@@ -710,6 +710,91 @@ extension Core {
         public let spentToday: Double
         public let spentThisWeek: Double
         public let tabs: [Spender]
+        public let charts: UsageCharts?
+    }
+
+    public struct UsageCharts: Codable, Equatable {
+        /// Today, a step a quarter hour.
+        public let today: UsageSpan
+        /// The last seven days, a step a day.
+        public let week: UsageSpan
+    }
+
+    public struct UsageSpan: Codable, Equatable {
+        public let spent: Double
+        /// When each step starts.
+        public let steps: [Millis]
+        /// Those that spent in it, the most first.
+        public let tabs: [TabUse]
+        /// Those that spent in it, the most first, then the open ones that
+        /// didn't. A tab's steps are its sessions'.
+        public let sessions: [SessionUse]
+        /// None while requests aren't counted.
+        public let requests: Requests?
+    }
+
+    public struct TabUse: Codable, Equatable {
+        public let id: ItemId
+        /// None once it has closed.
+        public let tab: TabId?
+        public let number: Int?
+        public let name: String
+        public let spent: Double
+        /// When it first spent in the span, and its dollars an hour since.
+        public let since: Millis?
+        public let rate: Double?
+    }
+
+    public struct SessionUse: Codable, Equatable {
+        public let id: ItemId
+        public let title: String
+        /// The `TabUse` it ran in.
+        public let ranIn: ItemId
+        public let tab: TabId?
+        public let tabName: String
+        public let spent: Double
+        public let since: Millis?
+        public let rate: Double?
+        /// The prompts you gave it over its whole life.
+        public let turns: Int?
+        public let models: [ModelUse]
+        /// How full an open one's context is, in percent.
+        public let context: Double?
+        public let steps: [StepSpent]
+    }
+
+    public struct ModelUse: Codable, Equatable {
+        public let name: String
+        public let spent: Double
+    }
+
+    public struct StepSpent: Codable, Equatable {
+        /// Its place in the span's steps.
+        public let step: Int
+        public let spent: Double
+    }
+
+    /// The requests made to services outside the computer.
+    public struct Requests: Codable, Equatable {
+        /// When each step of theirs starts: an hour of today, or a day.
+        public let steps: [Millis]
+        /// The busiest first.
+        public let services: [ServiceUse]
+    }
+
+    public struct ServiceUse: Codable, Equatable {
+        public let id: ItemId
+        public let name: String
+        public let count: Int
+        public let protocols: [Counted]
+        /// What made the requests.
+        public let sources: [Counted]
+        public let steps: [Int]
+    }
+
+    public struct Counted: Codable, Equatable {
+        public let name: String
+        public let count: Int
     }
 
     public struct Limit: Codable, Equatable {

@@ -12,6 +12,7 @@ use switchboard_protocol::state::{Holds, Part as Followed};
 use super::held::SOURCES_ANSWER;
 use super::limits::Audience;
 use super::state::{Now, pane_id, prompt_id, prompt_named, tab_id};
+use super::usage::{line_of, usage_of};
 use super::{Frontends, FrontendsEvent};
 use crate::items::{Item, State, Target};
 use crate::mission::board_view::PRS;
@@ -29,7 +30,6 @@ use crate::sidebar::history::Sidebar;
 use crate::sidebar::serve::Notices;
 use crate::tabs::prs::TabPr;
 use crate::tickets::Ticket;
-use crate::usage::charts::{self, Limit};
 use crate::usage::serve::ViewKind;
 
 /// How often the views nobody may have open are read for a frontend.
@@ -193,51 +193,6 @@ fn read_at(view: &View, standing: &is::Standing, audience: Audience) -> Option<i
         && *standing == is::Standing::Loaded
         && audience == Audience::Full;
     view.data.at.filter(|_| is_said)
-}
-
-fn limit_of(limit: &Limit) -> is::Limit {
-    is::Limit {
-        key: limit.key.clone(),
-        name: limit.name.clone(),
-        used: limit.used,
-        resets_at: (limit.resets_at > 0).then_some(limit.resets_at * 1000),
-        pace: limit.pace,
-        state: if limit.used >= 100.0 {
-            is::LimitState::Reached
-        } else if views::limit_needs(limit) {
-            is::LimitState::Near
-        } else {
-            is::LimitState::Fine
-        },
-    }
-}
-
-pub(crate) fn usage_of(view: &View) -> Option<is::Usage> {
-    let model = charts::model_of(&view.data.items)?;
-    let spenders = model.today.tabs.iter().filter(|t| t.spent > 0.0);
-    Some(is::Usage {
-        limits: model.limits.iter().map(limit_of).collect(),
-        spent_today: model.today.total,
-        spent_this_week: model.week.total,
-        tabs: spenders
-            .map(|t| is::Spender {
-                tab: t.tab.map(wire::TabId),
-                number: u32::try_from(t.index).ok().filter(|n| *n > 0),
-                name: t.name.clone(),
-                spent: t.spent,
-            })
-            .collect(),
-    })
-}
-
-/// The Usage view's line: the fullest limit and what was spent today.
-fn usage_line(usage: &is::Usage) -> String {
-    let spent = format!("${:.2} today", usage.spent_today);
-    let fullest = usage.limits.iter().max_by(|a, b| a.used.total_cmp(&b.used));
-    match fullest {
-        Some(l) => format!("{} {}% · {spent}", l.name, l.used.round() as i64),
-        None => spent,
-    }
 }
 
 /// Autopilot's run, from its board's JSON (`Autopilot::board`): none while
@@ -459,7 +414,7 @@ pub(crate) fn view_of(
 ) -> is::View {
     let is_usage = view.id == crate::usage::usage_view::ID;
     let mut line = match &holds {
-        Some(is::ViewHolds::Usage(usage)) => usage_line(usage),
+        Some(is::ViewHolds::Usage(usage)) => line_of(usage),
         Some(is::ViewHolds::Landing { repositories }) if audience == Audience::Full => {
             told::line(repositories).unwrap_or_else(|| views::line(view))
         }
@@ -617,7 +572,7 @@ impl Server {
         goes_to: &dyn Fn(TabId) -> Option<String>,
     ) -> is::View {
         let holds = if view.id == crate::usage::usage_view::ID {
-            usage_of(view).map(is::ViewHolds::Usage)
+            usage_of(audience, view).map(is::ViewHolds::Usage)
         } else if view.id == crate::autopilot::mission_view::ID {
             let board = self.with(|a: &mut crate::autopilot::Autopilot, ctx| a.board(ctx));
             Some(is::ViewHolds::Autopilot {
