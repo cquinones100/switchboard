@@ -388,6 +388,20 @@ extension Core {
     public struct WholeNote: Codable, Equatable {
         public let note: Note
         public let text: String
+
+        /// A plan's words under its title, as the terminal has them
+        /// (`plan_body`, src/tickets/notes.rs): without its heading and the
+        /// `Item:` line after it.
+        public var plan: String {
+            var lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)[...]
+            func skipBlank() { lines = lines.drop { $0.allSatisfy(\.isWhitespace) } }
+            skipBlank()
+            if lines.first?.hasPrefix("# ") == true { lines.removeFirst() }
+            skipBlank()
+            if lines.first?.hasPrefix("Item:") == true { lines.removeFirst() }
+            skipBlank()
+            return lines.joined(separator: "\n")
+        }
     }
 }
 
@@ -460,6 +474,8 @@ extension Core {
         /// The command it is, at a slot of the queue for heavy work or
         /// waiting for one, whose kind is its group's title.
         public let slot: SlotUse?
+        /// How autopilot's work on it goes, for one of its items.
+        public let work: Work?
         public let offers: [Offer]
     }
 
@@ -673,6 +689,43 @@ extension Core {
         public let sidebar: InSidebar
         /// What it led to ("you went to tab 5").
         public let ledTo: String?
+    }
+
+    public struct Work: Codable, Equatable {
+        /// The item's words, without the issue they start with.
+        public let title: String
+        /// The open tab working it.
+        public let tab: TabId?
+        /// Its place in line, from 1, before a tab has it.
+        public let place: Int?
+        /// An issue's, 1 the highest.
+        public let priority: Int?
+        /// Where it is, in words.
+        public let says: String
+        /// The stages it has been through, once a tab has it.
+        public let progress: Progress?
+        public let failed: Bool
+        /// When its tab opened, and when it landed.
+        public let started: Millis?
+        public let ended: Millis?
+        /// The way its repository lands, while it is landing.
+        public let landsBy: String?
+        /// The open items it waits on.
+        public let after: [Blocker]
+        /// The web page of its issue or ticket, while the browser view is on.
+        public let page: String?
+        public let plan: NoteId?
+        /// Differs once the plan's text does.
+        public let planEdition: String?
+        /// Why there is no plan to show, for one with none.
+        public let noPlan: String?
+    }
+
+    /// An open item another one waits on.
+    public struct Blocker: Codable, Equatable {
+        public let title: String
+        public let tab: TabId?
+        public let plan: NoteId?
     }
 
     public enum ItemState: String, Codable {
@@ -917,6 +970,13 @@ extension Core {
         public let doneBy: String
         public let landedToday: Int
         public let tabs: [AutopilotTab]
+
+        /// Why it opens nothing now and what it last said, whole.
+        public var stops: [String] {
+            let state = paused ? "Paused by you" : away ? "Paused while you're away" : nil
+            return [state, held.map(AutopilotBoard.sentence), said.isEmpty ? nil : AutopilotBoard.sentence(said)]
+                .compactMap { $0 }
+        }
     }
 
     public struct WeeklyLimit: Codable, Equatable {

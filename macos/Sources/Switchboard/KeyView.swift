@@ -79,7 +79,17 @@ final class KeyView: TypingView, ComposingBox {
     override var acceptsFirstResponder: Bool { takesKeys }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    override var takesEquivalents: Bool { takesKeys }
+    override var takesEquivalents: Bool { takesKeys && !isLent() }
+
+    /// Whether a web page it shows has the keys.
+    var isLent: () -> Bool = { false }
+    /// Whether that page was given a key already, which comes up from it when
+    /// it has no use for it.
+    var isPages: (NSEvent) -> Bool = { _ in false }
+
+    override func keyDown(with event: NSEvent) {
+        if !isPages(event) { super.keyDown(with: event) }
+    }
 
     /// Whether the page keys scroll what it shows, for a box whose server's
     /// side has nothing to scroll.

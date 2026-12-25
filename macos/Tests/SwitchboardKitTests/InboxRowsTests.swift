@@ -57,7 +57,7 @@ final class InboxRowsTests: XCTestCase {
         XCTAssertEqual(rows.compactMap(\.inbox?.news.by), ["Sam", "Ada", "Priya", "Ada"])
         XCTAssertEqual(rows.map(\.under), [["How often?"], ["You were mentioned: this one?"], ["Assigned it to you"], ["And?"]])
         XCTAssertEqual(rows[0].title, "ABC-121 Fix it")
-        XCTAssertEqual(rows[2].whole, .ticket("ABC-9"))
+        XCTAssertEqual(rows[2].beside, .whole(.ticket("ABC-9")))
     }
 
     func testAnAgeIsAsShortAsItIsSaid() {

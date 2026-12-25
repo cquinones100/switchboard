@@ -16,7 +16,8 @@ final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
     private static let barHeight = 36.0
     private static let blank = "about:blank"
 
-    let pane: Int
+    /// None for one beside an item of mission control's.
+    let pane: Int?
     private var address = ""
     /// The addresses it told of that the server hasn't said back.
     private var said: [String] = []
@@ -82,8 +83,8 @@ final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
     private var zoomsWatch: NSObjectProtocol?
 
     init(
-        pane: Int, pasteboard: NSPasteboard, zooms: SiteZooms?, moved: @escaping (String) -> Void, typed: @escaping (String) -> Void,
-        openLink: @escaping (URL, Int?) -> Void, close: @escaping () -> Void
+        pane: Int?, pasteboard: NSPasteboard, zooms: SiteZooms?, moved: @escaping (String) -> Void, typed: @escaping (String) -> Void,
+        openLink: @escaping (URL, Int?) -> Void, isClosable: Bool = true, close: @escaping () -> Void
     ) {
         (self.pane, self.moved, self.typed) = (pane, moved, typed)
         (self.openLink, self.close) = (openLink, close)
@@ -120,6 +121,7 @@ final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
         aside.isHidden = true
         zoom.bezelStyle = .inline
         zoom.isHidden = true
+        shut.isHidden = !isClosable
         for view in [back, forward, again, field, find, aside, zoom, more, shut] {
             bar.addArrangedSubview(view)
         }
@@ -188,6 +190,16 @@ final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
             moved(address)
         }
     }
+
+    /// Goes to an address with no server to say it back.
+    func go(to page: String) {
+        (listed, said) = (page, [])
+        load(page)
+    }
+
+    /// Scrolls it by lines, or by half of what it shows, whatever has the keys.
+    func scroll(lines: Int) { content.scroll(by: Double(lines) * Self.scroll) }
+    func scrollHalf(_ way: Int) { content.scrollHalf(isDown: way > 0) }
 
     /// Reads the page again where it is.
     func goAgain() { load(address) }

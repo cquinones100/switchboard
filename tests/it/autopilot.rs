@@ -1707,3 +1707,48 @@ fn its_commands_start_change_show_and_pause_it_and_a_start_by_hand_is_refused() 
     assert_eq!(board()["paused"], false);
     assert_eq!(board()["pausedAt"], Value::Null);
 }
+
+/// An issue in line that no tab is on, asked for whole by the macOS app,
+/// says once its read has ended, here as GitHub can't be reached.
+#[test]
+fn an_issue_in_line_read_whole_says_once_its_read_has_ended() {
+    use common::frontend::TestFrontend;
+    use switchboard_protocol::frontend::{Frontend, Wanted};
+    use switchboard_protocol::server::{Change, Reply};
+    use switchboard_protocol::state::{Holds, Part};
+    let nowhere = "http://127.0.0.1:9";
+    let (_notes, _note, server, _client, _repo) = set_up_in(
+        json!({ "github": true }),
+        "# Work\n\n- [ ] One\n- [ ] Two\n- [ ] Three\n- [ ] acme/notes#163: Time it\n",
+        &[],
+        &[
+            ("SWITCHBOARD_GITHUB_API", nowhere),
+            ("SWITCHBOARD_GITHUB_GRAPHQL", nowhere),
+        ],
+    );
+    let parts = [Part::Views, Part::Tickets];
+    let mut frontend = TestFrontend::connect(&server, Frontend::Mac, &parts);
+    let id = switchboard_protocol::TicketId("acme/notes#163".into());
+    let has_it = |view: &switchboard_protocol::state::View| {
+        let mut items = view.groups.iter().flat_map(|g| &g.items);
+        items.any(|i| i.ticket.as_ref() == Some(&id) && i.work.is_some())
+    };
+    let is_there = frontend.state("the views", |p| match p {
+        Holds::Views { views } => Some(views.iter().any(has_it)),
+        _ => None,
+    });
+    if !is_there {
+        frontend.changed("the issue in line", |c| {
+            matches!(c, Change::View { view } if has_it(view)).then_some(())
+        });
+    }
+    let asked = Wanted::Ticket { ticket: id.clone() };
+    match frontend.ask(asked) {
+        Reply::Ticket { ticket } => assert_eq!(ticket.text, None),
+        other => panic!("{other:?}"),
+    }
+    frontend.changed("its read ended", |c| {
+        matches!(c, Change::Ticket { ticket } if ticket.id == id && !ticket.read.reading)
+            .then_some(())
+    });
+}

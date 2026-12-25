@@ -37,8 +37,12 @@ pub enum FrontendMessage {
     Input { pane: PaneId, input: Input },
     /// Whether the frontend can show notifications.
     Notifications { shows: bool },
-    /// The frontend's own web view of a pane's page went to this address.
-    Page { pane: PaneId, address: String },
+    /// The frontend's own web view of a pane's page went to this address, or,
+    /// with no pane, one it shows beside an item of a view (`Work::page`).
+    Page {
+        pane: Option<PaneId>,
+        address: String,
+    },
     /// A picture to send a Claude, kept on the computer until a message names
     /// it. Answered with `Reply::Kept`.
     Picture {

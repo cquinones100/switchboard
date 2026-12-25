@@ -496,6 +496,16 @@ impl Server {
                 tickets.extend(ticket.filter(|t| !tickets.contains(t)));
             }
         }
+        // Autopilot's that were asked for whole, which say once they are read.
+        if audience == Audience::Full {
+            let asked = self.autopilots_tickets().into_iter();
+            let asked = asked.filter(|t| self.read_now(&t.arg()).is_some());
+            for ticket in asked.collect::<Vec<_>>() {
+                if !tickets.contains(&ticket) {
+                    tickets.push(ticket);
+                }
+            }
+        }
         self.tickets_read_since(&tickets);
         let known = &self.part::<Frontends>().notes.tickets;
         tickets
@@ -620,7 +630,8 @@ impl Server {
     fn ticket_seen(&mut self, audience: Audience, id: &wire::TicketId) -> Result<Ticket, String> {
         let listed = self.tickets_part(audience, &mut Now::default());
         let is_listed = listed.iter().any(|t| t.id == *id)
-            || audience == Audience::Full && self.is_in_an_app_view(&id.0);
+            || audience == Audience::Full
+                && (self.is_in_an_app_view(&id.0) || self.is_autopilots(&id.0));
         Ticket::parse(&id.0)
             .filter(|_| is_listed)
             .ok_or_else(|| "That ticket isn't one of yours or a tab's.".into())
@@ -637,9 +648,13 @@ impl Server {
     }
 
     fn note_seen(&self, audience: Audience, id: &wire::NoteId) -> Result<(), String> {
+        if audience == Audience::Full && self.is_autopilots(&id.0) {
+            return Ok(());
+        }
         let has = |tab| self.note_of_tab(audience, tab).as_ref() == Some(&id.0);
         let tab = self.tab_with(audience, has);
-        tab.map(|_| ()).ok_or("That note isn't a tab's.".into())
+        tab.map(|_| ())
+            .ok_or("That note isn't a tab's or autopilot's.".into())
     }
 
     pub(super) fn whole_pr(
@@ -752,7 +767,7 @@ impl Server {
         self.frontend_reads(to, request, move || {
             let file = note_file(&note);
             let text = std::fs::read_to_string(&file)
-                .map_err(|_| "The tab's note couldn't be read.".to_string())?;
+                .map_err(|_| "The note couldn't be read.".to_string())?;
             let written = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
             Ok(Reply::Note {
                 note: is::WholeNote {

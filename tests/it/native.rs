@@ -324,7 +324,7 @@ impl NativeClient {
     fn went(&mut self, address: &str) {
         let (pane, _) = self.page().expect("a page");
         self.say(&FrontendMessage::Page {
-            pane: core::PaneId(pane.0),
+            pane: Some(core::PaneId(pane.0)),
             address: address.into(),
         });
     }
@@ -2677,7 +2677,7 @@ mod page {
         // before then.
         let moved = "https://example.com/moved";
         native.say(&FrontendMessage::Page {
-            pane: core::PaneId(view.0),
+            pane: Some(core::PaneId(view.0)),
             address: moved.into(),
         });
         std::thread::sleep(Duration::from_millis(2500) * common::patience());

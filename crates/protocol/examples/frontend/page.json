@@ -3,5 +3,10 @@
     "type": "page",
     "pane": 16,
     "address": "https://example.com/docs/retries"
+  },
+  {
+    "type": "page",
+    "pane": null,
+    "address": "https://github.com/acme/web/issues/7"
   }
 ]

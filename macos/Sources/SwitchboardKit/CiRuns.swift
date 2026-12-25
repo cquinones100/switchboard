@@ -101,7 +101,7 @@ extension MissionControl {
                 title: check?.name ?? (run.branch.isEmpty ? item.title : run.branch),
                 under: check == nil ? [under.filter { !$0.isEmpty }.joined(separator: " · ")] : [],
                 right: ci.ran(), rightState: nil, state: check == nil ? item.state : .failed, number: nil,
-                target: target, whole: read.map { .checkLog(item: item.id, check: $0.id) }, words: words)
+                target: target, beside: read.map { .whole(.checkLog(item: item.id, check: $0.id)) }, words: words)
             row.ci = ci
             return row
         }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Mission control as the app draws it (boards 249, 250, 256, 258, 263, 265 and 266), from the core
+/// Mission control as the app draws it (boards 249, 250, 254, 256, 258, 263, 265 and 266), from the core
 /// protocol's views and tabs: what is listed, what is chosen in each view and
 /// what has the keys, and what each key of the guide's table does to them.
 /// What a key asks of the rest of the app comes back as an `Effect`.
@@ -9,13 +9,14 @@ public struct MissionControl: Equatable {
     public static let tabs: Core.ViewId = "tabs"
     public static let settings: Core.ViewId = "settings"
     static let notifications: Core.ViewId = "notifications"
+    public static let autopilot: Core.ViewId = "autopilot"
     public static let landing: Core.ViewId = "landing"
     public static let reminders: Core.ViewId = "reminders"
     /// The boards whose items no filter hides; the CI view and the Inbox have
     /// rows of their own.
     private static let boards: Set<Core.ViewId> = ["prs", "tickets"]
     /// Those whose list takes the room its pane beside leaves.
-    private static let tables: Set<Core.ViewId> = [routines, usage, resources]
+    private static let tables: Set<Core.ViewId> = [autopilot, routines, usage, resources]
     /// The views whose chosen PR or ticket is read beside them.
     private static let readBeside = boards.union([landing])
 
@@ -41,6 +42,9 @@ public struct MissionControl: Equatable {
         /// A key of the workspace's, which the server does.
         case send(Key)
         case itemMenu, viewMenu
+        /// The web page beside scrolled by lines, or by half of what it shows.
+        case scrollPage(Int)
+        case scrollPageHalf(Int)
         /// The list of these keys.
         case keys
         /// Something offered of an item or a view, with no menu opened.
@@ -86,6 +90,16 @@ public struct MissionControl: Equatable {
         }
     }
 
+    /// What is beside a view's items, of the chosen one.
+    public enum Beside: Equatable {
+        /// Asked for whole, and read.
+        case whole(Core.Wanted)
+        /// A web page, by its address.
+        case page(String)
+        /// Nothing, as these words say.
+        case nothing(String)
+    }
+
     public struct Row: Equatable, Identifiable {
         public let id: String
         public let title: String
@@ -98,8 +112,13 @@ public struct MissionControl: Equatable {
         public let number: Int?
         /// What its menu acts on.
         public let target: Core.Target
-        /// What is read beside it.
-        public let whole: Core.Wanted?
+        /// What is beside it.
+        public let beside: Beside?
+        /// What its card on Autopilot's board says.
+        public var card: AutopilotBoard.Card?
+        /// What names an item whose id changes as it moves, as autopilot's
+        /// does once a tab takes it and once that closes.
+        var lasting: String?
         /// The sub-heading it is under.
         public var part: String?
         /// A notification the sidebar no longer shows.
@@ -168,7 +187,12 @@ public struct MissionControl: Equatable {
 
     private struct Place: Equatable {
         let id: String
+        var lasting: String?
+        /// What was beside it, which stays while an update leaves it out.
+        var beside: Beside?
         let at: Int
+
+        func holds(_ row: Row) -> Bool { row.id == id || lasting != nil && row.lasting == lasting }
     }
 
     /// How far the pane beside is scrolled, in lines, and how far it goes.
@@ -219,13 +243,13 @@ public struct MissionControl: Equatable {
     public var sort = ResourceSort()
     var folds: [Core.ItemId: Bool] = [:]
     private var places: [Core.ViewId: Place] = [:]
-    private var read: Beside?
+    private var read: Standing?
     /// The comment of it that is new, two notifications being of one ticket.
     private var readNew: String?
 
     /// What stands beside the list, whose scrolling starts over with another.
-    private enum Beside: Equatable {
-        case page(Core.Wanted)
+    private enum Standing: Equatable {
+        case item(Beside)
         case reminder(Core.Target?)
         /// A row of Usage, by its ID.
         case usage(String)
@@ -312,7 +336,9 @@ public struct MissionControl: Equatable {
         }
     }
 
-    public func isBoard(_ view: Core.ViewId) -> Bool { view == Self.tabs && several == nil }
+    public func isBoard(_ view: Core.ViewId) -> Bool {
+        [Self.tabs, Self.autopilot].contains(view) && several == nil
+    }
     public var isAlone: Bool { several == nil }
     public func canFilter(_ view: Core.ViewId) -> Bool { !Self.boards.contains(view) }
     public func isReadBeside(_ view: Core.ViewId) -> Bool { Self.readBeside.contains(view) }
@@ -358,7 +384,7 @@ public struct MissionControl: Equatable {
         return Row(
             id: "\(tab.id)", title: tab.name, under: under.filter { !$0.isEmpty }, right: "",
             rightState: nil, state: tab.group == Core.Parts.needs ? .needsYou : .idle, number: tab.number,
-            target: .tab(tab.id), whole: nil, words: words.joined(separator: " ").lowercased())
+            target: .tab(tab.id), beside: nil, words: words.joined(separator: " ").lowercased())
     }
 
     func itemSections(of view: Core.ViewId) -> [Section] {
@@ -379,7 +405,9 @@ public struct MissionControl: Equatable {
         (parts.views[view]?.groups ?? []).filter { !$0.items.isEmpty }.map { group in
             Section(
                 title: group.title, state: group.items[0].state,
-                rows: group.items.map { row(of: $0, in: view) }, heading: group.heading)
+                rows: group.items.map { item in
+                    item.work.map { row(of: item, $0, in: group.title) } ?? row(of: item, in: view)
+                }, heading: group.heading)
         }
     }
 
@@ -397,9 +425,22 @@ public struct MissionControl: Equatable {
             under: [detail, item.notice?.ledTo ?? ""].filter { !$0.isEmpty },
             right: pr?.status.words ?? item.option?.value ?? stands.joined(separator: " · "), rightState: pr?.status.state,
             state: item.state, number: nil, target: own,
-            whole: beside, part: item.part,
+            beside: beside.map(Beside.whole), part: item.part,
             isDimmed: item.notice.map { $0.sidebar != .shown } ?? false, time: item.time,
             routine: item.routine, option: item.option, words: words)
+    }
+
+    /// An item of autopilot's: beside it its issue's page, its plan note, or
+    /// its ticket as the server has it.
+    private func row(of item: Core.Item, _ work: Core.Work, in column: String) -> Row {
+        let read = work.plan.map(Core.Wanted.note) ?? item.ticket.map(Core.Wanted.ticket)
+        let words = [item.title, item.detail, item.searchText].joined(separator: " ").lowercased()
+        return Row(
+            id: item.id, title: isAlone ? work.title : item.title, under: item.detail.isEmpty ? [] : [item.detail], right: "",
+            rightState: nil, state: item.state, number: nil, target: .item(view: Self.autopilot, item: item.id),
+            beside: work.page.map(Beside.page) ?? read.map(Beside.whole) ?? .nothing(work.noPlan ?? "No plan"),
+            card: AutopilotBoard.card(of: item, work, in: column, parts),
+            lasting: "\(item.ticket ?? "") \(work.title)", words: words)
     }
 
     /// What drawing a view takes, its rows built once.
@@ -423,8 +464,8 @@ public struct MissionControl: Equatable {
         // fails no longer to its run, and a process that has ended to its tab.
         let run = { (row: Row) in row.ci != nil && place.id.hasPrefix(row.id + Self.checkMark) }
         let tab = { (row: Row) in row.resource != nil && place.id.hasPrefix(row.id + Self.processMark) }
-        return rows.first { $0.id == place.id } ?? rows.first(where: run) ?? rows.first(where: tab)
-            ?? (rows.isEmpty ? nil : rows[min(place.at, rows.count - 1)])
+        return rows.first { $0.id == place.id } ?? rows.first(where: place.holds) ?? rows.first(where: run) ?? rows.first(where: tab)
+            ?? (rows.isEmpty || place.lasting != nil ? nil : rows[min(place.at, rows.count - 1)])
     }
 
     /// The newest row, the first listed of equal ones.
@@ -435,11 +476,37 @@ public struct MissionControl: Equatable {
         }
     }
 
-    /// What is read beside the view in front.
-    public var reading: Core.Wanted? { isAlone ? reading(beside: listing(of: front)) : nil }
+    /// What is beside the view in front.
+    public var isBeside: Beside? { isBeside(listing(of: front)) }
 
     /// The same, of the listing of the view in front.
-    public func reading(beside listing: Listing) -> Core.Wanted? { isAlone ? listing.chosen?.whole : nil }
+    public func isBeside(_ listing: Listing) -> Beside? { isAlone ? listing.chosen?.beside ?? kept : nil }
+
+    /// What stays beside Autopilot's board while the chosen item is in none of
+    /// its columns, until the person moves on or leaves the view, or
+    /// autopilot, its view or, for a page, the browser view is turned off.
+    private var kept: Beside? {
+        // None at all have come yet from a server just started.
+        if parts.hasViews, parts.views[front] == nil { return nil }
+        if case .autopilot(nil) = parts.views[front]?.holds { return nil }
+        guard isMissing, let beside = places[front]?.beside else { return nil }
+        if case .page = beside, parts.settings["browser_view"] == .on(false) { return nil }
+        return beside
+    }
+
+    /// Goes on to what is in a missing item's place, as the view is come to.
+    private mutating func leavesMissing() {
+        if parts.hasViews, isMissing, !takesPlace() { places[front] = nil }
+    }
+
+    /// Whether the item chosen on Autopilot's board is in none of its columns.
+    public var isMissing: Bool { places[front]?.lasting != nil && chosen(in: front) == nil }
+
+    /// What is read beside the view in front.
+    public var reading: Core.Wanted? { if case .whole(let target) = isBeside { target } else { nil } }
+
+    /// The address of the web page beside it.
+    public var page: String? { if case .page(let address) = isBeside { address } else { nil } }
 
     /// Whether Reminders is in front by itself, whose keys go by the days of
     /// the month beside its list.
@@ -460,7 +527,7 @@ public struct MissionControl: Equatable {
     }
 
     /// Whether a pane stands beside the list.
-    private var hasBeside: Bool { showsMonth || hasDetails || reading != nil }
+    private var hasBeside: Bool { showsMonth || hasDetails || isBeside != nil }
 
     /// The chosen notification of the Inbox.
     public var notification: InboxRow? { chosen(in: front)?.inbox }
@@ -521,9 +588,11 @@ public struct MissionControl: Equatable {
         (day, places[Self.reminders]) = (nil, nil)
         if isUsageOfWeek { showUsage(ofWeek: false) }
         // The server knows a run or a tab, not the check or the process of it
-        // that was chosen.
+        // that was chosen, and the item it was left on may have another id
+        // since.
         let chosen = chosen(in: front)?.item
-        if let item = wanted.item, item != chosen { choose(item, in: front) }
+        if let item = wanted.item, item != chosen, places[front]?.id != item { choose(item, in: front) }
+        leavesMissing()
         settle()
     }
 
@@ -538,8 +607,10 @@ public struct MissionControl: Equatable {
     public mutating func show(_ view: Core.ViewId) {
         startsAfresh([view])
         if several?.views.contains(view) == false { several = nil }
-        if view != front { (filter, isFiltering) = (nil, false) }
+        let isOther = view != front
+        if isOther { (filter, isFiltering) = (nil, false) }
         (front, naming) = (view, nil)
+        if isOther { leavesMissing() }
         if focus != .views { focus = .list }
         settle()
     }
@@ -563,7 +634,8 @@ public struct MissionControl: Equatable {
     }
 
     private mutating func place(_ row: String, in view: Core.ViewId) {
-        places[view] = Place(id: row, at: place(of: row, in: view))
+        let its = self.row(row, in: view)
+        places[view] = Place(id: row, lasting: its?.lasting, beside: its?.beside, at: place(of: row, in: view))
     }
 
     public mutating func choose(_ row: String, in view: Core.ViewId) {
@@ -615,24 +687,26 @@ public struct MissionControl: Equatable {
     /// A row pressed with the mouse: its view has the keys, and it is chosen.
     public mutating func press(_ row: String, in view: Core.ViewId) {
         if view != front { show(view) }
-        (focus, isFiltering) = (.list, false)
+        (focus, isFiltering, naming) = (.list, false, nil)
         choose(row, in: view)
     }
 
     public mutating func give(keysTo now: Focus) {
-        (focus, isFiltering) = (now, false)
+        (focus, isFiltering, naming) = (now, false, nil)
         settle()
     }
 
     public mutating func startFilter() {
         guard canFilter(front) else { return }
         filter = filter ?? TypedLine()
-        (isFiltering, focus) = (true, .list)
+        (isFiltering, focus, naming) = (true, .list, nil)
     }
 
     /// Has the pane beside start with this line in view, a few over it.
     public mutating func startBeside(at line: Int) { beside.starts(at: max(0, line - Self.aboveWhy)) }
-    public mutating func scrollBeside(by lines: Int) { beside.move(by: lines) }
+    public mutating func scrollBeside(by lines: Int) {
+        beside.move(by: lines)
+    }
     public mutating func besideFits(last: Int, rows: Int) { beside.fits(last: last, rows: rows) }
     public mutating func resizeViews(to width: Double) { widths.resizeViews(to: width) }
     public mutating func resizeList(to width: Double) { widths.resizeList(of: front, to: width) }
@@ -642,8 +716,8 @@ public struct MissionControl: Equatable {
     }
 
     private mutating func settle() {
-        let details = hasDetails ? chosen(in: front).map { Beside.usage($0.id) } : nil
-        let now = showsMonth ? Beside.reminder(chosen(in: front)?.target) : details ?? reading.map(Beside.page)
+        let details = hasDetails ? chosen(in: front).map { Standing.usage($0.id) } : nil
+        let now = showsMonth ? Standing.reminder(chosen(in: front)?.target) : details ?? isBeside.map(Standing.item)
         let new = notification?.news.comment
         if now != read || new != readNew { (read, readNew, beside) = (now, new, Scroll()) }
         if !stops.contains(focus) { focus = .list }
@@ -727,6 +801,7 @@ public struct MissionControl: Equatable {
     private mutating func pressMeta(_ key: Key) -> Effect? {
         switch key {
         case Key(.char(" "), Mods(alt: true)), Key(.char("w"), Mods(alt: true)): return .close
+        case Key(.named("Esc"), Mods(alt: true)) where focus == .beside: give(keysTo: .list)
         case Key(.char("]"), Mods(alt: true)): goToHeading(1)
         case Key(.char("["), Mods(alt: true)): goToHeading(-1)
         default: return .send(key)
@@ -739,8 +814,8 @@ public struct MissionControl: Equatable {
             switch key.code {
             case .char("n"): moveRow(1)
             case .char("p"): moveRow(-1)
-            case .char("d"): half(1)
-            case .char("u"): half(-1)
+            case .char("d"): return half(1)
+            case .char("u"): return half(-1)
             case .char("w"): isChoosingPane = true
             case .char("c"): return .close
             default: break
@@ -757,8 +832,8 @@ public struct MissionControl: Equatable {
         case .char("G"): end(1)
         case .char("H") where showsMonth: moveMonth(-1)
         case .char("L") where showsMonth: moveMonth(1)
-        case .char("J"): beside.move(by: 1)
-        case .char("K"): beside.move(by: -1)
+        case .char("J"): return scrollBeside(1)
+        case .char("K"): return scrollBeside(-1)
         case .char("]"): goToView(1)
         case .char("["): goToView(-1)
         case .char("v"): naming = TypedLine()
@@ -824,6 +899,14 @@ public struct MissionControl: Equatable {
         stepRow(by)
     }
 
+    /// Moves on from a missing item to what is in its place.
+    private mutating func takesPlace() -> Bool {
+        let rows = sections(of: front).flatMap(\.rows)
+        guard isMissing, let at = places[front]?.at, !rows.isEmpty else { return false }
+        choose(rows[min(at, rows.count - 1)].id, in: front)
+        return true
+    }
+
     /// The row this many on, or in Reminders' month the week.
     private mutating func step(_ by: Int) {
         if showsMonth { moveDay(.day, 7 * by) } else { stepRow(by) }
@@ -831,6 +914,7 @@ public struct MissionControl: Equatable {
 
     /// Chooses the row this many on, a board's within its column.
     private mutating func stepRow(_ by: Int) {
+        if takesPlace() { return }
         let rows = isBoard(front) ? column(by: 0)?.rows : sections(of: front).flatMap(\.rows)
         if showsMonth, chosen(in: front) == nil {
             // From a day with none, the nearest that way.
@@ -859,6 +943,7 @@ public struct MissionControl: Equatable {
         if showsMonth, focus != .views { return moveDay(.day, by) }
         if front == Self.settings, focus == .list || focus == .categories { return stepCategory(by) }
         if focus == .list, front == Self.resources { return openChosenTab(by > 0) }
+        if focus == .list, takesPlace() { return }
         guard focus == .list, Self.columned.contains(front), let now = chosen(in: front),
             let at = column(by: 0)?.rows.firstIndex(where: { $0.id == now.id }), let next = column(by: by)
         else { return }
@@ -877,14 +962,26 @@ public struct MissionControl: Equatable {
 
     /// Half a page: of the pane beside while it has the keys or is longer
     /// than it shows, else of the list.
-    private mutating func half(_ way: Int) {
-        if focus == .views { return }
-        if focus == .beside || hasBeside && beside.last > 0 { return beside.moveHalf(way) }
-        // A category's row is half as tall as an option's.
-        if focus == .categories { return stepCategory(way * max(1, shownRows)) }
-        // Half of the month's six weeks.
-        if showsMonth { return step(3 * way) }
-        step(way * max(1, shownRows / 2))
+    private mutating func half(_ way: Int) -> Effect? {
+        if focus == .views { return nil }
+        if page != nil { return .scrollPageHalf(way) }
+        if focus == .beside || hasBeside && beside.last > 0 {
+            beside.moveHalf(way)
+        } else if focus == .categories {
+            // A category's row is half as tall as an option's.
+            stepCategory(way * max(1, shownRows))
+        } else if showsMonth {
+            // Half of the month's six weeks.
+            step(3 * way)
+        } else {
+            step(way * max(1, shownRows / 2))
+        }
+        return nil
+    }
+
+    private mutating func scrollBeside(_ by: Int) -> Effect? {
+        scrollBeside(by: by)
+        return page == nil ? nil : .scrollPage(by)
     }
 
     private mutating func tab(_ way: Int) {
@@ -901,6 +998,16 @@ public struct MissionControl: Equatable {
         if focus == .list, !showsOneCategory, let row = (way > 0 ? sections.first : sections.last)?.rows.first {
             choose(row.id, in: front)
         }
+    }
+
+    /// The key after a `C-w` pressed in the page beside: whether it was
+    /// mission control's, the page having any other.
+    public mutating func pressAfterChoosing(inPage key: Key?) -> Bool {
+        isChoosingPane = false
+        guard let key, !key.mods.ctrl, !key.mods.alt, case .char(let char) = key.code, "hjklwW".unicodeScalars.contains(char)
+        else { return false }
+        _ = goToPane(key)
+        return true
     }
 
     /// The second key of `C-w`: whether it was one.

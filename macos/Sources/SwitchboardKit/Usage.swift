@@ -426,7 +426,7 @@ extension MissionControl {
         let all = [number.map(String.init) ?? "", name] + words
         return Row(
             id: id, title: name, under: [], right: right, rightState: nil, state: .idle, number: number,
-            target: open.map { .tab($0.id) } ?? .nothing, whole: nil, words: all.joined(separator: " ").lowercased())
+            target: open.map { .tab($0.id) } ?? .nothing, beside: nil, words: all.joined(separator: " ").lowercased())
     }
 
     /// The line under its title, none before it has been read.

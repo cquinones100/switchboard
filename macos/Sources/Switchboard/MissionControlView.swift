@@ -1,7 +1,7 @@
 import SwiftUI
 import SwitchboardKit
 
-/// Mission control (boards 249, 250, 256, 265 and 266): the list of views, and the view in
+/// Mission control (boards 249, 250, 254, 256, 258, 259, 265 and 266): the list of views, and the view in
 /// front, or several at once. It says what the mouse does; what is chosen and
 /// what has the keys are the model's.
 struct MissionControlView: View {
@@ -38,6 +38,10 @@ struct MissionControlView: View {
         case category(String)
         /// An option of Settings' turned on or off, or its menu opened.
         case flip(option: String), change(option: String)
+        /// An item a card of Autopilot's waits on, by its place among them.
+        case blocker(row: String, at: Int)
+        /// The web page beside is in the window.
+        case pagePlaced
     }
 
     @ObservedObject var model: MissionControlModel
@@ -74,7 +78,7 @@ struct MissionControlView: View {
     @ViewBuilder private var alone: some View {
         let (control, view) = (model.control, model.control.front)
         let listing = control.listing(of: view)
-        let reading = control.reading(beside: listing)
+        let beside = control.isBeside(listing)
         if view == MissionControl.routines, control.says(view) == nil {
             RoutinesView(control: control, listing: listing, act: act)
         } else if control.showsCategories {
@@ -91,25 +95,58 @@ struct MissionControlView: View {
         } else if view == MissionControl.usage, control.says(view) == nil, let board = UsageBoard(control, listing) {
             UsageView(control: control, board: board, act: act)
         } else if view == MissionControl.resources, control.says(view) == nil {
-            ResourcesView(control: control, listing: listing, reply: reading.flatMap(model.read), act: act)
+            ResourcesView(control: control, listing: listing, reply: control.reading.flatMap(model.read), act: act)
+        } else if view == MissionControl.autopilot {
+            GeometryReader { room in
+                HStack(spacing: 0) {
+                    MissionAutopilotView(control: control, listing: listing, act: act)
+                    if let beside {
+                        // Never more than the board keeps.
+                        let width = min(control.widths.beside(view), room.size.width / 2)
+                        Edge(width: width, isAtRight: true) { act(.list($0)) }
+                        self.beside(beside, in: listing).frame(width: width)
+                    }
+                }
+            }
         } else {
             GeometryReader { room in
                 // A narrow window leaves the pane beside its part.
                 let width = min(control.widths.list(view), max(240, room.size.width - 240))
                 HStack(spacing: 0) {
                     ViewItems(control: control, view: view, listing: listing, act: act)
-                        .frame(width: reading == nil ? nil : width)
-                    if let reading {
+                        .frame(width: beside == nil ? nil : width)
+                    if let beside {
                         Edge(width: width) { act(.list($0)) }
-                        beside(reading, in: listing)
-                            .id([AnyHashable(reading), AnyHashable(listing.chosen?.inbox?.news.comment)])
+                        self.beside(beside, in: listing)
+                            .id([AnyHashable(control.reading), AnyHashable(listing.chosen?.inbox?.news.comment)])
                     }
                 }
             }
         }
     }
 
-    @ViewBuilder private func beside(_ reading: Core.Wanted, in listing: MissionControl.Listing) -> some View {
+    @ViewBuilder private func beside(_ beside: MissionControl.Beside, in listing: MissionControl.Listing) -> some View {
+        let hasKeys = model.control.focus == .beside
+        switch beside {
+        case .whole(let wanted): reading(wanted, in: listing).id(wanted)
+        case .page:
+            Group {
+                if let page = model.page {
+                    PageBeside(page: page) { act(.pagePlaced) }
+                } else {
+                    Text("Loading…").foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity).modifier(Ring(isOn: hasKeys, radius: 0))
+        case .nothing(let words):
+            Text(words).foregroundStyle(.secondary).padding(.horizontal, 28).padding(.vertical, 22)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .modifier(Ring(isOn: hasKeys, radius: 0))
+                .contentShape(Rectangle()).onTapGesture { act(.read) }
+        }
+    }
+
+    @ViewBuilder private func reading(_ reading: Core.Wanted, in listing: MissionControl.Listing) -> some View {
         let (reply, control) = (model.read(of: reading), model.control)
         let hasKeys = control.focus == .beside
         if case .checkLog(_, let id) = reading, let run = listing.chosen?.ci?.run,
@@ -169,6 +206,7 @@ struct MissionControlView: View {
                 case MissionControl.settings:
                     (control.showsCategories ? ["Category h l", "Option j k"] : []) + ["Search every category /"]
                 case MissionControl.usage: ["Tab or service j k", "Section ⇥"]
+                case MissionControl.autopilot where control.isAlone: ["Column h l", "Card j k", "Into the page ⌃W l"]
                 case MissionControl.routines: ["New routine n", "Pause or resume p", "Run now r"]
                 case MissionControl.resources:
                     ["Move j k", "Open or close a tab h l"] + (control.isAlone ? ["Section ⇥"] : [])
@@ -207,7 +245,7 @@ extension Core.ItemState {
     }
 }
 
-/// An edge dragged to give what is at its left another width.
+/// An edge dragged to give what is at its left, or its right, another width.
 struct Edge: View {
     let width: Double
     /// Whether what it resizes is at its right instead.
@@ -285,7 +323,9 @@ private struct ViewBar: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(control.title(of: control.front)).font(.system(size: 14, weight: .semibold))
-                if !line.isEmpty, line != control.says(control.front) { Text(line).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1) }
+                if !line.isEmpty, line != control.says(control.front) {
+                    Text(line).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).help(line)
+                }
             }
             Spacer(minLength: 12)
             if let naming = control.naming {
@@ -349,7 +389,7 @@ struct Ring: ViewModifier {
     func body(content: Content) -> some View {
         content.overlay {
             RoundedRectangle(cornerRadius: radius)
-                .strokeBorder(Color.accentColor.opacity(isOn ? 1 : 0), lineWidth: 2.5)
+                .strokeBorder(Color.accentColor.opacity(isOn ? 1 : 0), lineWidth: 2.5).allowsHitTesting(false)
         }
     }
 }
@@ -577,7 +617,7 @@ private struct ItemRow: View {
     }
 }
 
-/// The chosen PR or ticket, whole.
+/// The chosen PR, ticket or plan note, whole.
 private struct ReadingPane: View {
     @Environment(\.look) private var look
     @Environment(\.openURL) private var openURL
@@ -591,6 +631,7 @@ private struct ReadingPane: View {
         switch reply {
         case .pr(let whole): (whole.pr.title, whole.pr.facts, whole.text)
         case .ticket(let whole): (whole.ticket.title, "\(whole.ticket.id) · \(whole.ticket.line)", whole.text)
+        case .note(let whole): (whole.note.title, "", whole.plan.isEmpty ? "Nothing in it yet." : whole.plan)
         default: nil
         }
     }
@@ -600,7 +641,7 @@ private struct ReadingPane: View {
             if let shown {
                 Text(shown.title).font(.system(size: 20, weight: .bold)).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(shown.facts).foregroundStyle(.secondary).padding(.top, 4).padding(.bottom, 14)
+                Text(shown.facts).foregroundStyle(.secondary).padding(.top, shown.facts.isEmpty ? 0 : 4).padding(.bottom, 14)
                 if let failing { Text(failing).foregroundStyle(Core.ItemState.failed.color).padding(.bottom, 14) }
                 text(shown.text)
                 Button { act(.itemMenu) } label: {

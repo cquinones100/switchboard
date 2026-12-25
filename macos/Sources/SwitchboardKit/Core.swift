@@ -9,7 +9,7 @@ import Foundation
 /// there may be left out here, which the crate reads as the same.
 public enum Core {
     /// The version the app speaks (`switchboard_protocol::VERSION`).
-    public static let version = 16
+    public static let version = 17
     /// The first byte of every message's frame.
     static let tag: UInt8 = 4
 
@@ -108,7 +108,8 @@ extension Core {
         case looking(Looking)
         case input(pane: PaneId, input: Input)
         case notifications(shows: Bool)
-        case page(pane: PaneId, address: String)
+        /// In no pane: beside an item of a view (`Work.page`).
+        case page(pane: PaneId?, address: String)
         case picture(request: RequestId, name: String, data: String)
 
         public init(from decoder: Decoder) throws {
@@ -125,7 +126,7 @@ extension Core {
             case "looking": self = .looking(try of.all())
             case "input": self = .input(pane: try of("pane"), input: try of("input"))
             case "notifications": self = .notifications(shows: try of("shows"))
-            case "page": self = .page(pane: try of("pane"), address: try of("address"))
+            case "page": self = .page(pane: try of.ifAny("pane"), address: try of("address"))
             case "picture":
                 self = .picture(request: try of("request"), name: try of("name"), data: try of("data"))
             default: throw of.unknown

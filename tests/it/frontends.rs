@@ -1654,7 +1654,7 @@ fn a_page_a_frontend_opens_is_counted_once() {
         lines.lines().filter(|l| l.contains(host)).count()
     };
     let at = |address: &str| FrontendMessage::Page {
-        pane: pane.clone(),
+        pane: Some(pane.clone()),
         address: address.into(),
     };
     let on = Target::Pane { pane: pane.clone() };
@@ -1681,6 +1681,14 @@ fn a_page_a_frontend_opens_is_counted_once() {
     frontend.say(at("https://itself.example.com/"));
     wait_until(&server, "the page read again", || {
         counted("itself.example.com") == 2
+    });
+    // One beside an item of mission control's is in no pane.
+    frontend.say(FrontendMessage::Page {
+        pane: None,
+        address: "https://beside.example.com/".into(),
+    });
+    wait_until(&server, "the page beside an item counted", || {
+        counted("beside.example.com") == 1
     });
 }
 

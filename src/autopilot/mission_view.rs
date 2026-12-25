@@ -825,16 +825,8 @@ fn pilot_about(item: &Item, side_w: usize, theme: &Theme, images: Option<&Images
             out.push(Vec::new());
             with_description(out, plan, PLAN_PLACE, inner, theme, images)
         }
-        (name, plan) => {
-            let words = match (name, plan) {
-                (Some(name), None) => format!("Plan not found: {name}"),
-                (Some(name), Some(_)) => format!("Nothing in {name} yet"),
-                (None, _) if item.data["planElsewhere"] == true => {
-                    "Its plan is with another note".to_string()
-                }
-                (None, _) => "No plan".to_string(),
-            };
-            said(words, theme.faint, &mut out);
+        _ => {
+            said(super::view::no_plan(&item.data), theme.faint, &mut out);
             About {
                 lines: out,
                 pictures: Vec::new(),
