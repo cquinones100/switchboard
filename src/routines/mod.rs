@@ -40,8 +40,11 @@ pub use routine::{Outcome, Routine, Run, WhenMissed};
 pub const SLEPT_AFTER: i64 = 60;
 /// A missed run is run on waking only this late at most, in seconds.
 pub const LATE_BY: i64 = 3600;
-/// How many days of runs the server keeps for the view.
+/// How many days of runs the server keeps for the view, and how many of a
+/// routine's newest whatever their age, so one that runs once a month still
+/// has its last.
 pub const KEEP_DAYS: i64 = 8;
+pub const KEEP_NEWEST: usize = 20;
 
 /// A run under way.
 #[derive(Clone, Debug)]
@@ -75,7 +78,7 @@ pub struct Live {
 pub struct Routines {
     /// Every routine, as last read or written.
     pub list: Vec<Routine>,
-    /// Each routine's runs of the last `KEEP_DAYS`, by its id.
+    /// Each routine's runs, as `routine::kept` leaves them, by its id.
     pub runs: HashMap<String, Vec<Run>>,
     /// The runs under way, by routine id.
     pub live: HashMap<String, Live>,

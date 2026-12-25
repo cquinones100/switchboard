@@ -682,11 +682,11 @@ impl Routines {
             self.said.insert(r.id.clone(), item);
             self.notices(ctx);
         }
-        // Only the last `KEEP_DAYS` are kept, as a read keeps them.
+        // Kept as a read keeps them.
         let since = util::now_secs() - super::KEEP_DAYS * 86_400;
         let runs = self.runs.entry(r.id.clone()).or_default();
         runs.push(run);
-        runs.retain(|run| run.at() >= since);
+        *runs = routine::kept(std::mem::take(runs), since);
         ctx.mission_changed();
     }
 

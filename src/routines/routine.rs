@@ -63,7 +63,7 @@ pub struct Routine {
     pub session: String,
     #[serde(default)]
     pub session_dir: String,
-    /// What Claude replied in its last run, cut to `OUTPUT_MOST`; empty when
+    /// What Claude replied in the last run it started, cut to `OUTPUT_MOST`; empty when
     /// that gave no reply.
     #[serde(default)]
     pub output: String,
@@ -299,13 +299,13 @@ pub fn remove(dir: &Path, id: &str) {
     let _ = fs::remove_file(runs_file(dir, id));
 }
 
-/// A runs file grown past this is cut to its last `KEEP_DAYS`, so reading
+/// A runs file grown past this is cut to what `kept` leaves, so reading
 /// one on the server's task stays small: with runs at most every 15
 /// minutes (`schedule::LEAST_EVERY`), those days hold well under it.
 const RUNS_MOST: u64 = 64 * 1024;
 
 /// Adds a run to its routine's runs; a file grown past `RUNS_MOST` keeps
-/// only the runs of the days the view shows.
+/// only the runs the view shows.
 pub fn append_run(dir: &Path, id: &str, run: &Run) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
     let file = runs_file(dir, id);
@@ -316,19 +316,25 @@ pub fn append_run(dir: &Path, id: &str, run: &Run) -> std::io::Result<()> {
     f.write_all(run.line().as_bytes())?;
     if f.metadata()?.len() > RUNS_MOST {
         let since = run.at() - super::KEEP_DAYS * 86_400;
-        let kept: String = read_runs(dir, id, since).iter().map(Run::line).collect();
-        util::write_atomic(&file, kept)?;
+        let lines: String = read_runs(dir, id, since).iter().map(Run::line).collect();
+        util::write_atomic(&file, lines)?;
     }
     Ok(())
 }
 
-/// A routine's runs since `since` (seconds), oldest first.
+/// A routine's runs that `kept` leaves, oldest first.
 pub fn read_runs(dir: &Path, id: &str, since: i64) -> Vec<Run> {
-    fs::read_to_string(runs_file(dir, id))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(Run::read)
-        .filter(|r| r.at() >= since)
+    let text = fs::read_to_string(runs_file(dir, id)).unwrap_or_default();
+    kept(text.lines().filter_map(Run::read).collect(), since)
+}
+
+/// Those of a routine's runs, oldest first, since `since` (seconds) or among
+/// its `KEEP_NEWEST`.
+pub fn kept(runs: Vec<Run>, since: i64) -> Vec<Run> {
+    let newest = runs.len().saturating_sub(super::KEEP_NEWEST);
+    let runs = runs.into_iter().enumerate();
+    runs.filter(|(i, r)| *i >= newest || r.at() >= since)
+        .map(|(_, r)| r)
         .collect()
 }
 
@@ -421,9 +427,14 @@ mod tests {
         assert_eq!(runs[0].words, "Sorted four issues");
         assert_eq!(runs[0].cost, 0.12);
         assert_eq!(runs[1], missed);
-        assert_eq!(read_runs(&dir, "r1", 2_500), vec![missed.clone()]);
+        assert_eq!(
+            read_runs(&dir, "r1", 2_500),
+            runs,
+            "the newest, however old"
+        );
 
-        // Grown past its most, it keeps only the days the view shows.
+        // Grown past its most, it keeps the days the view shows and the
+        // newest before them.
         let old = Run {
             due: 10,
             ran: 10,
@@ -439,7 +450,8 @@ mod tests {
         }
         append_run(&dir, "r2", &late).unwrap();
         let kept = read_runs(&dir, "r2", 0);
-        assert!(kept.iter().all(|r| r.due == late.due), "the old runs went");
+        assert_eq!(kept.len(), super::super::KEEP_NEWEST, "the old runs went");
+        assert_eq!(kept.last(), Some(&late));
 
         remove(&dir, "r1");
         assert_eq!(load_all(&dir).len(), 1);

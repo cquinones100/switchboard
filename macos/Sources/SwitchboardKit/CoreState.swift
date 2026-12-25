@@ -506,7 +506,7 @@ extension Core {
         public let runs: [RoutineRun]
         /// This week's runs, a list a day from Monday to Sunday.
         public let week: [[RoutineRuns]]
-        /// What Claude replied in the last run it answered.
+        /// What Claude replied in the last run that wasn't skipped.
         public let output: String?
     }
 

@@ -696,8 +696,8 @@ pub struct Routine {
     pub runs: Vec<RoutineRun>,
     /// This week's runs, a list a day from Monday to Sunday.
     pub week: Vec<Vec<RoutineRuns>>,
-    /// What Claude replied in the last run it answered, cut short when long;
-    /// none before one.
+    /// What Claude replied in the last run that wasn't skipped, cut short when
+    /// long; none when it gave no reply.
     pub output: Option<String>,
 }
 

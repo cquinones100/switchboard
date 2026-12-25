@@ -51,7 +51,7 @@ pub const EMPTY: &str = "No routines yet. n makes one: a prompt of yours run on 
 /// The list's sections, by `section`.
 const SECTIONS: [&str; 3] = ["Recurring", "Once", "Ran once"];
 /// How many of a routine's runs a frontend is told.
-const RUNS_TOLD: usize = 20;
+const RUNS_TOLD: usize = super::KEEP_NEWEST;
 
 /// What the server holds that the items are made from.
 pub struct Facts<'a> {
@@ -110,6 +110,10 @@ pub fn items(routines: &[Routine], f: &Facts<'_>) -> Vec<Item> {
             };
             let runs: Vec<&Run> = f.runs.get(&r.id).map(|v| v.iter().collect()).unwrap_or_default();
             let last = runs.last().map(|run| run_json(run));
+            // One that failed before Claude started has no reply, and the
+            // one kept is an earlier run's.
+            let tried = runs.iter().rev().find(|run| run.outcome.mark() != "–");
+            let output = if tried.is_some_and(|run| run.ran == 0) { "" } else { &r.output };
             let mut week = vec![Vec::<String>::new(); 7];
             for run in &runs {
                 let day = jiff::Timestamp::from_second(run.at())
@@ -167,7 +171,7 @@ pub fn items(routines: &[Routine], f: &Facts<'_>) -> Vec<Item> {
                 "missed": match r.when_missed { WhenMissed::OnWaking => "waking", WhenMissed::Skip => "skip" },
                 "session": !r.resumable().is_empty(),
                 "live": live,
-                "output": r.output,
+                "output": output,
                 "last": last,
                 "week": week,
                 "runs": runs.iter().rev().map(|run| run_json(run)).collect::<Vec<_>>(),
@@ -1232,10 +1236,21 @@ mod tests {
             },
         );
         daily.handled = secs - 3600;
-        let soon = routine("r2", "Ship notes", Schedule::Once { at: secs + 600 });
+        daily.output = "Sorted four".into();
+        let mut soon = routine("r2", "Ship notes", Schedule::Once { at: secs + 600 });
+        soon.output = "An earlier run's".into();
         let mut gone = routine("r3", "Old", Schedule::Once { at: secs - 600 });
         gone.handled = secs - 600;
-        let runs = HashMap::from([(
+        let gone_dir = Run {
+            due: secs - 40 * 86_400,
+            ran: 0,
+            tab: String::new(),
+            secs: 0,
+            cost: 0.0,
+            outcome: Outcome::Refused,
+            words: "/work/api is gone".into(),
+        };
+        let mut runs = HashMap::from([(
             "r1".to_string(),
             vec![
                 Run {
@@ -1258,6 +1273,7 @@ mod tests {
                 },
             ],
         )]);
+        runs.insert("r2".to_string(), vec![gone_dir]);
         let live = HashMap::new();
         let f = Facts {
             now: now.clone(),
@@ -1272,6 +1288,14 @@ mod tests {
         assert_eq!(items[0].data["week"][2], json!(["–"]));
         assert_eq!(items[0].data["last"]["mark"], "–");
         assert_eq!(s(&items[1], "nextWords"), "2:40 PM");
+        // A run passed over leaves the reply before it, one that couldn't
+        // start has none.
+        let first = told(&items[0]).unwrap();
+        assert_eq!(first.output.as_deref(), Some("Sorted four"));
+        assert_eq!(first.week[1][0].count, 1);
+        let refused = told(&items[1]).unwrap();
+        assert_eq!(refused.runs[0].outcome, is::RoutineOutcome::Failed);
+        assert_eq!(refused.output, None);
         assert_eq!(section_of(&items[2]), 2);
         assert!(items[2].detail.contains("ran once"), "{}", items[2].detail);
     }
