@@ -621,7 +621,7 @@ impl Action {
                 "Each tip comes back once more, in the top-right corner, the next time what it teaches would help.".into()
             }
             Action::ChoosePicture => {
-                "With none beside the pane, the pictures switchboard look showed in this tab come back, newest first, the newest chosen; with them up, the first is chosen, as a click on one does. Either way the pictures take the keys: j and k move the choice, Enter opens its menu, h, Esc or M-g again give the keys back. With none kept, or no room beside the pane, it says so.".into()
+                "With none beside the pane, the pictures switchboard look showed in this tab come back, newest first, the newest chosen, in place of what the side panel shows; with them up, the first is chosen, as a click on one does. Either way the pictures take the keys: j and k move the choice, Enter opens its menu, h, Esc or M-g again give the keys back. With none kept, or no room beside the pane, it says so.".into()
             }
             Action::ToggleTheme => {
                 "Sets the theme setting to the other one. The programs in your panes keep your terminal's own colors.".into()

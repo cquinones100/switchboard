@@ -1886,6 +1886,136 @@ fn m_g_brings_back_a_tab_s_pictures_newest_first_even_after_a_restart() {
     assert!(opened(&server).is_empty(), "{:?}", opened(&server));
 }
 
+/// The tab's note in the side panel, as M-e opens it.
+fn note_beside(server: &TestServer, client: &mut common::TestClient) {
+    client.type_text(&format!("{ALT}e"));
+    client.wait_for("the note in the side panel", |s| {
+        widths(&server.list()).len() == 2 && cell_of(s, "SIDE PANEL").is_none()
+    });
+}
+
+#[test]
+fn m_g_and_the_top_bars_pictures_take_the_side_panel_from_the_tabs_note() {
+    let server = TestServer::start_with_settings(r#"{"lone_pane_width": "80"}"#);
+    let mut client = server.attach_as("xterm-ghostty", 240, 40);
+    client.wait_text("SIDE PANEL");
+    let notes = server.home.join("Notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::write(notes.join("Plan.md"), "# Plan\n").unwrap();
+    server.ok(&["set", "@tab_note", "Plan.md"]);
+    // With none kept, M-g says so and the note stays.
+    note_beside(&server, &mut client);
+    client.type_text(&format!("{ALT}g"));
+    client.wait_text("No pictures shown in this tab yet.");
+    assert_eq!(widths(&server.list()).len(), 2, "the note stays");
+    client.send(b"\x1b");
+    client.wait_for("the message gone", |s| {
+        cell_of(s, "No pictures shown in this tab yet.").is_none()
+    });
+    client.type_text(&format!("{ALT}e"));
+    client.wait_text("SIDE PANEL");
+    let shot = picture_at(&server, "shot.png");
+    server.ok(&["look", &shot]);
+    client.wait_text("tab-1 shot.png");
+    // The note takes the panel from the picture, and M-g gives it back,
+    // with the keys.
+    note_beside(&server, &mut client);
+    client.wait_for("the picture gone", |s| {
+        cell_of(s, "tab-1 shot.png").is_none()
+    });
+    client.type_text(&format!("{ALT}g"));
+    client.wait_text("h Esc M-g keys back to the tab");
+    client.wait_text("tab-1 shot.png");
+    assert_eq!(widths(&server.list()), [80], "the note closed");
+    // A click on the top bar's key does the same.
+    note_beside(&server, &mut client);
+    let screen = client.wait_text("Pictures");
+    let (x, y) = cell_of(&screen, "Pictures").unwrap();
+    let click = format!("\x1b[<0;{0};{1}M\x1b[<0;{0};{1}m", x + 1, y + 1);
+    client.send(click.as_bytes());
+    client.wait_text("h Esc M-g keys back to the tab");
+    assert_eq!(widths(&server.list()), [80], "the note closed");
+    // Another gives the keys back, the picture staying up.
+    client.send(click.as_bytes());
+    client.wait_for("the keys back, the picture up", |s| {
+        cell_of(s, "h Esc M-g keys back to the tab").is_none()
+            && cell_of(s, "tab-1 shot.png").is_some()
+    });
+    // With every kept file gone, it says so and the note stays.
+    note_beside(&server, &mut client);
+    std::fs::remove_file(&shot).unwrap();
+    client.type_text(&format!("{ALT}g"));
+    client.wait_text("The pictures shown in this tab are gone.");
+    assert_eq!(widths(&server.list()).len(), 2, "the note stays");
+}
+
+/// With a pane capped at `cap` and a picture kept, the note open and the
+/// panes stacked beside it when `stacked`, M-g has the picture in its place.
+fn m_g_closes_the_note(cap: u64, stacked: bool) {
+    let settings = format!(r#"{{"lone_pane_width": "{cap}"}}"#);
+    let server = TestServer::start_with_settings(&settings);
+    let mut client = server.attach_as("xterm-ghostty", 240, 40);
+    client.wait_text("SIDE PANEL");
+    let notes = server.home.join("Notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::write(notes.join("Plan.md"), "# Plan\n").unwrap();
+    server.ok(&["set", "@tab_note", "Plan.md"]);
+    let work = server.list()["sessions"][0]["tabs"][0]["panes"][0]["id"].clone();
+    let shot = picture_at(&server, "shot.png");
+    server.ok(&["look", &shot]);
+    client.wait_text("tab-1 shot.png");
+    note_beside(&server, &mut client);
+    if stacked {
+        server.ok(&["split", "-t", work.as_str().unwrap(), "-D"]);
+        client.wait_for("the panes stacked", |_| widths(&server.list()).len() == 3);
+    }
+    client.type_text(&format!("{ALT}g"));
+    client.wait_text("h Esc M-g");
+    let left = if stacked { vec![cap, cap] } else { vec![cap] };
+    assert_eq!(widths(&server.list()), left, "the note alone closed");
+}
+
+#[test]
+fn m_g_closes_the_note_where_only_pictures_have_room_beside_the_pane() {
+    m_g_closes_the_note(150, false);
+}
+
+#[test]
+fn m_g_closes_the_note_beside_stacked_panes() {
+    m_g_closes_the_note(80, true);
+}
+
+#[test]
+fn m_g_takes_the_side_panel_from_a_box_about_the_tab() {
+    let server = TestServer::start_with_settings(r#"{"lone_pane_width": "80"}"#);
+    let mut client = server.attach_as("xterm-ghostty", 240, 40);
+    client.wait_text("SIDE PANEL");
+    let shot = picture_at(&server, "shot.png");
+    server.ok(&["look", &shot]);
+    client.wait_text("tab-1 shot.png");
+    client.send(b"\x1b\x1b");
+    client.wait_text("SIDE PANEL");
+    server.ok(&["press", "read-link"]);
+    client.wait_text("Read a link beside this pane");
+    client.type_text(&format!("{ALT}g"));
+    client.wait_for("the picture in the box's place", |s| {
+        cell_of(s, "h Esc M-g keys back to the tab").is_some()
+            && cell_of(s, "Read a link beside this pane").is_none()
+    });
+    // A click on the top bar's key does the same.
+    client.send(b"\x1b\x1b");
+    client.wait_text("SIDE PANEL");
+    server.ok(&["press", "read-link"]);
+    let screen = client.wait_text("Read a link beside this pane");
+    let (x, y) = cell_of(&screen, "Pictures").unwrap();
+    let click = format!("\x1b[<0;{0};{1}M\x1b[<0;{0};{1}m", x + 1, y + 1);
+    client.send(click.as_bytes());
+    client.wait_for("the picture in the box's place again", |s| {
+        cell_of(s, "h Esc M-g keys back to the tab").is_some()
+            && cell_of(s, "Read a link beside this pane").is_none()
+    });
+}
+
 #[test]
 fn pictures_beside_stacked_panes_come_back_once_zoomed_out() {
     let server = TestServer::start_with_settings(r#"{"lone_pane_width": "80"}"#);

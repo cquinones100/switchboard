@@ -385,6 +385,9 @@ impl Server {
         let navigating = self.part::<crate::extras::Extras>().nav.contains(&id);
         // A key may have moved the focus since the last draw.
         self.pictures_focus(id);
+        if self.takes_pictures_key(id, &parsed.input) {
+            return Handed::Took { only_itself: false };
+        }
         loop {
             let Some(c) = self.clients.get_mut(&id) else {
                 return Handed::Took { only_itself: false };
@@ -729,10 +732,14 @@ impl Server {
                 // The columns may have gone while the pictures were read.
                 // Ones behind another tab or mission control keep them,
                 // hidden until the tab is in front again; ones M-g brings
-                // back say so instead of opening outside, and only those
-                // shown beside the pane are kept for it.
+                // back take the side panel from what is there, or say so
+                // instead of opening outside, and only those shown beside
+                // the pane are kept for it.
                 let pdfs = shown.iter().all(|s| s.pdf.is_some());
-                let spare = self.look_spare(client, tab, over, pdfs);
+                let spare = match brought_back {
+                    true => self.take_side_panel_for_looks(client, tab, pdfs),
+                    false => self.look_spare(client, tab, over, pdfs),
+                };
                 if let Spare::Gone(why) = spare {
                     if brought_back {
                         return self.say(Some(client), &looks::not_here(why));
@@ -1011,8 +1018,7 @@ impl Server {
         }
         // A zoomed pane covers the side panel the tab has once zoomed out.
         let (spread, pane) = s.unzoomed_areas(t);
-        let holds =
-            |r: &Rect| r.width >= pictures::LEAST_COLS && r.height >= pictures::LEAST_HEIGHT;
+        let holds = looks::holds_pictures;
         let beside = crate::mux::beside::spare_of(spread, pane).filter(holds);
         let tool = over.filter(|p| t.layout.contains(*p));
         if beside.is_none() && tool.is_none() {
@@ -1031,17 +1037,6 @@ impl Server {
             },
             _ => Spare::Gone(NO_SIDE_PANEL),
         }
-    }
-
-    /// Whether a client shows `switchboard look`'s pictures beside the
-    /// tab's pane, on the columns a view opened there would take.
-    pub(crate) fn looks_beside(&self, tab: TabId) -> bool {
-        self.clients.values().any(|c| {
-            c.overlays
-                .main()
-                .iter()
-                .any(|l| pictures_of(l).is_some_and(|p| p.tab == tab))
-        })
     }
 
     /// Keeps the pictures shown beside each tab's pane on its spare columns

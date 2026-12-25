@@ -192,17 +192,7 @@ impl Server {
             },
         };
         self.beside_done(tab);
-        // What is beside the pane goes, unless a terminal alone shows it.
-        let is_there = |p: &PaneId| self.app_shows(*p) || self.parked(*p);
-        let beside = self.lone_and_views(tab, &|p| self.runs_view(p), &|p| self.runs_work(p));
-        let beside = beside.filter(|(_, views)| views.iter().all(is_there));
-        let pane = match beside {
-            Some((lone, views)) => {
-                self.close_views(tab, views);
-                lone
-            }
-            None => pane,
-        };
+        let pane = self.close_views_in_the_app(tab).unwrap_or(pane);
         self.focus_pane(pane);
         // The tool in its place, where that is what shows.
         let over = self.current_pane(id).unwrap_or(pane);
@@ -220,6 +210,32 @@ impl Server {
         };
         self.tell_view(id, tab, Some(view));
         true
+    }
+
+    /// Closes the views beside a tab's work pane, unless a terminal alone
+    /// shows them; gives the work pane when it did.
+    fn close_views_in_the_app(&mut self, tab: TabId) -> Option<PaneId> {
+        let is_there = |p: &PaneId| self.app_shows(*p) || self.parked(*p);
+        let (lone, views) =
+            self.lone_and_views(tab, &|p| self.runs_view(p), &|p| self.runs_work(p))?;
+        if !views.iter().all(is_there) {
+            return None;
+        }
+        self.close_views(tab, views);
+        Some(lone)
+    }
+
+    /// Closes what a client shows beside a tab's pane, a view of its own or
+    /// the views in panes there, for the pictures M-g brings back.
+    pub(crate) fn clear_beside_in_the_app(&mut self, id: ClientId, tab: TabId) {
+        if self
+            .clients
+            .get(&id)
+            .is_some_and(|c| c.has_view_beside(tab))
+        {
+            self.close_app_view(id, tab, None);
+        }
+        self.close_views_in_the_app(tab);
     }
 
     /// Whether the app shows none of a tab's panes but this one, which a view

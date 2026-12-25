@@ -1080,6 +1080,10 @@
     "MacTabColors.dc.html": {
       "title": "271. Each tab's color in the Mac app: its number in the sidebar a pill filled with the color, readable over the row in front, the chosen one and the one under the mouse, and the header of the tab in front tinted with it under a band of the color whole; in dark and light, with tab_colors soft and vivid",
       "page": "design"
+    },
+    "PicturesTopBar.dc.html": {
+      "title": "272. The top bar with M-g Pictures after M-h History, and after M-m Map in a tab that has a behavior map: a key and a click; under the screen, the same row with M-g lit while the tab's pictures are in the side panel, where M-g puts them in place of whatever it showed",
+      "page": "design"
     }
   }
 }

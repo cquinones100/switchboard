@@ -21,7 +21,7 @@ use crate::tab_beside::beside::{
     github, marked, new_tab, panes, server, wait_for_pr, wait_until, widgets,
 };
 use switchboard::mux::TabId;
-use switchboard::mux::native::wire::{FromNative, ViewSaid, Viewed};
+use switchboard::mux::native::wire::{FromNative, ViewSaid, Viewed, What};
 use switchboard::views::image::cache::Cache;
 use switchboard_protocol::PrId;
 use switchboard_protocol::frontend::{Frontend, Wanted};
@@ -190,6 +190,29 @@ fn beside_a_pane_the_apps_view_takes_half_of_its_room_and_a_pane_opened_there_it
     assert!(!under.lines().last().unwrap().contains('x'), "{under}");
     server.ok(&["split", "-t", &pane]);
     app.wait("it closed", is_closed);
+}
+
+#[test]
+fn m_g_closes_the_apps_view_beside_a_pane_for_the_tabs_pictures() {
+    let fake = github(true);
+    let (server, mut app, _) = on_the_pr(&fake);
+    let shot = server.dir.path().join("shot.png");
+    common::four_colours(&shot, 64);
+    let looks = |c: &NativeClient| {
+        let boxes = c.boxes.shown.iter();
+        boxes.filter(|b| matches!(b.what, What::Looks(_))).count()
+    };
+    server.ok(&["look", shot.to_str().unwrap()]);
+    app.wait("the picture", |c| looks(c) == 1);
+    app.key("M-v");
+    app.wait("its view in the picture's place", |c| {
+        is_open(c) && looks(c) == 0
+    });
+    app.stand(false, true);
+    app.key("M-g");
+    app.wait("the picture in the view's place", |c| {
+        is_closed(c) && looks(c) == 1
+    });
 }
 
 #[test]

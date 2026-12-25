@@ -425,6 +425,7 @@ The relay's DM, threads and Home tab.
 ## Proposal: a key for the behavior map
 
 - [226. The top bar with M-m Map after M-h History, in a tab that has a behavior map: a key and a click; under the screen, the same row with M-m lit while the map is open](https://cquinones100.github.io/switchboard/design/226.html)
+- [272. The top bar with M-g Pictures after M-h History, and after M-m Map in a tab that has a behavior map: a key and a click; under the screen, the same row with M-g lit while the tab's pictures are in the side panel, where M-g puts them in place of whatever it showed](https://cquinones100.github.io/switchboard/design/272.html)
 - [227. The empty side panel's hints with a Behavior map row, in a tab that has one: its key and a click, lit under the mouse](https://cquinones100.github.io/switchboard/design/227.html)
 
 ## Proposal: the browser view as a browser

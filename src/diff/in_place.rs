@@ -534,16 +534,26 @@ impl Server {
         if !runs_work(*lone) {
             return None;
         }
-        // Each view with the views parked behind it, which closing it would
-        // bring back; one standing in for a pane that isn't a view (a split
-        // of yours) leaves everything as it is.
+        Some((*lone, self.with_parked_behind(tab_id, &front, runs_view)?))
+    }
+
+    /// Each view of `front` with the views parked behind it, which closing
+    /// it would bring back; None with one standing in for a pane that isn't
+    /// a view (a split of yours), which leaves everything as it is.
+    pub(crate) fn with_parked_behind(
+        &self,
+        tab_id: TabId,
+        front: &[PaneId],
+        runs_view: &dyn Fn(PaneId) -> bool,
+    ) -> Option<Vec<PaneId>> {
+        let panes = self.tabs.get(&tab_id)?.layout.panes();
         let mut views = Vec::new();
-        for view in &front {
+        for view in front {
             views.push(*view);
             let mut behind = *view;
             for _ in 0..self.panes.len() {
                 match self.parked_of(behind) {
-                    Some(p) if p == *lone || panes.contains(&p) => break,
+                    Some(p) if panes.contains(&p) => break,
                     Some(p) if runs_view(p) && self.panes[&p].tab == tab_id => {
                         views.push(p);
                         behind = p;
@@ -553,7 +563,7 @@ impl Server {
                 }
             }
         }
-        Some((*lone, views))
+        Some(views)
     }
 
     /// `pane`, left of what is beside it in its tab's spread, made `keep`
