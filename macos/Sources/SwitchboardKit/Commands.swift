@@ -230,6 +230,9 @@ extension KeyTable {
         "PPage": (.named("PageUp"), "⇞"), "NPage": (.named("PageDown"), "⇟"),
         "IC": (.named("Insert"), "Insert"), "DC": (.named("Delete"), "⌦"),
     ]
+    /// The mark of a key by its name, none for one that has none.
+    static func mark(named name: String) -> String? { named[name]?.mark }
+
     private static let written = try! NSRegularExpression(
         pattern: #"(?<![\w-])(C-)?M-(S-)?((?:Space|Enter|BTab|Tab|Escape|Esc|BSpace|Delete|Left|Right|Up|Down|Home|End|PPage|NPage|IC|DC|F\d+)\b|\S(?![A-Za-z0-9]))"#)
 

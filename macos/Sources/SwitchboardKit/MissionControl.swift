@@ -1,6 +1,6 @@
 import Foundation
 
-/// Mission control as the app draws it (boards 249, 250, 254, 256, 258, 263, 265 and 266), from the core
+/// Mission control as the app draws it (boards 249, 250, 254, 256, 258, 263, 265, 266 and 268), from the core
 /// protocol's views and tabs: what is listed, what is chosen in each view and
 /// what has the keys, and what each key of the guide's table does to them.
 /// What a key asks of the rest of the app comes back as an `Effect`.
@@ -16,18 +16,18 @@ public struct MissionControl: Equatable {
     /// rows of their own.
     private static let boards: Set<Core.ViewId> = ["prs", "tickets"]
     /// Those whose list takes the room its pane beside leaves.
-    private static let tables: Set<Core.ViewId> = [autopilot, routines, usage, resources]
+    private static let tables: Set<Core.ViewId> = [autopilot, routines, usage, resources, keys]
     /// The views whose chosen PR or ticket is read beside them.
     private static let readBeside = boards.union([landing])
 
     /// The lists that start wider than the others, in points.
     private static let lists: [Core.ViewId: Double] = [ci: 432, landing: 570, reminders: 560]
     /// The same of the panes beside a table.
-    private static let besides: [Core.ViewId: Double] = [resources: 300, usage: 336]
+    private static let besides: [Core.ViewId: Double] = [resources: 300, usage: 336, keys: 240]
 
     /// The views a terminal draws as columns, whose sections `h` and `l` go
     /// between as they do there.
-    private static let columned: Set<Core.ViewId> = [tabs, "prs", "tickets", "autopilot", "keys"]
+    private static let columned: Set<Core.ViewId> = [tabs, "prs", "tickets", "autopilot", keys]
 
     /// What has the keys; Tab goes round them in this order.
     public enum Focus: Int, CaseIterable {
@@ -138,6 +138,8 @@ public struct MissionControl: Equatable {
 
         /// The item it is of, which the server knows it by.
         var item: Core.ItemId { ci?.item ?? resource?.item ?? id }
+        /// What it is in the Keys view.
+        public var key: KeyRow?
     }
 
     /// The rows under one sub-heading, or under none.
@@ -243,6 +245,10 @@ public struct MissionControl: Equatable {
     public var sort = ResourceSort()
     var folds: [Core.ItemId: Bool] = [:]
     private var places: [Core.ViewId: Place] = [:]
+    /// The Keys view's rows, made as it or how the keys are pressed changes:
+    /// their hundreds of keys take a while to write in the Mac's symbols.
+    private(set) var keyRows: [Section] = []
+    private var pressedBy: KeyTable?
     private var read: Standing?
     /// The comment of it that is new, two notifications being of one ticket.
     private var readNew: String?
@@ -397,6 +403,7 @@ public struct MissionControl: Equatable {
         case Self.ci: ciSections()
         case Self.inbox: inboxSections()
         case Self.resources: resourceSections(keeping: places[view]?.id)
+        case Self.keys: keyRows
         default: grouped(view)
         }
     }
@@ -567,17 +574,29 @@ public struct MissionControl: Equatable {
         let hadView = parts.views[Self.reminders] != nil
         let chosenThere = hasReminder ? chosen(in: Self.reminders).flatMap { isOnChosenDay($0) ? $0.id : nil } : nil
         let reminder = hadView ? chosenThere : places[Self.reminders]?.id
+        let hasNewKeys = now.views[Self.keys] != parts.views[Self.keys]
         parts = now
         openHeavyTabs()
+        makeKeys(isNew: hasNewKeys)
         // A reminder on the chosen day set to another takes the day with it.
         if let reminder, let row = row(reminder, in: Self.reminders) { choose(row.id, in: Self.reminders) }
         settle()
+    }
+
+    /// The keys are pressed another way (`KeyTable.current`).
+    public mutating func keysChanged() { makeKeys(isNew: false) }
+
+    private mutating func makeKeys(isNew: Bool) {
+        guard isNew || pressedBy != KeyTable.current else { return }
+        pressedBy = KeyTable.current
+        keyRows = Self.keySections(of: parts.views[Self.keys], pressedBy)
     }
 
     private var shownViews: [Core.ViewId] { several?.views ?? [front] }
 
     /// Opens on a view, on one of its items.
     public mutating func open(_ wanted: Viewing) {
+        makeKeys(isNew: false)
         // One with nothing in it is sent only once it is in front.
         show(wanted.view)
         (filter, isFiltering) = (nil, false)
@@ -780,8 +799,8 @@ public struct MissionControl: Equatable {
         case Key(.named("Enter")):
             isFiltering = false
             if filter?.text.isEmpty == true { filter = nil }
-        case Key(.named("Down")), Key(.char("n"), Mods(ctrl: true)): stepRow(1)
-        case Key(.named("Up")), Key(.char("p"), Mods(ctrl: true)): stepRow(-1)
+        case Key(.named("Down")), Key(.char("n"), Mods(ctrl: true)): stepRow(1, crossesGroups: true)
+        case Key(.named("Up")), Key(.char("p"), Mods(ctrl: true)): stepRow(-1, crossesGroups: true)
         case let key:
             let before = filter?.text
             guard filter?.take(key) == true else {
@@ -892,11 +911,12 @@ public struct MissionControl: Equatable {
         }
     }
 
-    /// The same, but by its reminders where `j` and `k` go by the month's weeks.
+    /// The same, but by its reminders where `j` and `k` go by the month's weeks,
+    /// and on into the next group of Keys.
     private mutating func moveRow(_ by: Int) {
-        guard showsMonth, focus != .views, focus != .beside else { return move(by) }
+        guard showsMonth || front == Self.keys, focus != .views, focus != .beside else { return move(by) }
         focus = .list
-        stepRow(by)
+        stepRow(by, crossesGroups: true)
     }
 
     /// Moves on from a missing item to what is in its place.
@@ -912,10 +932,12 @@ public struct MissionControl: Equatable {
         if showsMonth { moveDay(.day, 7 * by) } else { stepRow(by) }
     }
 
-    /// Chooses the row this many on, a board's within its column.
-    private mutating func stepRow(_ by: Int) {
+    /// Chooses the row this many on, a board's within its column and one of
+    /// Keys within its group unless it `crossesGroups`.
+    private mutating func stepRow(_ by: Int, crossesGroups: Bool = false) {
         if takesPlace() { return }
-        let rows = isBoard(front) ? column(by: 0)?.rows : sections(of: front).flatMap(\.rows)
+        let staysInSection = isBoard(front) || front == Self.keys && isAlone && !crossesGroups
+        let rows = staysInSection ? column(by: 0)?.rows : sections(of: front).flatMap(\.rows)
         if showsMonth, chosen(in: front) == nil {
             // From a day with none, the nearest that way.
             let start = chosenDay
@@ -947,7 +969,7 @@ public struct MissionControl: Equatable {
         guard focus == .list, Self.columned.contains(front), let now = chosen(in: front),
             let at = column(by: 0)?.rows.firstIndex(where: { $0.id == now.id }), let next = column(by: by)
         else { return }
-        choose(next.rows[min(at, next.rows.count - 1)].id, in: front)
+        choose(next.rows[front == Self.keys ? 0 : min(at, next.rows.count - 1)].id, in: front)
     }
 
     private mutating func end(_ way: Int) {

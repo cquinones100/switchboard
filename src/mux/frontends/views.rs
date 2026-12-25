@@ -643,6 +643,7 @@ pub(crate) fn view_of(
                         resources: is_resources.then(|| resources::tab(item)).flatten(),
                         slot: is_resources.then(|| resources::slot(item)).flatten(),
                         work: is_autopilot.then(|| work_about(audience, item)).flatten(),
+                        key: None,
                         offers: places
                             .next()
                             .map_or_else(Vec::new, |at| item_offers(at, item)),
@@ -766,6 +767,11 @@ impl Server {
             let links = self.part::<crate::sources::Sources>().inbox_links();
             let tz = jiff::tz::TimeZone::system();
             super::inbox::tell(&mut seen, view, links, crate::util::now_ms(), &tz);
+        }
+        if view.id == crate::mission::keys_view::ID && audience == Audience::Full {
+            let counts = self.part::<crate::usage::Usage>().keys_read();
+            let counts = settings::is_on(settings::Key::HABITS).then_some(counts);
+            super::keys::tell(&mut seen, view, counts);
         }
         seen
     }

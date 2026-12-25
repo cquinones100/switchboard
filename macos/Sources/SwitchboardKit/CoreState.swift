@@ -476,8 +476,33 @@ extension Core {
         public let slot: SlotUse?
         /// How autopilot's work on it goes, for one of its items.
         public let work: Work?
+        /// The key it is, in the Keys view.
+        public let key: BoundKey?
         public let offers: [Offer]
     }
+
+    /// A key and what it is bound to, which its item's title says.
+    public struct BoundKey: Codable, Equatable {
+        /// As a terminal's view writes it ("M-j", "M-b d", "J K").
+        public let keys: String
+        /// More on what it does.
+        public let about: String
+        public let tags: [String]
+        /// A command's first tag, or the app whose own key it is.
+        public let part: String
+        public let section: KeySection
+        /// The letters and digits it is pressed as with Alt, in capitals.
+        public let letters: [String]
+        /// Whether `keys.json` binds it.
+        public let yours: Bool
+        /// How often it was pressed this week, none while that isn't counted.
+        public let pressed: Int?
+        /// What alone takes it ("the sidebar"), so it can't be pressed from
+        /// here.
+        public let only: String?
+    }
+
+    public enum KeySection: String, Codable { case workspace, apps, palette }
 
     /// What someone did on a ticket that you haven't read of yet.
     public struct News: Codable, Equatable {
@@ -740,8 +765,11 @@ extension Core {
         /// The whole computer, none until it has been read, and the queue for
         /// heavy work's slots.
         case resources(Computer?, slots: [Slots])
+        /// How often each letter and digit was pressed with Alt this week,
+        /// none while that isn't counted.
+        case keys(week: [String: Int]?)
 
-        private enum Name: String, CodingKey { case type, run, repositories, computer, slots }
+        private enum Name: String, CodingKey { case type, run, repositories, computer, slots, week }
 
         public init(from decoder: Decoder) throws {
             let of = try decoder.container(keyedBy: Name.self)
@@ -755,6 +783,7 @@ extension Core {
                 self = .resources(
                     try of.decodeIfPresent(Computer.self, forKey: .computer),
                     slots: try of.decode([Slots].self, forKey: .slots))
+            case "keys": self = .keys(week: try of.decodeIfPresent([String: Int].self, forKey: .week))
             default:
                 throw DecodingError.dataCorruptedError(
                     forKey: .type, in: of, debugDescription: "holds no such thing")
@@ -776,6 +805,9 @@ extension Core {
                 try of.encode("resources", forKey: .type)
                 try of.encodeIfPresent(computer, forKey: .computer)
                 try of.encode(slots, forKey: .slots)
+            case .keys(let week):
+                try of.encode("keys", forKey: .type)
+                try of.encodeIfPresent(week, forKey: .week)
             }
         }
     }

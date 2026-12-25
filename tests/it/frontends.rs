@@ -1974,6 +1974,67 @@ fn a_routine_comes_with_its_runs_its_last_output_and_what_its_keys_do() {
     assert_eq!(told.week.iter().flatten().map(|r| r.count).sum::<u32>(), 1);
 }
 
+#[test]
+fn a_key_comes_with_what_the_app_draws_and_one_found_is_chosen_there() {
+    let server = started();
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
+    let has_offers = |views: &[View]| {
+        let view = views.iter().find(|v| v.id.0 == "keys")?;
+        let mut items = view.groups.iter().flat_map(|g| &g.items);
+        items.any(|i| !i.offers.is_empty()).then(|| view.clone())
+    };
+    let view = app.wait("the keys", |m| match m {
+        ServerMessage::State { parts, .. } => parts.iter().find_map(|p| match p {
+            Holds::Views { views } => has_offers(views),
+            _ => None,
+        }),
+        ServerMessage::Changed { to, .. } => match &**to {
+            Change::View { view } => has_offers(std::slice::from_ref(view)),
+            _ => None,
+        },
+        _ => None,
+    });
+    assert_eq!(view.line, "Every key and what it does");
+    let of = |keys: &str| {
+        let mut items = view.groups.iter().flat_map(|g| &g.items);
+        let its = items.find(|i| i.key.as_ref().is_some_and(|k| k.keys == keys));
+        its.unwrap().clone()
+    };
+    let find = of("M-j");
+    assert_eq!(find.offers[0].action, "press-key");
+    assert_eq!(find.key.as_ref().unwrap().letters, ['J']);
+    let own = of("M-w");
+    assert!(own.key.unwrap().only.is_none());
+    let sidebar = view.groups.iter().find(|g| g.title == "Sidebar").unwrap();
+    assert!(sidebar.items[0].offers.is_empty());
+    let only = &sidebar.items[0].key.as_ref().unwrap().only;
+    assert_eq!(only.as_deref(), Some("the sidebar"));
+
+    let viewing = |item: Option<String>| Viewing {
+        view: "keys".into(),
+        item,
+        filter: None,
+        others: Vec::new(),
+        day: None,
+    };
+    native.send(FromNative::Viewing(Some(viewing(None))));
+    native.settle();
+    let on = Target::View {
+        view: view.id.clone(),
+    };
+    let done = app.run("act-on-view", on, &[("act", "find-key")]);
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    let asks = "Press a key, the way you would anywhere.";
+    native.wait_text(asks);
+    native.key("M-j");
+    native.wait_text("Search and jump");
+    native.key("Enter");
+    let found = viewing(Some(find.id.0.clone()));
+    native.wait("the key chosen", |c| c.opened.last() == Some(&found));
+}
+
 // Two weeks of notifications: all are listed, and an old one's menu is had
 // by asking.
 #[test]

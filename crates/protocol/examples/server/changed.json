@@ -449,6 +449,7 @@
                 "resources": null,
                 "slot": null,
                 "work": null,
+                "key": null,
                 "offers": [
                   {
                     "action": "open",

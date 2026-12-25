@@ -121,6 +121,11 @@ final class MissionControlPresenter {
         change { $0.hold(parts) }
     }
 
+    /// The keys are pressed another way (`KeyTable.current`).
+    func keysChanged() {
+        if isOpen { change { $0.keysChanged() } }
+    }
+
     /// Opens on a view, as the server asked.
     func open(_ viewing: Viewing) {
         told = viewing
@@ -435,6 +440,7 @@ final class MissionControlPresenter {
             let isChosen = model.control.front == view && model.control.chosen(in: view)?.id == row
             change { $0.press(row, in: view) }
             if isChosen { openMenu(ofChosenAt: NSEvent.mouseLocation) }
+        case .choose(let row, let view): change { $0.press(row, in: view) }
         case .rowMenu(let row, let view):
             change { $0.press(row, in: view) }
             openMenu(ofChosenAt: NSEvent.mouseLocation)
@@ -506,6 +512,7 @@ final class MissionControlPresenter {
     private func openItemMenu(at place: NSPoint?) {
         let control = model.control
         guard let row = control.chosen(in: control.front) else { return }
+        if let why = row.notHere { return outside.actions.say(why, isWrong: false) }
         var first: [OptionsMenu.Option] = []
         var targets = [row.target]
         if case .tab(let id) = row.target, let tab = control.parts.tabs[id] {

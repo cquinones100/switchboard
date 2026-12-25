@@ -15,6 +15,7 @@
 //!   from what the server holds. What only a file says (a conversation, a
 //!   note) is read off the server's task and comes back as an event.
 //! - `ci`: the CI view's runs, and a failed check's log.
+//! - `inbox`, `keys`: what those views' items tell beyond any view's.
 //! - `restart`: Switchboard's own restart as it goes.
 //! - `actions`, `options`: what can be done to a thing, and doing it.
 //! - `asks`: the server's questions, and pairing a phone.
@@ -48,6 +49,7 @@ mod grid;
 mod handing;
 mod held;
 mod inbox;
+mod keys;
 mod limits;
 mod looking;
 mod options;

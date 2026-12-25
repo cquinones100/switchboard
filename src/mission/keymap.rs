@@ -387,7 +387,7 @@ pub fn only_there(item: &Item) -> String {
 }
 
 /// An app's name as a sentence says it: "the sidebar", "mission control".
-fn app_name(app: &str) -> String {
+pub fn app_name(app: &str) -> String {
     match app {
         "Sidebar" => "the sidebar".into(),
         "Mission control" => "mission control".into(),

@@ -197,6 +197,7 @@ struct MissionKeysView: View {
         ("g G", "The first or the last"),
         ("⌃D ⌃U", "Half a page down or up"),
         ("J K", "Scroll the pane or the page beside a line"),
+        ("h l, j k", "In Keys: the last or the next group, and a key of the group in front"),
         ("⌃W h l w W", "Go between the list of views, the list and what is beside it"),
         ("M-⎋", "Give the keys back to the list from the pane or the page beside"),
         ("⌃W j k", "The next or the last section"),
@@ -223,7 +224,7 @@ struct MissionKeysView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Mission control's keys").font(.system(size: 15, weight: .semibold))
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 18, verticalSpacing: 5) {
-                ForEach(Self.keys, id: \.0) { key, what in
+                ForEach(Self.keys, id: \.1) { key, what in
                     GridRow {
                         Text(key.withMacKeys).foregroundStyle(.secondary)
                         Text(what)

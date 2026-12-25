@@ -364,6 +364,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             menuBar.show(keys: KeyTable.current)
             // What is up shows its keys as they are pressed now.
             if let boxes { workspace.take(.boxes(boxes)) }
+            missionControl.keysChanged()
             return showMission()
         case .look where window.contentView !== workspace: break
         case .look:
