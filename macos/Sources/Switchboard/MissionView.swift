@@ -214,7 +214,7 @@ private struct MissionBar: View {
             }
             Spacer()
             if let naming = mission.naming {
-                Text("Go to: \(naming)").font(.system(size: 12.5)).foregroundStyle(look.accent)
+                Text("Go to: \(naming)").font(.system(size: 12.5)).foregroundStyle(look.accent).pointed(.iBeam)
             }
             if mission.filters {
                 Button { act(.filter) } label: {
