@@ -67,6 +67,15 @@ extension Core {
     }
 }
 
+extension Core.WholeTicket {
+    /// Whether its last read failed, or it was read before this comment on it.
+    public func isBehind(_ comment: String?) -> Bool {
+        if ticket.read.failed != nil { return true }
+        guard let comment, let comments = about?.comments else { return false }
+        return !comments.contains { $0.id == comment || $0.replies.contains { $0.id == comment } }
+    }
+}
+
 extension WorkPage {
     /// The row of the tab on the ticket, which has no address of its own.
     public static let tab = "tab"

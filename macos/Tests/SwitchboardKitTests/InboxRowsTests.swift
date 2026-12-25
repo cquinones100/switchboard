@@ -96,6 +96,8 @@ final class InboxRowsTests: XCTestCase {
         let row = try XCTUnwrap(try control().sections(of: "inbox").first?.rows.first?.inbox)
         let page = WorkPage(try XCTUnwrap(tickets.first), for: row, now: now)
         XCTAssertEqual(page.new, "c1")
+        XCTAssertFalse(try XCTUnwrap(tickets.first).isBehind("c1"))
+        XCTAssertTrue(try XCTUnwrap(tickets.first).isBehind("a later one"))
         XCTAssertTrue(page.cards.contains { $0.id == page.new })
         XCTAssertEqual(page.facts[1].title, "Tab")
         XCTAssertEqual(page.facts[1].count, "M-2")

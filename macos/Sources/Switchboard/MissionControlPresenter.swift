@@ -52,6 +52,7 @@ final class MissionControlPresenter {
 
     private struct Asked: Equatable {
         let target: Core.Wanted
+        let new: String?
         let pr: Core.Pr?
         let ticket: Core.Ticket?
         let view: Core.View?
@@ -68,6 +69,11 @@ final class MissionControlPresenter {
     private var linked: Core.Wanted?
     private var menuPlace: NSPoint?
     private var watch: Any?
+    /// Asks again for a ticket whose last read failed, or was from before the
+    /// comment that is new.
+    private var askingAgain: DispatchWorkItem?
+    /// The server reads a ticket again once a minute at most.
+    private static let again: TimeInterval = 61
 
     /// When an option was last taken: a box that opens then is its.
     private(set) var lastTaken = Date.distantPast
@@ -184,20 +190,33 @@ final class MissionControlPresenter {
         guard let target = model.control.reading else { return asked = nil }
         // A routine is in its item, and there is nothing more to ask for.
         if case .offers = target { return asked = nil }
-        let parts = model.control.parts
+        let (parts, new) = (model.control.parts, model.control.newComment)
         var (pr, ticket, view): (Core.Pr?, Core.Ticket?, Core.View?)
         if case .pr(let id) = target { pr = parts.prs[id] }
         if case .ticket(let id) = target { (ticket, view) = (parts.tickets[id], parts.views[model.control.front]) }
         if case .checkLog = target { view = parts.views[model.control.front] }
         let now = Asked(
-            target: target, pr: pr, ticket: ticket, view: view, connection: outside.actions.connections)
+            target: target, new: new, pr: pr, ticket: ticket, view: view, connection: outside.actions.connections)
         if now == asked { return }
         asked = now
+        askingAgain?.cancel()
         outside.actions.whole(target) { [weak self] reply in
             guard let self, isOpen, model.control.reading == target else { return }
             model.whole = MissionControlModel.Whole(of: target, reply: reply)
             addLinks()
+            if case .ticket(let whole) = reply, whole.isBehind(new) { askAgain() }
         }
+    }
+
+    private func askAgain() {
+        askingAgain?.cancel()
+        let again = DispatchWorkItem { [weak self] in
+            guard let self, isOpen else { return }
+            asked = nil
+            ask()
+        }
+        askingAgain = again
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.again, execute: again)
     }
 
     private func take(_ sent: ToServer) {
