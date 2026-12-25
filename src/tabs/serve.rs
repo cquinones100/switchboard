@@ -634,7 +634,7 @@ impl Server {
             .unwrap_or_default()
     }
 
-    /// The color the tab wears: its project's, or gray with
+    /// The color the tab wears: its own or its project's, or gray with
     /// `tab_colors` `gray`; `None` before its directory is known.
     pub fn tab_color(&self, tab: TabId) -> Option<Rgb> {
         self.tab_wears(tab).map(color::Wears::rgb)
