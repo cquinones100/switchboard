@@ -187,6 +187,23 @@ fn told(item: &Item, before: Option<u64>, now_ms: i64) -> is::LandingItem {
 
 type Words = (String, String, String);
 
+/// How a train's CI stands by its counts.
+enum Ci {
+    Running,
+    Passed,
+    Failed,
+}
+
+impl Ci {
+    fn of(queued: &Value) -> Ci {
+        match counts(&queued["ci"]["checks"]) {
+            Some(c) if c.failed > 0 => Ci::Failed,
+            Some(c) if c.passed > 0 && c.running == 0 => Ci::Passed,
+            _ => Ci::Running,
+        }
+    }
+}
+
 fn in_our_queue(q: &Value, before: Option<u64>) -> Words {
     let is_so = |k: &str| q[k].as_bool() == Some(true);
     let train = q["train"].as_str().map(train_name);
@@ -212,11 +229,29 @@ fn in_our_queue(q: &Value, before: Option<u64>) -> Words {
         .map(|prs| format!(", on top of {prs}"))
         .unwrap_or_default();
     if let Some(on) = q["on"].as_str().map(train_name) {
-        return (
-            ahead.unwrap_or_else(|| format!("Its CI, then {on}")),
-            "Testing next".into(),
-            format!("Testing on {train}{on_top}. Merges once its CI passes and {on} has merged."),
-        );
+        // Its own CI is judged only once the train under it has merged.
+        let (waits_on, stands, says) = match Ci::of(q) {
+            Ci::Running => (
+                format!("Its CI, then {on}"),
+                "Testing next",
+                format!(
+                    "Testing on {train}{on_top}. Merges once its CI passes and {on} has merged."
+                ),
+            ),
+            Ci::Passed => (
+                format!("{}, to merge", capital(&on)),
+                "Merging next",
+                format!("Its CI passed on {train}{on_top}. Merges once {on} has merged."),
+            ),
+            Ci::Failed => (
+                format!("{}, to merge", capital(&on)),
+                "Check failed",
+                format!(
+                    "A check failed on {train}{on_top}. What becomes of it is decided once {on} has merged."
+                ),
+            ),
+        };
+        return (ahead.unwrap_or(waits_on), stands.into(), says);
     }
     // The fix of a default branch's full tests rides on them alone.
     let is_full = q["ci"]["full"].as_bool() == Some(true);
@@ -378,7 +413,11 @@ fn train_line(queued: &Value, cell: &StageCell) -> String {
     };
     let goes = match cell.label.as_str() {
         "testing" if queued["ci"]["full"] == true => "full tests running",
-        "testing" | "next" => "CI running",
+        "testing" | "next" => match Ci::of(queued) {
+            Ci::Running => "CI running",
+            Ci::Passed => "CI passed",
+            Ci::Failed => "a check failed",
+        },
         "rerunning" => "its failed jobs again",
         "✓ passed" => "CI passed",
         other => other,
@@ -499,6 +538,30 @@ mod tests {
             Some("4 landing · 2 testing on train 3 · 1 testing next on train 4")
         );
         assert_eq!(line(&[]), None);
+    }
+
+    #[test]
+    fn a_train_ahead_whose_ci_has_ended_waits_only_on_the_one_under_it() {
+        let told = |passed: u32, failed: u32| {
+            let ci = json!({ "since": 5, "checks": { "passed": passed, "failed": failed, "running": 0 } });
+            let next = json!({ "train": "ci/train-4", "on": "ci/train-3", "next": true, "ci": ci, "under": [40] });
+            let items = [
+                header(Way::SwitchboardQueue, "acme/web"),
+                in_queue(41, 2, next),
+            ];
+            let mut all = repositories(&items, 0);
+            all[0].trains[0].items.remove(0)
+        };
+        let passed = told(6, 0);
+        assert_eq!(passed.waits_on, "Train 3, to merge");
+        assert_eq!(
+            passed.says,
+            "Its CI passed on train 4, on top of PR 40. Merges once train 3 has merged."
+        );
+        assert_eq!(passed.steps[3].line, "4, CI passed");
+        let failed = told(5, 1);
+        assert_eq!(failed.stands, "Check failed");
+        assert_eq!(failed.steps[3].line, "4, a check failed");
     }
 
     #[test]
