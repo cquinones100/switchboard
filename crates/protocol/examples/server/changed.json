@@ -464,6 +464,7 @@
                     "you": false
                   }
                 },
+                "reopens": null,
                 "offers": [
                   {
                     "action": "open",

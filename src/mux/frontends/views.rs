@@ -13,6 +13,7 @@ use switchboard_protocol::state::{Holds, Part as Followed};
 
 use super::held::SOURCES_ANSWER;
 use super::limits::Audience;
+use super::reopens;
 use super::state::{Now, pane_id, prompt_id, prompt_named, tab_id};
 use super::usage::{line_of, usage_of};
 use super::{Frontends, FrontendsEvent};
@@ -566,6 +567,20 @@ pub(crate) fn view_of(
                 items: g.items,
             })
             .collect()
+    } else if view.id == crate::usage::reopen_view::ID && audience == Audience::Full {
+        let groups = reopens::groups(view);
+        if !groups.is_empty() {
+            line = reopens::line(&groups);
+        }
+        let titled = groups.into_iter();
+        titled
+            .map(|(title, items)| Titled {
+                title: title.into(),
+                heading: None,
+                stands: None,
+                items,
+            })
+            .collect()
     } else {
         let groups = views::groups(view).into_iter();
         groups
@@ -642,6 +657,7 @@ pub(crate) fn view_of(
                         work: is_autopilot.then(|| work_about(audience, item)).flatten(),
                         key: None,
                         board: board_pr_of(item).filter(|_| view.id == PRS),
+                        reopens: reopens::about(item),
                         offers: places
                             .next()
                             .map_or_else(Vec::new, |at| item_offers(at, item)),

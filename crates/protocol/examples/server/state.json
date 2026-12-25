@@ -534,11 +534,6 @@
                     "notice": null,
                     "run": null,
                     "routine": null,
-                    "news": null,
-                    "option": null,
-                    "resources": null,
-                    "slot": null,
-                    "work": null,
                     "key": null,
                     "board": {
                       "column": "changes_asked",
@@ -554,6 +549,12 @@
                         "you": false
                       }
                     },
+                    "news": null,
+                    "option": null,
+                    "resources": null,
+                    "slot": null,
+                    "work": null,
+                    "reopens": null,
                     "offers": [
                       {
                         "action": "open",
@@ -629,13 +630,14 @@
                     },
                     "run": null,
                     "routine": null,
+                    "key": null,
+                    "board": null,
                     "news": null,
                     "option": null,
                     "resources": null,
                     "slot": null,
                     "work": null,
-                    "key": null,
-                    "board": null,
+                    "reopens": null,
                     "offers": []
                   }
                 ]
@@ -822,6 +824,9 @@
                     "key": null,
                     "board": null,
                     "news": null,
+                    "option": null,
+                    "resources": null,
+                    "slot": null,
                     "work": {
                       "title": "Count the retries",
                       "tab": null,
@@ -845,9 +850,7 @@
                       "plan_edition": "5f1c",
                       "no_plan": null
                     },
-                    "option": null,
-                    "resources": null,
-                    "slot": null,
+                    "reopens": null,
                     "offers": []
                   }
                 ]
@@ -873,6 +876,9 @@
                     "key": null,
                     "board": null,
                     "news": null,
+                    "option": null,
+                    "resources": null,
+                    "slot": null,
                     "work": {
                       "title": "Retry a failed webhook",
                       "tab": 16,
@@ -893,9 +899,7 @@
                       "plan_edition": null,
                       "no_plan": "No plan"
                     },
-                    "option": null,
-                    "resources": null,
-                    "slot": null,
+                    "reopens": null,
                     "offers": []
                   }
                 ]
@@ -959,6 +963,7 @@
                     "search_text": "Run the audit. ~/code/web",
                     "part": null,
                     "notice": null,
+                    "run": null,
                     "routine": {
                       "schedule": "Mondays at 10:00 AM",
                       "repeats": true,
@@ -995,14 +1000,14 @@
                       ],
                       "output": "I need Bash to run the audit."
                     },
+                    "key": null,
+                    "board": null,
                     "news": null,
                     "option": null,
                     "resources": null,
                     "slot": null,
                     "work": null,
-                    "key": null,
-                    "board": null,
-                    "run": null,
+                    "reopens": null,
                     "offers": []
                   }
                 ]
@@ -1041,11 +1046,6 @@
                     "notice": null,
                     "run": null,
                     "routine": null,
-                    "option": null,
-                    "resources": null,
-                    "slot": null,
-                    "work": null,
-                    "news": null,
                     "key": {
                       "keys": "M-j",
                       "about": "The open tabs alone.",
@@ -1063,6 +1063,12 @@
                       "only": null
                     },
                     "board": null,
+                    "news": null,
+                    "option": null,
+                    "resources": null,
+                    "slot": null,
+                    "work": null,
+                    "reopens": null,
                     "offers": []
                   }
                 ]
@@ -1085,11 +1091,6 @@
                     "notice": null,
                     "run": null,
                     "routine": null,
-                    "option": null,
-                    "resources": null,
-                    "slot": null,
-                    "work": null,
-                    "news": null,
                     "key": {
                       "keys": "y",
                       "about": "",
@@ -1102,6 +1103,12 @@
                       "only": "the diff"
                     },
                     "board": null,
+                    "news": null,
+                    "option": null,
+                    "resources": null,
+                    "slot": null,
+                    "work": null,
+                    "reopens": null,
                     "offers": []
                   }
                 ]
@@ -1192,13 +1199,14 @@
                       ]
                     },
                     "routine": null,
+                    "key": null,
+                    "board": null,
                     "news": null,
                     "option": null,
                     "resources": null,
                     "slot": null,
                     "work": null,
-                    "key": null,
-                    "board": null,
+                    "reopens": null,
                     "offers": []
                   }
                 ]
@@ -1233,13 +1241,14 @@
                       "failed": []
                     },
                     "routine": null,
+                    "key": null,
+                    "board": null,
                     "news": null,
                     "option": null,
                     "resources": null,
                     "slot": null,
                     "work": null,
-                    "key": null,
-                    "board": null,
+                    "reopens": null,
                     "offers": []
                   }
                 ]
@@ -1278,7 +1287,8 @@
                     "notice": null,
                     "run": null,
                     "routine": null,
-                    "work": null,
+                    "key": null,
+                    "board": null,
                     "news": {
                       "by": "Sam",
                       "did": "commented",
@@ -1296,8 +1306,8 @@
                     "option": null,
                     "resources": null,
                     "slot": null,
-                    "key": null,
-                    "board": null,
+                    "work": null,
+                    "reopens": null,
                     "offers": []
                   }
                 ]
@@ -1336,13 +1346,14 @@
                     "notice": null,
                     "run": null,
                     "routine": null,
+                    "key": null,
+                    "board": null,
                     "news": null,
                     "option": null,
                     "resources": null,
                     "slot": null,
                     "work": null,
-                    "key": null,
-                    "board": null,
+                    "reopens": null,
                     "offers": []
                   },
                   {
@@ -1359,13 +1370,14 @@
                     "notice": null,
                     "run": null,
                     "routine": null,
+                    "key": null,
+                    "board": null,
                     "news": null,
                     "option": null,
                     "resources": null,
                     "slot": null,
                     "work": null,
-                    "key": null,
-                    "board": null,
+                    "reopens": null,
                     "offers": []
                   }
                 ]
@@ -1584,6 +1596,9 @@
                     "notice": null,
                     "run": null,
                     "routine": null,
+                    "key": null,
+                    "board": null,
+                    "news": null,
                     "option": {
                       "control": {
                         "type": "switch",
@@ -1593,12 +1608,10 @@
                       "changed": false,
                       "file": null
                     },
-                    "key": null,
-                    "board": null,
-                    "news": null,
                     "resources": null,
                     "slot": null,
                     "work": null,
+                    "reopens": null,
                     "offers": []
                   },
                   {
@@ -1615,6 +1628,9 @@
                     "notice": null,
                     "run": null,
                     "routine": null,
+                    "key": null,
+                    "board": null,
+                    "news": null,
                     "option": {
                       "control": {
                         "type": "menu"
@@ -1623,12 +1639,10 @@
                       "changed": true,
                       "file": null
                     },
-                    "key": null,
-                    "board": null,
-                    "news": null,
                     "resources": null,
                     "slot": null,
                     "work": null,
+                    "reopens": null,
                     "offers": []
                   }
                 ]
@@ -1651,6 +1665,9 @@
                     "notice": null,
                     "run": null,
                     "routine": null,
+                    "key": null,
+                    "board": null,
+                    "news": null,
                     "option": {
                       "control": {
                         "type": "field"
@@ -1659,12 +1676,10 @@
                       "changed": false,
                       "file": "browser.json"
                     },
-                    "key": null,
-                    "board": null,
-                    "news": null,
                     "resources": null,
                     "slot": null,
                     "work": null,
+                    "reopens": null,
                     "offers": []
                   }
                 ]
@@ -1687,6 +1702,9 @@
                     "notice": null,
                     "run": null,
                     "routine": null,
+                    "key": null,
+                    "board": null,
+                    "news": null,
                     "option": {
                       "control": {
                         "type": "file"
@@ -1695,12 +1713,10 @@
                       "changed": false,
                       "file": "keys.json"
                     },
-                    "key": null,
-                    "board": null,
-                    "news": null,
                     "resources": null,
                     "slot": null,
                     "work": null,
+                    "reopens": null,
                     "offers": []
                   }
                 ]
@@ -1751,6 +1767,7 @@
                       "since": 1790000000000
                     },
                     "work": null,
+                    "reopens": null,
                     "offers": []
                   }
                 ]
@@ -1807,6 +1824,7 @@
                     },
                     "slot": null,
                     "work": null,
+                    "reopens": null,
                     "offers": [
                       {
                         "action": "end-process",
@@ -1868,6 +1886,62 @@
                 }
               ]
             }
+          },
+          {
+            "id": "reopen",
+            "heading": "Work",
+            "title": "Reopen",
+            "line": "1 closed tab",
+            "needs_you": 0,
+            "state": "idle",
+            "groups": [
+              {
+                "title": "Closed Tabs",
+                "heading": null,
+                "items": [
+                  {
+                    "id": "5f1c2d3e",
+                    "title": "billing page copy",
+                    "detail": "closed 3h ago · resumes its Claude · ~/web",
+                    "time": 1790000000000,
+                    "state": "idle",
+                    "tab": null,
+                    "pr": null,
+                    "ticket": null,
+                    "search_text": "Put the plan's price in the page's title",
+                    "part": null,
+                    "notice": null,
+                    "run": null,
+                    "routine": null,
+                    "key": null,
+                    "board": null,
+                    "news": null,
+                    "option": null,
+                    "resources": null,
+                    "slot": null,
+                    "work": null,
+                    "reopens": {
+                      "kind": "tab",
+                      "directory": "~/web",
+                      "branch": "billing",
+                      "prompt": "Put the plan's price in the page's title",
+                      "outcome": "tests failed",
+                      "opened": 1789990000000,
+                      "turns": 41,
+                      "brings_back": "a tab in ~/web, named as it was, with its Claude resumed",
+                      "has_screen": true
+                    },
+                    "offers": []
+                  }
+                ]
+              }
+            ],
+            "offers": [],
+            "standing": {
+              "type": "loaded"
+            },
+            "read_at": null,
+            "holds": null
           }
         ]
       },

@@ -480,6 +480,8 @@ extension Core {
         public let key: BoundKey?
         /// Where one of the PRs view's stands on its board.
         public let board: BoardPr?
+        /// What a row of the Reopen view brings back.
+        public let reopens: Reopens?
         public let offers: [Offer]
     }
 
@@ -777,6 +779,31 @@ extension Core {
         public let title: String
         public let tab: TabId?
         public let plan: NoteId?
+    }
+
+    /// A closed tab, a past session or a worktree no tab has open, whose item's
+    /// time is when it closed or was last used.
+    public struct Reopens: Codable, Equatable {
+        public enum Kind: String, Codable {
+            case tab, session, worktree
+            case mergedWorktree = "merged_worktree"
+            /// The line over the merged ones, which acts on them all.
+            case mergedWorktrees = "merged_worktrees"
+        }
+        public let kind: Kind
+        /// Where it worked, the home as `~`.
+        public let directory: String
+        public let branch: String?
+        /// Its Claude's last prompt.
+        public let prompt: String?
+        /// What became of its work, or where a worktree's stands.
+        public let outcome: String?
+        public let opened: Millis?
+        public let turns: Int?
+        /// "a tab in ~/web, …", empty for the line over the merged worktrees.
+        public let bringsBack: String
+        /// Whether its last screen was kept (`Wanted.lastScreen`).
+        public let hasScreen: Bool
     }
 
     public enum ItemState: String, Codable {

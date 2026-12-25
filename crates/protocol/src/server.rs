@@ -204,6 +204,9 @@ pub enum Reply {
     Process {
         process: ProcessDetail,
     },
+    LastScreen {
+        lines: Vec<String>,
+    },
     Offers {
         offers: Vec<Offer>,
     },

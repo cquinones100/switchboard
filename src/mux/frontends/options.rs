@@ -680,7 +680,7 @@ impl Server {
         })
     }
 
-    fn menu_of(
+    pub(super) fn menu_of(
         &mut self,
         audience: Audience,
         on: &Target,

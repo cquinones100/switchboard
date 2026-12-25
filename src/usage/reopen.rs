@@ -151,6 +151,7 @@ fn tab_row(key: &str, c: &Closing, turns: Option<usize>, now_ms: i64) -> Item {
             "reopen": {
                 "kind": TAB,
                 "dir": paths::tilde(&dir),
+                "branch": c.branch,
                 "prompt": c.prompt,
                 "outcome": outcome_of(c),
                 "panes": c.panes,

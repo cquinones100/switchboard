@@ -88,5 +88,13 @@
       "type": "process",
       "pid": 48213
     }
+  },
+  {
+    "type": "ask",
+    "request": 12,
+    "wanted": {
+      "type": "last_screen",
+      "item": "5f1c2d3e"
+    }
   }
 ]

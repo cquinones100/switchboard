@@ -120,6 +120,11 @@ pub enum Wanted {
     Process {
         pid: u32,
     },
+    /// The last lines a closed tab's screen showed, by its item in the Reopen
+    /// view.
+    LastScreen {
+        item: ItemId,
+    },
     /// What can be done to a thing now.
     Offers {
         on: Target,

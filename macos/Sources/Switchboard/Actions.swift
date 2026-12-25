@@ -467,6 +467,11 @@ final class Actions {
     /// A web page mission control shows went to an address.
     func went(to address: String) { client?.went(to: address, in: nil) }
 
+    /// Asks for a closed tab's last screen, by its item in the Reopen view.
+    func lastScreen(of item: Core.ItemId, _ answer: @escaping (Core.Reply) -> Void) {
+        client?.whole(.lastScreen(item), answer)
+    }
+
     /// Does what was offered, asking first for what it needs.
     func take(_ offer: Core.Offer, on target: Core.Target) {
         guard let client else { return say(Self.notAnswering, isWrong: true) }

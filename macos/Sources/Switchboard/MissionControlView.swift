@@ -21,6 +21,10 @@ struct MissionControlView: View {
         /// Opens a tab of the Resources view to its processes, or closes it.
         case fold(Core.ItemId)
         case offer(Core.Offer, on: Core.Target)
+        /// One of Reopen's sections, by its title.
+        case section(String)
+        /// What the chosen row's menu does first.
+        case usual
         case viewMenu(Core.ViewId)
         case filter, read
         case scroll(Int)
@@ -114,6 +118,10 @@ struct MissionControlView: View {
             }
         } else if view == MissionControl.prs {
             prs(listing)
+        } else if control.isTable(view), control.says(view) == nil {
+            ReopenView(
+                control: control, listing: listing, screen: listing.chosen.flatMap { model.lines(of: $0.id) },
+                act: act)
         } else {
             GeometryReader { room in
                 // A narrow window leaves the pane beside its part.
@@ -230,6 +238,8 @@ struct MissionControlView: View {
 
     private var foot: some View {
         let (control, front) = (model.control, model.control.front)
+        let isTable = control.isTable(front)
+        let tableKeys = ["Actions, reopening it first ↩", "Section ⇥", "Move j k", "Search /", "The view's menu m"]
         let own: [String] =
             switch control.reading {
             case .checkLog: ["Run or check j k", "Scroll the log J K", "Into the log ⌃W l"]
@@ -262,7 +272,7 @@ struct MissionControlView: View {
             case MissionControl.settings: "Its choices ↩"
             default: "Actions ↩"
             }
-        let keys = [actions] + own + ["The view's menu m", "Keys ?"]
+        let keys = isTable ? tableKeys : [actions] + own + ["The view's menu m", "Keys ?"]
         let panes = ["⌃W, then h l w: panes"] + (control.canSkipSections ? ["j k: sections"] : [])
         return Text(
             (control.isChoosingPane ? panes : keys)
@@ -406,22 +416,17 @@ private struct ViewBar: View {
         .padding(.leading, 18).padding(.trailing, 12).frame(height: 52)
     }
 
-    private var filterWords: String {
-        switch control.front {
-        case MissionControl.settings: "Search every category"
-        case MissionControl.keys: "Filter keys, words, tags"
-        default: "Filter"
-        }
-    }
-
     private var filter: some View {
         HStack {
-            TypedText(typed: control.filter?.typed, placeholder: filterWords, hasKeys: control.isFiltering)
+            if control.isTable(control.front) {
+                Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            TypedText(typed: control.filter?.typed, placeholder: control.filterWords, hasKeys: control.isFiltering)
             if control.filter == nil {
                 Text("/").font(.system(size: 11, weight: .medium)).foregroundStyle(.tertiary)
             }
         }
-        .padding(.horizontal, 9).frame(width: 220, height: 28)
+        .padding(.horizontal, 9).frame(width: control.isTable(control.front) ? 240 : 220, height: 28)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
         .modifier(Ring(isOn: control.isFiltering || control.focus == .filter, radius: 7))
         .contentShape(Rectangle()).onTapGesture { act(.filter) }.pointed(.iBeam)

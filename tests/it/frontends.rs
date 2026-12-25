@@ -1740,13 +1740,24 @@ fn a_closed_tab_is_reopened_or_forgotten_from_the_apps_menu() {
     let dir = server.home.join("work");
     std::fs::create_dir_all(&dir).unwrap();
     let closing = json!({"at": at, "id": "@9", "index": 3, "name": "Old work", "tabName": "Old work",
-        "kind": "closed", "path": dir, "lived": 60_000});
+        "kind": "closed", "path": dir, "lived": 60_000, "screen": "1.json"});
     std::fs::write(server.state.join("closed.jsonl"), format!("{closing}\n")).unwrap();
+    let screens = server.state.join("closed-screens");
+    std::fs::create_dir_all(&screens).unwrap();
+    let shot = json!({"lines": [{"text": "all done"}, {"text": "────"}]});
+    std::fs::write(screens.join("1.json"), shot.to_string()).unwrap();
     // The server reads them as it starts.
     server.restart();
     server.attach(100, 30).wait_text("$");
     let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
     let item = app.item("reopen", "Old work");
+    let screen = Wanted::LastScreen { item: item.clone() };
+    let Reply::LastScreen { lines } = app.ask(screen.clone()) else {
+        panic!("its last screen isn't sent");
+    };
+    assert_eq!(lines, ["all done"]);
+    let mut phone = TestFrontend::connect(&server, Frontend::Phone, &[]);
+    assert!(matches!(phone.ask(screen), Reply::Refused { .. }));
     let on = Target::Item {
         view: ViewId("reopen".into()),
         item,

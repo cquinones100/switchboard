@@ -18,6 +18,10 @@ public struct OptionsMenu: Equatable {
             /// Sorts the Resources view's table by a column, or turns its
             /// order round.
             case sort(ResourceSort)
+            /// Reopen's rows: those of one kind, or of every one.
+            case reopenOnly(MissionControl.ReopenKind?)
+            /// Shows Reopen's merged worktrees, or folds them again.
+            case foldMerged
             /// Answers what a Claude asks, by an option's number.
             case answer(Core.PromptId, Int)
         }

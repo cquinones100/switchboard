@@ -11,7 +11,8 @@
 //! - `held`: the parts of the state as they were last sent, what changed in
 //!   them, and the recent changes a frontend back within a few seconds is
 //!   sent in place of the parts whole.
-//! - `state`, `outside`, `views`, `conversation`, `grid`: each part built
+//! - `state`, `outside`, `views` (the Reopen view's rows in `reopens`),
+//!   `conversation`, `grid`: each part built
 //!   from what the server holds. What only a file says (a conversation, a
 //!   note) is read off the server's task and comes back as an event.
 //! - `ci`: the CI view's runs, and a failed check's log.
@@ -54,6 +55,7 @@ mod limits;
 mod looking;
 mod options;
 mod outside;
+mod reopens;
 mod resources;
 mod restart;
 mod state;
@@ -522,6 +524,7 @@ impl Server {
             }
             Wanted::CheckLog { item, check } => self.check_log(audience, &item, &check),
             Wanted::Process { pid } => self.process_detail(audience, pid),
+            Wanted::LastScreen { item } => self.last_screen(id, audience, request.clone(), item),
             Wanted::Offers { on } => self.offers_asked(id, audience, request.clone(), &on),
         };
         match reply {

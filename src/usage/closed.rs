@@ -11,8 +11,9 @@
 //! Node version's (`at`, `id`, `index`, `name`, `tabName`, `kind`, `path`,
 //! `session`, `lived`), so a log it wrote reads here; what the Reopen view
 //! added (the last prompt, what became of the work, how many panes, the
-//! worktree a sealed review was of, and the name of its last screen's file,
-//! src/usage/shots.rs) is read with a default where a line has none.
+//! worktree a sealed review was of, its branch, and the name of its last
+//! screen's file, src/usage/shots.rs) is read with a default where a line has
+//! none.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -93,6 +94,9 @@ pub struct Closing {
     /// its menu opens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// The branch its directory was on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
 }
 
 /// A tab as it is now, to be kept as last seen.
@@ -225,6 +229,7 @@ impl Closed {
             super::shots::write(state, &name, shot);
             name
         });
+        let place = was.now.path.as_deref().and_then(crate::tabs::git::locate);
         let event = Closing {
             at,
             id: tab.to_string(),
@@ -248,6 +253,7 @@ impl Closed {
             sealed_fetch: was.now.sealed_fetch,
             screen,
             note: was.now.note,
+            branch: place.filter(|p| p.on_branch()).map(|p| p.branch),
         };
         self.push(state, event);
     }
@@ -622,6 +628,24 @@ mod tests {
             "when it opened, not when first seen"
         );
         let _ = fs::remove_dir_all(&state);
+    }
+
+    #[test]
+    fn a_closing_has_the_branch_its_directory_was_on() {
+        let scratch = crate::tabs::git::tests::Scratch::new("closed-branch");
+        let repo = scratch.0.join("app");
+        crate::tabs::git::tests::repo(&repo);
+        let state = scratch.0.join("state");
+        let mut closed = Closed::default();
+        let now = util::now_ms();
+        for (n, dir, session) in [(1, &repo, "1111"), (2, &scratch.0, "2222")] {
+            let dir = dir.to_string_lossy();
+            closed.seen(tab(n, "a tab", &dir, Some(session)), now - 60_000);
+            closed.closed(&state, TabId(n), now, None);
+        }
+        let mut branch = |session| closed.find(&state, session, &[]).unwrap().branch;
+        assert_eq!(branch("1111").as_deref(), Some("main"));
+        assert_eq!(branch("2222"), None);
     }
 
     #[test]
