@@ -50,8 +50,7 @@ struct CiRunRow: View {
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 1) {
-                let ran = ci.ran()
-                if !ran.isEmpty { Text(ran).monospacedDigit() }
+                if !row.right.isEmpty { Text(row.right).monospacedDigit() }
                 if ci.check == nil, !ci.place.isEmpty { Text(ci.place.withMacKeys) }
             }
             .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize()

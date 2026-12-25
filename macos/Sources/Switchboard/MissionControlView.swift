@@ -36,7 +36,7 @@ struct MissionControlView: View {
                 SourceList(control: control, act: act).frame(width: control.widths.views)
                 Edge(width: control.widths.views) { act(.views($0)) }
                 VStack(spacing: 0) {
-                    ViewBar(control: control, act: act)
+                    ViewBar(control: control, line: control.line(of: control.front), act: act)
                     Divider()
                     if let several = control.several { cells(several) } else { alone }
                     Divider()
@@ -204,13 +204,14 @@ private struct SourceList: View {
 
 private struct ViewBar: View {
     let control: MissionControl
+    /// Given, so that how long ago it says goes on.
+    let line: String
     let act: (MissionControlView.Act) -> Void
 
     var body: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(control.title(of: control.front)).font(.system(size: 14, weight: .semibold))
-                let line = control.line(of: control.front)
                 if !line.isEmpty, line != control.says(control.front) { Text(line).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1) }
             }
             Spacer(minLength: 12)

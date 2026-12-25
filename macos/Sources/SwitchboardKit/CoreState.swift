@@ -399,7 +399,8 @@ extension Core {
         public let groups: [ItemGroup]
         public let offers: [Offer]
         public let standing: Standing
-        /// When what it lists was last looked up.
+        /// When what it lists was last looked up, for the CI view while its
+        /// last look answered.
         public let readAt: Millis?
         public let holds: ViewHolds?
     }

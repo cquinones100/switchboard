@@ -546,7 +546,8 @@ pub struct View {
     /// What can be done to the view.
     pub offers: Vec<Offer>,
     pub standing: Standing,
-    /// When what it lists was last looked up, where that is known.
+    /// When what it lists was last looked up, for the CI view while its last
+    /// look answered.
     pub read_at: Option<Millis>,
     /// What a view that is more than its items holds.
     pub holds: Option<ViewHolds>,
