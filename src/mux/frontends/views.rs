@@ -425,6 +425,7 @@ pub(crate) fn view_of(
                         search_text: item.data["search"].as_str().unwrap_or_default().into(),
                         part,
                         notice: notice_about(item),
+                        run: super::ci::run_of(item),
                         offers: places
                             .next()
                             .map_or_else(Vec::new, |at| item_offers(at, item)),
@@ -434,6 +435,8 @@ pub(crate) fn view_of(
             .collect(),
         offers,
         standing: standing_of(view),
+        // The phone shows no time, so none of its views is sent again for one.
+        read_at: view.data.at.filter(|_| audience == Audience::Full),
         holds,
     }
 }

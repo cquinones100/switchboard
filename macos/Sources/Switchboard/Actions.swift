@@ -459,13 +459,9 @@ final class Actions {
         }
     }
 
-    /// Asks for a PR or a ticket whole.
-    func whole(_ target: Core.Target, _ answer: @escaping (Core.Reply) -> Void) {
-        switch target {
-        case .pr(let pr): client?.whole(.pr(pr), answer)
-        case .ticket(let ticket): client?.whole(.ticket(ticket), answer)
-        default: break
-        }
+    /// Asks for what is read beside mission control's list.
+    func whole(_ wanted: Core.Wanted, _ answer: @escaping (Core.Reply) -> Void) {
+        client?.whole(wanted, answer)
     }
 
     /// Does what was offered, asking first for what it needs.

@@ -530,6 +530,7 @@
                     "search_text": "retry-failed-webhook",
                     "part": null,
                     "notice": null,
+                    "run": null,
                     "offers": [
                       {
                         "action": "open",
@@ -573,6 +574,7 @@
             "standing": {
               "type": "loaded"
             },
+            "read_at": null,
             "holds": null
           },
           {
@@ -600,6 +602,7 @@
                       "sidebar": "dismissed",
                       "led_to": "you went to tab 5"
                     },
+                    "run": null,
                     "offers": []
                   }
                 ]
@@ -609,6 +612,7 @@
             "standing": {
               "type": "loaded"
             },
+            "read_at": null,
             "holds": null
           },
           {
@@ -623,6 +627,7 @@
             "standing": {
               "type": "loaded"
             },
+            "read_at": null,
             "holds": {
               "type": "usage",
               "limits": [
@@ -681,6 +686,7 @@
             "standing": {
               "type": "loaded"
             },
+            "read_at": null,
             "holds": {
               "type": "autopilot",
               "run": {
@@ -711,17 +717,116 @@
             }
           },
           {
-            "id": "ci",
+            "id": "tickets",
             "heading": "Code",
-            "title": "CI",
+            "title": "Tickets",
             "line": "",
             "needs_you": 0,
-            "state": "working",
+            "state": "idle",
             "groups": [],
             "offers": [],
             "standing": {
               "type": "loading"
             },
+            "read_at": null,
+            "holds": null
+          },
+          {
+            "id": "ci",
+            "heading": "Code",
+            "title": "CI",
+            "line": "1 failing · 1 running",
+            "needs_you": 1,
+            "state": "failed",
+            "groups": [
+              {
+                "title": "Failing",
+                "items": [
+                  {
+                    "id": "https://github.com/acme/web/pull/41",
+                    "title": "#41 Retry a failed webhook",
+                    "detail": "✗ test (ubuntu), deploy",
+                    "time": null,
+                    "state": "failed",
+                    "pr": null,
+                    "ticket": null,
+                    "search_text": "acme/web",
+                    "part": null,
+                    "notice": null,
+                    "run": {
+                      "repository": "acme/web",
+                      "branch": "retry-failed-webhook",
+                      "prs": [
+                        41
+                      ],
+                      "checks": {
+                        "passed": 7,
+                        "failed": 2,
+                        "running": 0
+                      },
+                      "took": 252,
+                      "since": null,
+                      "landing": null,
+                      "failed": [
+                        {
+                          "id": "test (ubuntu)\thttps://github.com/acme/web/actions/runs/5/job/77",
+                          "name": "test (ubuntu)",
+                          "url": "https://github.com/acme/web/actions/runs/5/job/77",
+                          "job": "77",
+                          "took": 238,
+                          "why": "assertion `left <= right` failed: rows"
+                        },
+                        {
+                          "id": "deploy\thttps://ci.example/2",
+                          "name": "deploy",
+                          "url": "https://ci.example/2",
+                          "job": null,
+                          "took": null,
+                          "why": null
+                        }
+                      ]
+                    },
+                    "offers": []
+                  }
+                ]
+              },
+              {
+                "title": "Running",
+                "items": [
+                  {
+                    "id": "train:/home/sam/web:ci/train-3",
+                    "title": "train 3 #40 + #19",
+                    "detail": "testing",
+                    "time": 1790000000000,
+                    "state": "working",
+                    "pr": null,
+                    "ticket": null,
+                    "search_text": "acme/web",
+                    "part": null,
+                    "notice": null,
+                    "run": {
+                      "repository": "acme/web",
+                      "branch": "ci/train-3",
+                      "prs": [
+                        40,
+                        19
+                      ],
+                      "checks": null,
+                      "took": null,
+                      "since": 1790000000000,
+                      "landing": "Switchboard's merge queue",
+                      "failed": []
+                    },
+                    "offers": []
+                  }
+                ]
+              }
+            ],
+            "offers": [],
+            "standing": {
+              "type": "loaded"
+            },
+            "read_at": 1790000000000,
             "holds": null
           },
           {
@@ -737,6 +842,7 @@
               "type": "empty",
               "words": "Nothing is landing."
             },
+            "read_at": null,
             "holds": null
           },
           {
@@ -752,6 +858,7 @@
               "type": "needs_setup",
               "words": "Connect Slack in Claude Code, with /mcp."
             },
+            "read_at": null,
             "holds": null
           },
           {
@@ -768,6 +875,7 @@
               "words": "Linear couldn't be reached.",
               "empty": null
             },
+            "read_at": null,
             "holds": null
           }
         ]

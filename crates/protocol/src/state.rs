@@ -546,6 +546,8 @@ pub struct View {
     /// What can be done to the view.
     pub offers: Vec<Offer>,
     pub standing: Standing,
+    /// When what it lists was last looked up, where that is known.
+    pub read_at: Option<Millis>,
     /// What a view that is more than its items holds.
     pub holds: Option<ViewHolds>,
 }
@@ -597,9 +599,61 @@ pub struct Item {
     pub part: Option<String>,
     /// What became of a notification, while their history is kept.
     pub notice: Option<Notice>,
+    /// The run of CI it is.
+    pub run: Option<CiRun>,
     /// What can be done to it. None for one past the first of a long list
     /// (the notifications), whose offers are asked for (`Wanted::Offers`).
     pub offers: Vec<Offer>,
+}
+
+/// The checks of a PR, or of a merge queue's train.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CiRun {
+    /// `owner/repo`.
+    pub repository: String,
+    pub branch: String,
+    /// The numbers of the PRs it tests, several for a train.
+    pub prs: Vec<u64>,
+    /// None for a train, whose item's detail says where it is.
+    pub checks: Option<CheckCounts>,
+    /// How long its checks have run, in seconds, once none does.
+    pub took: Option<u64>,
+    /// While any runs, since when they have, the time between a run and
+    /// the next left out.
+    pub since: Option<Millis>,
+    /// Where it is in a merge queue, in words.
+    pub landing: Option<String>,
+    pub failed: Vec<FailedCheck>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FailedCheck {
+    /// What tells it from the run's others, which `Wanted::CheckLog` asks
+    /// for its log by.
+    pub id: String,
+    pub name: String,
+    pub url: Option<String>,
+    /// Its GitHub Actions job, none for a check of anything else's.
+    pub job: Option<String>,
+    /// In seconds.
+    pub took: Option<u64>,
+    /// The line of its log that says why, once that has been read.
+    pub why: Option<String>,
+}
+
+/// The step of a failed check's log that failed, or the end of a log with
+/// no steps.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckLog {
+    pub item: ItemId,
+    pub check: String,
+    /// What the step runs, empty for a log with no steps.
+    pub step: String,
+    /// Its first line's number in the whole log.
+    pub first: u32,
+    pub lines: Vec<String>,
+    /// Which of the lines says why, from 0.
+    pub why_at: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

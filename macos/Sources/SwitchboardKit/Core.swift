@@ -9,7 +9,7 @@ import Foundation
 /// there may be left out here, which the crate reads as the same.
 public enum Core {
     /// The version the app speaks (`switchboard_protocol::VERSION`).
-    public static let version = 8
+    public static let version = 9
     /// The first byte of every message's frame.
     static let tag: UInt8 = 4
 
@@ -173,13 +173,16 @@ extension Core {
         public let parts: [Part]
     }
 
-    public enum Wanted: Codable, Equatable {
+    public enum Wanted: Codable, Hashable {
         case history(pane: PaneId, first: Int, rows: Int)
         case earlier(pane: PaneId, before: UInt64)
         case pr(PrId)
         case ticket(TicketId)
         case note(NoteId)
         case picture(PictureId)
+        /// The part of a failed check's log that says why: the item it is in,
+        /// and its `FailedCheck.id`.
+        case checkLog(item: ItemId, check: String)
         /// What can be done to a thing now.
         case offers(on: Target)
 
@@ -193,6 +196,7 @@ extension Core {
             case "ticket": self = .ticket(try of("ticket"))
             case "note": self = .note(try of("note"))
             case "picture": self = .picture(try of("picture"))
+            case "check_log": self = .checkLog(item: try of("item"), check: try of("check"))
             case "offers": self = .offers(on: try of("on"))
             default: throw of.unknown
             }
@@ -208,6 +212,8 @@ extension Core {
             case .ticket(let ticket): try encoder.put("ticket", ("ticket", ticket))
             case .note(let note): try encoder.put("note", ("note", note))
             case .picture(let picture): try encoder.put("picture", ("picture", picture))
+            case .checkLog(let item, let check):
+                try encoder.put("check_log", ("item", item), ("check", check))
             case .offers(let on): try encoder.put("offers", ("on", on))
             }
         }
@@ -411,6 +417,7 @@ extension Core {
         case ticket(WholeTicket)
         case note(WholeNote)
         case picture(PictureId, media: String, data: String)
+        case checkLog(CheckLog)
         case offers([Offer])
         case kept(PictureId)
         case refused(why: String)
@@ -429,6 +436,7 @@ extension Core {
             case "note": self = .note(try of("note"))
             case "picture":
                 self = .picture(try of("picture"), media: try of("media"), data: try of("data"))
+            case "check_log": self = .checkLog(try of("log"))
             case "offers": self = .offers(try of("offers"))
             case "kept": self = .kept(try of("picture"))
             case "refused": self = .refused(why: try of("why"))
@@ -449,6 +457,7 @@ extension Core {
             case .note(let note): try encoder.put("note", ("note", note))
             case .picture(let picture, let media, let data):
                 try encoder.put("picture", ("picture", picture), ("media", media), ("data", data))
+            case .checkLog(let log): try encoder.put("check_log", ("log", log))
             case .offers(let offers): try encoder.put("offers", ("offers", offers))
             case .kept(let picture): try encoder.put("kept", ("picture", picture))
             case .refused(let why): try encoder.put("refused", ("why", why))

@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use crate::action::{Action, Job, Offer, Outcome, Question};
 use crate::grid::{GridChange, Row};
 use crate::state::{
-    Group, Holds, Note, Notification, Pane, PartKind, Pr, Prompt, Said, Setting, Tab, Ticket, View,
-    WholeNote, WholePr, WholeTicket,
+    CheckLog, Group, Holds, Note, Notification, Pane, PartKind, Pr, Prompt, Said, Setting, Tab,
+    Ticket, View, WholeNote, WholePr, WholeTicket,
 };
 use crate::{
     JobId, NoteId, NotificationId, PaneId, PictureId, PrId, PromptId, QuestionId, RequestId, TabId,
@@ -197,6 +197,9 @@ pub enum Reply {
         media: String,
         /// The file, in base64.
         data: String,
+    },
+    CheckLog {
+        log: CheckLog,
     },
     Offers {
         offers: Vec<Offer>,

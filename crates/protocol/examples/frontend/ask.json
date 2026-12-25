@@ -71,5 +71,14 @@
         "type": "nothing"
       }
     }
+  },
+  {
+    "type": "ask",
+    "request": 10,
+    "wanted": {
+      "type": "check_log",
+      "item": "https://github.com/acme/web/pull/41",
+      "check": "test (ubuntu)\thttps://github.com/acme/web/actions/runs/5/job/77"
+    }
   }
 ]

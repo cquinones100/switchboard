@@ -5,17 +5,17 @@ import SwitchboardKit
 /// Mission control as it stands, and what is read beside its list.
 final class MissionControlModel: ObservableObject {
     @Published var control: MissionControl
-    /// The PR or the ticket read beside the list, once it has come.
+    /// What is read beside the list, once it has come.
     @Published fileprivate(set) var whole: Whole?
 
     struct Whole: Equatable {
-        let of: Core.Target
+        let of: Core.Wanted
         let reply: Core.Reply
     }
 
     init(_ control: MissionControl) { self.control = control }
 
-    func read(of target: Core.Target) -> Core.Reply? { whole?.of == target ? whole?.reply : nil }
+    func read(of target: Core.Wanted) -> Core.Reply? { whole?.of == target ? whole?.reply : nil }
 }
 
 /// Mission control over the whole of the workspace's window, drawn from the
@@ -51,7 +51,7 @@ final class MissionControlPresenter {
     private var asked: Asked?
 
     private struct Asked: Equatable {
-        let target: Core.Target
+        let target: Core.Wanted
         let pr: Core.Pr?
         let ticket: Core.Ticket?
         let view: Core.View?
@@ -183,6 +183,7 @@ final class MissionControlPresenter {
         var (pr, ticket, view): (Core.Pr?, Core.Ticket?, Core.View?)
         if case .pr(let id) = target { pr = parts.prs[id] }
         if case .ticket(let id) = target { (ticket, view) = (parts.tickets[id], parts.views[model.control.front]) }
+        if case .checkLog = target { view = parts.views[model.control.front] }
         let now = Asked(
             target: target, pr: pr, ticket: ticket, view: view, connection: outside.actions.connections)
         if now == asked { return }
@@ -243,6 +244,7 @@ final class MissionControlPresenter {
         case .filter: change { $0.startFilter() }
         case .read: change { $0.give(keysTo: .beside) }
         case .scroll(let lines): change { $0.scrollBeside(by: lines) }
+        case .startAt(let line): change { $0.startBeside(at: line) }
         case .fits(let last, let rows): change { $0.besideFits(last: last, rows: rows) }
         case .rows(let count): change { $0.shownRows = count }
         case .views(let width): change { $0.resizeViews(to: width) }
@@ -266,6 +268,7 @@ final class MissionControlPresenter {
         }
         if case .setting = row.target { targets.append(.item(view: control.front, item: row.id)) }
         open(OptionsMenu(row.title), at: place, first, on: targets.filter { $0 != .nothing }) { option in
+            if case .action(let offer, _) = option.does, row.ci?.has(offer) == false { return false }
             // Of a pane only what its Claude is told: the rest is the pane's.
             guard case .action(_, on: .pane) = option.does else { return true }
             return OptionsMenu.isTold(option)

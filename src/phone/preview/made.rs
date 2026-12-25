@@ -282,7 +282,9 @@ impl Made {
             Wanted::Offers { on } => Reply::Offers {
                 offers: self.offers(on)?,
             },
-            Wanted::History { .. } => return Err("The phone isn't sent that.".into()),
+            Wanted::History { .. } | Wanted::CheckLog { .. } => {
+                return Err("The phone isn't sent that.".into());
+            }
         })
     }
 

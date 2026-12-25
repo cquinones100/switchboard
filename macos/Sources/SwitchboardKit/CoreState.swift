@@ -399,6 +399,8 @@ extension Core {
         public let groups: [ItemGroup]
         public let offers: [Offer]
         public let standing: Standing
+        /// When what it lists was last looked up.
+        public let readAt: Millis?
         public let holds: ViewHolds?
     }
 
@@ -434,7 +436,53 @@ extension Core {
         public let part: String?
         /// What became of a notification, while their history is kept.
         public let notice: Notice?
+        /// The run of CI it is.
+        public let run: CiRun?
         public let offers: [Offer]
+    }
+
+    /// The checks of a PR, or of a merge queue's train.
+    public struct CiRun: Codable, Equatable {
+        /// `owner/repo`.
+        public let repository: String
+        public let branch: String
+        /// Several for a train.
+        public let prs: [Int]
+        /// None for a train, whose item's detail says where it is.
+        public let checks: CheckCounts?
+        /// In seconds, once none of its checks runs.
+        public let took: Int?
+        /// While any runs.
+        public let since: Millis?
+        /// Where it is in a merge queue.
+        public let landing: String?
+        public let failed: [FailedCheck]
+    }
+
+    public struct FailedCheck: Codable, Equatable {
+        public let id: String
+        public let name: String
+        public let url: String?
+        /// Its GitHub Actions job.
+        public let job: String?
+        /// In seconds.
+        public let took: Int?
+        /// The line of its log that says why.
+        public let why: String?
+    }
+
+    /// The step of a failed check's log that failed, or the end of a log with
+    /// no steps.
+    public struct CheckLog: Codable, Equatable {
+        public let item: ItemId
+        public let check: String
+        /// What the step runs.
+        public let step: String
+        /// Its first line's number in the whole log.
+        public let first: Int
+        public let lines: [String]
+        /// Which of the lines says why, from 0.
+        public let whyAt: Int?
     }
 
     public struct Notice: Codable, Equatable {
