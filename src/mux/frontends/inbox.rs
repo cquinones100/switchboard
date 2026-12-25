@@ -68,6 +68,8 @@ pub(super) fn tell(
             None => days.push(is::ItemGroup {
                 title,
                 heading: None,
+                item: None,
+                is_folded: false,
                 items: vec![told],
             }),
         }

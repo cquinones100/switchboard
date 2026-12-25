@@ -17,6 +17,7 @@
 //!   note) is read off the server's task and comes back as an event.
 //! - `ci`: the CI view's runs, and a failed check's log.
 //! - `inbox`, `keys`: what those views' items tell beyond any view's.
+//! - `notices`: the notifications' sources, and a notification whole.
 //! - `restart`: Switchboard's own restart as it goes.
 //! - `actions`, `options`: what can be done to a thing, and doing it.
 //! - `asks`: the server's questions, and pairing a phone.
@@ -56,6 +57,7 @@ mod inbox;
 mod keys;
 mod limits;
 mod looking;
+mod notices;
 mod options;
 mod outside;
 mod reopens;
@@ -531,6 +533,7 @@ impl Server {
             Wanted::Process { pid } => self.process_detail(audience, pid),
             Wanted::LastScreen { item } => self.last_screen(id, audience, request.clone(), item),
             Wanted::SlackThread { item } => self.slack_thread(audience, &item),
+            Wanted::Notice { item } => self.whole_notice(audience, &item),
             Wanted::Offers { on } => self.offers_asked(id, audience, request.clone(), &on),
         };
         match reply {

@@ -62,7 +62,7 @@ final class RoutinesTests: XCTestCase {
         let retro = routine("retro", next: nil, paused: true, acts: ["run-now", "edit", "resume", "delete"])
         let deploy = routine("deploy", next: at(20, 9), repeats: false, going: "running", acts: ["run-now"])
         let done = routine("done", next: nil, repeats: false, acts: ["run-now"])
-        let group = { (title: String, items: [String]) in #"{"title":"\#(title)","items":[\#(items.joined(separator: ","))]}"# }
+        let group = { (title: String, items: [String]) in #"{"title":"\#(title)","is_folded":false,"items":[\#(items.joined(separator: ","))]}"# }
         let groups = [group("Recurring", [watch, check, retro]), group("Once", [deploy]), group("Ran once", [done])]
         let views = """
             {"type":"views","views":[{"id":"routines","heading":"Work","title":"Routines","line":"5 routines",

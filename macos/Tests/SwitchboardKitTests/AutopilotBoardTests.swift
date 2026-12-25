@@ -16,7 +16,7 @@ final class AutopilotBoardTests: XCTestCase {
     }
 
     private func control(_ groups: [(String, [String])]) throws -> MissionControl {
-        let groups = groups.map { #"{"title":"\#($0.0)","items":[\#($0.1.joined(separator: ","))]}"# }
+        let groups = groups.map { #"{"title":"\#($0.0)","is_folded":false,"items":[\#($0.1.joined(separator: ","))]}"# }
         let tab = { (id: Int, pr: String) in
             """
             {"id":\(id),"number":\(id),"name":"t","session":"main","group":"working","place":\(id),"claude":"idle",

@@ -480,6 +480,11 @@ extension Core {
         public let title: String
         /// What it is listed under with others, as Settings' categories are.
         public let heading: String?
+        /// The item it is itself, for one acted on as an item of the view is.
+        public let item: ItemId?
+        /// Folded to its heading. Its items are here all the same, which a
+        /// filter looks through.
+        public let isFolded: Bool
         public let items: [Item]
     }
 
@@ -953,6 +958,25 @@ extension Core {
     }
 
     public enum TicketPriority: String, Codable { case urgent, high, medium, low }
+
+    /// A notification whole, as the view it came from shows it.
+    public struct WholeNotice: Codable, Equatable {
+        public let item: ItemId
+        /// Where it happened, else its title.
+        public let place: String
+        /// The title of the view that lists what it is about.
+        public let view: String?
+        /// Its own words, empty for one with a thread.
+        public let text: String
+        /// Why a Slack message is among yours.
+        public let why: String
+        public let thread: SlackThread?
+        /// Whether more of its thread is being read.
+        public let reading: Bool
+        /// The tickets it names, but for those its thread has.
+        public let tickets: [SlackTicket]
+        public let offers: [Offer]
+    }
 
     public struct Notice: Codable, Equatable {
         public enum InSidebar: String, Codable { case shown, dismissed, read, older }

@@ -23,7 +23,7 @@ final class MissionControlTests: XCTestCase {
         _ id: String, under heading: String, needs: Int = 0, groups: [(String, [String])] = [],
         standing: String = #"{"type":"loaded"}"#, more: String = ""
     ) -> String {
-        let groups = groups.map { #"{"title":"\#($0.0)","items":[\#($0.1.joined(separator: ","))]}"# }
+        let groups = groups.map { #"{"title":"\#($0.0)","is_folded":false,"items":[\#($0.1.joined(separator: ","))]}"# }
         return """
             {"id":"\(id)","heading":"\(heading)","title":"\(id.uppercased())","line":"a line","needs_you":\(needs),
              "state":"idle","groups":[\(groups.joined(separator: ","))],"offers":[],"standing":\(standing)\(more)}
@@ -369,7 +369,7 @@ final class MissionControlTests: XCTestCase {
         control.hold(try parts(views, listed: ["notifications"]))
         let sections = control.sections(of: "notifications")
         let rows = sections.flatMap(\.rows)
-        XCTAssertEqual(rows.map(\.right), ["shown", "dismissed", "read", "older"])
+        XCTAssertEqual(rows.map(\.right), ["", "Dismissed", "Read", "Older"])
         XCTAssertEqual(rows.map(\.isDimmed), [false, true, true, true])
         XCTAssertEqual(rows[0].under, ["about a", "you went to tab 5"])
         XCTAssertEqual(rows[1].under, ["about b"])

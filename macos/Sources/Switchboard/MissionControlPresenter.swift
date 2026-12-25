@@ -7,6 +7,8 @@ final class MissionControlModel: ObservableObject {
     @Published var control: MissionControl
     /// What is read beside the list, once it has come.
     @Published fileprivate(set) var whole: Whole?
+    /// The PR's news shown as its PR, for its buttons, once it has come.
+    @Published fileprivate(set) var prsNews: Core.WholeNotice?
     /// The web page beside Autopilot's board.
     @Published fileprivate(set) var page: PageView?
     /// The faces and pictures of the Slack view that have come.
@@ -97,6 +99,14 @@ final class MissionControlPresenter {
         let connection: Int
     }
 
+    private struct AskedNews: Equatable {
+        let item: Core.ItemId
+        let list: Core.View?
+        let connection: Int
+    }
+
+    private var askedNews: AskedNews?
+
     private struct Asked: Equatable {
         let target: Core.Wanted
         let new: String?
@@ -104,8 +114,8 @@ final class MissionControlPresenter {
         let ticket: Core.Ticket?
         /// How the Tickets view has it, without what is open on it here.
         let itself: TicketItself?
-        /// A failed check's.
-        let view: Core.View?
+        /// The views it is in or is made from.
+        let views: [Core.View]
         let slack: Core.SlackRow?
         /// What a Slack thread's own work is found in: each tab's ticket, and
         /// the tickets and the calendar.
@@ -240,7 +250,7 @@ final class MissionControlPresenter {
     /// The server has closed it, or has gone.
     func closed() {
         guard isOpen else { return }
-        (isOpen, told, asked, askedScreen) = (false, nil, nil, nil)
+        (isOpen, told, asked, askedNews, askedScreen) = (false, nil, nil, nil, nil)
         closePanels()
         pageWatch.map(NSEvent.removeMonitor)
         pageWatch = nil
@@ -277,7 +287,23 @@ final class MissionControlPresenter {
     private func ask() {
         askPictures()
         askWhole()
+        askPrsNews()
         askScreen()
+    }
+
+    /// Asks for the PR's news shown, and again once the list changes: the
+    /// view has the options of its first items alone.
+    private func askPrsNews() {
+        guard let item = model.control.prsNews else { return askedNews = nil }
+        let list = model.control.parts.views[MissionControl.notifications]
+        let now = AskedNews(item: item, list: list, connection: outside.actions.connections)
+        if now == askedNews { return }
+        askedNews = now
+        outside.actions.whole(.notice(item: item)) { [weak self] reply in
+            guard let self, isOpen, model.control.prsNews == item else { return }
+            let news: Core.WholeNotice? = if case .notice(let news) = reply { news } else { nil }
+            if news != model.prsNews { model.prsNews = news }
+        }
     }
 
     private func askScreen() {
@@ -300,24 +326,27 @@ final class MissionControlPresenter {
         // A routine or a tab's use is in its item, with nothing more to ask for.
         if case .offers = target { return asked = nil }
         let (parts, notification) = (model.control.parts, model.control.notification)
-        var (pr, ticket, itself, view): (Core.Pr?, Core.Ticket?, TicketItself?, Core.View?)
+        let front = parts.views[model.control.front]
+        var (pr, ticket, itself, views): (Core.Pr?, Core.Ticket?, TicketItself?, [Core.View?]) = (nil, nil, nil, [])
         if case .pr(let id) = target { pr = parts.prs[id] }
         if case .ticket(let id) = target {
-            (ticket, view) = (parts.tickets[id], parts.views[model.control.front])
+            (ticket, views) = (parts.tickets[id], [front])
             // The Tickets view says when each last changed, so another's
             // change is no reason to read it again.
             if model.control.front == MissionControl.tickets {
-                let item = view?.groups.flatMap(\.items).first { $0.ticket == id }
-                (itself, view) = (item.map(TicketItself.init), nil)
+                let item = front?.groups.flatMap(\.items).first { $0.ticket == id }
+                (itself, views) = (item.map(TicketItself.init), [])
             }
         }
         switch target {
-        case .checkLog, .process, .note: view = parts.views[model.control.front]
+        case .checkLog, .process, .note: views = [front]
+        // A message's thread is as the Slack view has it.
+        case .notice: views = [front, parts.views["slack"]]
         default: break
         }
         let isSlack = if case .slackThread = target { true } else { false }
         let now = Asked(
-            target: target, new: notification?.news.comment, pr: pr, ticket: ticket, itself: itself, view: view,
+            target: target, new: notification?.news.comment, pr: pr, ticket: ticket, itself: itself, views: views.compactMap { $0 },
             slack: isSlack ? model.control.chosen(in: MissionControl.slack)?.slack : nil,
             tabs: isSlack ? parts.tabs.mapValues { "\($0.ticket.map { "\($0)" } ?? "") \($0.name)" } : [:],
             work: isSlack ? ["tickets", "calendar"].compactMap { parts.views[$0] } : [], connection: outside.actions.connections)
@@ -326,22 +355,36 @@ final class MissionControlPresenter {
         askingAgain?.cancel()
         outside.actions.whole(target) { [weak self] reply in
             guard let self, isOpen, model.control.reading == target else { return }
-            model.whole = MissionControlModel.Whole(of: target, reply: reply)
+            let whole = MissionControlModel.Whole(of: target, reply: reply)
+            if whole != model.whole { model.whole = whole }
             askPictures()
             addLinks()
-            if case .ticket = target, reply.isOwed(notification) { askAgain() }
+            if case .ticket = target, reply.isOwed(notification) { askAgain(now, after: Self.again) }
+            // The server reads a thread only as it is asked for: again soon
+            // while it does, and later for one that failed or has gone on.
+            // The tickets it names come and change of themselves too.
+            if case .notice(let notice) = reply, notice.thread != nil || !notice.tickets.isEmpty {
+                askAgain(now, after: notice.reading ? 1 : 30)
+            }
         }
     }
 
-    /// Asks once for each face and picture the Slack view shows that hasn't
+    /// Asks once for each face and picture of Slack's shown that hasn't
     /// come, letting go of those it no longer does once there are many.
     private func askPictures() {
-        guard model.control.showsSlack else { return }
-        let rows = model.control.sections(of: MissionControl.slack).flatMap(\.rows).compactMap(\.slack)
+        let control = model.control
+        let rows = control.showsSlack ? control.sections(of: MissionControl.slack).flatMap(\.rows).compactMap(\.slack) : []
         var shown = Set(rows.flatMap { [$0.section.person?.photo, $0.by.photo] + $0.people.map(\.photo) }.compactMap { $0 })
-        if case .slackThread(let thread)? = model.whole?.reply {
+        let thread: Core.SlackThread? =
+            switch model.whole?.reply {
+            case .slackThread(let thread): thread
+            case .notice(let notice): notice.thread
+            default: nil
+            }
+        if let thread {
             shown.formUnion(thread.messages.flatMap { [$0.by.photo] + $0.files.map(\.picture) }.compactMap { $0 })
         }
+        if shown.isEmpty { return }
         let connection = outside.actions.connections
         if askedPictures.connection != connection { askedPictures = ([], connection) }
         if model.pictures.count > Self.mostPictures {
@@ -371,18 +414,19 @@ final class MissionControlPresenter {
         return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any) >= 10 * 60
     }
 
-    private func askAgain() {
+    /// Asks again for what was asked for, unless something else has been since.
+    private func askAgain(_ was: Asked, after seconds: TimeInterval) {
         askingAgain?.cancel()
         let again = DispatchWorkItem { [weak self] in
-            guard let self, isOpen else { return }
+            guard let self, isOpen, asked == was else { return }
             // As the server's lookups pause.
             let pauses = model.control.parts.settings["pause_when_away"] != .on(false)
-            if pauses, Self.isAway { return askAgain() }
+            if pauses, Self.isAway { return askAgain(was, after: Self.again) }
             asked = nil
             ask()
         }
         askingAgain = again
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.again, execute: again)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: again)
     }
 
     // MARK: The web page beside
@@ -567,6 +611,8 @@ final class MissionControlPresenter {
             change { $0.press(row, in: view) }
             openMenu(ofChosenAt: NSEvent.mouseLocation)
         case .itemMenu: openItemMenu(at: NSEvent.mouseLocation)
+        case .newestMenu(let newest):
+            open(OptionsMenu(newest.title), at: NSEvent.mouseLocation, [], on: [newest.target]) { _ in true }
         case .take(let acts, let row):
             change { $0.press(row, in: MissionControl.routines) }
             perform(model.control.take(acts, of: row))
@@ -634,8 +680,8 @@ final class MissionControlPresenter {
         case .remindOnDay: takeOffer("act-on-view", on: .view(MissionControl.reminders))
         case .calendarDay(let by): moveCalendar(by: by)
         case .calendarToday: change { $0.showToday() }
-        case .option(let name, let choice): takeOfItem(name, choice)
-        case .reply(let reply): if let answer = reply.answer { takeOfItem(Self.answer, answer) }
+        case .option(let name, let choice): takeOfEvent(name, choice)
+        case .reply(let reply): if let answer = reply.answer { takeOfEvent(Self.answer, answer) }
         }
     }
 
@@ -668,10 +714,24 @@ final class MissionControlPresenter {
         takeOffer(action, choice, on: row.target)
     }
 
+    /// Does one of the options of the event shown, the chosen item or what the
+    /// chosen notification is about.
+    private func takeOfEvent(_ action: String, _ choice: String) {
+        guard let row = model.control.chosen(in: model.control.front) else { return }
+        // The notification's own menu, which says what it led to, has the
+        // event as it was when it came: what it lacks is the event's own.
+        let event = model.control.meeting(chosenIn: model.control.listing(of: model.control.front))?.event
+        takeOffer(
+            action, choice, on: row.shown,
+            orElse: event.map { .item(view: MissionControl.calendar, item: $0.item) })
+    }
+
     /// Does one of a menu's options from a button of its own, told from another
     /// of its name by its choice.
-    private func takeOffer(_ action: String, _ choice: String? = nil, on target: Core.Target) {
-        outside.actions.offers(on: [target]) { [weak self] options in
+    private func takeOffer(
+        _ action: String, _ choice: String? = nil, on target: Core.Target, orElse other: Core.Target? = nil
+    ) {
+        outside.actions.offers(on: [target, other].compactMap { $0 }) { [weak self] options in
             for case .action(let offer, let target) in options.map(\.does) where offer.action == action {
                 if let choice, !offer.choices.values.contains(where: { $0.first?.value == choice }) { continue }
                 self?.lastTaken = .now

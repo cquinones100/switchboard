@@ -4,11 +4,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::action::{Action, Job, Offer, Outcome, Question};
 use crate::grid::{GridChange, Row};
+use crate::settings::Setting;
 use crate::slack::SlackThread;
 use crate::state::{
     CheckLog, Group, Holds, Note, Notification, Pane, PartKind, Pr, ProcessDetail, Prompt, Said,
-    Setting, Tab, Ticket, View, WholeNote, WholePr, WholeTicket,
+    Tab, Ticket, View, WholeNote, WholePr, WholeTicket,
 };
+use crate::whole::WholeNotice;
 use crate::{
     JobId, NoteId, NotificationId, PaneId, PictureId, PrId, PromptId, QuestionId, RequestId, TabId,
     TicketId, ViewId,
@@ -210,6 +212,9 @@ pub enum Reply {
     },
     SlackThread {
         thread: SlackThread,
+    },
+    Notice {
+        notice: WholeNotice,
     },
     Offers {
         offers: Vec<Offer>,

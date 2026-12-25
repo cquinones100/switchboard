@@ -9,7 +9,7 @@ import Foundation
 /// there may be left out here, which the crate reads as the same.
 public enum Core {
     /// The version the app speaks (`switchboard_protocol::VERSION`).
-    public static let version = 25
+    public static let version = 26
     /// The first byte of every message's frame.
     static let tag: UInt8 = 4
 
@@ -190,6 +190,8 @@ extension Core {
         case lastScreen(ItemId)
         /// The messages of a row of the Slack view.
         case slackThread(item: ItemId)
+        /// An item of the notifications whole.
+        case notice(item: ItemId)
         /// What can be done to a thing now.
         case offers(on: Target)
 
@@ -207,6 +209,7 @@ extension Core {
             case "process": self = .process(try of("pid"))
             case "last_screen": self = .lastScreen(try of("item"))
             case "slack_thread": self = .slackThread(item: try of("item"))
+            case "notice": self = .notice(item: try of("item"))
             case "offers": self = .offers(on: try of("on"))
             default: throw of.unknown
             }
@@ -227,6 +230,7 @@ extension Core {
             case .process(let pid): try encoder.put("process", ("pid", pid))
             case .lastScreen(let item): try encoder.put("last_screen", ("item", item))
             case .slackThread(let item): try encoder.put("slack_thread", ("item", item))
+            case .notice(let item): try encoder.put("notice", ("item", item))
             case .offers(let on): try encoder.put("offers", ("on", on))
             }
         }
@@ -435,6 +439,7 @@ extension Core {
         /// The last lines a closed tab's screen showed.
         case lastScreen([String])
         case slackThread(SlackThread)
+        case notice(WholeNotice)
         case offers([Offer])
         case kept(PictureId)
         case refused(why: String)
@@ -457,6 +462,7 @@ extension Core {
             case "process": self = .process(try of("process"))
             case "last_screen": self = .lastScreen(try of("lines"))
             case "slack_thread": self = .slackThread(try of("thread"))
+            case "notice": self = .notice(try of("notice"))
             case "offers": self = .offers(try of("offers"))
             case "kept": self = .kept(try of("picture"))
             case "refused": self = .refused(why: try of("why"))
@@ -481,6 +487,7 @@ extension Core {
             case .process(let process): try encoder.put("process", ("process", process))
             case .lastScreen(let lines): try encoder.put("last_screen", ("lines", lines))
             case .slackThread(let thread): try encoder.put("slack_thread", ("thread", thread))
+            case .notice(let notice): try encoder.put("notice", ("notice", notice))
             case .offers(let offers): try encoder.put("offers", ("offers", offers))
             case .kept(let picture): try encoder.put("kept", ("picture", picture))
             case .refused(let why): try encoder.put("refused", ("why", why))

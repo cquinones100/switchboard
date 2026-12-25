@@ -321,6 +321,7 @@ private struct SlackThreadPane: View {
                     SlackMessages(
                         thread: thread, markFailed: row.slack?.markFailed, tabs: control.parts.tabs, pictures: pictures
                     ) { act(.play(file: $0)) }
+                        .padding(.horizontal, 18).padding(.vertical, 14)
                         .frame(width: room.size.width, alignment: .topLeading)
                 }
             }
@@ -361,13 +362,15 @@ private struct SlackThreadPane: View {
     private var place: String { thread?.line.components(separatedBy: " · ").first ?? row.slack?.section.name ?? "" }
 }
 
-private struct SlackMessages: View {
+/// A thread's messages and what they name of your work.
+struct SlackMessages: View {
     let thread: Core.SlackThread
     /// Why it couldn't be marked read in Slack.
     let markFailed: String?
     let tabs: [Core.TabId: Core.Tab]
     let pictures: [Core.PictureId: CGImage]
-    let play: (String) -> Void
+    /// None where its files can't be opened.
+    let play: ((String) -> Void)?
 
     var body: some View {
         // How long ago each was goes on by itself, in a hosting view of its own.
@@ -381,9 +384,8 @@ private struct SlackMessages: View {
                 if thread.reading { Text("Reading the thread…").foregroundStyle(.secondary) }
                 if let failed = thread.failed { wrong("Couldn't read \(thread.kept ? "it again" : "the thread"): \(failed)") }
                 if let markFailed { wrong("Couldn't mark it read in Slack: \(markFailed)") }
-                work
+                SlackWork(tickets: thread.tickets, events: thread.events, tabs: tabs)
             }
-            .padding(.horizontal, 18).padding(.vertical, 14)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .font(.system(size: 13))
@@ -435,15 +437,15 @@ private struct SlackMessages: View {
     private func show(_ file: Core.SlackFile) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             if let id = file.picture, let picture = pictures[id] {
-                Button { play(file.id) } label: {
+                Button { play?(file.id) } label: {
                     Image(decorative: picture, scale: 1).resizable().scaledToFit()
                         .frame(maxWidth: 250, maxHeight: 190, alignment: .leading)
                         .clipShape(RoundedRectangle(cornerRadius: 9))
                         .overlay(alignment: .bottomTrailing) { if file.isVideo { playMark } }
                 }
-                .buttonStyle(Bare()).focusable(false).lit()
+                .buttonStyle(Bare()).focusable(false).lit().disabled(play == nil)
                 .accessibilityLabel("\(file.isVideo ? "Play" : "Show") \(file.name)")
-            } else if file.kept {
+            } else if file.kept, let play {
                 Button { play(file.id) } label: {
                     Label(file.isVideo ? "Play" : "Show", systemImage: file.isVideo ? "play.fill" : "photo")
                         .font(.system(size: 12)).padding(.horizontal, 10).frame(height: 24)
@@ -461,13 +463,20 @@ private struct SlackMessages: View {
         Image(systemName: "play.fill").font(.system(size: 12)).foregroundStyle(.white)
             .frame(width: 32, height: 32).background(.black.opacity(0.55), in: Circle()).padding(12)
     }
+}
 
-    @ViewBuilder private var work: some View {
-        let events = thread.events.filter { !$0.isOver() }
-        if !thread.tickets.isEmpty || !events.isEmpty {
+/// The tickets and events of yours some words name.
+struct SlackWork: View {
+    let tickets: [Core.SlackTicket]
+    let events: [Core.SlackEvent]
+    let tabs: [Core.TabId: Core.Tab]
+
+    @ViewBuilder var body: some View {
+        let events = self.events.filter { !$0.isOver() }
+        if !tickets.isEmpty || !events.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 Text("From Your Work").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                ForEach(Array(thread.tickets.enumerated()), id: \.offset) { _, ticket in
+                ForEach(Array(tickets.enumerated()), id: \.offset) { _, ticket in
                     let tab = ticket.tab.map { tab in tabs[tab].map { "Tab \($0.number)" } ?? "In a tab" }
                     line(
                         "circle", "\(ticket.name) \(ticket.title)",

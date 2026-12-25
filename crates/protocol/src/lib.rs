@@ -54,6 +54,7 @@ pub mod grid;
 pub mod input;
 pub mod restart;
 pub mod server;
+pub mod settings;
 pub mod slack;
 pub mod state;
 pub mod whole;
@@ -67,7 +68,7 @@ pub use server::ServerMessage;
 /// The protocol's version. Both sides speak exactly the same one, so any
 /// change to a message bumps it and no field needs a default, but for what
 /// says the version itself (`Speaks`).
-pub const VERSION: u32 = 25;
+pub const VERSION: u32 = 26;
 
 /// The first byte of every message's frame.
 pub const TAG: u8 = 4;

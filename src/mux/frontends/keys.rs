@@ -124,6 +124,8 @@ pub(super) fn tell(seen: &mut is::View, view: &View, counts: Counts<'_>) {
         match groups.last_mut().filter(|last| last.title == title) {
             Some(last) => last.items.extend(told),
             None => groups.push(is::ItemGroup {
+                item: None,
+                is_folded: false,
                 title: title.to_string(),
                 heading: None,
                 items: told.collect(),

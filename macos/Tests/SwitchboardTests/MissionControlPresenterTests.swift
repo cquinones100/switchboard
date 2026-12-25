@@ -56,7 +56,7 @@ final class MissionControlPresenterTests: XCTestCase {
         }
         let views = """
             {"type":"views","views":[{"id":"inbox","heading":"Day","title":"Inbox","line":"","needs_you":0,
-             "state":"idle","groups":[{"title":"Today","items":[\(items.joined(separator: ","))]}],"offers":[],
+             "state":"idle","groups":[{"title":"Today","is_folded":false,"items":[\(items.joined(separator: ","))]}],"offers":[],
              "standing":{"type":"loaded"}}]}
             """
         var parts = Core.Parts()
@@ -110,7 +110,7 @@ final class MissionControlPresenterTests: XCTestCase {
         let paged = item("paged", #","page":"http://127.0.0.1:9/issue""#)
         let views = """
             {"type":"views","views":[{"id":"autopilot","heading":"Work","title":"Autopilot","line":"","needs_you":0,
-             "state":"idle","groups":[{"title":"Next up","items":[\(withPage ? paged + "," : "")\(item("bare", ""))]}],"offers":[],
+             "state":"idle","groups":[{"title":"Next up","is_folded":false,"items":[\(withPage ? paged + "," : "")\(item("bare", ""))]}],"offers":[],
              "standing":{"type":"loaded"}}]}
             """
         var parts = Core.Parts()

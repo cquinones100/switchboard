@@ -1880,7 +1880,7 @@ fn bar(chosen: bool, theme: &Theme) -> Run {
 }
 
 /// What brought a message, as the pane's facts say it.
-fn brought_by(kind: &str) -> &'static str {
+pub(crate) fn brought_by(kind: &str) -> &'static str {
     match kind {
         "mention" => "opened from your mention",
         "dm" => "a direct message",

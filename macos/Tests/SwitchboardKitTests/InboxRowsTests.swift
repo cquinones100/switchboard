@@ -28,8 +28,8 @@ final class InboxRowsTests: XCTestCase {
         let older = [item("n3", "ABC-9", #"{"by":"Priya","did":"assigned"}"#), later]
         let views = """
             {"type":"views","views":[{"id":"inbox","heading":"Day","title":"Inbox","line":"Linear · 4 unread",
-             "needs_you":1,"state":"needs_you","groups":[{"title":"Today","items":[\(today.joined(separator: ","))]},
-             {"title":"Yesterday","items":[\(older.joined(separator: ","))]}],"offers":[],"standing":{"type":"loaded"}}]}
+             "needs_you":1,"state":"needs_you","groups":[{"title":"Today","heading":null,"is_folded":false,"items":[\(today.joined(separator: ","))]},
+             {"title":"Yesterday","heading":null,"is_folded":false,"items":[\(older.joined(separator: ","))]}],"offers":[],"standing":{"type":"loaded"}}]}
             """
         let tabs = """
             {"type":"tabs","groups":[{"key":"working","name":"Working","color":4}],"tabs":[{"id":2,"number":2,"name":"Retry hooks","session":"main",

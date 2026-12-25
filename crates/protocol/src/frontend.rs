@@ -130,6 +130,10 @@ pub enum Wanted {
     SlackThread {
         item: ItemId,
     },
+    /// An item of the notifications whole.
+    Notice {
+        item: ItemId,
+    },
     /// What can be done to a thing now.
     Offers {
         on: Target,

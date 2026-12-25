@@ -9,6 +9,7 @@ use crate::action::{Action, Choice, Job, Offer, Progress};
 use crate::calendar::Calendar;
 use crate::grid::Grid;
 use crate::restart::Restart;
+use crate::settings::Setting;
 use crate::slack::SlackRow;
 use crate::whole::{PrAbout, TicketAbout};
 use crate::work_map::{MapWork, WorkRepository};
@@ -636,6 +637,12 @@ pub struct ItemGroup {
     /// What the group is listed under with others, as Settings' categories
     /// are ("Mission control", "Your files").
     pub heading: Option<String>,
+    /// The item it is itself, for one that can be acted on as an item of the
+    /// view is (`Target::Item`): a source of the notifications.
+    pub item: Option<ItemId>,
+    /// Whether it is folded to its heading, for every frontend. Its items are
+    /// here all the same, which a filter looks through.
+    pub is_folded: bool,
     pub items: Vec<Item>,
 }
 
@@ -1454,7 +1461,7 @@ pub struct AutopilotTab {
     pub started: Option<Millis>,
 }
 
-// ── Notifications and settings ──────────────────────────────────────────────
+// ── Notifications ───────────────────────────────────────────────────────────
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Notification {
@@ -1476,41 +1483,4 @@ pub struct NotificationAsk {
     pub pane: PaneId,
     pub prompt: Option<PromptId>,
     pub answers: Vec<Choice>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Setting {
-    pub name: String,
-    pub category: String,
-    pub words: String,
-    pub detail: String,
-    pub kind: SettingKind,
-    /// Those of `OneOf`, and those offered for `Words`.
-    pub choices: Vec<Choice>,
-    pub value: SettingValue,
-    pub scope: SettingScope,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SettingKind {
-    OnOff,
-    OneOf,
-    /// One of the choices, or words typed.
-    Words,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum SettingValue {
-    On(bool),
-    Is(String),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SettingScope {
-    /// Kept with your files, on every computer that has them.
-    Everywhere,
-    ThisComputer,
 }

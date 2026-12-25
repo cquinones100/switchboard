@@ -55,7 +55,7 @@ final class RemindersTests: XCTestCase {
         let standing = sets.isEmpty ? #"{"type":"empty","words":"No reminders."}"# : #"{"type":"loaded"}"#
         let view = """
             {"id":"reminders","heading":"Day","title":"Reminders","line":"","needs_you":0,"state":"idle",
-             "groups":[{"title":"","items":[\(items.joined(separator: ","))]}],"offers":[],"standing":\(standing)}
+             "groups":[{"title":"","heading":null,"is_folded":false,"items":[\(items.joined(separator: ","))]}],"offers":[],"standing":\(standing)}
             """
         var parts = Core.Parts()
         parts.listed = ["reminders"]

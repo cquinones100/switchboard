@@ -443,26 +443,26 @@ pub(super) fn choices_of(setting: &Setting) -> Vec<Choice> {
         .collect()
 }
 
-fn setting_of(setting: &Setting) -> is::Setting {
-    is::Setting {
+fn setting_of(setting: &Setting) -> wire::settings::Setting {
+    wire::settings::Setting {
         name: setting.key.clone(),
         category: setting.category.clone(),
         words: setting.label.clone(),
         detail: setting.description.clone(),
         kind: match (&setting.choices, &setting.typed) {
-            (_, Some(_)) => is::SettingKind::Words,
-            (Some(_), None) => is::SettingKind::OneOf,
-            (None, None) => is::SettingKind::OnOff,
+            (_, Some(_)) => wire::settings::SettingKind::Words,
+            (Some(_), None) => wire::settings::SettingKind::OneOf,
+            (None, None) => wire::settings::SettingKind::OnOff,
         },
         choices: choices_of(setting),
         value: match &setting.value {
-            Value::Bool(on) => is::SettingValue::On(*on),
-            other => is::SettingValue::Is(value_text(other)),
+            Value::Bool(on) => wire::settings::SettingValue::On(*on),
+            other => wire::settings::SettingValue::Is(value_text(other)),
         },
         scope: if setting.scope.is_synced() {
-            is::SettingScope::Everywhere
+            wire::settings::SettingScope::Everywhere
         } else {
-            is::SettingScope::ThisComputer
+            wire::settings::SettingScope::ThisComputer
         },
     }
 }
@@ -695,11 +695,14 @@ pub(crate) fn view_of(
             .map(|group| is::ItemGroup {
                 title: group.title,
                 heading: group.heading,
+                item: None,
+                is_folded: false,
                 items: parts_of(is_notifications && audience == Audience::Full, group.items)
                     .into_iter()
                     .map(|(part, item)| is::Item {
                         id: wire::ItemId(history::own_id(item)),
-                        title: item.title.clone(),
+                        // Without the sidebar's own key for joining a meeting.
+                        title: crate::mission::notifications_view::menu_title(item),
                         detail: item.detail.clone(),
                         time: item.time,
                         state: state_in(item),
@@ -879,6 +882,9 @@ impl Server {
         {
             prs_on(&mut seen, &board.items);
         }
+        if is_long {
+            self.notices_as_listed(&mut seen);
+        }
         seen
     }
 
@@ -1003,7 +1009,7 @@ impl Server {
         })
     }
 
-    pub(super) fn settings_part(&self) -> Vec<is::Setting> {
+    pub(super) fn settings_part(&self) -> Vec<wire::settings::Setting> {
         settings::shown_settings().iter().map(setting_of).collect()
     }
 }
@@ -1027,7 +1033,7 @@ mod tests {
         let one_of = setting("done_clears");
         assert_eq!(value_given(&one_of, "prompt"), Some(Value::from("prompt")));
         assert_eq!(value_given(&one_of, "true"), None);
-        assert_eq!(setting_of(&one_of).kind, is::SettingKind::OneOf);
+        assert_eq!(setting_of(&one_of).kind, wire::settings::SettingKind::OneOf);
         let number = setting("lone_pane_width");
         assert_eq!(value_given(&number, "150"), Some(Value::from("150")));
         assert_eq!(value_given(&number, "wide"), None);

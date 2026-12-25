@@ -12,6 +12,8 @@ struct MissionControlView: View {
         case choose(row: String, in: Core.ViewId)
         case rowMenu(row: String, in: Core.ViewId)
         case itemMenu
+        /// Of the notification read beside its source's heading.
+        case newestMenu(MissionControl.NoticeRow.Newest)
         /// The first of these a routine's menu offers, by what it does.
         case take([String], routine: String)
         case newRoutine
@@ -98,7 +100,7 @@ struct MissionControlView: View {
                     foot
                 }
             }
-            .environment(\.minute, clock.date)
+            .environment(\.minute, .now)
         }
         .font(.system(size: 13))
         .background(Color(nsColor: .windowBackgroundColor))
@@ -246,6 +248,26 @@ struct MissionControlView: View {
         } else if case .ticket = reading {
             TicketPane(
                 reply: reply, scroll: control.beside, hasKeys: hasKeys, pictures: pictures, act: act)
+        } else if case .notice = reading, let row = listing.chosen, let source = row.notice {
+            if let (event, day) = control.meeting(chosenIn: listing) {
+                let buttons = if case .notice(let whole) = reply { whole.buttons } else { [Core.NoticeButton]() }
+                let its = [row.shown, .item(view: MissionControl.calendar, item: event.item)]
+                NoticeOver(buttons: buttons, target: row.shown, act: act) {
+                    EventPane(event: event, day: day, control: control, pending: .of(model.answering, to: its), act: act)
+                }
+                .onRightClick { act(source.menu) }
+            } else {
+                NoticePane(source: source, reply: reply, control: control, faces: model.pictures, act: act)
+                    .onRightClick { act(source.menu) }
+            }
+        } else if let row = listing.chosen, let source = row.notice {
+            let (page, words) = prPage(reply, in: listing)
+            let news = model.prsNews.flatMap { $0.item == control.prsNews ? $0 : nil }
+            NoticeOver(buttons: news?.buttons ?? [], target: row.shown, act: act) {
+                PrPane(
+                    page: page, words: words, scroll: control.beside, hasKeys: hasKeys, pictures: pictures,
+                    menu: source.menu, act: act)
+            }
         } else {
             ReadingPane(
                 reply: reply, scroll: control.beside, hasKeys: hasKeys, pictures: pictures, act: act)
@@ -335,6 +357,7 @@ struct MissionControlView: View {
                     ["Group h l", "Key j k", "Filter keys, words, tags /"]
                 case MissionControl.workMap where control.showsMap:
                     ["Node h j k l", "Zoom ⌘+ ⌘−", "Fit the window ⌘0", "Pan drag or scroll"]
+                case MissionControl.notifications where control.isAlone: ["Move j k", "Source ⇥", "Into it ⌃W l"]
                 case MissionControl.landing:
                     ["Move j k"] + (control.isAlone ? ["Repository ⇥"] : [])
                         + (control.reading == nil ? [] : ["Into the checks ⌃W l"])
@@ -544,6 +567,7 @@ struct Ring: ViewModifier {
 /// A view's items under its headings, over them what it holds, and in their
 /// place what it says while it has none.
 private struct ViewItems: View {
+    @Environment(\.minute) private var minute
     let control: MissionControl
     let view: Core.ViewId
     let listing: MissionControl.Listing
@@ -605,7 +629,9 @@ private struct ViewItems: View {
         }
     }
 
-    private func rows(_ height: Double, _ isBoard: Bool) -> Int { max(1, Int(height / (isBoard ? 98 : 46))) }
+    private func rows(_ height: Double, _ isBoard: Bool) -> Int {
+        max(1, Int(height / (isBoard ? 98 : view == MissionControl.notifications ? 62 : 46)))
+    }
 
     private func board(_ sections: [MissionControl.Section], in room: Double) -> some View {
         let count = Double(max(1, sections.count))
@@ -626,7 +652,7 @@ private struct ViewItems: View {
     private func list(_ sections: [MissionControl.Section]) -> some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
-                if !section.title.isEmpty {
+                if !section.title.isEmpty, view != MissionControl.notifications {
                     SectionTitle(section: section).padding(.horizontal, 10).frame(height: 26).padding(.top, 8)
                 }
                 ForEach(Array(section.parts.enumerated()), id: \.offset) { _, part in
@@ -637,11 +663,17 @@ private struct ViewItems: View {
                                 CiRunRow(row: row, ci: ci, isChosen: isChosen(row), hasKeys: hasKeys)
                             } else if let inbox = row.inbox {
                                 InboxRowView(row: row, inbox: inbox, isChosen: isChosen(row), hasKeys: hasKeys)
+                            } else if let notice = row.notice {
+                                let time = row.time ?? notice.heading?.newest.time
+                                NoticeRowView(
+                                    row: row, notice: notice, age: time.map { Core.age($0, now: minute) } ?? "",
+                                    isChosen: isChosen(row), isOpen: isChosen(row) && !control.isAlone,
+                                    hasKeys: hasKeys)
                             } else {
                                 ItemRow(row: row, isChosen: isChosen(row), hasKeys: hasKeys)
                             }
                         }
-                        .modifier(item(row))
+                        .modifier(item(row)).allowsHitTesting(!row.isPassedOver).disabled(row.isPassedOver)
                     }
                 }
             }

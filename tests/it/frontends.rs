@@ -8,21 +8,22 @@ use crate::common;
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
-use crate::mission::{inbox_of_two, slack_with_a_message};
+use crate::mission::{inbox_of_two, slack_with, slack_with_a_message};
 use crate::native::NativeClient;
 use common::TestServer;
 use common::frontend::{TestFrontend, Wire, refused};
 use serde_json::json;
-use switchboard::mux::native::wire::{FromNative, Viewing};
+use switchboard::mux::native::wire::{FromNative, Viewing, What};
 use switchboard_protocol::action::{Answer, Asked, Go, Offer, Outcome, Target, names};
 use switchboard_protocol::frontend::{Frontend, FrontendMessage, Last, Looking, OnScreen, Wanted};
 use switchboard_protocol::input::{Held, Input, KeyCode};
 use switchboard_protocol::server::{Change, Reply, ServerMessage};
 use switchboard_protocol::state::{
-    ColorShade, ColorStep, Holds, Part, PartKind, RoutineOutcome, SettingControl, TabColor,
-    UsageSpan, View, ViewHolds,
+    ColorShade, ColorStep, Holds, InSidebar, Item, Part, PartKind, RoutineOutcome, SettingControl,
+    TabColor, UsageSpan, View, ViewHolds,
 };
 use switchboard_protocol::{ItemId, PaneId, PrId, PromptId, RequestId, TabId, VERSION, ViewId};
+use switchboard_ui::describe::Described;
 
 fn wait_until(server: &TestServer, what: &str, done: impl Fn() -> bool) {
     let deadline = common::deadline(Duration::from_secs(15));
@@ -2195,6 +2196,88 @@ fn a_key_comes_with_what_the_app_draws_and_one_found_is_chosen_there() {
     native.wait("the key chosen", |c| c.opened.last() == Some(&found));
 }
 
+#[test]
+fn a_source_of_the_notifications_folds_and_is_dismissed_from_the_app() {
+    let server = slack_with("mention", true);
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
+    let item = app.item("notifications", "Ben");
+    let group = |view: &View| {
+        let is_it = view.id.0 == "notifications";
+        view.groups
+            .iter()
+            .find(|g| is_it && g.title == "Slack")
+            .cloned()
+    };
+    let on = Target::Item {
+        view: ViewId("notifications".into()),
+        item: ItemId("group:Slack".into()),
+    };
+    let words =
+        |offers: Vec<Offer>| -> Vec<String> { offers.into_iter().map(|o| o.words).collect() };
+    let menu = words(offered(&mut app, &on));
+    assert_eq!(
+        menu,
+        [
+            "Fold Slack",
+            "Dismiss every notification in Slack",
+            "Dismiss every notification shown"
+        ]
+    );
+    let done = app.run("fold-source", on.clone(), &[]);
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    // Folded, its notifications are still sent, for a filter.
+    let folded = app.changed("Slack folded", |c| match c {
+        Change::View { view } => group(view).filter(|g| g.is_folded),
+        _ => None,
+    });
+    assert_eq!(folded.item, Some(ItemId("group:Slack".into())));
+    assert!(folded.items.iter().any(|i| i.id == item));
+    assert_eq!(words(offered(&mut app, &on))[0], "Unfold Slack");
+
+    // Asked in the app's own box, a yes dismissing them.
+    app.run("dismiss-source", on, &[]);
+    native.wait("the question", |c| {
+        c.boxes.shown.iter().any(|b| {
+            matches!(&b.what, What::Described(Described::Question(q)) if q.text == "Dismiss 1 notification in Slack?")
+        })
+    });
+    native.key("Enter");
+    app.changed("Slack's dismissed", |c| match c {
+        Change::View { view } => group(view).filter(|g| {
+            let sidebar = |i: &Item| i.notice.as_ref().map(|n| n.sidebar);
+            g.items
+                .iter()
+                .all(|i| sidebar(i) == Some(InSidebar::Dismissed))
+        }),
+        _ => None,
+    });
+}
+
+#[test]
+fn a_notification_is_read_whole_on_the_computer_alone() {
+    let server = slack_with("mention", true);
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
+    let item = app.item("notifications", "Ben");
+    let notice = match app.ask(Wanted::Notice { item: item.clone() }) {
+        Reply::Notice { notice } => notice,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        (notice.place.as_str(), notice.view.as_deref()),
+        ("#dev", Some("Slack"))
+    );
+    let thread = notice.thread.expect("the message's thread");
+    assert_eq!(thread.messages[0].text, "a deploy question");
+    // Threads aren't read with `slack_threads` off.
+    assert!(!thread.reading && !notice.reading);
+    let gone = app.ask(Wanted::Notice {
+        item: ItemId("slack\tgone".into()),
+    });
+    assert!(matches!(gone, Reply::Refused { .. }), "{gone:?}");
+}
+
 // Two weeks of notifications: all are listed, and an old one's menu is had
 // by asking.
 #[test]
@@ -2733,14 +2816,19 @@ fn the_work_map_is_the_apps_view_of_the_worktrees_and_counts_the_chosen_ones_bra
 /// The Slack view with these in its file, a kept thread of the first with a
 /// picture in it, and threads read when `threads` is on.
 fn slack_of(threads: bool) -> TestServer {
+    slack_of_kind("channel", threads, false)
+}
+
+/// The same with messages of this kind, and the sidebar when asked.
+fn slack_of_kind(kind: &str, threads: bool, sidebar: bool) -> TestServer {
     let settings = json!({ "view_slack": true, "slack_threads": threads,
-        "slack_background": false, "photos": false, "sidebar": false, "phone": true });
+        "slack_background": false, "photos": false, "sidebar": sidebar, "phone": true });
     let server = TestServer::start_with_settings(&settings.to_string());
     std::fs::create_dir_all(&server.state).unwrap();
     let now = switchboard::util::now_ms();
     let ts = |ago: i64| format!("{}.000100", now / 1000 - ago);
     let message = |channel: &str, place: &str, from: &str, text: &str, ago: i64| {
-        json!({ "kind": "channel", "channel": channel, "from": from, "where": place,
+        json!({ "kind": kind, "channel": channel, "from": from, "where": place,
             "text": text, "ts": ts(ago), "link": "https://acme.slack.com/archives/C1/p1" })
     };
     let kept = json!({ format!("C1:{}", ts(500)): { "read": now, "replies": 1, "messages": [
@@ -2765,7 +2853,10 @@ fn slack_row(app: &mut TestFrontend, words: &str) -> switchboard_protocol::state
     let row = |views: &[View]| {
         let slack = views.iter().find(|v| v.id.0 == "slack")?;
         let mut items = slack.groups.iter().flat_map(|g| &g.items);
-        items.find(|i| i.detail.contains(words)).cloned()
+        let row = items.find(|i| i.detail.contains(words))?;
+        // Its kept thread is taken in a moment after the server starts.
+        let has_thread = row.slack.as_ref().is_some_and(|s| s.replies > 0);
+        has_thread.then(|| row.clone())
     };
     app.wait("the row", |m| match m {
         ServerMessage::State { parts, .. } => parts.iter().find_map(|p| match p {
@@ -2815,6 +2906,25 @@ fn a_slack_row_says_its_section_and_its_thread_is_asked_for_by_itself() {
 
     let mut phone = TestFrontend::connect(&server, Frontend::Phone, &[Part::Tabs]);
     assert!(matches!(phone.ask(asked), Reply::Refused { .. }));
+}
+
+#[test]
+fn a_slack_notification_has_the_thread_of_its_row_in_the_slack_view() {
+    let server = slack_of_kind("mention", true, true);
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
+    let row = slack_row(&mut app, "banner");
+    let item = app.item("notifications", "Ana");
+    let Reply::Notice { notice } = app.ask(Wanted::Notice { item }) else {
+        panic!("no notification");
+    };
+    assert_eq!(notice.view.as_deref(), Some("Slack"));
+    let thread = notice.thread.unwrap();
+    assert_eq!(thread.item, row.id, "its files open from there");
+    let Reply::SlackThread { thread: its } = app.ask(Wanted::SlackThread { item: row.id }) else {
+        panic!("no thread");
+    };
+    assert_eq!(thread, its);
+    assert_eq!(thread.messages.len(), 2);
 }
 
 #[test]

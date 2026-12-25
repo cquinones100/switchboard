@@ -266,7 +266,7 @@ fn own_of(item: &Item) -> Option<(&'static dyn MissionView, Item)> {
 
 /// What a notification's menu shows above its choices: its own view's
 /// words for it, its whole text where that view says so.
-fn notice_body(item: &Item) -> Option<String> {
+pub(crate) fn notice_body(item: &Item) -> Option<String> {
     let (source, id) = choices::notice_of(item);
     let mut own = item.clone();
     own.id = id;
@@ -287,7 +287,7 @@ fn notice_body(item: &Item) -> Option<String> {
 }
 
 /// What a source's heading's menu does.
-enum GroupAct {
+pub(crate) enum GroupAct {
     Fold(String, bool),
     Dismiss(String, Vec<String>),
     DismissShown,
@@ -722,34 +722,13 @@ impl Server {
             .unwrap_or(0);
         let folded = history::folded(heading);
         let shown = self.notice_group_shown(group).len();
-        let fold = if folded {
-            format!("Unfold {group}")
-        } else {
-            format!("Fold {group}")
-        };
         // Under a filter a heading has no menu, by a key or a click: every
         // source is listed whole there, and its dismissal would reach the
         // notifications the filter hides.
         if history::under_filter(heading) {
             return;
         }
-        let mut list = vec![(fold, GroupAct::Fold(group.to_string(), !folded))];
-        // (Only while one of them can be: a suggestion is put away from
-        // its own menu.)
-        let words = self.notice_group_words(group);
-        if !words.is_empty() {
-            list.push((
-                format!("Dismiss every notification in {group}"),
-                GroupAct::Dismiss(group.to_string(), words),
-            ));
-        }
-        // Then every source's, as every notification's menu ends.
-        if choices::dismiss_all(&self.sidebar_notice_items()).is_some() {
-            list.push((
-                "Dismiss every notification shown".to_string(),
-                GroupAct::DismissShown,
-            ));
-        }
+        let list = self.notice_group_choices(group, folded);
         let options: Vec<MenuOption> = list.iter().map(|(l, _)| MenuOption::new(l)).collect();
         let s = if count == 1 { "" } else { "s" };
         // How many the sidebar still shows and when the newest came, as
@@ -774,14 +753,44 @@ impl Server {
             if let Some(at) = server.clients.get_mut(&client) {
                 at.options_taken = at.options_taken.wrapping_add(1);
             }
-            match act {
-                GroupAct::Fold(group, fold) => fold_group(server, client, group, fold),
-                GroupAct::Dismiss(group, opened_on) => {
-                    dismiss_group(server, client, group, opened_on)
-                }
-                GroupAct::DismissShown => dismiss_shown(server, client),
-            }
+            server.notice_group_act(client, act);
         });
+    }
+
+    /// What a source's heading's menu offers.
+    pub(crate) fn notice_group_choices(
+        &self,
+        group: &str,
+        folded: bool,
+    ) -> Vec<(String, GroupAct)> {
+        let fold = if folded { "Unfold" } else { "Fold" };
+        let act = GroupAct::Fold(group.to_string(), !folded);
+        let mut list = vec![(format!("{fold} {group}"), act)];
+        // (Only while one of them can be: a suggestion is put away from
+        // its own menu.)
+        let words = self.notice_group_words(group);
+        if !words.is_empty() {
+            list.push((
+                format!("Dismiss every notification in {group}"),
+                GroupAct::Dismiss(group.to_string(), words),
+            ));
+        }
+        // Then every source's, as every notification's menu ends.
+        if choices::dismiss_all(&self.sidebar_notice_items()).is_some() {
+            list.push((
+                "Dismiss every notification shown".to_string(),
+                GroupAct::DismissShown,
+            ));
+        }
+        list
+    }
+
+    pub(crate) fn notice_group_act(&mut self, client: ClientId, act: GroupAct) {
+        match act {
+            GroupAct::Fold(group, fold) => fold_group(self, client, group, fold),
+            GroupAct::Dismiss(group, opened_on) => dismiss_group(self, client, group, opened_on),
+            GroupAct::DismissShown => dismiss_shown(self, client),
+        }
     }
 
     /// The notifications of a source the sidebar shows, each under the id

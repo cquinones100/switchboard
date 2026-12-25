@@ -23,9 +23,10 @@ impl Day {
         ended.copied().max()
     }
 
-    /// A file of the threads kept, by its ID.
+    /// A file of the threads held, by its ID.
     pub(crate) fn slack_file(&self, id: &str) -> Option<&SlackFile> {
-        let threads = self.slack_threads.values();
+        let let_go = self.slack_threads_let_go.values();
+        let threads = self.slack_threads.values().chain(let_go);
         threads.flat_map(|t| t.files()).find(|f| f.id == id)
     }
 

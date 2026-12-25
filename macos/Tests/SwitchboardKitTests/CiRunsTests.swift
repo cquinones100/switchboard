@@ -55,7 +55,7 @@ final class CiRunsTests: XCTestCase {
             "u/12", "#12 Docs", state: "passed",
             run: run("acme/docs", "guide", prs: [12], checks: #"{"passed":9,"failed":0,"running":0}"#, time: #""took":45"#))
         let groups = zip(["Failing", "Passing", "Running"], [retry, docs, train])
-            .map { #"{"title":"\#($0)","items":[\#($1)]}"# }
+            .map { #"{"title":"\#($0)","is_folded":false,"items":[\#($1)]}"# }
         let tab = """
             {"id":2,"number":6,"name":"retry","session":"main","group":"working","place":0,"claude":"idle","badge":"idle",
              "says":"","seen":true,"flagged":false,"panes":[]}

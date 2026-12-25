@@ -49,7 +49,7 @@ final class WorkMapTests: XCTestCase {
         let api = [item("/api/main", repository: "/api", branch: "main")]
         let other = [item("tab:4", tab: 4, repository: "other", tree: false, branch: "tmp")]
         let group = { (title: String, items: [String]) in
-            #"{"title":"\#(title)","items":[\#(items.joined(separator: ","))]}"#
+            #"{"title":"\#(title)","is_folded":false,"items":[\#(items.joined(separator: ","))]}"#
         }
         let views = """
             {"type":"views","views":[{"id":"work-map","heading":"Work","title":"Map",
@@ -225,7 +225,7 @@ final class WorkMapTests: XCTestCase {
         let toPush = { (counts: String) in
             let views = """
                 {"type":"views","views":[{"id":"work-map","heading":"Work","title":"Map","line":"","needs_you":0,
-                 "state":"idle","groups":[{"title":"web","items":[\(self.item("/web/a", repository: "/web", branch: "a", counts: counts))]}],
+                 "state":"idle","groups":[{"title":"web","is_folded":false,"items":[\(self.item("/web/a", repository: "/web", branch: "a", counts: counts))]}],
                  "offers":[],"standing":{"type":"loaded"},
                  "holds":{"type":"work_map","repositories":[{"key":"/web","name":"web","place":"~/web","lands":null}]}}]}
                 """
