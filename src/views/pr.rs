@@ -46,7 +46,7 @@ pub(super) const QUERY: &str = "query($owner: String!, $name: String!, $number: 
     last: commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { \
       checkRunCountsByState { state count } statusContextCountsByState { state count } \
       pageInfo { hasNextPage endCursor } nodes { __typename \
-      ... on CheckRun { name status conclusion title isRequired(pullRequestNumber: $number) } \
+      ... on CheckRun { name status conclusion title startedAt completedAt isRequired(pullRequestNumber: $number) } \
       ... on StatusContext { context state description isRequired(pullRequestNumber: $number) } } } } } } } \
     reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } ... on Team { name } } } } \
     latestReviews(first: 20) { nodes { author { login } state } } \
@@ -119,22 +119,31 @@ fn branch_markdown(copy: &Value) -> String {
 /// lists them (the phone's PR view reads them too).
 pub fn checks_listed(pr: &Value) -> Vec<(Mark, String)> {
     let marked = checks_marked(pr).into_iter();
-    marked.map(|(m, name, _)| (m, name.to_string())).collect()
+    marked.map(|c| (c.mark, c.name.to_string())).collect()
 }
 
 /// How many checks a PR has, and how many of them passed and failed: the
 /// counts GitHub gives for every check, of which only the first 100 come by
 /// name; those listed where the counts are missing.
 pub(super) fn checks_counted(pr: &Value) -> (u64, u64, u64) {
+    let contexts = pr.pointer(ROLLUP).map(counts_by_state);
+    contexts
+        .filter(|(total, ..)| *total > 0)
+        .unwrap_or_else(|| added_up(checks_marked(pr).iter().map(|c| (c.mark, 1)).collect()))
+}
+
+/// The same of a commit's checks (`contexts`), by the counts GitHub gives.
+pub(crate) fn counts_by_state(contexts: &Value) -> (u64, u64, u64) {
     let mut by_mark: Vec<(Mark, u64)> = Vec::new();
-    for kind in ["checkRunCountsByState", "statusContextCountsByState"] {
-        for n in nodes(pr, &format!("{ROLLUP}/{kind}")) {
+    for kind in ["/checkRunCountsByState", "/statusContextCountsByState"] {
+        for n in nodes(contexts, kind) {
             by_mark.push((state_mark(str_at(n, "/state")), count(n, "/count")));
         }
     }
-    if by_mark.is_empty() {
-        by_mark.extend(checks_marked(pr).iter().map(|(mark, ..)| (*mark, 1)));
-    }
+    added_up(by_mark)
+}
+
+fn added_up(by_mark: Vec<(Mark, u64)>) -> (u64, u64, u64) {
     let of = |mark: Mark| {
         let its = by_mark.iter().filter(|(m, _)| *m == mark);
         its.map(|(_, n)| n).sum()
@@ -143,22 +152,41 @@ pub(super) fn checks_counted(pr: &Value) -> (u64, u64, u64) {
     (total, of(Mark::Passed), of(Mark::Failed))
 }
 
-/// `checks_listed`, each with whether it is required, `None` where GitHub
-/// didn't say.
-pub(super) fn checks_marked(pr: &Value) -> Vec<(Mark, &str, Option<bool>)> {
-    let mut marked: Vec<(Mark, &str, Option<bool>)> = nodes(pr, &format!("{ROLLUP}/nodes"))
+/// A check as `checks_listed` lists it.
+pub(super) struct CheckRead<'a> {
+    pub mark: Mark,
+    pub name: &'a str,
+    /// `None` where GitHub didn't say.
+    pub required: Option<bool>,
+    /// How long it ran (ms), once it has ended.
+    pub took: Option<i64>,
+}
+
+/// `checks_listed`, each with the rest of what GitHub says of it.
+pub(super) fn checks_marked(pr: &Value) -> Vec<CheckRead<'_>> {
+    let mut marked: Vec<CheckRead> = nodes(pr, &format!("{ROLLUP}/nodes"))
         .iter()
-        .map(|c| {
-            let required = c.get("isRequired").and_then(Value::as_bool);
-            (check_mark(c), check_name(c), required)
+        .map(|c| CheckRead {
+            mark: check_mark(c),
+            name: check_name(c),
+            required: c.get("isRequired").and_then(Value::as_bool),
+            took: took(c),
         })
         .collect();
-    marked.sort_by_key(|(m, _, _)| match m {
+    marked.sort_by_key(|c| match c.mark {
         Mark::Failed => 0,
         Mark::Pending => 1,
         _ => 2,
     });
     marked
+}
+
+fn took(check: &Value) -> Option<i64> {
+    let at = |path: &str| str_at(check, path).parse::<jiff::Timestamp>().ok();
+    let (started, ended) = at("/startedAt").zip(at("/completedAt"))?;
+    let took = ended.as_millisecond() - started.as_millisecond();
+    // A skipped one says it ended before it started.
+    (took >= 0).then_some(took)
 }
 
 /// Someone asked for a review, or who gave one.
@@ -485,7 +513,7 @@ pub fn board(pr: &Value, now: jiff::Timestamp) -> Board {
     let mut panel = Vec::new();
     let marked: Vec<(Mark, &str, bool)> = checks_marked(pr)
         .into_iter()
-        .map(|(m, name, required)| (m, name, required == Some(true)))
+        .map(|c| (c.mark, c.name, c.required == Some(true)))
         .collect();
     if !marked.is_empty() {
         let (total, passed, failed) = checks_counted(pr);

@@ -19,8 +19,10 @@ use serde_json::{Value, json};
 use super::{TabInfo, ms_of, text};
 use crate::integrations::github;
 use crate::items::{Item, State, Target};
+use crate::views::pr;
 
-const ENTRY: &str = "position state enqueuedAt estimatedTimeToMerge pullRequest { number title url author { login } }";
+const ENTRY: &str = "position state enqueuedAt estimatedTimeToMerge pullRequest { number title url author { login } } \
+    headCommit { statusCheckRollup { contexts(first: 1) { checkRunCountsByState { state count } statusContextCountsByState { state count } } } }";
 
 /// A repository's merge queue, as GitHub last answered.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -91,6 +93,15 @@ pub fn queue_items(by_repo: &BTreeMap<String, Queue>, tabs: &[TabInfo]) -> Vec<I
             .into_iter()
             .filter(|w| !w.is_empty())
             .collect();
+            // The checks of the commit GitHub tests it at in the queue, not
+            // the PR's own.
+            let checks = entry
+                .pointer("/headCommit/statusCheckRollup/contexts")
+                .map(pr::counts_by_state)
+                .filter(|(total, ..)| *total > 0)
+                .map(|(total, passed, failed)| {
+                    json!({ "passed": passed, "failed": failed, "running": total - passed - failed })
+                });
             // A tab's PR that can't merge needs you; a tab's otherwise is
             // yours to watch.
             let colour = match tab {
@@ -113,6 +124,8 @@ pub fn queue_items(by_repo: &BTreeMap<String, Queue>, tabs: &[TabInfo]) -> Vec<I
                     "repo": repo, "number": number, "url": url, "queueUrl": queue.url,
                     "state": state, "position": position,
                     "tab": tab.map(|t| t.id.to_string()),
+                    "author": author, "checks": checks,
+                    "eta": eta(entry.get("estimatedTimeToMerge").and_then(Value::as_u64).unwrap_or(0)),
                 },
                 "search": format!("{repo} {author}"),
             }));

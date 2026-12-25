@@ -69,20 +69,22 @@ struct MissionControlView: View {
                     .frame(width: reading == nil ? nil : control.widths.list(view))
                 if let reading {
                     Edge(width: control.widths.list(view)) { act(.list($0)) }
-                    beside(reading, of: listing.chosen).id(reading)
+                    beside(reading, in: listing).id(reading)
                 }
             }
         }
     }
 
-    @ViewBuilder private func beside(_ reading: Core.Wanted, of row: MissionControl.Row?) -> some View {
+    @ViewBuilder private func beside(_ reading: Core.Wanted, in listing: MissionControl.Listing) -> some View {
         let (reply, control) = (model.read(of: reading), model.control)
         let hasKeys = control.focus == .beside
-        if case .checkLog(_, let id) = reading, let run = row?.ci?.run,
+        if case .checkLog(_, let id) = reading, let run = listing.chosen?.ci?.run,
             let check = run.failed.first(where: { $0.id == id })
         {
             CheckLogPane(
                 run: run, check: check, reply: reply, scroll: control.beside, hasKeys: hasKeys, act: act)
+        } else if let pr = control.landingPr(chosenIn: listing) {
+            LandingPane(pr: pr, reply: reply, scroll: control.beside, hasKeys: hasKeys, act: act)
         } else {
             ReadingPane(
                 reply: reply, scroll: control.beside, hasKeys: hasKeys, pictures: pictures, act: act)
@@ -117,16 +119,19 @@ struct MissionControlView: View {
     }
 
     private var foot: some View {
-        let isLog = if case .checkLog = model.control.reading { true } else { false }
+        let control = model.control
+        let isLog = if case .checkLog = control.reading { true } else { false }
         let own =
-            switch model.control.front {
+            switch control.front {
             case MissionControl.tabs: ["Go to a tab M-1–9"]
             case MissionControl.routines: ["New routine n", "Pause or resume p", "Run now r"]
+            case MissionControl.landing:
+                ["Move j k", "Repository ⇥"] + (control.reading == nil ? [] : ["Into the checks ⌃W l"])
             default: isLog ? ["Run or check j k", "Scroll the log J K", "Into the log ⌃W l"] : []
             }
         let keys = ["Actions ↩"] + own + ["The view's menu m", "Keys ?"]
         return Text(
-            (model.control.isChoosingPane ? ["⌃W, then h l w: panes · j k: sections"] : keys)
+            (control.isChoosingPane ? ["⌃W, then h l w: panes · j k: sections"] : keys)
                 .joined(separator: " · ").replacingOccurrences(of: "M-1", with: "M-1".withMacKeys)
         )
         .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -307,13 +312,21 @@ private struct ViewItems: View {
                                 .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: 520, alignment: .leading).padding(10)
                         }
-                        if let holds = control.parts.views[view]?.holds {
+                        if let holds = control.parts.views[view]?.holds, view != MissionControl.landing {
                             HoldsView(holds: holds, tabs: control.parts.tabs)
                         }
                         if sections.isEmpty, view == control.front, control.filter != nil {
                             Text("Nothing matches").foregroundStyle(.secondary).padding(10)
                         }
-                        if isBoard { board(sections, in: room.size.width) } else { list(sections) }
+                        if isBoard {
+                            board(sections, in: room.size.width)
+                        } else if let landing = control.landing(of: listing, in: view) {
+                            LandingList(
+                                repositories: landing, chosen: view == control.front ? listing.chosen?.id : nil,
+                                hasKeys: hasKeys, mouse: item)
+                        } else {
+                            list(sections)
+                        }
                     }
                     .padding(isBoard ? 18 : 10)
                     .frame(
@@ -578,7 +591,7 @@ private struct HoldsView: View {
             switch holds {
             case .usage(let usage): show(usage)
             case .autopilot(let run?): show(run)
-            case .autopilot(nil): EmptyView()
+            case .autopilot(nil), .landing: EmptyView()
             }
         }
         .padding(10).frame(maxWidth: 620, alignment: .leading)

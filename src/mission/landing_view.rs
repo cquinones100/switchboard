@@ -7,6 +7,8 @@
 //! default branch whose full tests failed is a row of its own, leading its
 //! section, whose menu goes on anyway (src/merge_queue/full.rs).
 
+pub(crate) mod told;
+
 use ratatui::style::Style;
 use ratatui::text::Span;
 use std::path::PathBuf;

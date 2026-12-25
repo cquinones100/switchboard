@@ -468,6 +468,8 @@ pub struct Check {
     /// Whether it has to pass before the PR can merge, none when that isn't
     /// known.
     pub required: Option<bool>,
+    /// How long it ran, in milliseconds, once it has ended.
+    pub took: Option<Millis>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -766,6 +768,82 @@ pub enum ViewHolds {
     Autopilot {
         run: Option<AutopilotRun>,
     },
+    /// Where each of its items stands on its way to landing, in their order:
+    /// a repository landing two ways at once is two of them.
+    Landing {
+        repositories: Vec<LandingRepository>,
+    },
+}
+
+/// What lands in a repository one way.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LandingRepository {
+    pub name: String,
+    /// What it lands by ("Switchboard's merge queue").
+    pub way: String,
+    /// What stops it, and how its default branch's full tests went.
+    pub note: Option<String>,
+    pub trains: Vec<Train>,
+}
+
+/// PRs that land together, and any others that stand alike: those waiting
+/// for a train, the ones in GitHub's queue, one that has merged.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Train {
+    /// "Train 3", "Waiting".
+    pub name: String,
+    pub state: ItemState,
+    /// How its CI stands, none for one with none or not looked at yet.
+    pub checks: Option<CheckCounts>,
+    /// When its CI started, or it merged.
+    pub since: Option<Millis>,
+    /// The train it is built on top of, which merges before it.
+    pub on: Option<String>,
+    /// In the order they merge.
+    pub items: Vec<LandingItem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LandingItem {
+    pub item: ItemId,
+    /// Its tab's name or its PR's title, with no number.
+    pub title: String,
+    /// The PR's number, none for failed full tests.
+    pub number: Option<u32>,
+    /// Its place in the queue, from 1.
+    pub place: Option<u32>,
+    pub tab: Option<TabId>,
+    /// Who opened it, where it is known.
+    pub author: Option<String>,
+    /// What it waits on, in a few words ("PR 219, ahead of it").
+    pub waits_on: String,
+    /// Where it stands in a word or two ("Testing next"), and in full.
+    pub stands: String,
+    pub says: String,
+    /// From its review to its worktree cleaned up.
+    pub steps: Vec<LandingStep>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LandingStep {
+    pub name: String,
+    pub state: StepState,
+    /// How it went or goes ("2 clean rounds"), empty with nothing to say.
+    pub line: String,
+    /// When it was done, where it is known.
+    pub at: Option<Millis>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepState {
+    Done,
+    /// The one it is at.
+    Now,
+    /// At it, and waiting on you.
+    NeedsYou,
+    Failed,
+    ToCome,
 }
 
 /// Money is in dollars.

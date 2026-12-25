@@ -45,12 +45,12 @@
 //! GitHub's merge queue does: the next group (a split's other half first)
 //! merged onto the train under test's commit and pushed to a branch of its
 //! own, so its CI runs beside that one's, a CI run taking long enough that
-//! testing one train at a time held a dozen PRs for half an hour. Nothing
-//! looks at its checks until it is the train under test, so its failure on
-//! top of a train that then fails drops nothing. Once every PR of the
-//! train under test merged, with the default branch on the tree that train
-//! tested, the train ahead becomes the train under test, its CI counting as
-//! it stands. Any other end of the train under test (red, the default
+//! testing one train at a time held a dozen PRs for half an hour. Its checks
+//! are only counted, for the Landing view, until it is the train under test,
+//! so its failure on top of a train that then fails drops nothing. Once
+//! every PR of the train under test merged, with the default branch on the
+//! tree that train tested, the train ahead becomes the train under test, its
+//! CI counting as it stands. Any other end of the train under test (red, the default
 //! branch moved, a PR taken out, the queue held), or a PR of the train
 //! ahead taken out, ends the train ahead: its run cancelled, its branch
 //! deleted, its PRs back in line (a split's behind the splits there are).
@@ -72,7 +72,7 @@ use std::process::Command;
 use anyhow::{Result, anyhow};
 
 use super::{FullRun, Queue, Rerun, TRAIN_MAX, Tested, Train};
-use crate::cmd::wait_ci::Seen;
+use crate::cmd::wait_ci::{Counted, Seen};
 use crate::util;
 use crate::worktree::git;
 
@@ -115,8 +115,9 @@ pub trait Forge {
     /// (no protection), when every check counts; an error when GitHub
     /// couldn't be asked, which ends the step.
     async fn required(&self, branch: &str) -> Result<Option<Vec<String>>>;
-    /// A commit's checks at one look, `required` alone when given.
-    async fn checks(&self, sha: &str, required: Option<&[String]>) -> Result<Seen>;
+    /// A commit's checks at one look, `required` alone when given, and how
+    /// many of them have ended.
+    async fn checks(&self, sha: &str, required: Option<&[String]>) -> Result<(Seen, Counted)>;
     /// Squash-merges a PR, refused unless its head is still `head`.
     async fn merge(&self, number: u64, head: &str) -> Result<(), MergeError>;
     /// Whether a GitHub Actions run has ended, every job of it.
@@ -184,12 +185,8 @@ impl Forge for GitHub {
         Ok((!names.is_empty()).then_some(names))
     }
 
-    async fn checks(&self, sha: &str, required: Option<&[String]>) -> Result<Seen> {
-        use crate::cmd::wait_ci;
-        Ok(match required {
-            Some(names) => wait_ci::look_required(&self.repo, sha, names, SOURCE).await?,
-            None => wait_ci::look(&self.repo, sha, SOURCE).await?.1,
-        })
+    async fn checks(&self, sha: &str, required: Option<&[String]>) -> Result<(Seen, Counted)> {
+        crate::cmd::wait_ci::look_counted(&self.repo, sha, required, SOURCE).await
     }
 
     async fn merge(&self, number: u64, head: &str) -> Result<(), MergeError> {
@@ -414,6 +411,13 @@ async fn ahead_step(at: &Repo, forge: &impl Forge, now: i64, tell: &mut Vec<Told
         let taken_out = ahead.prs.iter().any(|t| queue.queued(t.number).is_none());
         if !on_its_train || taken_out {
             end_ahead(at, forge, &queue, ahead, tell).await?;
+        } else if let Ok(counted) = count_ahead(at, forge, ahead).await {
+            // Only shown, so a look that fails leaves the last one's.
+            super::change(&at.common, |q| {
+                if let Some(t) = q.ahead.as_mut() {
+                    t.checks = Some(counted);
+                }
+            })?;
         }
     }
     let queue = super::read(&at.common);
@@ -423,6 +427,12 @@ async fn ahead_step(at: &Repo, forge: &impl Forge, now: i64, tell: &mut Vec<Told
         start(at, forge, &queue, Some(train), now, tell).await?;
     }
     Ok(())
+}
+
+/// How the train ahead's checks stand.
+async fn count_ahead(at: &Repo, forge: &impl Forge, ahead: &Train) -> Result<Counted> {
+    let required = forge.required(&at.branch).await?;
+    Ok(forge.checks(&ahead.commit, required.as_deref()).await?.1)
 }
 
 /// Ends the train ahead before it was tested on its own: its run
@@ -582,7 +592,7 @@ async fn start(
             continue;
         }
         let seen = match forge.checks(&pr.head, required.as_deref()).await {
-            Ok(seen) => seen,
+            Ok((seen, _)) => seen,
             Err(e) if split.is_some() => return Err(e),
             Err(_) => continue,
         };
@@ -812,7 +822,13 @@ async fn ride(
         }
         None => {
             let required = forge.required(&at.branch).await?;
-            forge.checks(&train.commit, required.as_deref()).await?
+            let (seen, counted) = forge.checks(&train.commit, required.as_deref()).await?;
+            super::change(&at.common, |q| {
+                if let Some(t) = q.train.as_mut() {
+                    t.checks = Some(counted);
+                }
+            })?;
+            seen
         }
     };
     // A failure while the run run again hasn't ended is the first

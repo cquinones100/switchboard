@@ -9,10 +9,16 @@ public struct MissionControl: Equatable {
     public static let tabs: Core.ViewId = "tabs"
     static let settings: Core.ViewId = "settings"
     static let notifications: Core.ViewId = "notifications"
-    /// The boards what is chosen is read beside, whose items no filter hides.
+    public static let landing: Core.ViewId = "landing"
+    /// The boards whose items no filter hides.
     private static let boards: Set<Core.ViewId> = ["prs", "tickets"]
     /// Those whose list takes the room its pane beside leaves.
     private static let tables: Set<Core.ViewId> = [routines]
+    /// The views whose chosen PR or ticket is read beside them.
+    private static let readBeside = boards.union([landing])
+
+    /// The lists that start wider than the others, in points.
+    private static let lists: [Core.ViewId: Double] = [ci: 432, landing: 570]
 
     /// The views a terminal draws as columns, whose sections `h` and `l` go
     /// between as they do there.
@@ -195,7 +201,7 @@ public struct MissionControl: Equatable {
         private var lists: [Core.ViewId: Double] = [:]
 
         public init() {}
-        public func list(_ view: Core.ViewId) -> Double { lists[view] ?? (view == MissionControl.ci ? 432 : 372) }
+        public func list(_ view: Core.ViewId) -> Double { lists[view] ?? MissionControl.lists[view] ?? 372 }
         /// The pane beside a list that takes the rest, kept as the lists are.
         public func beside(_ view: Core.ViewId) -> Double { lists[view] ?? 362 }
 
@@ -262,6 +268,7 @@ public struct MissionControl: Equatable {
     public func isBoard(_ view: Core.ViewId) -> Bool { view == Self.tabs && several == nil }
     public var isAlone: Bool { several == nil }
     public func canFilter(_ view: Core.ViewId) -> Bool { !Self.boards.contains(view) }
+    public func isReadBeside(_ view: Core.ViewId) -> Bool { Self.readBeside.contains(view) }
 
     /// A view's rows under their headings, those the filter finds in the one
     /// in front.
@@ -337,7 +344,7 @@ public struct MissionControl: Equatable {
         let whole = item.pr.map(Core.Wanted.pr) ?? item.ticket.map(Core.Wanted.ticket)
         let own = Core.Target.item(view: view, item: item.id)
         // A routine's item holds all that is read beside it.
-        let beside = item.routine != nil ? Core.Wanted.offers(on: own) : Self.boards.contains(view) ? whole : nil
+        let beside = item.routine != nil ? Core.Wanted.offers(on: own) : isReadBeside(view) ? whole : nil
         // A setting's own actions are on the setting, its row only showing it.
         let setting = view == Self.settings ? Self.setting(item.id) : nil
         var value: String?

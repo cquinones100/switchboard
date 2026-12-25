@@ -51,6 +51,43 @@ struct Fake {
     full: Mutex<(Seen, bool)>,
 }
 
+impl Fake {
+    /// What its CI says of a commit.
+    fn seen(&self, sha: &str) -> Seen {
+        if self.no_checks.lock().unwrap().iter().any(|h| h == sha) {
+            return Seen::Nothing;
+        }
+        if self.running.lock().unwrap().iter().any(|h| h == sha) {
+            return Seen::Running;
+        }
+        let a_head = self.prs.lock().unwrap().values().any(|p| p.head == sha);
+        let fails = crate::worktree::git_ok(
+            &self.origin,
+            &["cat-file", "-e", &format!("{sha}:fail.txt")],
+        );
+        // Each commit's CI is a run of its own.
+        let run = format!("77-{}", &sha[..7]);
+        let rerun = self.reruns.lock().unwrap().contains(&run);
+        let flaky = *self.flaky.lock().unwrap() && !rerun;
+        let stale = {
+            let mut stale = self.stale.lock().unwrap();
+            let left = rerun && *stale > 0;
+            *stale = stale.saturating_sub(u32::from(left));
+            left
+        };
+        if (fails || flaky || stale) && !a_head {
+            Seen::Failed {
+                // The rerun's job is a new one.
+                job: Some(format!("{run}-{}", u8::from(rerun && !stale))),
+                run,
+                names: vec!["Tests".into()],
+            }
+        } else {
+            Seen::Passed
+        }
+    }
+}
+
 impl Forge for Fake {
     async fn pr(&self, number: u64) -> Result<PrNow> {
         if self.not_found.lock().unwrap().contains(&number) {
@@ -84,38 +121,27 @@ impl Forge for Fake {
         Ok(self.required.lock().unwrap().clone())
     }
 
-    async fn checks(&self, sha: &str, _required: Option<&[String]>) -> Result<Seen> {
-        if self.no_checks.lock().unwrap().iter().any(|h| h == sha) {
-            return Ok(Seen::Nothing);
-        }
-        if self.running.lock().unwrap().iter().any(|h| h == sha) {
-            return Ok(Seen::Running);
-        }
-        let a_head = self.prs.lock().unwrap().values().any(|p| p.head == sha);
-        let fails = crate::worktree::git_ok(
-            &self.origin,
-            &["cat-file", "-e", &format!("{sha}:fail.txt")],
-        );
-        // Each commit's CI is a run of its own.
-        let run = format!("77-{}", &sha[..7]);
-        let rerun = self.reruns.lock().unwrap().contains(&run);
-        let flaky = *self.flaky.lock().unwrap() && !rerun;
-        let stale = {
-            let mut stale = self.stale.lock().unwrap();
-            let left = rerun && *stale > 0;
-            *stale = stale.saturating_sub(u32::from(left));
-            left
+    async fn checks(&self, sha: &str, _required: Option<&[String]>) -> Result<(Seen, Counted)> {
+        let seen = self.seen(sha);
+        let counted = match seen {
+            Seen::Nothing => Counted::default(),
+            Seen::Running => Counted {
+                passed: 1,
+                failed: 0,
+                running: 2,
+            },
+            Seen::Passed => Counted {
+                passed: 3,
+                failed: 0,
+                running: 0,
+            },
+            Seen::Failed { .. } => Counted {
+                passed: 2,
+                failed: 1,
+                running: 0,
+            },
         };
-        Ok(if (fails || flaky || stale) && !a_head {
-            Seen::Failed {
-                // The rerun's job is a new one.
-                job: Some(format!("{run}-{}", u8::from(rerun && !stale))),
-                run,
-                names: vec!["Tests".into()],
-            }
-        } else {
-            Seen::Passed
-        })
+        Ok((seen, counted))
     }
 
     async fn run_finished(&self, _run: &str) -> Result<bool> {
@@ -1076,6 +1102,9 @@ fn a_train_ahead_that_fails_waits_for_the_one_under_test() {
         w.step();
     }
     let queue = w.queue();
+    let counted = |t: &Option<Train>| t.as_ref().unwrap().checks.unwrap();
+    assert_eq!(counted(&queue.train).running, 2);
+    assert_eq!(counted(&queue.ahead).failed, 1, "only counted");
     assert_eq!(
         queue.status(5),
         format!("testing next {}", queue.ahead.unwrap().branch)

@@ -16,6 +16,7 @@ use super::{Frontends, FrontendsEvent};
 use crate::items::{Item, State, Target};
 use crate::mission::board_view::PRS;
 use crate::mission::history;
+use crate::mission::landing_view::{self, told};
 use crate::mission::views::{self as mission_views, View};
 use crate::mux::native::wire::Notice;
 use crate::mux::part::Ctx;
@@ -133,8 +134,10 @@ fn pr_line(groups: &[(PrStands, Vec<&Item>)]) -> String {
     }
 }
 
-fn pr_about(item: &Item) -> Option<wire::PrId> {
-    let pr = &item.data["pr"];
+pub(super) fn pr_about(item: &Item) -> Option<wire::PrId> {
+    // A row of the Landing view names its PR by the way it lands.
+    let named = ["pr", "prqueue", "queue", "landed"].map(|k| &item.data[k]);
+    let pr = named.into_iter().find(|pr| pr["repo"].is_string())?;
     let (repo, number) = (pr["repo"].as_str()?, pr["number"].as_u64()?);
     TabPr::parse(&format!("{repo}#{number}")).map(|pr| wire::PrId(pr.key()))
 }
@@ -388,6 +391,9 @@ pub(crate) fn view_of(
     let is_usage = view.id == crate::usage::usage_view::ID;
     let mut line = match &holds {
         Some(is::ViewHolds::Usage(usage)) => usage_line(usage),
+        Some(is::ViewHolds::Landing { repositories }) if audience == Audience::Full => {
+            told::line(repositories).unwrap_or_else(|| views::line(view))
+        }
         _ if is_usage && !view.loaded => "Loading…".into(),
         _ => routines_line(view).unwrap_or_else(|| views::line(view)),
     };
@@ -528,6 +534,11 @@ impl Server {
             let board = self.with(|a: &mut crate::autopilot::Autopilot, ctx| a.board(ctx));
             Some(is::ViewHolds::Autopilot {
                 run: run_of(&board),
+            })
+        } else if view.id == landing_view::ID {
+            let now = crate::util::now_ms();
+            Some(is::ViewHolds::Landing {
+                repositories: told::repositories(&view.data.items, now),
             })
         } else {
             None

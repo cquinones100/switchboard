@@ -908,6 +908,188 @@
             "id": "landing",
             "heading": "Code",
             "title": "Landing",
+            "line": "2 landing · 1 testing on train 3 · 1 testing next on train 4",
+            "needs_you": 0,
+            "state": "landing",
+            "groups": [
+              {
+                "title": "acme/web · lands by Switchboard's merge queue",
+                "items": [
+                  {
+                    "id": "prqueue:/home/sam/web/.git:40",
+                    "title": "1. #40 Calendar RSVP",
+                    "detail": "testing on ci/train-3 · tab 1",
+                    "time": 1790000000000,
+                    "state": "landing",
+                    "pr": "acme/web#40",
+                    "ticket": null,
+                    "search_text": "acme/web #40",
+                    "part": null,
+                    "notice": null,
+                    "offers": [],
+                    "run": null,
+                    "routine": null
+                  },
+                  {
+                    "id": "prqueue:/home/sam/web/.git:39",
+                    "title": "2. #39 Tab colors",
+                    "detail": "testing next on ci/train-4, on top of #40 · no tab",
+                    "time": 1790000000000,
+                    "state": "landing",
+                    "pr": "acme/web#39",
+                    "ticket": null,
+                    "search_text": "acme/web #39",
+                    "part": null,
+                    "notice": null,
+                    "offers": [],
+                    "run": null,
+                    "routine": null
+                  }
+                ]
+              }
+            ],
+            "offers": [],
+            "standing": {
+              "type": "loaded"
+            },
+            "holds": {
+              "type": "landing",
+              "repositories": [
+                {
+                  "name": "acme/web",
+                  "way": "Switchboard's merge queue",
+                  "note": "full tests passed 2h ago",
+                  "trains": [
+                    {
+                      "name": "Train 3",
+                      "state": "landing",
+                      "checks": {
+                        "passed": 3,
+                        "failed": 0,
+                        "running": 3
+                      },
+                      "since": 1790000100000,
+                      "on": null,
+                      "items": [
+                        {
+                          "item": "prqueue:/home/sam/web/.git:40",
+                          "title": "Calendar RSVP",
+                          "number": 40,
+                          "place": 1,
+                          "tab": 1,
+                          "author": null,
+                          "waits_on": "Its train's CI",
+                          "stands": "Testing",
+                          "says": "Testing on train 3. Merges once its CI passes.",
+                          "steps": [
+                            {
+                              "name": "Review",
+                              "state": "done",
+                              "line": "2 clean rounds",
+                              "at": null
+                            },
+                            {
+                              "name": "Checks",
+                              "state": "done",
+                              "line": "passed",
+                              "at": null
+                            },
+                            {
+                              "name": "Queued",
+                              "state": "done",
+                              "line": "",
+                              "at": 1790000000000
+                            },
+                            {
+                              "name": "Train",
+                              "state": "now",
+                              "line": "3, CI running",
+                              "at": null
+                            },
+                            {
+                              "name": "Landed",
+                              "state": "to_come",
+                              "line": "",
+                              "at": null
+                            },
+                            {
+                              "name": "Cleaned up",
+                              "state": "to_come",
+                              "line": "",
+                              "at": null
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "name": "Train 4",
+                      "state": "landing",
+                      "checks": null,
+                      "since": 1790000200000,
+                      "on": "train 3",
+                      "items": [
+                        {
+                          "item": "prqueue:/home/sam/web/.git:39",
+                          "title": "Tab colors",
+                          "number": 39,
+                          "place": 2,
+                          "tab": null,
+                          "author": null,
+                          "waits_on": "Its CI, then train 3",
+                          "stands": "Testing next",
+                          "says": "Testing on train 4, on top of PR 40. Merges once its CI passes and train 3 has merged.",
+                          "steps": [
+                            {
+                              "name": "Review",
+                              "state": "done",
+                              "line": "2 clean rounds",
+                              "at": null
+                            },
+                            {
+                              "name": "Checks",
+                              "state": "done",
+                              "line": "passed",
+                              "at": null
+                            },
+                            {
+                              "name": "Queued",
+                              "state": "done",
+                              "line": "",
+                              "at": 1790000000000
+                            },
+                            {
+                              "name": "Train",
+                              "state": "now",
+                              "line": "4, CI running",
+                              "at": null
+                            },
+                            {
+                              "name": "Landed",
+                              "state": "to_come",
+                              "line": "",
+                              "at": null
+                            },
+                            {
+                              "name": "Cleaned up",
+                              "state": "to_come",
+                              "line": "",
+                              "at": null
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "read_at": null
+          },
+          {
+            "id": "inbox",
+            "heading": "Day",
+            "title": "Inbox",
             "line": "",
             "needs_you": 0,
             "state": "idle",
@@ -915,7 +1097,7 @@
             "offers": [],
             "standing": {
               "type": "empty",
-              "words": "Nothing is landing."
+              "words": "Nothing new."
             },
             "read_at": null,
             "holds": null

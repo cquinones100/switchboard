@@ -38,14 +38,15 @@ fn at(v: &Value, path: &str) -> Option<Millis> {
 pub fn checks(copy: &Value) -> Vec<Check> {
     let marked = pr::checks_marked(copy).into_iter();
     marked
-        .map(|(mark, name, required)| Check {
-            name: name.to_string(),
-            state: match mark {
+        .map(|c| Check {
+            name: c.name.to_string(),
+            state: match c.mark {
                 Mark::Failed => CheckState::Failed,
                 Mark::Pending => CheckState::Running,
                 _ => CheckState::Passed,
             },
-            required,
+            required: c.required,
+            took: c.took,
         })
         .collect()
 }
@@ -416,6 +417,29 @@ fn linear_about(copy: &Value) -> TicketAbout {
 mod tests {
     use super::*;
     use switchboard_protocol::whole::Reviewed;
+
+    #[test]
+    fn a_check_says_how_long_it_ran_once_it_has_ended() {
+        let run = |name: &str, status: &str, ended: Value| {
+            serde_json::json!({ "__typename": "CheckRun", "name": name, "status": status,
+                "conclusion": "SUCCESS", "startedAt": "2026-10-01T10:00:00Z", "completedAt": ended })
+        };
+        let nodes = [
+            run("done", "COMPLETED", "2026-10-01T10:03:10Z".into()),
+            run("going", "IN_PROGRESS", Value::Null),
+        ];
+        let copy = serde_json::json!({ "last": { "nodes": [{ "commit": {
+            "statusCheckRollup": { "contexts": { "nodes": nodes } } } }] } });
+        let mut took: Vec<_> = checks(&copy)
+            .into_iter()
+            .map(|c| (c.name, c.took))
+            .collect();
+        took.sort();
+        assert_eq!(
+            took,
+            [("done".into(), Some(190_000)), ("going".into(), None)]
+        );
+    }
 
     #[test]
     fn a_pr_whole_has_what_its_board_shows() {

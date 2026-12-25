@@ -104,17 +104,20 @@
           {
             "name": "test",
             "state": "failed",
-            "required": true
+            "required": true,
+            "took": 42000
           },
           {
             "name": "lint",
             "state": "passed",
-            "required": null
+            "required": null,
+            "took": 42000
           },
           {
             "name": "build",
             "state": "running",
-            "required": false
+            "required": false,
+            "took": null
           }
         ],
         "text": "Retry a failed webhook up to **five** times.",

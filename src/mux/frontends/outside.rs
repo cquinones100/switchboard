@@ -580,7 +580,7 @@ impl Server {
         }
         let listed = self.prs_part(audience, &mut Now::default());
         let is_listed = listed.iter().any(|p| p.id == *id)
-            || audience == Audience::Full && self.is_in_an_app_view(&id.0);
+            || audience == Audience::Full && (self.is_in_an_app_view(&id.0) || self.is_landing(id));
         let pr = TabPr::parse(&id.0).filter(|_| is_listed);
         let pr = pr.ok_or("That PR isn't one of yours or a tab's.")?;
         let repo = pr.repo.clone();
@@ -589,6 +589,13 @@ impl Server {
             facts: None,
             pr,
         })
+    }
+
+    /// Whether a PR is in the Landing view, anyone's in a queue among them.
+    fn is_landing(&mut self, id: &wire::PrId) -> bool {
+        let landing = self.landing_view(true).into_iter();
+        let mut items = landing.flat_map(|view| view.items);
+        items.any(|item| super::views::pr_about(&item).as_ref() == Some(id))
     }
 
     fn ticket_seen(&mut self, audience: Audience, id: &wire::TicketId) -> Result<Ticket, String> {

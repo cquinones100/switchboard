@@ -348,6 +348,8 @@ extension Core {
         public let state: CheckState
         /// None where nothing says which are.
         public let required: Bool?
+        /// How long it ran, once it has ended.
+        public let took: Millis?
     }
 
     public enum CheckState: String, Codable { case passed, failed, running }
@@ -547,8 +549,9 @@ extension Core {
     public enum ViewHolds: Codable, Equatable {
         case usage(Usage)
         case autopilot(AutopilotRun?)
+        case landing([LandingRepository])
 
-        private enum Name: String, CodingKey { case type, run }
+        private enum Name: String, CodingKey { case type, run, repositories }
 
         public init(from decoder: Decoder) throws {
             let of = try decoder.container(keyedBy: Name.self)
@@ -556,6 +559,8 @@ extension Core {
             case "usage": self = .usage(try Usage(from: decoder))
             case "autopilot":
                 self = .autopilot(try of.decodeIfPresent(AutopilotRun.self, forKey: .run))
+            case "landing":
+                self = .landing(try of.decode([LandingRepository].self, forKey: .repositories))
             default:
                 throw DecodingError.dataCorruptedError(
                     forKey: .type, in: of, debugDescription: "holds no such thing")
@@ -570,8 +575,58 @@ extension Core {
             case .autopilot(let run):
                 try of.encode("autopilot", forKey: .type)
                 try of.encodeIfPresent(run, forKey: .run)
+            case .landing(let repositories):
+                try of.encode("landing", forKey: .type)
+                try of.encode(repositories, forKey: .repositories)
             }
         }
+    }
+
+    /// What lands in a repository one way.
+    public struct LandingRepository: Codable, Equatable {
+        public let name: String
+        public let way: String
+        /// What stops it, and how its full tests went.
+        public let note: String?
+        public let trains: [Train]
+    }
+
+    /// PRs that land together, or that stand alike.
+    public struct Train: Codable, Equatable {
+        public let name: String
+        public let state: ItemState
+        public let checks: CheckCounts?
+        /// When its CI started, or it merged.
+        public let since: Millis?
+        /// The train it is built on top of.
+        public let on: String?
+        public let items: [LandingItem]
+    }
+
+    public struct LandingItem: Codable, Equatable {
+        public let item: ItemId
+        public let title: String
+        public let number: Int?
+        public let place: Int?
+        public let tab: TabId?
+        public let author: String?
+        public let waitsOn: String
+        public let stands: String
+        public let says: String
+        public let steps: [LandingStep]
+    }
+
+    public struct LandingStep: Codable, Equatable {
+        public let name: String
+        public let state: StepState
+        public let line: String
+        public let at: Millis?
+    }
+
+    public enum StepState: String, Codable {
+        case done, now, failed
+        case needsYou = "needs_you"
+        case toCome = "to_come"
     }
 
     public struct Usage: Codable, Equatable {
