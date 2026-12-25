@@ -2790,6 +2790,7 @@ impl Server {
         MenuFacts {
             tabs: self.sidebar_all_tabs(),
             has_claude: util::which("claude").is_some(),
+            repos: Default::default(),
         }
     }
 
@@ -2801,10 +2802,12 @@ impl Server {
         shown: &[Item],
     ) -> Vec<Choice> {
         let repos_of = |p: &Path| {
-            crate::sources::repo::remotes_of(p)
-                .all()
-                .map(|r| r.to_string())
-                .collect()
+            let read = || {
+                let remotes = crate::sources::repo::remotes_of(p);
+                remotes.all().map(|r| r.to_string()).collect()
+            };
+            let mut known = facts.repos.borrow_mut();
+            known.entry(p.to_path_buf()).or_insert_with(read).clone()
         };
         let suggestions: Vec<(String, Vec<crate::usage::habits::Choice>)> = self
             .part::<crate::usage::Usage>()

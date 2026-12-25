@@ -2779,7 +2779,10 @@ fn a_keys_echo_keeps_to_its_budget_while_what_the_app_follows_changes() {
         let until = common::deadline(Duration::from_secs(60));
         while follower.wire.next(until).is_some() {}
     });
-    app.type_text("cat\n");
+    // The shell's own editing, which echoes nothing while a program starts, is
+    // over once it has run something.
+    app.type_text("echo rea''dy; cat\n");
+    app.wait_text("ready");
     let pane = app.pane.unwrap();
     let until = common::deadline(Duration::from_secs(20));
     let tab = app.tab.unwrap().to_string();
