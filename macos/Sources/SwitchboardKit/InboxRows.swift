@@ -68,10 +68,12 @@ extension Core {
 }
 
 extension Core.WholeTicket {
-    /// Whether its last read failed, or it was read before this comment on it.
+    /// Whether it hasn't been read, its last read failed, or it was read
+    /// before this comment on it.
     public func isBehind(_ comment: String?) -> Bool {
         if ticket.read.failed != nil { return true }
-        guard let comment, let comments = about?.comments else { return false }
+        guard let comments = about?.comments else { return true }
+        guard let comment else { return false }
         return !comments.contains { $0.id == comment || $0.replies.contains { $0.id == comment } }
     }
 }

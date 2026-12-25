@@ -114,6 +114,7 @@ impl Shown {
             reads: self.reads.clone(),
             tx: ctx.to::<Shown>(),
             why,
+            is_paused: false,
         }
     }
 
@@ -203,9 +204,15 @@ pub(crate) struct Reader {
     reads: std::sync::Arc<std::sync::Mutex<tab_reads::Reads>>,
     tx: To<Shown>,
     why: Why,
+    is_paused: bool,
 }
 
 impl Reader {
+    /// Reads nothing again while this is so, giving what was last read.
+    pub(crate) fn paused(self, is_paused: bool) -> Reader {
+        Reader { is_paused, ..self }
+    }
+
     /// `doc` read again in the background when it is due and its service
     /// is on, its answer kept in `file`, its view's cache file, and the
     /// parts told once it answers (`ShownEvent::Read`); what the view
@@ -216,6 +223,7 @@ impl Reader {
         let runs = tokio::runtime::Handle::try_current().is_ok();
         if refused.is_none()
             && runs
+            && !self.is_paused
             && reads.start(file, self.why != Why::Shown, std::time::Instant::now())
         {
             let is_news = self.why != Why::Learned;
