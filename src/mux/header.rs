@@ -24,7 +24,9 @@
 //! (M-c Claude, M-d its diff, M-v its PR, M-i its ticket, M-e its note), the
 //! one it shows now highlighted, then M-h for the tab's history (src/history),
 //! lit while it is up, then M-m for its behavior map while it has one
-//! (src/behavior_map, board 226), lit while it is open, then M-k for the
+//! (src/behavior_map, board 226), lit while it is open, then M-g for the
+//! pictures it showed (src/ui/serve/looks.rs, board 272) while Settings'
+//! `tab_looks` is on, lit while they are in the side panel, then M-k for the
 //! tab's newest artifact in the browser view (src/browser) while that view
 //! is on, lit while the tab's browser view is open, and at the row's right end the ⌘ Commands
 //! button, lit while the palette is open, which
@@ -157,6 +159,8 @@ pub enum Button {
     History,
     /// M-m, the tab's behavior map (src/behavior_map).
     Map,
+    /// M-g, the pictures the tab showed (src/ui/serve/looks.rs).
+    Pictures,
     /// M-k, the tab's newest artifact in the browser view (src/browser).
     Artifact,
     Commands,
@@ -179,6 +183,7 @@ impl Button {
             Button::Show(shown) => shown.action(),
             Button::History => Action::History,
             Button::Map => Action::part(crate::views::commands::BEHAVIOR_MAP_TOGGLE),
+            Button::Pictures => Action::ChoosePicture,
             // src/browser/serve.rs's ARTIFACTS, named here since the
             // browser view is a feature a build may leave out.
             Button::Artifact => Action::part("browse-artifacts"),
@@ -217,6 +222,9 @@ pub struct Header {
     /// M-m's key is shown (`Server::tab_map`), and lit while a behavior map
     /// is open in the tab.
     pub map: Option<bool>,
+    /// M-g's key is shown (the tab_looks setting), and lit while this client
+    /// shows the tab's pictures.
+    pub pictures: Option<bool>,
     /// M-k's key is shown (Settings' `browser_view` on), and lit while a
     /// browser view is open in the tab.
     pub artifact: Option<bool>,
@@ -268,6 +276,9 @@ const HISTORY: (&str, &str) = ("M-h", "History");
 
 /// The tab's behavior map's key and what it shows.
 const MAP: (&str, &str) = ("M-m", "Map");
+
+/// The tab's pictures' key and what it shows.
+const PICTURES: (&str, &str) = ("M-g", "Pictures");
 
 /// The tab's newest artifact's key and what it shows.
 const ARTIFACT: (&str, &str) = ("M-k", "Artifacts");
@@ -561,8 +572,10 @@ pub fn draw(
         .history
         .then_some((HISTORY, h.history_open, Button::History));
     let map = h.map.map(|open| (MAP, open, Button::Map));
+    let pictures = h.pictures.map(|up| (PICTURES, up, Button::Pictures));
     let artifact = h.artifact.map(|open| (ARTIFACT, open, Button::Artifact));
-    for ((key, label), open, button) in [history, map, artifact].into_iter().flatten() {
+    let keyed = [history, map, pictures, artifact];
+    for ((key, label), open, button) in keyed.into_iter().flatten() {
         let mut cap = kit::keycap(key, label, open, caps, &theme);
         if hover == Some(button) {
             cap[1].style = cap[1].style.add_modifier(Modifier::REVERSED);
@@ -631,6 +644,7 @@ mod tests {
             history: false,
             history_open: false,
             map: None,
+            pictures: None,
             artifact: None,
             viewing: None,
             context: None,
@@ -692,6 +706,40 @@ mod tests {
         assert!(!row.contains("M-m"), "{row}");
         assert!(at.is_none());
         assert_eq!(Button::Map.action(), Action::part("behavior-map-toggle"));
+    }
+
+    #[test]
+    fn the_pictures_key_comes_after_the_historys_and_the_maps_and_lights_while_they_are_up() {
+        let area = Rect::new(0, 0, 140, ROWS);
+        let drawn = |map: Option<bool>, pictures: Option<bool>| {
+            let mut buf = Buffer::empty(area);
+            let h = Header {
+                history: true,
+                map,
+                pictures,
+                artifact: Some(false),
+                ..header(Shown::Claude)
+            };
+            let keys = draw(&mut buf, area, &h, None, &Palette::DARK, false, false);
+            let at = keys
+                .iter()
+                .find(|(_, b)| *b == Button::Pictures)
+                .map(|k| k.0);
+            (text(&buf, 2), at.map(|r| buf[(r.x + 1, r.y)].bg))
+        };
+        let (row, down) = drawn(None, Some(false));
+        assert!(
+            row.contains("M-h  History   M-g  Pictures   M-k  Artifacts"),
+            "{row}"
+        );
+        let (row, _) = drawn(Some(false), Some(false));
+        assert!(row.contains("M-m  Map   M-g  Pictures"), "{row}");
+        let (_, up) = drawn(None, Some(true));
+        assert_ne!(up, down, "lit while the pictures are up");
+        let (row, at) = drawn(None, None);
+        assert!(!row.contains("M-g"), "{row}");
+        assert!(at.is_none());
+        assert_eq!(Button::Pictures.action(), Action::ChoosePicture);
     }
 
     #[test]
@@ -1194,6 +1242,7 @@ mod history_tests {
             history: true,
             history_open: true,
             map: None,
+            pictures: None,
             artifact: None,
             viewing: Some("viewing 1:41 PM, 51m ago".into()),
             context: None,
@@ -1233,6 +1282,7 @@ mod viewing_tests {
             history: true,
             history_open: true,
             map: None,
+            pictures: None,
             artifact: None,
             viewing: Some("viewing 1:41 PM, 51m ago".into()),
             context: None,

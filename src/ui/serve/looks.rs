@@ -1,16 +1,19 @@
-//! M-g, "Show this tab's pictures and move into them" (UX 2.0 boards 170
-//! and 221): the pictures beside the pane chosen or their keys given back,
+//! M-g, "Show this tab's pictures and move into them" (UX 2.0 boards 170,
+//! 221 and 272): the pictures beside the pane chosen or their keys given back,
 //! and the files `switchboard look` showed in a tab kept as its
 //! `@tab_looks` option (`pictures::keep`) and brought back once they have
-//! closed; and the copies the desktop's viewer opens, named after the tab
-//! (`open_titled`). A module of the overlays' `serve.rs`, whose private helpers
-//! (`look_spare`, `untrusted`, `pictures_took_keys`) it shares.
+//! closed, in place of what the side panel shows; and the copies the
+//! desktop's viewer opens, named after the tab (`open_titled`). A module
+//! of the overlays' `serve.rs`, whose private helpers (`look_spare`,
+//! `untrusted`, `pictures_took_keys`) it shares.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use super::*;
+use crate::mux::keys::Action;
+use crate::mux::server::Client;
 
 /// How long a copy opened in the desktop's viewer is kept.
 const KEEP_COPIES: Duration = Duration::from_secs(24 * 60 * 60);
@@ -29,6 +32,13 @@ pub(super) fn not_here(why: &str) -> String {
         return NO_ROOM.to_string();
     }
     format!("Can't show this tab's pictures: {why}.")
+}
+
+/// Whether a box is one about the tab drawn in the side panel (UX 2.0
+/// board 111), rather than in the middle of the screen.
+fn is_in_side_panel(layer: &Layer) -> bool {
+    let as_a_pane = |d: &draw::Drawn| d.header_end.is_some();
+    layer.about.is_some() && layer.overlay.drawn().is_some_and(as_a_pane)
 }
 
 /// Whether a frame to a native client holds a file.
@@ -158,31 +168,38 @@ fn remove_old_copies(dir: &Path, now: SystemTime) {
 
 impl Server {
     /// M-g, "Show this tab's pictures and move into them" (UX 2.0 boards
-    /// 170 and 221): pictures holding the keys give them back, as Esc does;
+    /// 170, 221 and 272): pictures holding the keys give them back, as Esc does;
     /// pictures up have the first chosen and take the keys, as a click on
     /// one does; with none up, the ones the tab kept come back
-    /// (`bring_back_looks`), while `tab_looks` is on.
+    /// (`bring_back_looks`), while `tab_looks` is on. A box about the tab in
+    /// the side panel has the keys, so they are never the pictures' to give
+    /// back, and it goes once the pictures show.
     pub fn choose_picture(&mut self, client: ClientId) {
+        let is_under_a_box = self
+            .clients
+            .get(&client)
+            .is_some_and(|c| c.overlays.main().iter().any(is_in_side_panel));
         // In the browser view, M-g gives the keys back as it does from the
         // pictures (src/browser).
         #[cfg(feature = "browser")]
-        if crate::browser::serve::give_keys_back(self, client) {
+        if !is_under_a_box && crate::browser::serve::give_keys_back(self, client) {
             return;
         }
-        let released = self.clients.get_mut(&client).is_some_and(|c| {
-            let mut any = false;
-            for p in c
-                .overlays
-                .of_mut(Window::Main)
-                .iter_mut()
-                .filter_map(|l| l.overlay.as_any_mut().downcast_mut::<Pictures>())
-                .filter(|p| p.chosen_file().is_some())
-            {
-                p.release();
-                any = true;
-            }
-            any
-        });
+        let released = !is_under_a_box
+            && self.clients.get_mut(&client).is_some_and(|c| {
+                let mut any = false;
+                for p in c
+                    .overlays
+                    .of_mut(Window::Main)
+                    .iter_mut()
+                    .filter_map(|l| l.overlay.as_any_mut().downcast_mut::<Pictures>())
+                    .filter(|p| p.chosen_file().is_some())
+                {
+                    p.release();
+                    any = true;
+                }
+                any
+            });
         if released {
             return self.overlays_changed(client);
         }
@@ -195,6 +212,7 @@ impl Server {
                 .any(Pictures::choose_first)
         });
         if chosen {
+            self.close_layers(client, is_in_side_panel);
             self.pictures_took_keys(client);
         } else if settings::is_on(settings::Key::TAB_LOOKS) {
             return self.bring_back_looks(client);
@@ -207,9 +225,92 @@ impl Server {
         self.overlays_changed(client);
     }
 
+    /// M-g pressed in a box about the tab that stands in the side panel,
+    /// which takes every other key: the pictures take its place. Whether it
+    /// was.
+    pub(super) fn pictures_take_boxs_place(&mut self, client: ClientId, input: &Input) -> bool {
+        let Input::Key(key) = input else {
+            return false;
+        };
+        let is_theirs = self.bindings.root.get(key) == Some(&Action::ChoosePicture)
+            && self.clients.get(&client).is_some_and(|c| {
+                !c.prefix && c.overlays.layers.last().is_some_and(is_in_side_panel)
+            });
+        if is_theirs {
+            self.choose_picture(client);
+        }
+        is_theirs
+    }
+
+    /// Whether M-g's key is in the tab's header, and lit while this client
+    /// shows the tab's pictures (src/mux/header.rs).
+    pub(crate) fn pictures_key(&self, c: &Client, tab: TabId) -> Option<bool> {
+        let is_up = |l: &Layer| pictures_of(l).is_some_and(|p| p.tab == tab && p.area.is_some());
+        settings::is_on(settings::Key::TAB_LOOKS).then(|| c.overlays.main().iter().any(is_up))
+    }
+
+    /// Whether a client shows `switchboard look`'s pictures beside the
+    /// tab's pane, on the columns a view opened there would take.
+    pub(crate) fn looks_beside(&self, tab: TabId) -> bool {
+        self.clients.values().any(|c| {
+            c.overlays
+                .main()
+                .iter()
+                .any(|l| pictures_of(l).is_some_and(|p| p.tab == tab))
+        })
+    }
+
+    /// Why the pictures a tab kept can't go in its side panel, once the views
+    /// there have given way to them; none when they can.
+    fn no_side_panel(&self, client: ClientId, tab: TabId, pdfs: bool) -> Option<&'static str> {
+        match self.look_spare(client, tab, None, pdfs) {
+            Spare::Gone(NO_SIDE_PANEL) if self.views_give_way(client, tab) => None,
+            Spare::Gone(why) => Some(why),
+            _ => None,
+        }
+    }
+
+    /// Whether what fills a tab's side panel is views, which close for the
+    /// pictures as for another view (`in_place::beside`), never a split of
+    /// yours.
+    fn views_give_way(&self, client: ClientId, tab: TabId) -> bool {
+        if self.is_native(client) {
+            let on = self.clients.get(&client);
+            return on.is_some_and(|c| c.has_view_beside(tab));
+        }
+        let spread = self
+            .session_of_tab(tab)
+            .zip(self.tabs.get(&tab))
+            .map(|(session, tab)| session.spread_for(tab));
+        spread.is_some_and(|s| s.height >= pictures::LEAST_HEIGHT) && self.beside(tab).is_some()
+    }
+
+    /// Closes what the side panel shows (a box about the tab, the views
+    /// there) for the pictures M-g brings back, and gives where they go;
+    /// closes nothing when they can't go there.
+    pub(super) fn take_side_panel_for_looks(
+        &mut self,
+        client: ClientId,
+        tab: TabId,
+        pdfs: bool,
+    ) -> Spare {
+        if let Some(why) = self.no_side_panel(client, tab, pdfs) {
+            return Spare::Gone(why);
+        }
+        self.close_layers(client, is_in_side_panel);
+        if self.is_native(client) {
+            self.clear_beside_in_the_app(client, tab);
+        } else {
+            self.clear_beside(tab);
+        }
+        self.look_spare(client, tab, None, pdfs)
+    }
+
     /// Shows again the pictures the tab in front kept (`@tab_looks`), read
-    /// off the server's task, a file no longer there left out; said when
-    /// none are kept or there is no room beside the pane.
+    /// off the server's task, a file no longer there left out, in place of
+    /// what the side panel shows (`take_side_panel_for_looks`), which stays
+    /// until there are some to show; said when none are kept or there is no
+    /// room beside the pane.
     fn bring_back_looks(&mut self, client: ClientId) {
         let Some(tab) = self
             .clients
@@ -223,7 +324,7 @@ impl Server {
             return self.say(Some(client), NONE_KEPT);
         }
         let has_pdf = kept.iter().any(|f| crate::mux::native::is_pdf(f));
-        if let Spare::Gone(why) = self.look_spare(client, tab, None, has_pdf) {
+        if let Some(why) = self.no_side_panel(client, tab, has_pdf) {
             return self.say(Some(client), &not_here(why));
         }
         let native = self.is_native(client);

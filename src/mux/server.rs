@@ -5037,6 +5037,7 @@ impl Server {
             (header.history_open, header.viewing) = self
                 .part::<crate::history::Histories>()
                 .shown(self, c.id, s.current);
+            header.pictures = self.pictures_key(c, s.current);
             // With the sidebar hidden, its buttons at the header's left end.
             if !self.sidebar_shown(&s.name) {
                 header.nav = Some(self.header_nav(s));
@@ -5145,6 +5146,7 @@ impl Server {
             history: crate::settings::is_on(settings::Key::TAB_HISTORY),
             history_open: false,
             map: self.tab_map(tab),
+            pictures: None,
             #[cfg(feature = "browser")]
             artifact: self.tab_artifact(tab),
             #[cfg(not(feature = "browser"))]
