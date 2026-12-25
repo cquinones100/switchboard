@@ -9,7 +9,7 @@ public struct OptionsMenu: Equatable {
             case action(Core.Offer, on: Core.Target)
             case goTo(Core.TabId)
             case nextNeedy, several, settings
-            /// Chooses today in Reminders' month.
+            /// Chooses today in Reminders' month or the Calendar.
             case today
             /// Opens one of the links of what is read beside the list.
             case link(URL)
@@ -22,6 +22,8 @@ public struct OptionsMenu: Equatable {
             case reopenOnly(MissionControl.ReopenKind?)
             /// Shows Reopen's merged worktrees, or folds them again.
             case foldMerged
+            /// Shows another day of the calendar.
+            case calendarDay(by: Int)
             /// Answers what a Claude asks, by an option's number.
             case answer(Core.PromptId, Int)
         }

@@ -796,6 +796,119 @@
             }
           },
           {
+            "id": "calendar",
+            "heading": "Day",
+            "title": "Calendar",
+            "line": "",
+            "needs_you": 0,
+            "state": "idle",
+            "groups": [],
+            "offers": [],
+            "standing": {
+              "type": "loaded"
+            },
+            "read_at": null,
+            "holds": {
+              "type": "calendar",
+              "today": "2026-11-06",
+              "days": [
+                {
+                  "date": "2026-11-06",
+                  "events": [
+                    {
+                      "item": "review",
+                      "title": "Design review",
+                      "detail": "3 – 4 PM",
+                      "all_day": false,
+                      "starts": 1794006000000,
+                      "ends": 1794009600000,
+                      "moved_from": 1794002400000,
+                      "you": "not_answered",
+                      "can_answer": true,
+                      "call": {
+                        "link": "https://meet.google.com/abc-defg-hij",
+                        "place": "Google Meet"
+                      },
+                      "link": "https://www.google.com/calendar/event?eid=abc",
+                      "organizer": "Ana",
+                      "attendees": [
+                        {
+                          "name": "Ana",
+                          "reply": "going",
+                          "organizes": true,
+                          "is_you": false
+                        },
+                        {
+                          "name": "Ben",
+                          "reply": "maybe",
+                          "organizes": false,
+                          "is_you": false
+                        },
+                        {
+                          "name": "Priya",
+                          "reply": "not_going",
+                          "organizes": false,
+                          "is_you": false
+                        },
+                        {
+                          "name": "Sam",
+                          "reply": "not_answered",
+                          "organizes": false,
+                          "is_you": true
+                        }
+                      ],
+                      "agenda": "Pick a sidebar.",
+                      "work": [
+                        {
+                          "id": "ABC-142",
+                          "title": "Fix the RSVP menu",
+                          "stands": "Todo",
+                          "state": "working"
+                        },
+                        {
+                          "id": null,
+                          "title": "Pick a sidebar",
+                          "stands": "Needs a choice",
+                          "state": "needs_you"
+                        }
+                      ]
+                    }
+                  ],
+                  "next": {
+                    "date": "2026-11-09",
+                    "passes_weekend": true
+                  },
+                  "wrong": null
+                },
+                {
+                  "date": "2026-11-09",
+                  "events": [
+                    {
+                      "item": "holiday",
+                      "title": "Holiday",
+                      "detail": "all day",
+                      "all_day": true,
+                      "starts": null,
+                      "ends": null,
+                      "moved_from": null,
+                      "you": "yours",
+                      "can_answer": false,
+                      "call": null,
+                      "link": null,
+                      "organizer": null,
+                      "attendees": [],
+                      "agenda": "",
+                      "work": []
+                    }
+                  ],
+                  "next": null,
+                  "wrong": "Out of date: Couldn't read the calendar feed."
+                }
+              ],
+              "beyond": "The calendar is read two weeks ahead and one back."
+            }
+          },
+          {
             "id": "autopilot",
             "heading": "Work",
             "title": "Autopilot",

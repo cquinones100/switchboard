@@ -284,7 +284,7 @@
     "key": "calendar_rsvp",
     "category": "Mission control: Calendar",
     "label": "RSVP from the Calendar",
-    "description": "Answer an invitation yes, maybe or no from its Enter menu in the Calendar view, through Claude's Google Calendar connector",
+    "description": "Answer an invitation yes, maybe or no from its Enter menu in the Calendar view, or with the buttons beside it in the macOS app, through Claude's Google Calendar connector",
     "default": true
   },
   {

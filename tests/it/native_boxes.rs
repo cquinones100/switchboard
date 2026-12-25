@@ -14,6 +14,7 @@ use crate::mission::{
 };
 use crate::native::NativeClient;
 use crate::tabs::git;
+use serde_json::json;
 use switchboard::mission::described::{Act, Entry, Mission};
 use switchboard::mux::native::wire::{FromNative, Looks, Shown, Viewing, What, Window};
 use switchboard_protocol::{frontend::Frontend, state::Part};
@@ -1506,4 +1507,52 @@ fn a_box_with_no_description_comes_alone_as_cells_at_the_apps_size() {
     native.wait("what is typed", |c| text(c).contains("words"));
     key(&mut native, "Escape");
     native.wait("it closed", |c| top(c, Window::Main).is_none());
+}
+
+#[test]
+fn todays_calendar_changes_are_seen_only_with_today_in_front() {
+    let server = TestServer::start_with_settings(r#"{"view_calendar": true}"#);
+    let now = jiff::Zoned::now();
+    let date = now.date();
+    let planned = |hour: u32| {
+        let event = json!({"title": "Planning", "start": format!("{date}T{hour}:00:00"),
+            "end": format!("{date}T{hour}:30:00"), "you": "going"});
+        let day = json!({"date": date.to_string(), "updated": now.timestamp().as_millisecond(),
+            "events": [event]});
+        std::fs::write(server.state.join("calendar.json"), day.to_string()).unwrap();
+    };
+    planned(15);
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    let seen_in = server.state.join("calendar-seen.json");
+    let showing = |day: Option<String>| {
+        FromNative::Viewing(Some(Viewing {
+            view: "calendar".into(),
+            item: None,
+            filter: None,
+            others: Vec::new(),
+            day,
+        }))
+    };
+    // The first look at a day is the server's own, which says nothing.
+    let until = common::deadline(Duration::from_secs(15));
+    while !seen_in.exists() {
+        assert!(Instant::now() < until, "the day never read");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let seen = || std::fs::read_to_string(&seen_in).unwrap();
+    let before = seen();
+    planned(16);
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
+    app.item("notifications", "Planning");
+    let tomorrow = Some(date.tomorrow().unwrap().to_string());
+    native.send(showing(tomorrow.clone()));
+    native.send(FromNative::Viewing(None));
+    native.settle();
+    assert_eq!(seen(), before, "today was never on screen");
+    // From today to another day, with nothing chosen in either.
+    native.send(showing(None));
+    native.send(showing(tomorrow));
+    native.settle();
+    assert_ne!(seen(), before);
 }

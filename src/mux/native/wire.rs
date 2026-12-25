@@ -105,8 +105,8 @@ pub struct Viewing {
     pub filter: Option<String>,
     /// The views shown beside it, with several at once.
     pub others: Vec<String>,
-    /// The day chosen in the Reminders view's month (`2026-11-10`), none for
-    /// today.
+    /// The day chosen in the Reminders view's month, or the one Calendar shows
+    /// (`2026-11-10`), none for today.
     #[serde(default)]
     pub day: Option<String>,
 }

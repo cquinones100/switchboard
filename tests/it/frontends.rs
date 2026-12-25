@@ -1722,6 +1722,69 @@ fn offered(app: &mut TestFrontend, on: &Target) -> Vec<Offer> {
 }
 
 #[test]
+fn the_calendar_holds_its_day_and_each_event_has_its_menu() {
+    use switchboard_protocol::state::{EventReply, View, ViewHolds};
+    let mut server = started();
+    let now = jiff::Zoned::now();
+    let date = now.date().to_string();
+    let event = json!({"title": "Design review", "start": format!("{date}T15:00:00"),
+        "end": format!("{date}T16:00:00"), "you": "going", "organizer": "Ana",
+        "join": "https://meet.google.com/x", "link": "https://calendar.example/1",
+        "attendees": [{"name": "Ana", "reply": "going"}]});
+    let day = json!({"date": date, "updated": now.timestamp().as_millisecond(), "events": [event]});
+    std::fs::write(server.state.join("calendar.json"), day.to_string()).unwrap();
+    // The server reads it as it starts.
+    server.restart();
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
+    let days = |views: &[View]| {
+        let mut views = views.iter();
+        views.find_map(|v| match &v.holds {
+            Some(ViewHolds::Calendar(held)) if !held.days[0].events.is_empty() => {
+                Some(held.clone())
+            }
+            _ => None,
+        })
+    };
+    let held = app.wait("the calendar's days", |m| match m {
+        ServerMessage::State { parts, .. } => parts.iter().find_map(|p| match p {
+            Holds::Views { views } => days(views),
+            _ => None,
+        }),
+        ServerMessage::Changed { to, .. } => match &**to {
+            Change::View { view } => days(std::slice::from_ref(view)),
+            _ => None,
+        },
+        _ => None,
+    });
+    assert_eq!((held.today.as_str(), held.days.len()), (&*date, 1));
+    assert!(held.beyond.starts_with("Only today is saved"));
+    let event = &held.days[0].events[0];
+    assert_eq!(
+        (&*event.title, event.you),
+        ("Design review", EventReply::Going)
+    );
+    assert!(event.attendees[0].organizes);
+
+    let on = Target::Item {
+        view: ViewId("calendar".into()),
+        item: event.item.clone(),
+    };
+    let offers = offered(&mut app, &on);
+    let links = offers.iter().filter(|o| o.action == "open-link");
+    let links: Vec<&str> = links.map(|o| &*o.choices["link"][0].value).collect();
+    assert_eq!(
+        links,
+        [
+            event.call.as_ref().unwrap().link.as_str(),
+            event.link.as_deref().unwrap()
+        ],
+        "the pane's buttons run these"
+    );
+}
+
+#[test]
 fn an_on_off_setting_offers_both() {
     let server = started();
     let mut app = TestFrontend::connect(&server, Frontend::Mac, &[]);

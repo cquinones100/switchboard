@@ -24,7 +24,7 @@
 //! setting on; only an event from the feed, which has its Google ID.
 
 use crate::settings::Key;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -38,6 +38,9 @@ use crate::{connector, net, platform, settings, util};
 
 pub const FEED_POLL_MS: i64 = 5 * 60_000;
 pub const FEED_DOWN_MS: i64 = 15 * 60_000;
+/// How long the feed may take to have an answer given from here; after it,
+/// what the feed says is so.
+const ANSWER_LATE_MS: i64 = 60 * 60_000;
 pub const STALE_MS: i64 = 45 * 60_000;
 /// The secret the feed's address is stored under.
 pub const SECRET: &str = "google-calendar-ical";
@@ -69,7 +72,8 @@ pub struct CalEvent {
     pub start: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<String>,
-    /// "going", "yours", "maybe" or "not answered".
+    /// "going", "yours", "maybe" or "not answered", or "declined" until the
+    /// feed has your answer and drops it.
     #[serde(default = "not_answered")]
     pub you: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -112,6 +116,28 @@ pub struct Attendee {
     pub reply: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub address: String,
+    /// Whether they are the calendar's owner, and whether they organized
+    /// it, as the feed says.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_you: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub organizes: bool,
+}
+
+impl CalEvent {
+    /// Kept only while the feed, which leaves out what you declined, is late
+    /// to have the answer.
+    fn declined(&self) -> bool {
+        self.you == "declined"
+    }
+
+    fn reply_with(&mut self, answer: Rsvp) {
+        let (you, yours) = answer.reply();
+        self.you = you.into();
+        for person in self.attendees.iter_mut().filter(|a| a.is_you) {
+            person.reply = yours.into();
+        }
+    }
 }
 
 fn not_answered() -> String {
@@ -236,6 +262,23 @@ pub struct Feed {
     failures: u32,
     failed_at: i64,
     lost: bool,
+    /// The invitations answered from here, by the event's ID, that the feed
+    /// may still give as they were, since Google is slow to change it.
+    pub answered: Answers,
+}
+
+pub type Answers = HashMap<String, Answered>;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Answered {
+    given: Rsvp,
+    /// The event with that answer.
+    event: CalEvent,
+    /// The replies it had before, each of which the feed may still give.
+    before: Vec<String>,
+    /// The days it is on.
+    days: Vec<String>,
+    at: i64,
 }
 
 /// How a look at the feed went.
@@ -299,8 +342,78 @@ impl Feed {
                 self.failures = 0;
                 self.lost = false;
                 self.fetched_at = now;
+                self.keep_answers(now);
             }
         }
+    }
+
+    /// An invitation the connector has just answered, at `now`: said so at
+    /// once, until the feed has had the time to.
+    pub fn answered(&mut self, event: &CalEvent, answer: Rsvp, now: i64) {
+        let Some(id) = event.id.clone() else {
+            return;
+        };
+        // Declined, it may have left the days since: its record has them still.
+        let had = self.answered.remove(&id);
+        let (mut before, mut days) = had
+            .map(|a| ([a.before, vec![a.event.you]].concat(), a.days))
+            .unwrap_or_default();
+        before.push(event.you.clone());
+        let mut event = event.clone();
+        event.reply_with(answer);
+        for (date, day) in &self.days {
+            if !days.contains(date) && day.events.iter().any(|e| e.id == event.id) {
+                days.push(date.clone());
+            }
+        }
+        let answered = Answered {
+            given: answer,
+            event,
+            before,
+            days,
+            at: now,
+        };
+        self.answered.insert(id, answered);
+        self.keep_answers(now);
+    }
+
+    /// Puts the answers given into the days just read, where the feed is late
+    /// to have them.
+    fn keep_answers(&mut self, now: i64) {
+        let mut answered = std::mem::take(&mut self.answered);
+        answered.retain(|_, a| now - a.at < ANSWER_LATE_MS);
+        let mut found = HashSet::new();
+        self.each_event(|e| {
+            let Some(id) = e.id.clone() else { return };
+            let Some(Answered { given, before, .. }) = answered.get(&id) else {
+                return;
+            };
+            if before.contains(&e.you) {
+                e.reply_with(*given);
+            } else if e.you != given.reply().0 {
+                // Answered elsewhere since.
+                answered.remove(&id);
+            }
+            found.insert(id);
+        });
+        // The feed's days leave out what you declined, so one declined and then
+        // accepted is missing until the feed has the second answer.
+        for (id, a) in &answered {
+            let is_late = !a.event.declined() && a.before.iter().any(|b| b == "declined");
+            if is_late && !found.contains(id) {
+                let today = self.day.iter_mut();
+                let days = today.chain(self.days.values_mut());
+                for day in days.filter(|day| a.days.contains(&day.date)) {
+                    day.events.push(a.event.clone());
+                }
+            }
+        }
+        self.answered = answered;
+    }
+
+    fn each_event(&mut self, mut change: impl FnMut(&mut CalEvent)) {
+        let days = self.day.iter_mut().chain(self.days.values_mut());
+        days.flat_map(|day| &mut day.events).for_each(&mut change);
     }
 }
 
@@ -509,18 +622,23 @@ pub fn calendar_view(look: &Look) -> ViewData {
     view
 }
 
+/// Why a day the feed wasn't read for can't be shown.
+pub fn no_such_day(feed: &Feed) -> String {
+    if feed.days.is_empty() {
+        format!(
+            "Only today is saved: the calendar feed reads the other days (switchboard platform secret-set {SECRET})."
+        )
+    } else {
+        "The calendar is read two weeks ahead and one back.".into()
+    }
+}
+
 /// Another day than today in the Calendar view (`date`, YYYY-MM-DD), from
 /// the days the feed was read for; `Err` says why there is none: only
 /// today is saved without the feed, and it is read only so far around today.
 pub fn other_day_view(feed: &Feed, date: &str, now: &Zoned) -> Result<ViewData, String> {
     let Some(day) = feed.days.get(date) else {
-        return Err(if feed.days.is_empty() {
-            format!(
-                "Only today is saved: the calendar feed reads the other days (switchboard platform secret-set {SECRET})."
-            )
-        } else {
-            "The calendar is read two weeks ahead and one back.".into()
-        });
+        return Err(no_such_day(feed));
     };
     // A feed failing since it read these days says so, as today's does.
     let error = feed.error.as_ref().map(|e| {
@@ -609,7 +727,7 @@ fn day_items(day: &SavedDay, now: &Zoned, moves: &HashMap<String, String>) -> Ve
                     (false, Some(s), Some(t)) => range(s, t, tz),
                     _ => String::new(),
                 })
-                .state(if over {
+                .state(if over || e.declined() {
                     State::Idle
                 } else if e.going() {
                     State::Active
@@ -638,8 +756,8 @@ pub fn keeps_calendar(name: &str, runs_claude: bool, loop_prompt: Option<&str>) 
 
 // ── The next meeting ────────────────────────────────────────────────────────
 
-/// The meeting about to start, or just started, not dismissed: from five
-/// minutes before it until ten after, and not once it has ended.
+/// The meeting about to start, or just started, not dismissed or declined:
+/// from five minutes before it until ten after, and not once it has ended.
 pub fn next_meeting<'a>(
     day: Option<&'a SavedDay>,
     gone: &[String],
@@ -650,7 +768,7 @@ pub fn next_meeting<'a>(
     let mut soon: Vec<(&CalEvent, i64)> = day?
         .events
         .iter()
-        .filter(|e| !e.all_day && !meeting_gone(e, gone, tz))
+        .filter(|e| !e.all_day && !e.declined() && !meeting_gone(e, gone, tz))
         .filter_map(|e| {
             let start = e.starts(tz)?.as_millisecond();
             let end = e.ends(tz)?.as_millisecond();
@@ -782,7 +900,7 @@ pub fn meeting_notice(e: &CalEvent, now: &Zoned) -> Item {
 // ── RSVP ────────────────────────────────────────────────────────────────────
 
 /// An answer to an invitation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Rsvp {
     Yes,
     Maybe,
@@ -796,6 +914,16 @@ impl Rsvp {
             Rsvp::Yes => "accepted",
             Rsvp::Maybe => "tentative",
             Rsvp::No => "declined",
+        }
+    }
+
+    /// Your reply as an event has it once the answer is given (`CalEvent::you`),
+    /// and as your row among its attendees does.
+    fn reply(self) -> (&'static str, &'static str) {
+        match self {
+            Rsvp::Yes => ("going", "going"),
+            Rsvp::Maybe => ("maybe", "maybe"),
+            Rsvp::No => ("declined", "not going"),
         }
     }
 
@@ -829,6 +957,7 @@ pub fn rsvp_choices(e: &CalEvent) -> Vec<Rsvp> {
         .filter(|r| match e.you.as_str() {
             "going" => *r != Rsvp::Yes,
             "maybe" => *r != Rsvp::Maybe,
+            "declined" => *r != Rsvp::No,
             _ => true,
         })
         .collect()
@@ -836,9 +965,9 @@ pub fn rsvp_choices(e: &CalEvent) -> Vec<Rsvp> {
 
 /// Answers an invitation through Claude's Google Calendar connector; gives
 /// what to say: that it was answered, or why it couldn't be.
-pub async fn rsvp(e: &CalEvent, answer: Rsvp) -> String {
+pub async fn rsvp(e: &CalEvent, answer: Rsvp) -> Result<String, String> {
     let Some(id) = &e.id else {
-        return "Couldn't answer it: it has no Google Calendar ID.".into();
+        return Err("Couldn't answer it: it has no Google Calendar ID.".into());
     };
     let input = json!({
         "eventId": id,
@@ -852,8 +981,8 @@ pub async fn rsvp(e: &CalEvent, answer: Rsvp) -> String {
     )
     .await
     {
-        Ok(_) => format!("Answered {}: {}.", answer.words(), e.title),
-        Err(err) => format!("Couldn't answer it: {}", err.message),
+        Ok(_) => Ok(format!("Answered {}: {}.", answer.words(), e.title)),
+        Err(err) => Err(format!("Couldn't answer it: {}", err.message)),
     }
 }
 
@@ -952,6 +1081,128 @@ mod tests {
         assert_eq!(clock(at(9, 5), &ny()), "9:05 AM");
         assert_eq!(range(at(13, 0), at(14, 30), &ny()), "1 – 2:30 PM");
         assert_eq!(range(at(11, 0), at(13, 0), &ny()), "11 AM – 1 PM");
+    }
+
+    #[test]
+    fn an_answer_stands_while_the_feed_is_late_to_have_it() {
+        let read = |you: &str| {
+            let event = CalEvent {
+                title: "Review".into(),
+                id: Some("review".into()),
+                you: you.into(),
+                attendees: vec![Attendee {
+                    reply: you.into(),
+                    is_you: true,
+                    ..Attendee::default()
+                }],
+                ..CalEvent::default()
+            };
+            let day = SavedDay {
+                date: "2026-11-02".into(),
+                updated: 1,
+                source: Some("ical".into()),
+                // As the feed's days leave out what you declined.
+                events: Vec::from_iter((you != "declined").then_some(event)),
+            };
+            Fetched::Day(day.clone(), BTreeMap::from([(day.date.clone(), day)]))
+        };
+        let event = |feed: &Feed| feed.days["2026-11-02"].events[0].clone();
+        let after = |first: &str, answers: &[Rsvp]| {
+            let mut feed = Feed::default();
+            feed.take(read(first), 1);
+            for answer in answers {
+                feed.answered(&event(&feed), *answer, 1);
+            }
+            feed
+        };
+
+        let mut feed = after("not answered", &[Rsvp::Maybe, Rsvp::Yes]);
+        assert_eq!(event(&feed).you, "going");
+        assert_eq!(feed.day.as_ref().unwrap().events[0].you, "going");
+        assert_eq!(event(&feed).attendees[0].reply, "going");
+        // The build a restart goes on in knows it too.
+        let mut next = Feed {
+            answered: feed.answered.clone(),
+            ..Feed::default()
+        };
+        next.take(read("not answered"), 2);
+        assert_eq!(event(&next).you, "going");
+        for late in ["not answered", "maybe", "going", "maybe"] {
+            feed.take(read(late), 3);
+            assert_eq!(event(&feed).you, "going", "with the feed at {late}");
+        }
+        feed.take(read("not answered"), 1 + ANSWER_LATE_MS);
+        assert_eq!(event(&feed).you, "not answered", "late no longer");
+
+        let mut back = after("going", &[Rsvp::Maybe, Rsvp::Yes]);
+        for late in ["going", "maybe"] {
+            back.take(read(late), 2);
+            assert_eq!(event(&back).you, "going", "with the feed at {late}");
+        }
+
+        let mut undone = after("not answered", &[Rsvp::No, Rsvp::Yes]);
+        undone.take(read("declined"), 2);
+        assert_eq!(event(&undone).you, "going", "left out of the feed's day");
+        assert_eq!(undone.day.as_ref().unwrap().events.len(), 1);
+
+        let mut between = after("not answered", &[Rsvp::No]);
+        let declined = event(&between);
+        between.take(read("declined"), 2);
+        between.answered(&declined, Rsvp::Yes, 3);
+        assert_eq!(event(&between).you, "going", "back as it is accepted");
+        between.take(read("declined"), 4);
+        assert_eq!(event(&between).you, "going", "and through a late read");
+
+        // Two at once, from a terminal and the app: the last to end is so.
+        let mut both = after("not answered", &[]);
+        let asked = event(&both);
+        both.answered(&asked, Rsvp::Yes, 1);
+        both.answered(&asked, Rsvp::Maybe, 2);
+        assert_eq!(event(&both).you, "maybe");
+
+        // What the feed says of the others is so at once.
+        let mut others = after("not answered", &[Rsvp::Yes]);
+        let Fetched::Day(mut day, _) = read("not answered") else {
+            unreachable!()
+        };
+        day.events[0].attendees.push(Attendee {
+            name: "Ana Ruiz".into(),
+            reply: "maybe".into(),
+            ..Attendee::default()
+        });
+        let days = BTreeMap::from([(day.date.clone(), day.clone())]);
+        others.take(Fetched::Day(day, days), 2);
+        let replies = event(&others).attendees;
+        let replies: Vec<&str> = replies.iter().map(|a| a.reply.as_str()).collect();
+        assert_eq!(replies, ["going", "maybe"]);
+
+        let mut elsewhere = after("not answered", &[Rsvp::Yes]);
+        elsewhere.take(read("maybe"), 2);
+        assert_eq!(event(&elsewhere).you, "maybe", "answered in Google since");
+        elsewhere.take(read("not answered"), 3);
+        assert_eq!(event(&elsewhere).you, "not answered", "no longer held");
+    }
+
+    #[test]
+    fn a_meeting_just_declined_isnt_the_next_one_and_needs_nothing() {
+        let now = at(14, 56).to_zoned(ny());
+        let mut day = SavedDay {
+            date: "2026-11-02".into(),
+            updated: 1,
+            source: Some("ical".into()),
+            events: vec![CalEvent {
+                title: "Review".into(),
+                start: Some(at(15, 0).to_string()),
+                end: Some(at(16, 0).to_string()),
+                you: "not answered".into(),
+                ..CalEvent::default()
+            }],
+        };
+        assert!(next_meeting(Some(&day), &[], &now).is_some());
+        day.events[0].reply_with(Rsvp::No);
+        assert_eq!(next_meeting(Some(&day), &[], &now), None);
+        let items = day_items(&day, &now, &HashMap::new());
+        assert_eq!(items[0].state, State::Idle, "nor one that needs you");
     }
 
     #[test]

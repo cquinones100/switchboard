@@ -43,6 +43,7 @@
 
 mod actions;
 mod asks;
+mod calendar;
 mod ci;
 mod conversation;
 mod echo;

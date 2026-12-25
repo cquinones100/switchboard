@@ -29,7 +29,7 @@ use std::path::PathBuf;
 use jiff::Zoned;
 use serde_json::Value;
 
-use super::calendar::{self, CalEvent, Feed, Fetched, SavedDay};
+use super::calendar::{self, CalEvent, Feed, Fetched, Rsvp, SavedDay};
 use super::{
     Claude, ClaudeAsk, Dirs, changes, log, new_notes, slack, slack_api, slack_live, slack_look,
     slack_thread, slack_user, standup,
@@ -38,6 +38,7 @@ use crate::connector::Connection;
 use crate::items::{Item, ViewData};
 use crate::mux::part::{Ctx, CtxExt, Part};
 use crate::mux::server::{ClientId, Event};
+use crate::mux::upgrade::Handover;
 use crate::sidebar::serve::Notices;
 use crate::{connector, settings, util};
 
@@ -281,6 +282,14 @@ impl Part for Day {
             self.event(ctx, *event);
         }
     }
+
+    fn hand_over(&self, handover: &mut Handover) {
+        handover.invitations = self.feed.answered.clone();
+    }
+
+    fn take_up(&mut self, _: &mut dyn Ctx, handover: &Handover) {
+        self.feed.answered = handover.invitations.clone();
+    }
 }
 
 impl Day {
@@ -290,9 +299,7 @@ impl Day {
         let saved = self.saved.read(&dirs.state).cloned();
         calendar::read_day(&self.feed, saved.as_ref(), &util::ymd(now))
     }
-}
 
-impl Day {
     /// The day's part of the tick: start what is due, then work out the
     /// views and notifications again.
     fn tick(&mut self, ctx: &mut dyn Ctx) {
@@ -679,10 +686,14 @@ impl Day {
         self.views(ctx, &dirs, &now);
     }
 
-    /// The calendar feed read again, after something changed it (an
-    /// invitation answered from mission control's menu).
-    pub fn calendar_reread(&mut self, ctx: &mut dyn Ctx) {
+    /// An invitation answered from mission control: the event has the answer at
+    /// once, none for one that failed, and the feed is read again.
+    pub fn invitation_answered(&mut self, ctx: &mut dyn Ctx, given: Option<(&CalEvent, Rsvp)>) {
+        if let Some((event, answer)) = given {
+            self.feed.answered(event, answer, util::now_ms());
+        }
         self.read_feed(ctx);
+        self.views(ctx, &Dirs::here(), &util::local_now());
     }
 
     /// Going to the Slack view asks for a look now, when the last is over a
@@ -1784,8 +1795,7 @@ impl Day {
         }
         let on = settings::is_on(Key::SIDEBAR_NOTIFICATIONS);
         let day = calendar::read_day(&self.feed, saved.as_ref(), &today);
-        // The meeting about to start, or just started, not one declined
-        // (those aren't kept).
+        // The meeting about to start, or just started, not one declined.
         let meeting = if on && settings::is_on(Key::NEXT_MEETING) {
             let gone = calendar::dismissed_meetings(&dirs.state);
             calendar::next_meeting(day.as_ref(), &gone, now)

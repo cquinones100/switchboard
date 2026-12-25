@@ -153,7 +153,12 @@ impl Server {
     /// chosen row's place: for the commands that read the view in front.
     pub(crate) fn own_view_shown(&mut self, id: ClientId) -> Option<(View, Option<usize>)> {
         let now = self.own_views(id)?.viewing.clone()?;
-        let shown = self.view_now(&now.view)?;
+        let mut shown = self.view_now(&now.view)?;
+        if shown.id == calendar_view::ID
+            && let Some(other) = now.day.and_then(|day| calendar_view::on_day(self, &day))
+        {
+            shown.data = other;
+        }
         let view = self.as_filtered(id, &shown);
         let mut items = view.data.items.iter();
         let chosen = items.position(|i| Some(history::own_id(i)) == now.item);
@@ -216,15 +221,30 @@ impl Server {
         for id in ids {
             self.slack_shown(id);
         }
+        self.own_calendar_notes();
+    }
+
+    /// Has the notes read for the event chosen in the Calendar view of a
+    /// client that draws its own.
+    pub(crate) fn own_calendar_notes(&mut self) {
+        let natives = self.clients.values().filter_map(|c| c.native.as_ref());
+        let viewing = natives.filter_map(|n| n.own_views.viewing.as_ref());
+        let calendars = viewing.filter(|v| v.view == calendar_view::ID.key());
+        let chosen: Vec<String> = calendars.filter_map(|v| v.item.clone()).collect();
+        for item in chosen {
+            calendar_view::chosen_in_the_app(self, &item);
+        }
     }
 
     /// What a client showed is seen once it shows something else: Slack's
     /// messages as the view is left, and the Calendar whole, as a key moves
     /// in it or leaves it.
     fn left_own_views(&mut self, id: ClientId, was: &Viewing, now: Option<&Viewing>) {
-        let is_whole = was.others.is_empty() && was.filter.is_none();
+        // Another day than today says nothing of today's changes.
+        let is_whole = was.others.is_empty() && was.filter.is_none() && was.day.is_none();
         let has_left = now.is_none_or(|now| now.view != was.view);
-        let used = has_left || was.item.is_some();
+        let has_moved = now.is_some_and(|now| now.day != was.day);
+        let used = has_left || has_moved || was.item.is_some();
         if was.view == calendar_view::ID.key() && is_whole && used {
             calendar_view::looked_at(self);
         }
@@ -332,6 +352,7 @@ impl Server {
             self.part_mut::<crate::usage::Usage>().count_view(title);
         }
         self.slack_shown(id);
+        self.own_calendar_notes();
         let place = now.map(|now| {
             let (item, occurrence) = now.item.as_deref().map(history::item_of).unzip();
             let left = Left {

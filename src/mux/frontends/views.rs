@@ -711,7 +711,7 @@ impl Server {
         let goes_to = self.goes_to(audience);
         let mut views: Vec<is::View> = shown
             .iter()
-            .map(|view| self.view_as_seen(audience, view, &goes_to))
+            .map(|view| self.view_as_seen(audience, view, &shown, &goes_to))
             .collect();
         // One a new build has yet to read stays as the last build had it.
         if let Some(Holds::Views { views: was }) = self
@@ -733,6 +733,7 @@ impl Server {
         &mut self,
         audience: Audience,
         view: &View,
+        shown: &[View],
         goes_to: &dyn Fn(TabId) -> Option<String>,
     ) -> is::View {
         let holds = if view.id == crate::usage::usage_view::ID {
@@ -749,6 +750,8 @@ impl Server {
             })
         } else if view.id == crate::usage::resources_view::ID {
             Some(resources::holds(&view.data.head))
+        } else if view.id == crate::day::calendar_view::ID {
+            self.calendar_held(view, shown).map(is::ViewHolds::Calendar)
         } else {
             None
         };

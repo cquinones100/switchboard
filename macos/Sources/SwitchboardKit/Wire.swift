@@ -295,7 +295,8 @@ public struct Viewing: Codable, Equatable {
     public let filter: String?
     /// The views shown beside it, with several at once.
     public let others: [Core.ViewId]
-    /// The day chosen in Reminders' month (`2026-11-10`), none for today.
+    /// The day chosen in Reminders' month, or the one Calendar shows
+    /// (`2026-11-10`), none for today.
     public let day: String?
 
     public init(

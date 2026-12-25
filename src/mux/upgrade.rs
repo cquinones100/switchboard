@@ -218,6 +218,10 @@ pub struct Handover {
     /// The frontends that speak the core protocol (src/mux/frontends).
     #[serde(default)]
     pub frontends: super::frontends::Handed,
+    /// The invitations answered that the calendar's feed may still give as
+    /// they were (src/day/calendar.rs).
+    #[serde(default)]
+    pub invitations: crate::day::calendar::Answers,
 }
 
 impl Handover {
@@ -1091,6 +1095,7 @@ pub(super) async fn hand_over(server: &mut Server, lp: &mut Loop<'_>) {
         coordinator_state: Default::default(),
         phone_looks: Vec::new(),
         behind: Vec::new(),
+        invitations: Default::default(),
         frontends: server.frontends_hand_over(&frontends),
         clients: held
             .iter()
@@ -1637,6 +1642,7 @@ mod tests {
             #[cfg(feature = "coordinator")]
             coordinator_state: Default::default(),
             behind: vec![2],
+            invitations: Default::default(),
             frontends: Default::default(),
             phone_looks: vec![(
                 PaneId(4),

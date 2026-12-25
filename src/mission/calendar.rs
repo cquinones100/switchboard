@@ -483,7 +483,7 @@ fn short_clock(minutes: f64) -> String {
 
 /// Where a call is held, from its link: `Google Meet`, `Zoom`, `Teams`, else
 /// the link's host.
-fn place(url: &str) -> String {
+pub(crate) fn place(url: &str) -> String {
     let host = url
         .split("://")
         .nth(1)
@@ -1067,11 +1067,17 @@ fn event_detail(chosen: Option<&CalEvent>, look: &Look, w: usize) -> Vec<Vec<Run
     out
 }
 
-/// A ticket or PR an event names, with its title and state from the
-/// Tickets or PRs board's last answer: `● AB-142 Fix the RSVP menu  In
-/// progress`, `✓` once it is done or merged; its id alone while no board
-/// knows it.
-fn work_line(r: &Ref, work: &[View], theme: &Theme) -> Vec<Span<'static>> {
+/// A ticket or PR as its board has it.
+pub(crate) struct KnownWork {
+    pub title: String,
+    pub state: String,
+    /// Done or merged.
+    pub is_done: bool,
+}
+
+/// What the Tickets or PRs board last said of a ticket or PR an event
+/// names; `None` while no board knows it.
+pub(crate) fn known_work(r: &Ref, work: &[View]) -> Option<KnownWork> {
     let text = |item: &crate::items::Item, p: &str| {
         item.data
             .pointer(p)
@@ -1084,14 +1090,12 @@ fn work_line(r: &Ref, work: &[View], theme: &Theme) -> Vec<Span<'static>> {
             .filter(move |v| v.id == id)
             .flat_map(|v| v.data.items.iter())
     };
-    let known = items(crate::mission::board_view::TICKETS)
+    items(crate::mission::board_view::TICKETS)
         .find(|i| i.id.eq_ignore_ascii_case(&r.id) && i.data.get("ticket").is_some())
-        .map(|i| {
-            (
-                text(i, "/title"),
-                text(i, "/state"),
-                i.state == crate::items::State::Idle,
-            )
+        .map(|i| KnownWork {
+            title: text(i, "/title"),
+            state: text(i, "/state"),
+            is_done: i.state == crate::items::State::Idle,
         })
         .or_else(|| {
             let (repo, number) = r.id.rsplit_once('#')?;
@@ -1124,14 +1128,26 @@ fn work_line(r: &Ref, work: &[View], theme: &Theme) -> Vec<Span<'static>> {
                         .strip_prefix(&format!("#{number} "))
                         .unwrap_or(&i.title)
                         .to_string();
-                    let state = i.group.clone().unwrap_or_default();
-                    let done = i.state == crate::items::State::Idle;
-                    (title, state, done)
+                    KnownWork {
+                        title,
+                        state: i.group.clone().unwrap_or_default(),
+                        is_done: i.state == crate::items::State::Idle,
+                    }
                 })
-        });
-    match known {
-        Some((title, state, done)) => {
-            let (mark, tone) = if done {
+        })
+}
+
+/// A ticket or PR an event names, with its title and state: `● AB-142 Fix
+/// the RSVP menu  In progress`, `✓` once it is done or merged; its id alone
+/// while no board knows it.
+fn work_line(r: &Ref, work: &[View], theme: &Theme) -> Vec<Span<'static>> {
+    match known_work(r, work) {
+        Some(KnownWork {
+            title,
+            state,
+            is_done,
+        }) => {
+            let (mark, tone) = if is_done {
                 ("✓", Tone::Done)
             } else {
                 ("●", Tone::Working)

@@ -48,6 +48,12 @@ struct MissionControlView: View {
         case blocker(row: String, at: Int)
         /// The web page beside is in the window.
         case pagePlaced
+        case calendarDay(by: Int), calendarToday
+        /// An option of the chosen item's menu, by its name and what tells it
+        /// from another of that name.
+        case option(String, String)
+        /// Answers the chosen event's invitation.
+        case reply(Core.EventReply)
     }
 
     @ObservedObject var model: MissionControlModel
@@ -58,18 +64,19 @@ struct MissionControlView: View {
     var body: some View {
         let control = model.control
         // How long ago each thing was goes on by itself.
-        TimelineView(.everyMinute) { _ in
+        TimelineView(.everyMinute) { clock in
             HStack(spacing: 0) {
                 SourceList(control: control, act: act).frame(width: control.widths.views)
                 Edge(width: control.widths.views) { act(.views($0)) }
                 VStack(spacing: 0) {
-                    ViewBar(control: control, line: control.line(of: control.front), act: act)
+                    ViewBar(control: control, line: control.line(of: control.front, now: clock.date), act: act)
                     Divider()
                     if let several = control.several { cells(several) } else { alone }
                     Divider()
                     foot
                 }
             }
+            .environment(\.minute, clock.date)
         }
         .font(.system(size: 13))
         .background(Color(nsColor: .windowBackgroundColor))
@@ -85,7 +92,9 @@ struct MissionControlView: View {
         let (control, view) = (model.control, model.control.front)
         let listing = control.listing(of: view)
         let beside = control.isBeside(listing)
-        if view == MissionControl.routines, control.says(view) == nil {
+        if view == MissionControl.calendar, control.calendarDays != nil {
+            CalendarView(control: control, listing: listing, answering: model.answering, act: act)
+        } else if view == MissionControl.routines, control.says(view) == nil {
             RoutinesView(control: control, listing: listing, act: act)
         } else if control.showsCategories {
             SettingsView(control: control, form: control.settingsForm(of: listing), chosen: listing.chosen?.id, act: act)
@@ -225,12 +234,16 @@ struct MissionControlView: View {
                 Text(control.title(of: view)).fontWeight(.semibold)
                     .foregroundStyle(isFront ? Color.accentColor : .primary)
                 Spacer(minLength: 8)
-                Text(control.line(of: view)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                ViewLine(control: control, view: view)
             }
             .padding(.horizontal, 16).padding(.top, 10)
             // It only gives the view the keys, so the arrow stays.
             .contentShape(Rectangle()).onTapGesture { act(.show(view)) }
-            ViewItems(control: control, view: view, listing: control.listing(of: view), act: act)
+            if view == MissionControl.calendar, let day = control.shownDay {
+                DayView(control: control, day: day, listing: control.listing(of: view), act: act)
+            } else {
+                ViewItems(control: control, view: view, listing: control.listing(of: view), act: act)
+            }
         }
         .opacity(isFront ? 1 : 0.7)
         .background(Color(nsColor: .windowBackgroundColor))
@@ -263,6 +276,7 @@ struct MissionControlView: View {
                         + (control.reading == nil ? [] : ["Into the checks ⌃W l"])
                 case MissionControl.prs where control.isAlone:
                     ["Column h l", "Card j k", "Scroll the PR J K", "Into the PR ⌃W l"]
+                case MissionControl.calendar where control.calendarDays != nil: ["Event j k", "Day h l"]
                 default: []
                 }
             }
@@ -364,6 +378,17 @@ private struct SourceList: View {
     }
 }
 
+/// What one of several views says beside its title.
+private struct ViewLine: View {
+    let control: MissionControl
+    let view: Core.ViewId
+    @Environment(\.minute) private var minute
+
+    var body: some View {
+        Text(control.line(of: view, now: minute)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+    }
+}
+
 private struct ViewBar: View {
     let control: MissionControl
     /// Given, so that how long ago it says goes on.
@@ -402,6 +427,7 @@ private struct ViewBar: View {
                     act(.usage(ofWeek: $0))
                 }
             }
+            if control.front == MissionControl.calendar, control.calendarDays != nil { DaySwitch(act: act) }
             if control.canFilter(control.front) { filter }
             Button { act(.viewMenu(control.front)) } label: {
                 HStack(spacing: 7) {
@@ -774,7 +800,7 @@ private struct HoldsView: View {
             switch holds {
             case .usage(let usage): show(usage)
             case .autopilot(let run?): show(run)
-            case .autopilot(nil), .landing, .resources, .keys: EmptyView()
+            case .autopilot(nil), .landing, .resources, .calendar, .keys: EmptyView()
             }
         }
         .padding(10).frame(maxWidth: 620, alignment: .leading)

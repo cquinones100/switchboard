@@ -658,7 +658,9 @@ fn organizer_of(event: &Component, owner: Option<&str>) -> Option<String> {
 
 /// Everyone an event invites but rooms and other resources, by name (the
 /// CN parameter, else the address), with their address and their answer.
-fn attendees_of(event: &Component) -> Vec<Attendee> {
+fn attendees_of(event: &Component, owner: Option<&str>) -> Vec<Attendee> {
+    let owner = owner.map(str::to_lowercase);
+    let organizer = event.prop("ORGANIZER").map(|p| address_of(&p.value));
     event
         .all("ATTENDEE")
         .filter(|a| {
@@ -688,6 +690,8 @@ fn attendees_of(event: &Component) -> Vec<Attendee> {
             Attendee {
                 name: name.to_string(),
                 reply: reply.into(),
+                is_you: owner.as_ref() == Some(&address),
+                organizes: organizer.as_ref() == Some(&address),
                 address: address.clone(),
             }
         })
@@ -904,7 +908,7 @@ pub fn days_from(text: &str, now: &Zoned, from: Date, to: Date) -> BTreeMap<Stri
                 uid.clone()
             }),
             refs: refs_from(&format!("{description} {location}")),
-            attendees: attendees_of(event),
+            attendees: attendees_of(event, owner.as_deref()),
             description: description_of(&description),
             organizer: organizer_of(event, owner.as_deref()),
             moved_from: None,
@@ -1360,6 +1364,8 @@ mod tests {
             .unwrap();
         assert_eq!(planning.organizer.as_deref(), Some("Ana Ruiz"));
         assert_eq!(planning.attendees[0].address, "ana@example.com");
+        let who = planning.attendees.iter().map(|a| (a.organizes, a.is_you));
+        assert_eq!(who.collect::<Vec<_>>(), [(true, false), (false, true)]);
         let mine = days["2026-10-29"]
             .events
             .iter()
@@ -1427,11 +1433,13 @@ mod tests {
                     name: "Ana Ruiz".into(),
                     reply: "going".into(),
                     address: "ana@example.com".into(),
+                    ..Attendee::default()
                 },
                 Attendee {
                     name: "ben@example.com".into(),
                     reply: "maybe".into(),
                     address: "ben@example.com".into(),
+                    ..Attendee::default()
                 },
             ]
         );

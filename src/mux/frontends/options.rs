@@ -22,6 +22,7 @@ use super::asks::YesOrNo;
 use super::limits::Audience;
 use super::views::value_text;
 use crate::autopilot::Act;
+use crate::day::calendar_view;
 use crate::mission::Ran;
 use crate::mission::choices::{self, Do};
 use crate::mission::mission_view::{self, MissionView};
@@ -694,10 +695,15 @@ impl Server {
             return Err("Mission control on the phone is off.".into());
         }
         let views = self.views_for(audience);
-        let view = views.into_iter().find(|v| v.key() == key.0).ok_or(GONE)?;
+        let mut view = views.into_iter().find(|v| v.key() == key.0).ok_or(GONE)?;
         let Some(id) = id else {
             return Ok((view, None));
         };
+        if view.id == calendar_view::ID
+            && let Some(other) = calendar_view::day_holding(self, &view, &id.0)
+        {
+            view.data = other;
+        }
         let mut items = view.data.items.iter();
         let item = items
             .find(|i| crate::mission::history::own_id(i) == id.0 && !mission_views::is_header(i))

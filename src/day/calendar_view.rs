@@ -300,6 +300,49 @@ impl MissionView for CalendarView {
     }
 }
 
+/// Another day than today, as the view shows it.
+pub(crate) fn on_day(s: &Server, date: &str) -> Option<ViewData> {
+    calendar::other_day_view(&s.part::<Day>().feed, date, &util::local_now()).ok()
+}
+
+/// The day an event's item is on, when it isn't one of today's (`view`):
+/// the macOS app shows the other days by itself, and asks for an event's
+/// menu by its item alone.
+pub(crate) fn day_holding(s: &Server, view: &View, item: &str) -> Option<ViewData> {
+    let holds = |data: &ViewData| data.items.iter().any(|i| i.id == item);
+    if holds(&view.data) {
+        return None;
+    }
+    let feed = &s.part::<Day>().feed;
+    let now = util::local_now();
+    let mut days = feed.days.keys();
+    days.find_map(|date| {
+        calendar::other_day_view(feed, date, &now)
+            .ok()
+            .filter(holds)
+    })
+}
+
+/// Reads the note items naming the event a client that draws the views
+/// itself has chosen, unless they were read a few minutes ago.
+pub(crate) fn chosen_in_the_app(s: &mut Server, item: &str) {
+    let kept = s.part::<MissionState>().calendar_notes.get(item);
+    if kept.is_some_and(|(at, _)| at.elapsed() < NOTES_EVERY) {
+        return;
+    }
+    let now = util::local_now();
+    let day = s.part::<Day>();
+    let others = day.feed.days.keys();
+    let others = others.filter_map(|d| calendar::other_day_view(&day.feed, d, &now).ok());
+    let found = std::iter::once(day.calendar.clone())
+        .chain(others)
+        .flat_map(|data| data.items)
+        .find(|i| i.id == item);
+    if let Some(event) = found.and_then(|i| serde_json::from_value::<CalEvent>(i.data).ok()) {
+        read_notes(s, item.to_string(), &event);
+    }
+}
+
 /// It was looked at whole, on today: its changes are seen.
 pub(crate) fn looked_at(s: &mut Server) {
     let looked = settings::is_on(settings::Key::CALENDAR_CHANGES)
