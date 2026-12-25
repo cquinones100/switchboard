@@ -1,6 +1,6 @@
 # The design of UX 2.0
 
-The boards of the UX 2.0 design, "Switchboard UX", as web pages: each one a screen of the workspace (160 × 45 cells), of Slack or the phone app, or of the native macOS app's windows, with made-up data. GitHub Pages serves them at https://cquinones100.github.io/switchboard/design/, starting from the kit's first board, every page beside a sidebar of them all. Drawn from the boards' sources in [`src/`](https://github.com/cquinones100/switchboard/tree/main/docs/design/src) on 2026-12-24 by the `design-docs` project skill (`.claude/skills/design-docs/`), which writes every page again: a board is changed in its source, never in its page.
+The boards of the UX 2.0 design, "Switchboard UX", as web pages: each one a screen of the workspace (160 × 45 cells), of Slack or the phone app, or of the native macOS app's windows, with made-up data. GitHub Pages serves them at https://cquinones100.github.io/switchboard/design/, starting from the kit's first board, every page beside a sidebar of them all. Drawn from the boards' sources in [`src/`](https://github.com/cquinones100/switchboard/tree/main/docs/design/src) on 2026-12-25 by the `design-docs` project skill (`.claude/skills/design-docs/`), which writes every page again: a board is changed in its source, never in its page.
 
 ## The kit and the index
 
@@ -477,6 +477,7 @@ The relay's DM, threads and Home tab.
 - [268. Mission control's Keys in the Mac app: every key with what it does, its tags and the part it belongs to, searched from the toolbar and written in the Mac's own symbols, the groups in a source list, and the chosen key with how often you press it beside](https://cquinones100.github.io/switchboard/design/268.html)
 - [269. Mission control's Work map in the Mac app: each repository joined to its branches, their PRs and the tabs they are open in, on a canvas you pinch to zoom and drag to pan, the chosen node ringed with the line that leads to it, and its details beside](https://cquinones100.github.io/switchboard/design/269.html)
 - [270. Mission control's PRs in the Mac app, in place of the list (250): a column each for Draft, In Review, Changes Asked, Approved and Landing with its count, each PR a card with its number, checks, title and tab, the week's merged ones under them, and the chosen PR's description beside](https://cquinones100.github.io/switchboard/design/270.html)
+- [271. Each tab's color in the Mac app: its number in the sidebar a pill filled with the color, readable over the row in front, the chosen one and the one under the mouse, and the header of the tab in front tinted with it under a band of the color whole; in dark and light, with tab_colors soft and vivid](https://cquinones100.github.io/switchboard/design/271.html)
 
 ## Other boards
 

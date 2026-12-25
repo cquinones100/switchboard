@@ -1076,6 +1076,10 @@
     "MacPrBoard.dc.html": {
       "title": "270. Mission control's PRs in the Mac app, in place of the list (250): a column each for Draft, In Review, Changes Asked, Approved and Landing with its count, each PR a card with its number, checks, title and tab, the week's merged ones under them, and the chosen PR's description beside",
       "page": "design"
+    },
+    "MacTabColors.dc.html": {
+      "title": "271. Each tab's color in the Mac app: its number in the sidebar a pill filled with the color, readable over the row in front, the chosen one and the one under the mouse, and the header of the tab in front tinted with it under a band of the color whole; in dark and light, with tab_colors soft and vivid",
+      "page": "design"
     }
   }
 }
