@@ -93,6 +93,9 @@ final class FramesTests: XCTestCase {
         XCTAssertEqual(
             try encoded(.paste("hi", on: On(tab: 1, pane: 2))),
             ["Native": ["Paste": ["on": ["tab": 1, "pane": 2], "text": "hi"]]])
+        XCTAssertEqual(
+            try encoded(.repositories(["main": "/home/sam/web"])),
+            ["Native": ["Repositories": ["main": "/home/sam/web"]]])
         XCTAssertEqual(try encoded(.focus(true)), ["Native": ["Focus": true]])
         XCTAssertEqual(
             try encoded(.listed("close-here", on: On(tab: 2, pane: nil))),

@@ -442,6 +442,15 @@ impl Server {
         self.guise.as_ref().is_some_and(|g| g.on.0 != tab)
     }
 
+    /// The tab in front in a client's session, or the one of another session
+    /// it went to while this is done as it, which leaves that session on its
+    /// own.
+    pub(in crate::mux) fn tab_gone_to(&self, id: ClientId, session: &str) -> Option<TabId> {
+        let g = self.guise.as_ref().filter(|g| g.client == id);
+        let gone_to = g.and_then(|g| g.other_tab);
+        gone_to.or_else(|| Some(self.session(session)?.current))
+    }
+
     /// The pane that stands for a client's in a tab it went to while this is
     /// done as it: the one it went to there, else the one it last had the
     /// keys in, else the tab's Claude or its first, as the app shows a tab it never

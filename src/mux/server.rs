@@ -3306,9 +3306,9 @@ impl Server {
         if let Some(on) = self.own_front(c) {
             return on.pane.filter(|p| self.panes.contains_key(p));
         }
-        let s = self.session(&c.session)?;
-        let its_own = self.pane_gone_to(id, s.current);
-        its_own.or_else(|| Some(self.tabs.get(&s.current)?.active))
+        let tab = self.tab_gone_to(id, &c.session)?;
+        let its_own = self.pane_gone_to(id, tab);
+        its_own.or_else(|| Some(self.tabs.get(&tab)?.active))
     }
 
     /// The directories of a tab's panes as `pane_dir` has them, its Claude's

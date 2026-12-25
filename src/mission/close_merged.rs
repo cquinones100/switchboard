@@ -24,10 +24,11 @@ fn tabs_counted(n: usize) -> String {
 
 impl Server {
     /// The tabs under Merged now, in every session, as `session`'s Tabs view
-    /// lists them: under its sidebar's repository filter, that one's alone.
-    pub(crate) fn merged_tabs(&self, session: &str) -> Vec<TabId> {
+    /// lists them to `client`: under its sidebar's repository filter, that
+    /// one's alone.
+    pub(crate) fn merged_tabs(&self, client: Option<ClientId>, session: &str) -> Vec<TabId> {
         let rules = Rules::now();
-        let all = self.sidebar_all_marked(session).into_iter();
+        let all = self.sidebar_all_marked(client, session).into_iter();
         all.filter(|t| !t.elsewhere && closes_as_merged(t, &rules))
             .map(|t| t.id)
             .collect()
@@ -38,8 +39,8 @@ impl Server {
         let draws = |id: &ClientId| self.own_view_in_front(*id).is_some();
         let client = self.clients.keys().copied().find(draws);
         let client = client.or_else(|| self.latest_client());
-        let client = client.and_then(|id| self.clients.get(&id));
-        self.merged_tabs(client.map_or("", |c| &c.session))
+        let session = client.and_then(|id| self.clients.get(&id));
+        self.merged_tabs(client, session.map_or("", |c| &c.session))
     }
 
     /// What closing them asks, and a line for each.

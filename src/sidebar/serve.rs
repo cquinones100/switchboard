@@ -123,7 +123,7 @@ fn process_group(pid: u32) -> Option<u32> {
 /// Marks the tabs of another repository than `repo` `elsewhere`, for
 /// Other repos, but one with a reminder come due, which goes under
 /// Reminders elsewhere with its repository named.
-fn mark_elsewhere(tabs: &mut [TabModel], repo: &std::path::Path) {
+pub(crate) fn mark_elsewhere(tabs: &mut [TabModel], repo: &std::path::Path) {
     let r = Rules::now();
     for t in tabs {
         if t.repo_dir.as_deref() == Some(repo) {
@@ -684,18 +684,27 @@ impl Server {
     /// one with a reminder come due, which goes under Reminders elsewhere
     /// with its repository named.
     pub(crate) fn sidebar_marked(&self, session: &str) -> Vec<TabModel> {
+        self.sidebar_marked_for(None, session)
+    }
+
+    /// The same as `client`'s own sidebar groups them.
+    fn sidebar_marked_for(&self, client: Option<ClientId>, session: &str) -> Vec<TabModel> {
         let mut tabs = self.sidebar_tabs(session);
-        if let Some(repo) = self.sidebar_repo(session) {
+        if let Some(repo) = self.repo_shown(client, session) {
             mark_elsewhere(&mut tabs, repo);
         }
         tabs
     }
 
-    /// Every session's tabs marked as `session`'s sidebar marks its own,
+    /// Every session's tabs marked as `client`'s sidebar marks `session`'s,
     /// for mission control's Tabs view: by its repository filter.
-    pub(crate) fn sidebar_all_marked(&self, session: &str) -> Vec<TabModel> {
+    pub(crate) fn sidebar_all_marked(
+        &self,
+        client: Option<ClientId>,
+        session: &str,
+    ) -> Vec<TabModel> {
         let mut tabs = self.sidebar_all_tabs();
-        if let Some(repo) = self.sidebar_repo(session) {
+        if let Some(repo) = self.repo_shown(client, session) {
             mark_elsewhere(&mut tabs, repo);
         }
         tabs
@@ -720,12 +729,13 @@ impl Server {
         }
     }
 
-    /// Every session's tabs as M-a and M-A walk them: those under a
-    /// session's Other repos left out of Needs you and Idle.
-    fn sidebar_walked_tabs(&self) -> Vec<TabModel> {
+    /// Every session's tabs as M-a and M-A walk them for a client, a
+    /// terminal with none: those under a session's Other repos there left
+    /// out of Needs you and Idle.
+    fn sidebar_walked_tabs(&self, client: Option<ClientId>) -> Vec<TabModel> {
         self.sessions
             .iter()
-            .flat_map(|s| self.sidebar_marked(&s.name))
+            .flat_map(|s| self.sidebar_marked_for(client, &s.name))
             .collect()
     }
 
@@ -1335,6 +1345,10 @@ impl Server {
     /// Unfolds the group a tab is under, so a tab gone to (M-a, M-1, a
     /// / search's match, one chosen in a menu) is listed.
     pub(crate) fn sidebar_unfold_to(&mut self, session: &str, tab: TabId) {
+        // The app goes there alone, and unfolds its own.
+        if self.is_in_guise() {
+            return;
+        }
         // The group it shows under while you browse, and the one it is in
         // now, which it goes back to when the held layout is let go.
         let held = self.sidebar_group_of(session, tab);
@@ -3155,7 +3169,7 @@ impl Server {
     /// the same walk without taking it (UX 2.0's header says it): none when
     /// it would go to the notifications, or nowhere else.
     pub fn sidebar_needs_next(&self, here: TabId) -> Option<(usize, String)> {
-        let all = self.sidebar_walked_tabs();
+        let all = self.sidebar_walked_tabs(None);
         let stops = self.sidebar_needs_stops(&all);
         let Next::Go(i) = self.part::<Sidebar>().walk.clone().next(&stops, here) else {
             return None;
@@ -3180,7 +3194,7 @@ impl Server {
         let Some(here) = self.session(&session).map(|s| s.current) else {
             return;
         };
-        let all = self.sidebar_walked_tabs();
+        let all = self.sidebar_walked_tabs(Some(client));
         let stops = self.sidebar_needs_stops(&all);
         let is_native = self.is_native(client);
         let side = self
@@ -3237,7 +3251,7 @@ impl Server {
         let Some(here) = self.session(&session).map(|s| s.current) else {
             return;
         };
-        let all = self.sidebar_walked_tabs();
+        let all = self.sidebar_walked_tabs(Some(client));
         let idle: Vec<TabId> = model::idle_tabs(&all, &Rules::now())
             .iter()
             .map(|t| t.id)

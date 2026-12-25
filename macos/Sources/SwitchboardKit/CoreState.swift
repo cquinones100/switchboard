@@ -136,9 +136,12 @@ extension Core {
         public let number: Int
         public let name: String
         public let session: String
-        public let repository: String?
-        public let group: String
-        public let place: Int
+        public internal(set) var repository: String?
+        /// The directory of its main clone, which tells it from another of
+        /// the same name.
+        public let repositoryKey: String?
+        public internal(set) var group: String
+        public internal(set) var place: Int
         public let claude: ClaudeState
         public let since: Millis?
         public let badge: Badge

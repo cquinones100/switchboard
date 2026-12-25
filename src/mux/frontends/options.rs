@@ -554,7 +554,8 @@ impl Server {
         let ran = match self.in_place_run(client, act) {
             Ok(ran) => Some(ran),
             Err(act) => {
-                self.mission_do(client, act, label);
+                // Done as the app, which goes to a tab alone.
+                self.in_guise(client, |s| s.mission_do(client, act, label));
                 None
             }
         };
@@ -565,14 +566,9 @@ impl Server {
     /// What a terminal's menu of a tab holds beyond the actions on one, while
     /// the macOS app draws the views: what its client opens or changes there.
     fn tab_options_named(&self, tab: TabId) -> Vec<(Offered, Named, Do)> {
-        if self.draws_own_views().is_none() {
-            return Vec::new();
-        }
         let all = self.sidebar_all_tabs();
-        let Some(tab) = all.iter().find(|t| t.id == tab) else {
-            return Vec::new();
-        };
-        let options = self.tab_choices_now(tab, &all).into_iter();
+        let options = self.tab_choices_in_the_app(tab, &all).unwrap_or_default();
+        let options = options.into_iter();
         // Actions on the tab, or on its Claude's pane, already.
         let options = options.filter(|c| {
             let act = &c.act;
@@ -603,7 +599,8 @@ impl Server {
         let at = meant(&options.iter().map(|(_, n, _)| n).collect::<Vec<_>>(), run)?;
         let (offered, _, act) = options.swap_remove(at);
         let client = self.draws_own_views().ok_or(GONE)?;
-        self.mission_do(client, act, &offered.label);
+        // Done as the app, which goes to a tab alone.
+        self.in_guise(client, |s| s.mission_do(client, act, &offered.label));
         Ok(Outcome::Done(Done::default()))
     }
 

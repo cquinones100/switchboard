@@ -26,6 +26,8 @@ public struct OptionsMenu: Equatable {
             case foldMerged
             /// Shows another day of the calendar.
             case calendarDay(by: Int)
+            /// Filters the sidebar to a repository, or to none.
+            case repository(String?)
             /// Answers what a Claude asks, by an option's number.
             case answer(Core.PromptId, Int)
         }

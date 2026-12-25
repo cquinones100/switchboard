@@ -347,13 +347,16 @@ public struct MissionControl: Equatable {
         }
     }
 
+    /// The repository the sidebar is filtered to.
+    public private(set) var repository: String?
+
     public init(widths: Widths = Widths()) { self.widths = widths }
 
     // MARK: What it shows
 
     /// Each heading and its views, Tabs first under Work.
     public var headings: [Heading] {
-        let tabs = Named(id: Self.tabs, title: "Tabs", needsYou: parts.needy.count, hasFailed: false)
+        let tabs = Named(id: Self.tabs, title: "Tabs", needsYou: filed.needy.count, hasFailed: false)
         var headings = [Heading(title: "Work", views: [tabs])]
         for view in parts.shown {
             let named = Named(
@@ -366,6 +369,12 @@ public struct MissionControl: Equatable {
         }
         return headings
     }
+
+    /// The tabs in the groups of the Tabs view.
+    private var filed: Core.Parts { parts.filed(under: repository) }
+
+    /// Groups the Tabs view as the sidebar filtered to a repository is.
+    public mutating func filter(to repository: String?) { self.repository = repository }
 
     private var listed: [Named] { headings.flatMap(\.views) }
 
@@ -385,7 +394,7 @@ public struct MissionControl: Equatable {
             return [shown.line, read ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         }
         let open = "\(parts.tabs.count) open"
-        return switch parts.needy.count {
+        return switch filed.needy.count {
         case 0: open
         case 1: "\(open) · 1 needs you"
         case let n: "\(open) · \(n) need you"
@@ -485,8 +494,9 @@ public struct MissionControl: Equatable {
     }
 
     private var tabSections: [Section] {
-        parts.groups.compactMap { group in
-            let rows = parts.tabs(in: group.key).map(row(of:))
+        let filed = filed
+        return filed.groups.compactMap { group in
+            let rows = filed.tabs(in: group.key).map(row(of:))
             if rows.isEmpty { return nil }
             return Section(title: group.name, state: Core.Parts.state(of: group.key), rows: rows)
         }
@@ -504,7 +514,7 @@ public struct MissionControl: Equatable {
         ]
         return Row(
             id: "\(tab.id)", title: tab.name, under: under.filter { !$0.isEmpty }, right: "",
-            rightState: nil, state: tab.group == Core.Parts.needs ? .needsYou : .idle, number: tab.number,
+            rightState: nil, state: Core.Parts.state(of: tab.group) == .needsYou ? .needsYou : .idle, number: tab.number,
             target: .tab(tab.id), beside: nil, words: words.joined(separator: " ").lowercased())
     }
 

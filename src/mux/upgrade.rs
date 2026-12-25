@@ -1583,6 +1583,7 @@ mod tests {
                         tab: TabId(1),
                         pane: Some(PaneId(2)),
                     }],
+                    repositories: [("main".into(), "/home/sam/web".into())].into(),
                     notices: true,
                     behind: true,
                     quick_look: true,

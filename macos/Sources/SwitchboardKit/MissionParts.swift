@@ -74,7 +74,7 @@ extension Core {
         }
 
         /// The tabs waiting on you, in the order they are listed.
-        public var needy: [Tab] { tabs(in: Self.needs) }
+        public var needy: [Tab] { tabs(in: Self.needs) + tabs(in: Self.elsewhere) }
 
         /// The key of the group of tabs waiting on you.
         static let needs = "needs"
@@ -82,7 +82,7 @@ extension Core {
         /// How a group of tabs stands.
         static func state(of group: String) -> ItemState {
             switch group {
-            case needs: .needsYou
+            case needs, elsewhere: .needsYou
             case "landing", "queue": .landing
             case "failing": .failed
             case "working": .working
