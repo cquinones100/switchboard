@@ -5,7 +5,7 @@ import SwitchboardKit
 /// Mission control's window, up while the server has mission control open:
 /// closing it closes that, and going to it gives it the keys.
 final class MissionWindow: NSObject, NSWindowDelegate {
-    private let window = NSWindow(
+    private let window = ClickedWindow(
         contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
         styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
         backing: .buffered, defer: true)

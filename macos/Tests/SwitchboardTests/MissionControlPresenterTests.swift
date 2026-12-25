@@ -50,7 +50,9 @@ final class MissionControlPresenterTests: XCTestCase {
     }
 
     /// An Inbox of these items.
-    private func parts(_ items: String...) throws -> Core.Parts {
+    private func parts(_ items: String...) throws -> Core.Parts { try parts(items) }
+
+    private func parts(_ items: [String]) throws -> Core.Parts {
         let items = items.map {
             #"{"id":"\#($0)","title":"\#($0)","detail":"","state":"idle","search_text":"","offers":[]}"#
         }
@@ -96,6 +98,24 @@ final class MissionControlPresenterTests: XCTestCase {
         mission.hold(try parts("new", "a", "b", "c"))
         XCTAssertEqual(rows, ["new", "a", "b", "c"])
         XCTAssertEqual(chosen, "b")
+    }
+
+    /// Hundreds of them over the rows take SwiftUI seconds to lay out.
+    func testTheAppsOwnAppKitViewsAreNoMoreForMoreRows() throws {
+        func own(in view: NSView) -> Int {
+            let isOwn = Bundle(for: type(of: view)) == Bundle(for: WorkspaceView.self)
+            return view.subviews.reduce(isOwn ? 1 : 0) { $0 + own(in: $1) }
+        }
+        func views(in view: NSView) -> Int { view.subviews.reduce(1) { $0 + views(in: $1) } }
+        mission.open(Viewing(view: "inbox"))
+        let counts = try [2, 10].map { rows in
+            mission.hold(try parts((0..<rows).map { "item \($0)" }))
+            RunLoop.main.run(until: .now.addingTimeInterval(0.3))
+            return (own: own(in: workspace), all: views(in: workspace))
+        }
+        XCTAssertGreaterThan(counts[1].all, counts[0].all, "SwiftUI drew the rows")
+        XCTAssertEqual(counts[1].own, counts[0].own)
+        mission.closed()
     }
 
     /// Autopilot with an item whose issue has a page, and one with no plan.

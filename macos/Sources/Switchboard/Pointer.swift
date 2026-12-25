@@ -31,6 +31,7 @@ final class Pointer {
     private func look() {
         // A drag keeps the cursor it began with.
         if NSEvent.pressedMouseButtons != 0 { return }
+        for window in NSApp.windows where window.isVisible { window.contentView.map(Wakes.watch) }
         show(Self.underMouse())
     }
 
@@ -64,28 +65,30 @@ final class Pointer {
     /// What a click there would land on.
     static func under(in window: NSWindow, at point: NSPoint, _ held: NSEvent.ModifierFlags = []) -> Under {
         guard window.attachedSheet == nil, let content = window.contentView else { return .other(.arrow) }
-        PointerMark.isAsked = true
-        defer { PointerMark.isAsked = false }
-        let hit = (content.superview ?? content).hitTest(point)
+        let isKey = window.isKeyWindow || window.parent?.isKeyWindow == true
+        let (says, hit) = MouseMark.at(point, in: content, .cursor)
+        // The first click on a window behind only brings it forward.
+        if case .cursor(let cursor?) = says { return isKey ? .pointed(cursor) : .other(.arrow) }
         guard let hit = hit as? any Pointed, hit.isDescendant(of: content) else {
             let isText = hit is NSTextView || (hit as? NSTextField)?.isSelectable == true
             return .other(isText ? .iBeam : .arrow)
         }
-        // The first click on a window behind only brings it forward.
-        let takesClicks = window.isKeyWindow || window.parent?.isKeyWindow == true || hit.acceptsFirstMouse(for: nil)
+        let takesClicks = isKey || hit.acceptsFirstMouse(for: nil)
         return takesClicks ? hit.cursor(at: point, held).map { .pointed($0) } ?? .other(.arrow) : .other(.arrow)
     }
 }
 
-/// Takes the mouse's moves over a view and does nothing with them: they wake
+/// Takes the mouse's moves over a window and does nothing with them: they wake
 /// the app, and so `Pointer`.
 private final class Wakes: NSResponder {
     private static let one = Wakes()
 
-    static func area() -> NSTrackingArea {
-        NSTrackingArea(
-            rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInActiveApp, .inVisibleRect],
-            owner: one)
+    static func watch(_ view: NSView) {
+        if view.trackingAreas.contains(where: { $0.owner === one }) { return }
+        view.addTrackingArea(
+            NSTrackingArea(
+                rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInActiveApp, .inVisibleRect],
+                owner: one))
     }
 
     override func mouseEntered(with event: NSEvent) {}
@@ -93,31 +96,58 @@ private final class Wakes: NSResponder {
     override func mouseMoved(with event: NSEvent) {}
 }
 
-/// Lies over a SwiftUI view, found there only by `Pointer`: clicks and the
-/// rest of the mouse go to the view.
-final class PointerMark: NSView, Pointed {
-    fileprivate(set) static var isAsked = false
-    fileprivate var cursor: NSCursor?
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        addTrackingArea(Wakes.area())
+/// Lies over (or behind) a SwiftUI view and says what the mouse does there,
+/// found by SwiftUI's own hit testing while `MouseMark.at` asks and by nothing
+/// else: clicks and the rest of the mouse go to the view. It is no AppKit
+/// view, since hundreds of those over a view's rows make its layout take
+/// seconds.
+struct MouseMark: View {
+    enum Says {
+        /// None where a click does nothing, which leaves it to what is behind.
+        case cursor(NSCursor?)
+        case rightClick(() -> Void)
     }
 
-    required init?(coder: NSCoder) { nil }
+    enum Kind { case cursor, rightClick }
 
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        Self.isAsked && cursor != nil ? super.hitTest(point) : nil
+    let says: Says
+
+    private static var asked: Kind?
+    private static var found: Says?
+
+    /// What the frontmost mark of a kind there says, and the view a click
+    /// would land on with the marks counted; the point is in the window.
+    static func at(_ point: NSPoint, in content: NSView, _ kind: Kind) -> (says: Says?, hit: NSView?) {
+        (asked, found) = (kind, nil)
+        defer { (asked, found) = (nil, nil) }
+        let hit = (content.superview ?? content).hitTest(point)
+        return (found, hit)
     }
 
-    func cursor(at point: NSPoint, _ held: NSEvent.ModifierFlags) -> NSCursor? { cursor }
-}
+    private var isAsked: Bool {
+        switch says {
+        case .cursor(let cursor): Self.asked == .cursor && cursor != nil
+        case .rightClick: Self.asked == .rightClick
+        }
+    }
 
-private struct Mark: NSViewRepresentable {
-    let cursor: NSCursor?
+    /// Asked for its path at each hit test. SwiftUI asks the outer of two of
+    /// every view, and the inner only of the one it finds in front.
+    private struct Area: Shape {
+        let mark: MouseMark
+        let isInner: Bool
 
-    func makeNSView(context: Context) -> PointerMark { PointerMark() }
-    func updateNSView(_ view: PointerMark, context: Context) { view.cursor = cursor }
+        func path(in rect: CGRect) -> Path {
+            guard mark.isAsked else { return Path() }
+            if isInner { MouseMark.found = mark.says }
+            return Path(rect)
+        }
+    }
+
+    var body: some View {
+        Color.clear.contentShape(Area(mark: self, isInner: true)).contentShape(Area(mark: self, isInner: false))
+            .accessibilityHidden(true)
+    }
 }
 
 private struct PointedLook: ViewModifier {
@@ -126,7 +156,7 @@ private struct PointedLook: ViewModifier {
     let takesClicks: Bool
 
     func body(content: Content) -> some View {
-        content.overlay(Mark(cursor: isEnabled && takesClicks ? cursor : nil).accessibilityHidden(true))
+        content.overlay(MouseMark(says: .cursor(isEnabled && takesClicks ? cursor : nil)))
     }
 }
 
@@ -145,14 +175,6 @@ extension View {
 
 /// AppKit's button, with the pointing hand over it.
 final class PointedButton: NSButton, Pointed {
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window != nil, !isWoken { addTrackingArea(Wakes.area()) }
-        isWoken = isWoken || window != nil
-    }
-
-    private var isWoken = false
-
     func cursor(at point: NSPoint, _ held: NSEvent.ModifierFlags) -> NSCursor? { isEnabled ? .pointingHand : nil }
 }
 
