@@ -231,11 +231,11 @@ impl Server {
         self.overlays_changed(client);
     }
 
-    /// M-g where the overlay on top would keep it from `choose_picture`:
-    /// pressed in a box about the tab in the side panel, which takes every
-    /// other key, or clicked in the tab's header while the pictures have
-    /// the keys, which they give up at any click past them, so the click
-    /// would have them take the keys again. Whether it was.
+    /// M-g, or a click on its key in the tab's header, where the overlay on
+    /// top would keep it from `choose_picture`: a box about the tab in the
+    /// side panel, which takes every other key and closes at a click past
+    /// it, or pictures with the keys, which give them up at such a click,
+    /// so it would have them take the keys again. Whether it was.
     pub(super) fn takes_pictures_key(&mut self, client: ClientId, input: &Input) -> bool {
         let Some(c) = self.clients.get(&client) else {
             return false;
@@ -252,7 +252,8 @@ impl Server {
             Input::Mouse(m) => {
                 m.kind == MouseKind::Press
                     && m.button == MouseButton::Left
-                    && pictures_of(top).is_some_and(|p| p.chosen_file().is_some())
+                    && (is_in_side_panel(top)
+                        || pictures_of(top).is_some_and(|p| p.chosen_file().is_some()))
                     && c.header_keys.iter().any(|(r, button)| {
                         *button == Button::Pictures
                             && m.row == r.y

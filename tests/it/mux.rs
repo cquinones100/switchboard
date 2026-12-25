@@ -2002,6 +2002,18 @@ fn m_g_takes_the_side_panel_from_a_box_about_the_tab() {
         cell_of(s, "h Esc M-g keys back to the tab").is_some()
             && cell_of(s, "Read a link beside this pane").is_none()
     });
+    // A click on the top bar's key does the same.
+    client.send(b"\x1b\x1b");
+    client.wait_text("SIDE PANEL");
+    server.ok(&["press", "read-link"]);
+    let screen = client.wait_text("Read a link beside this pane");
+    let (x, y) = cell_of(&screen, "Pictures").unwrap();
+    let click = format!("\x1b[<0;{0};{1}M\x1b[<0;{0};{1}m", x + 1, y + 1);
+    client.send(click.as_bytes());
+    client.wait_for("the picture in the box's place again", |s| {
+        cell_of(s, "h Esc M-g keys back to the tab").is_some()
+            && cell_of(s, "Read a link beside this pane").is_none()
+    });
 }
 
 #[test]
