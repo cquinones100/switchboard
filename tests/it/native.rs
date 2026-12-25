@@ -25,6 +25,8 @@ use switchboard_protocol::state::{self, Holds, Part};
 use switchboard_protocol::{self as core, RequestId, TAG};
 use switchboard_ui::describe::Described;
 
+use crate::common::frontend::TestFrontend;
+
 /// What came on either of its connections.
 enum Came {
     Native(ServerMsg),
@@ -2747,6 +2749,75 @@ mod page {
         let address = "https://example.com/again";
         native.went(address);
         wait_call(&calls, "Page.navigate", address, 0, &server);
+    }
+}
+
+/// The server's part of a key's echo, which the terminal under `cat` makes at
+/// once: from the key sent to the pane's screen come back, while everything the
+/// app follows is worked out for a workspace of tabs. The server's one task
+/// does both, so whatever slows the working out holds up a key typed then.
+#[test]
+fn a_keys_echo_keeps_to_its_budget_while_what_the_app_follows_changes() {
+    const MOST_BUDGET: Duration = Duration::from_millis(8);
+    const WORST_BUDGET: Duration = Duration::from_millis(50);
+    let server = TestServer::start();
+    let mut app = NativeClient::attach_drawing_views(&server, 140, 36);
+    app.wait_text("$");
+    for _ in 0..12 {
+        server.ok(&["new-tab", "-d"]);
+    }
+    let parts = [Part::Tabs, Part::Prs, Part::Tickets, Part::Views];
+    let mut follower = TestFrontend::connect(&server, Frontend::Mac, &parts);
+    follower.wait("the views", |m| match m {
+        ServerMessage::State { parts, .. } => parts
+            .iter()
+            .any(|p| matches!(p, Holds::Views { .. }))
+            .then_some(()),
+        _ => None,
+    });
+    std::thread::spawn(move || {
+        let until = common::deadline(Duration::from_secs(60));
+        while follower.wire.next(until).is_some() {}
+    });
+    // The shell's own editing, which echoes nothing while a program starts, is
+    // over once it has run something.
+    app.type_text("echo rea''dy; cat\n");
+    app.wait_text("ready");
+    let pane = app.pane.unwrap();
+    let until = common::deadline(Duration::from_secs(20));
+    let tab = app.tab.unwrap().to_string();
+    let mut rounds = Vec::new();
+    loop {
+        // Typed without a pause for longer than the views, worked out once a
+        // second, take to come round, so whatever holds the task up has a key
+        // waiting behind it.
+        let typing = std::time::Instant::now() + Duration::from_secs(3);
+        let mut took = Vec::new();
+        while std::time::Instant::now() < typing {
+            let name = format!("name {}", took.len());
+            server.ok(&["set", "-t", &tab, "@tab_name", &name]);
+            let mut line = String::new();
+            for c in 'a'..='z' {
+                std::thread::sleep(Duration::from_millis(6));
+                line.push(c);
+                let typed = std::time::Instant::now();
+                app.type_text(&c.to_string());
+                app.wait("the echo", |a| {
+                    let row = a.grids[&pane].cursor.map(|at| usize::from(at.row));
+                    row.is_some_and(|row| a.text_of(pane)[row].trim_end() == line)
+                });
+                took.push(typed.elapsed());
+            }
+            app.type_text("\n");
+        }
+        took.sort();
+        let (most, worst) = (took[took.len() / 2], took[took.len() - 1]);
+        if most < MOST_BUDGET && worst < WORST_BUDGET {
+            return;
+        }
+        rounds.push((most, worst));
+        let now = std::time::Instant::now();
+        assert!(now < until, "{rounds:?}\n{}", server.log());
     }
 }
 

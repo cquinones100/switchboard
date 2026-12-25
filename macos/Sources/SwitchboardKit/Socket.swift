@@ -6,7 +6,7 @@ import Foundation
 /// queue, so nothing drawn waits on the socket.
 final class Socket<Message> {
     private let descriptor: Int32
-    private let writing = DispatchQueue(label: "switchboard.writing")
+    private let writing = DispatchQueue(label: "switchboard.writing", qos: .userInteractive)
     private let decode: (UInt8, Data) throws -> Message
     private let receive: (Message) -> Void
     private let gone: () -> Void

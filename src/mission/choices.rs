@@ -10,6 +10,8 @@
 //! them without a server.
 
 use crate::settings::Key;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use regex::Regex;
@@ -642,6 +644,17 @@ pub fn tab_choices(tab: &TabModel, all: &[TabModel], reminders: bool) -> Vec<Cho
         ));
     }
     out
+}
+
+/// What every item's menu needs, worked out once for a list of them
+/// (`Server::menu_facts`).
+pub struct MenuFacts {
+    pub tabs: Vec<TabModel>,
+    /// `claude` is on the PATH.
+    pub has_claude: bool,
+    /// `Ctx::repos_of` of each directory asked about so far, which is read
+    /// from its git config.
+    pub repos: RefCell<HashMap<PathBuf, Vec<String>>>,
 }
 
 /// What a menu needs to know beyond the item: the tabs, the GitHub

@@ -12,6 +12,7 @@ use switchboard_protocol::grid::{Color, Cursor, CursorShape, Grid, GridChange, R
 use switchboard_protocol::server::Reply;
 use switchboard_protocol::state::Part as Followed;
 
+use super::echo::Drawn;
 use super::held::Kept;
 use super::limits::Audience;
 use super::state::{self, pane_id};
@@ -31,8 +32,7 @@ const MOST_ROWS: u32 = 1000;
 struct Behind {
     audience: Audience,
     pane: PaneId,
-    /// The pane's version now (`Pane::version`).
-    version: u64,
+    drawn: Drawn,
 }
 
 pub(super) fn same_size(a: &Grid, b: &Grid) -> bool {
@@ -235,7 +235,7 @@ impl Server {
             return;
         }
         let now = Instant::now();
-        let is_echo = |s: &Behind| f.typed.is_echo(s.pane, s.version, now);
+        let is_echo = |s: &Behind| f.typed.is_echo(s.pane, s.drawn, now);
         let (echoes, held): (Vec<_>, Vec<_>) = behind.into_iter().partition(is_echo);
         let is_due = f.screens_due;
         self.frontends_send_screens(echoes);
@@ -268,7 +268,7 @@ impl Server {
                 Some(Behind {
                     audience: k.audience,
                     pane,
-                    version: self.panes.get(&pane)?.pane.version(),
+                    drawn: Drawn::by(&self.panes.get(&pane)?.pane),
                 })
             })
             .collect()
@@ -281,10 +281,10 @@ impl Server {
             self.frontends_work_out(screen.audience, &Followed::Grid { pane }, &mut now);
         }
         // Once for a pane sent to two audiences.
-        let sent: BTreeMap<PaneId, u64> = screens.iter().map(|s| (s.pane, s.version)).collect();
+        let sent: BTreeMap<PaneId, Drawn> = screens.iter().map(|s| (s.pane, s.drawn)).collect();
         let typed = &mut self.part_mut::<Frontends>().typed;
-        for (pane, version) in sent {
-            typed.sent(pane, version, Instant::now());
+        for (pane, drawn) in sent {
+            typed.sent(pane, drawn, Instant::now());
         }
     }
 }

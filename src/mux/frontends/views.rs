@@ -20,6 +20,7 @@ use super::{Frontends, FrontendsEvent};
 use crate::autopilot::{issues, view as pilot_view};
 use crate::items::{Item, State, Target};
 use crate::mission::board_view::{PRS, TICKETS};
+use crate::mission::choices::MenuFacts;
 use crate::mission::history;
 use crate::mission::landing_view::{self, told};
 use crate::mission::settings_view;
@@ -785,9 +786,10 @@ impl Server {
         }
         let shown = self.views_for(audience);
         let goes_to = self.goes_to(audience);
+        let facts = self.menu_facts();
         let mut views: Vec<is::View> = shown
             .iter()
-            .map(|view| self.view_as_seen(audience, view, &shown, &goes_to))
+            .map(|view| self.view_as_seen(audience, view, &shown, &facts, &goes_to))
             .collect();
         // One a new build has yet to read stays as the last build had it.
         if let Some(Holds::Views { views: was }) = self
@@ -810,6 +812,7 @@ impl Server {
         audience: Audience,
         view: &View,
         shown: &[View],
+        facts: &MenuFacts,
         goes_to: &dyn Fn(TabId) -> Option<String>,
     ) -> is::View {
         let holds = if view.id == crate::usage::usage_view::ID {
@@ -849,7 +852,7 @@ impl Server {
             self.view_offers(view),
             &|at, item| {
                 if at < most {
-                    self.item_offers(audience, &acted_on, item, goes_to)
+                    self.item_offers(facts, audience, &acted_on, item, goes_to)
                 } else {
                     Vec::new()
                 }

@@ -19,6 +19,26 @@ extension CellPainter {
     }
 }
 
+/// The mouse pointer, hidden while you type until the mouse moves. Hiding it
+/// waits on the window server, for up to 12 ms, so it is done once a move and
+/// after the key is sent.
+enum TypedPointer {
+    private static var hiddenAt: NSPoint?
+    /// Another app in front shows it again.
+    private static let leaving = NotificationCenter.default.addObserver(
+        forName: NSApplication.didResignActiveNotification, object: nil, queue: nil
+    ) { _ in hiddenAt = nil }
+
+    static func hide(
+        at place: NSPoint = NSEvent.mouseLocation, by hide: () -> Void = { NSCursor.setHiddenUntilMouseMoves(true) }
+    ) {
+        _ = leaving
+        if place == hiddenAt { return }
+        hiddenAt = place
+        hide()
+    }
+}
+
 /// A view whose keys are the server's: the workspace, a box or mission
 /// control. What types goes through the system's text input: dead
 /// keys, an input method and dictation compose here (`composed`, drawn where
@@ -45,7 +65,7 @@ class TypingView: NSView, NSTextInputClient {
     override func keyDown(with event: NSEvent) {
         let press = typing.press(of: event)
         if press == .mac { return super.keyDown(with: event) }
-        NSCursor.setHiddenUntilMouseMoves(true)
+        defer { TypedPointer.hide() }
         if press.isMeta {
             commitComposed()
             return sendKey(press)

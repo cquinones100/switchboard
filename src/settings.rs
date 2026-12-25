@@ -656,6 +656,13 @@ pub fn is_on(key: Key) -> bool {
         .is_none_or(|o| o.value != Value::Bool(false))
 }
 
+/// One option from the cache, or `None` for one that isn't listed.
+pub fn option(key: &str) -> Option<Setting> {
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let settings = cache.get_or_insert_with(read_settings);
+    settings.iter().find(|o| o.key == key).cloned()
+}
+
 /// One option's value from the cache.
 pub fn cached(key: Key) -> Option<Value> {
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());

@@ -94,7 +94,8 @@ impl Server {
         }
     }
 
-    /// A Settings row's menu: changing it, then its file in your editor.
+    /// A Settings row's menu: changing it, then its file in your editor. A
+    /// frontend is sent every row's at once, so it reads no file.
     pub(crate) fn setting_choices(item: &Item) -> Vec<Choice> {
         let mut out = Vec::new();
         let change = |label: String| Choice {
@@ -103,8 +104,7 @@ impl Server {
             act: Do::Change(Box::new(item.clone())),
         };
         if let Some(key) = item.data.get("setting").and_then(Value::as_str) {
-            let option = settings::read_settings().into_iter().find(|o| o.key == key);
-            match option {
+            match settings::option(key) {
                 Some(o) if o.choices.is_none() && o.is_on() => {
                     out.push(change("Turn it off".into()))
                 }
