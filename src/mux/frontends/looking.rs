@@ -340,11 +340,11 @@ impl Server {
     /// page from then on. One the server told it to go to is the pane's
     /// already, and is counted here, as it says it opened it.
     #[cfg(feature = "browser")]
-    pub(super) fn frontend_page(&mut self, id: ConnectionId, pane: PaneId, address: &str) {
+    pub(super) fn frontend_page(&mut self, id: ConnectionId, pane: Option<PaneId>, address: &str) {
         let Ok(address) = crate::browser::check_address(address) else {
             return;
         };
-        let was_told = self.page_in(pane).as_ref() == Some(&address);
+        let was_told = pane.and_then(|p| self.page_in(p)).as_ref() == Some(&address);
         let f = self.part_mut::<Frontends>();
         let Some(c) = f.connections.get_mut(&id) else {
             return;
@@ -352,6 +352,11 @@ impl Server {
         if c.audience() != Audience::Full {
             return;
         }
+        // One beside a view's item is no tab's: it is only counted.
+        let Some(pane) = pane else {
+            tokio::task::spawn_blocking(move || crate::browser::cdp::count(&address));
+            return;
+        };
         let is_new = c.pages.insert(pane, address.clone()).as_ref() != Some(&address);
         if was_told && is_new {
             tokio::task::spawn_blocking(move || crate::browser::cdp::count(&address));
@@ -373,7 +378,7 @@ impl Server {
     }
 
     #[cfg(not(feature = "browser"))]
-    pub(super) fn frontend_page(&mut self, _: ConnectionId, _: PaneId, _address: &str) {}
+    pub(super) fn frontend_page(&mut self, _: ConnectionId, _: Option<PaneId>, _address: &str) {}
 
     /// A pane's page sent to an address, or to a search for the words typed.
     #[cfg(feature = "browser")]

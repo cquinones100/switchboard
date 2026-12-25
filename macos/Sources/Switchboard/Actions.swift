@@ -464,6 +464,9 @@ final class Actions {
         client?.whole(wanted, answer)
     }
 
+    /// A web page mission control shows went to an address.
+    func went(to address: String) { client?.went(to: address, in: nil) }
+
     /// Does what was offered, asking first for what it needs.
     func take(_ offer: Core.Offer, on target: Core.Target) {
         guard let client else { return say(Self.notAnswering, isWrong: true) }

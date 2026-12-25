@@ -2,7 +2,7 @@
   {
     "type": "hello",
     "frontend": "phone",
-    "version": 16,
+    "version": 17,
     "parts": [
       {
         "type": "tabs"
@@ -16,7 +16,7 @@
   {
     "type": "hello",
     "frontend": "mac",
-    "version": 16,
+    "version": 17,
     "parts": [
       {
         "type": "tabs"

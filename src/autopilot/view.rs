@@ -440,6 +440,16 @@ fn with_plan(mut data: Value, plans: &HashMap<String, PlanNote>, item: &str) -> 
     data
 }
 
+/// What is said in the place of an item's plan when there is none to show.
+pub fn no_plan(data: &Value) -> String {
+    match (data["planName"].as_str(), data["plan"].as_str()) {
+        (Some(name), None) => format!("Plan not found: {name}"),
+        (Some(name), Some(_)) => format!("Nothing in {name} yet"),
+        (None, _) if data["planElsewhere"] == true => "Its plan is with another note".into(),
+        (None, _) => "No plan".into(),
+    }
+}
+
 /// When the note's ready items should all be done, for the heading
 /// (`eta::words`): today's landings give the typical time, those the mode
 /// kept (`kept`, of any note, its tabs open or closed) and its open tabs

@@ -12,6 +12,49 @@ public enum PageAddress {
         }
     }
 
+    public struct Refusal: Error, Equatable { public let why: String }
+
+    /// Where what is typed for an address goes, as the server takes it for a
+    /// tab's page (`go`, src/browser/address.rs): one, or a search for the
+    /// words at `search`, which has `%s` for them.
+    public static func typed(_ text: String, search: String) throws(Refusal) -> String {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { throw Refusal(why: "Type an address or words to search for") }
+        if text.contains("://") { return try opened(text) }
+        let host = text.prefix { !"/?#".contains($0) }
+        let parts = text.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+        let port = host.split(separator: ":", omittingEmptySubsequences: false).dropFirst().last ?? ""
+        let hasPort = !port.isEmpty && port.allSatisfy { $0.isASCII && $0.isNumber }
+        if parts.count == 2, !hasPort, parts[1].first?.isWhitespace == false,
+            parts[0].range(of: #"^[A-Za-z][A-Za-z0-9+.-]*$"#, options: .regularExpression) != nil
+        {
+            throw refused(text)
+        }
+        let isLocal = ["localhost", "127.0.0.1"].contains(host.prefix { $0 != ":" })
+        if !text.contains(where: \.isWhitespace), isLocal || hasPort || host.contains(".") {
+            // The browser view takes no other name without a dot.
+            if !isLocal, !text.contains(".") { throw refused(text) }
+            return try opened((isLocal ? "http://" : "https://") + text)
+        }
+        guard let place = search.range(of: "%s") else {
+            throw Refusal(why: "Settings' browser_search (\(search)) needs %s where the words go")
+        }
+        let words = text.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
+        return try opened(search.replacingCharacters(in: place, with: words))
+    }
+
+    private static let unreserved = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+    private static func opened(_ address: String) throws(Refusal) -> String {
+        if isAllowed(URL(string: address)) { return address }
+        throw refused(address)
+    }
+
+    private static func refused(_ address: String) -> Refusal {
+        Refusal(why: "\(address) isn't opened: the browser view opens only https:// addresses and http://localhost")
+    }
+
     /// What a page's own frames may load besides: what it makes itself.
     public static func isAllowedInFrame(_ url: URL?) -> Bool {
         isAllowed(url) || ["about", "blob", "data"].contains(url?.scheme?.lowercased())

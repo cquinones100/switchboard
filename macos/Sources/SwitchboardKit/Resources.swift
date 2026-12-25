@@ -144,7 +144,7 @@ extension MissionControl {
         let row = Row(
             id: tab.item.id, title: tab.name, under: [tab.item.detail].filter { !$0.isEmpty }, right: figures(tab.uses.cpu, tab.uses.memory),
             rightState: tab.uses.cpuHeavy || tab.uses.memoryHeavy ? .failed : nil, state: tab.item.state,
-            number: parts.tabs[tab.uses.tab]?.number, target: target, whole: .offers(on: target),
+            number: parts.tabs[tab.uses.tab]?.number, target: target, beside: .whole(.offers(on: target)),
             words: "\(tab.item.title) \(tab.name) \(commands)".lowercased(),
             resource: .tab(tab.uses, isOpen: isOpen, rest: isOpen ? rest : []))
         if !isOpen { return [row] }
@@ -152,7 +152,7 @@ extension MissionControl {
             // Its menu is its tab's, as in a terminal.
             Row(
                 id: id(process), title: process.command, under: [], right: figures(process.cpu, process.memory),
-                rightState: nil, state: .idle, number: nil, target: target, whole: .process(process.pid),
+                rightState: nil, state: .idle, number: nil, target: target, beside: .whole(.process(process.pid)),
                 words: "\(process.name) \(process.command) \(process.pid)".lowercased(),
                 resource: .process(process, tab: tab.uses.tab, item: tab.item.id))
         }
@@ -164,7 +164,7 @@ extension MissionControl {
             id: item.id, title: use.command,
             under: [kind, parts.tabs[use.tab]?.name].compactMap { $0 },
             right: use.place.map { "\(Core.ordinal($0)) in line" } ?? "holds a slot", rightState: nil,
-            state: item.state, number: parts.tabs[use.tab]?.number, target: target, whole: .offers(on: target),
+            state: item.state, number: parts.tabs[use.tab]?.number, target: target, beside: .whole(.offers(on: target)),
             words: "\(item.title) \(use.command) \(kind)".lowercased(), resource: .slot(use, kind: kind))
     }
 

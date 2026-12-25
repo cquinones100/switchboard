@@ -43,7 +43,7 @@ extension MissionControl {
         var row = Row(
             id: item.id, title: item.title, under: [inbox?.happened ?? item.detail].filter { !$0.isEmpty },
             right: item.time.map { Core.age($0) } ?? "", rightState: nil, state: item.state, number: nil,
-            target: .item(view: Self.inbox, item: item.id), whole: item.ticket.map(Core.Wanted.ticket),
+            target: .item(view: Self.inbox, item: item.id), beside: item.ticket.map { .whole(.ticket($0)) },
             words: [item.title, item.detail, item.searchText].joined(separator: " ").lowercased())
         row.inbox = inbox
         return row

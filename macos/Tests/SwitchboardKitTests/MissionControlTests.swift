@@ -248,7 +248,7 @@ final class MissionControlTests: XCTestCase {
         let listing = control.listing(of: "prs")
         XCTAssertEqual(listing.sections, control.sections(of: "prs"))
         XCTAssertEqual(listing.chosen?.id, "b")
-        XCTAssertEqual(control.reading(beside: listing), .pr("acme/web#42"))
+        XCTAssertEqual(control.isBeside(listing), .whole(.pr("acme/web#42")))
         XCTAssertEqual(control.reading, .pr("acme/web#42"))
     }
 

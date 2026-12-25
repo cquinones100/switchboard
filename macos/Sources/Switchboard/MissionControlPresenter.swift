@@ -7,6 +7,8 @@ final class MissionControlModel: ObservableObject {
     @Published var control: MissionControl
     /// What is read beside the list, once it has come.
     @Published fileprivate(set) var whole: Whole?
+    /// The web page beside Autopilot's board.
+    @Published fileprivate(set) var page: PageView?
 
     struct Whole: Equatable {
         let of: Core.Wanted
@@ -19,7 +21,7 @@ final class MissionControlModel: ObservableObject {
 }
 
 /// Mission control over the whole of the workspace's window, drawn from the
-/// core protocol's views (boards 249 and 250): the server says which view to
+/// core protocol's views (boards 249, 250 and 254): the server says which view to
 /// open it on, and is told the one in front, a place of the workspace's to
 /// come back to. Its keys are its own (`MissionControl.press`), but for the
 /// workspace's `M-` ones, which go to the server, as every key does while one
@@ -74,6 +76,12 @@ final class MissionControlPresenter {
     private var askingAgain: DispatchWorkItem?
     /// The server reads a ticket again once a minute at most.
     private static let again: TimeInterval = 61
+    /// The address the page beside is of, and its loading, put off a moment.
+    private var address: String?
+    private var loading: DispatchWorkItem?
+    private var pageWatch: Any?
+    private static let settles = 0.25
+    private static let search = "https://duckduckgo.com/?q=%s"
 
     /// When an option was last taken: a box that opens then is its.
     private(set) var lastTaken = Date.distantPast
@@ -91,6 +99,8 @@ final class MissionControlPresenter {
         content = KeyView(typing: Typing(keys: outside.keys, on: outside.on))
         content.typing.send = { [weak self] in self?.take($0) }
         content.boxes = workspace.boxes
+        content.isLent = { [weak model] in model?.page?.hasKeys == true }
+        content.isPages = { [weak model] in model?.page?.hasGiven($0) == true }
         content.fills()
         content.show(
             MissionControlView(model: model, pictures: pictures) { [weak self] in self?.act($0) },
@@ -100,6 +110,8 @@ final class MissionControlPresenter {
             content?.appearance = app.effectiveAppearance
         }
     }
+
+    deinit { pageWatch.map(NSEvent.removeMonitor) }
 
     // MARK: Opening and closing
 
@@ -124,6 +136,11 @@ final class MissionControlPresenter {
     private func show(_ viewing: Viewing) {
         isOpen = true
         closePanels()
+        if pageWatch == nil {
+            pageWatch = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) {
+                [weak self] in self?.pageTakes($0) == true ? nil : $0
+            }
+        }
         let parts = waiting
         waiting = nil
         change { control in
@@ -157,6 +174,9 @@ final class MissionControlPresenter {
         guard isOpen else { return }
         (isOpen, told, asked) = (false, nil, nil)
         closePanels()
+        pageWatch.map(NSEvent.removeMonitor)
+        pageWatch = nil
+        followPage()
         content.forgetComposed()
         workspace.uncover()
         outside.changed()
@@ -173,6 +193,8 @@ final class MissionControlPresenter {
             kept.set(try? JSONEncoder().encode(now.widths), forKey: Self.widths)
         }
         if isOpen { ask() }
+        followPage()
+        giveKeys()
         tell()
     }
 
@@ -188,6 +210,8 @@ final class MissionControlPresenter {
     /// another way.
     private func ask() {
         guard let target = model.control.reading else { return asked = nil }
+        // It has nothing newer until its item is back.
+        if asked?.target == target, model.control.isMissing { return }
         // A routine or a tab's use is in its item, with nothing more to ask for.
         if case .offers = target { return asked = nil }
         let (parts, notification) = (model.control.parts, model.control.notification)
@@ -195,7 +219,7 @@ final class MissionControlPresenter {
         if case .pr(let id) = target { pr = parts.prs[id] }
         if case .ticket(let id) = target { (ticket, view) = (parts.tickets[id], parts.views[model.control.front]) }
         switch target {
-        case .checkLog, .process: view = parts.views[model.control.front]
+        case .checkLog, .process, .note: view = parts.views[model.control.front]
         default: break
         }
         let now = Asked(
@@ -234,12 +258,131 @@ final class MissionControlPresenter {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.again, execute: again)
     }
 
+    // MARK: The web page beside
+
+    /// Puts the chosen item's page beside the board. One gone past on the way
+    /// to another isn't loaded.
+    private func followPage() {
+        let wanted = isOpen ? model.control.page : nil
+        if wanted == address { return }
+        address = wanted
+        loading?.cancel()
+        if model.page?.hasKeys == true {
+            workspace.window?.makeFirstResponder(content)
+            // What is typed on isn't for the next item's page.
+            model.control.give(keysTo: .list)
+        }
+        if model.page != nil { model.page = nil }
+        guard let wanted else { return }
+        let load = DispatchWorkItem { [weak self] in
+            guard let self, address == wanted else { return }
+            let page = page()
+            page.go(to: wanted)
+            model.page = page
+        }
+        loading = load
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.settles, execute: load)
+    }
+
+    private func page() -> PageView {
+        PageView(
+            pane: nil, pasteboard: workspace.pasteboard, zooms: workspace.zooms,
+            moved: { [weak self] in self?.outside.actions.went(to: $0) },
+            typed: { [weak self] in
+                guard let self else { return }
+                var search = Self.search
+                if case .text(let its) = model.control.parts.settings["browser_search"], !its.allSatisfy(\.isWhitespace) { search = its }
+                do throws(PageAddress.Refusal) {
+                    model.page?.go(to: try PageAddress.typed($0, search: search))
+                } catch {
+                    outside.actions.say(error.why, isWrong: true)
+                }
+            },
+            openLink: { [weak self] link, _ in self?.outside.openLink(link) }, isClosable: false,
+            close: { [weak self] in self?.change { $0.give(keysTo: .list) } })
+    }
+
+    /// Gives the keys to the page while it is what has them, and takes them
+    /// back.
+    private func giveKeys() {
+        guard isOpen, let window = workspace.window, content.window === window else { return }
+        if model.control.focus == .beside, let page = model.page {
+            if page.window === window, !page.hasKeys { page.takeKeys() }
+        } else if model.page?.hasKeys == true || window.firstResponder === window {
+            window.makeFirstResponder(content)
+        }
+    }
+
+    /// What is typed or clicked while the page beside is shown. The page has
+    /// its keys but for the `M-` ones the workspace takes from any page, and
+    /// `C-w` with the key after it.
+    func pageTakes(_ event: NSEvent) -> Bool {
+        guard isOpen, let page = model.page, let window = workspace.window, event.window === window else { return false }
+        guard event.type == .keyDown else {
+            let isOnPage = window.contentView?.hitTest(event.locationInWindow)?.isDescendant(of: page) == true
+            if isOnPage { page.clicked() }
+            let hasFocus = model.control.focus == .beside
+            if isOnPage != hasFocus { change { $0.give(keysTo: isOnPage ? .beside : .list) } }
+            return false
+        }
+        guard page.hasKeys, !page.hasGiven(event) else { return false }
+        let pressed = content.typing.press(of: event)
+        var key: Key?
+        if case .key(let its) = pressed { key = its }
+        if let boxes = workspace.boxes, boxes.isBlocking, pressed != .mac {
+            if !boxes.passesKeys {
+                content.keyDown(with: event)
+                return true
+            }
+            (key ?? KeyMap.keys(typing: event.characters ?? "").first).map { tellBoxes(.key($0, on: outside.on())) }
+        }
+        let wasChoosing = model.control.isChoosingPane
+        if wasChoosing, pressed != .mac {
+            var isTaken = false
+            let typed = key ?? KeyMap.keys(typing: event.characters ?? "").first
+            change { isTaken = $0.pressAfterChoosing(inPage: typed) }
+            if isTaken { return true }
+        }
+        let isOurs = key.map {
+            // The second of two is the page's.
+            !wasChoosing && $0.normalized == Key(.char("w"), Mods(ctrl: true))
+                || $0.mods.alt && outside.keys()?.takesFromPage($0) != false
+        } ?? false
+        let isBound = key.map { outside.keys()?.isBoundAsPressed($0) == true } ?? false
+        if page.takes(event, pressed, isWorkspaces: isOurs, isBound: isBound) { return true }
+        if isOurs { key.map(press) }
+        return isOurs
+    }
+
+    /// Goes to an item a card waits on: the tab working it, else its plan, by
+    /// the option of the card's menu that opens it.
+    private func follow(_ at: Int, of row: String) {
+        let items = model.control.parts.views[MissionControl.autopilot]?.groups.flatMap(\.items)
+        guard let item = items?.first(where: { $0.id == row }), let after = item.work?.after, after.indices.contains(at)
+        else { return }
+        let on = after[at]
+        if let tab = on.tab, model.control.parts.tabs[tab] != nil { return go(to: tab) }
+        let opens = item.offers.first { offer in
+            offer.action == "open-note" && on.plan != nil && offer.choices["note"]?.first?.value == on.plan
+        }
+        guard let opens else {
+            return outside.actions.say("No tab is working that item and it has no plan to open.", isWrong: false)
+        }
+        lastTaken = .now
+        outside.actions.take(opens, on: .item(view: MissionControl.autopilot, item: item.id))
+    }
+
+    /// Has a box that passes its keys on see one too, which closes a tip; an
+    /// `M-` key goes to the server by itself.
+    private func tellBoxes(_ sent: ToServer) {
+        if case .key(let key, _) = sent, key.mods.alt { return }
+        outside.send(sent)
+    }
+
     private func take(_ sent: ToServer) {
         if let boxes = workspace.boxes, boxes.isBlocking {
             if !boxes.passesKeys { return outside.send(sent) }
-            // The box sees it too, which closes a tip; an `M-` key goes to
-            // the server by itself.
-            if case .key(let key, _) = sent, key.mods.alt {} else { outside.send(sent) }
+            tellBoxes(sent)
         }
         switch sent {
         case .key(let key, _): press(key)
@@ -267,6 +410,8 @@ final class MissionControlPresenter {
         case .itemMenu: openItemMenu(at: nil)
         case .viewMenu: openViewMenu(at: nil)
         case .say(let words): outside.actions.say(words.withMacKeys, isWrong: false)
+        case .scrollPage(let lines): model.page?.scroll(lines: lines)
+        case .scrollPageHalf(let way): model.page?.scrollHalf(way)
         case .keys: openKeyList()
         case .take(let offer, let target):
             lastTaken = .now
@@ -314,6 +459,10 @@ final class MissionControlPresenter {
         case .views(let width): change { $0.resizeViews(to: width) }
         case .list(let width): change { $0.resizeList(to: width) }
         case .open(let url): outside.openLink(url)
+        case .blocker(let row, let at):
+            change { $0.press(row, in: MissionControl.autopilot) }
+            follow(at, of: row)
+        case .pagePlaced: giveKeys()
         case .day(let day): change { $0.choose(day: day) }
         case .month(let by): change { $0.moveMonth(by) }
         case .goTo(let tab): go(to: tab)

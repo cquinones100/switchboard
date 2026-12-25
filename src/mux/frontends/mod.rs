@@ -474,7 +474,7 @@ impl Server {
                 }
             }
             FrontendMessage::Page { pane, address } => {
-                self.frontend_page(id, PaneId(pane.0), &address);
+                self.frontend_page(id, pane.map(|p| PaneId(p.0)), &address);
             }
             FrontendMessage::Picture { request, data, .. } => {
                 self.frontend_picture(id, request, data);

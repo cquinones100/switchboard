@@ -3,9 +3,11 @@
 //! (`Server::mission_views`), grouped and counted as the phone lists them
 //! (src/remote/views.rs), each item's state said by name.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use serde_json::Value;
 use switchboard_protocol as wire;
-use switchboard_protocol::action::{Choice, Offer};
+use switchboard_protocol::action::{Choice, Offer, Progress};
 use switchboard_protocol::state as is;
 use switchboard_protocol::state::{Holds, Part as Followed};
 
@@ -14,6 +16,7 @@ use super::limits::Audience;
 use super::state::{Now, pane_id, prompt_id, prompt_named, tab_id};
 use super::usage::{line_of, usage_of};
 use super::{Frontends, FrontendsEvent};
+use crate::autopilot::{issues, view as pilot_view};
 use crate::items::{Item, State, Target};
 use crate::mission::board_view::PRS;
 use crate::mission::history;
@@ -25,11 +28,12 @@ use crate::mux::part::Ctx;
 use crate::mux::server::{Event, Server};
 use crate::mux::{PaneId, TabId};
 use crate::remote::views;
+use crate::repos::Way;
 use crate::settings::{self, Setting};
 use crate::sidebar::history::Sidebar;
 use crate::sidebar::serve::Notices;
 use crate::tabs::prs::TabPr;
-use crate::tickets::Ticket;
+use crate::tickets::{self, Ticket};
 use crate::usage::resources::told as resources;
 use crate::usage::serve::ViewKind;
 
@@ -168,6 +172,97 @@ fn tab_about(item: &Item) -> Option<wire::TabId> {
 fn ticket_about(item: &Item) -> Option<wire::TicketId> {
     let ticket = Ticket::parse(item.data["ticket"].as_str()?)?;
     Some(wire::TicketId(ticket.arg()))
+}
+
+/// The first line of one of autopilot's items, none for its headings. Only
+/// for its own view: another's items use these names for data of their own.
+fn worked_text(item: &Item) -> Option<&str> {
+    let data = &item.data;
+    let text = data["pilot"]["item"].as_str();
+    text.or(data["next"].as_str()).or(data["skipped"].as_str())
+}
+
+/// The issue one of autopilot's items is, or the ticket a note's item names.
+fn worked_ticket(item: &Item) -> Option<Ticket> {
+    let text = worked_text(item)?;
+    let issue = issues::reference_in(text);
+    let issue = issue.map(|(repo, number)| Ticket::Issue { repo, number });
+    let ticket = issue.or_else(|| tickets::in_name(text));
+    ticket.filter(|t| t.source().is_on())
+}
+
+/// How autopilot's work on an item goes, from its card's data
+/// (`pilot_view::items`). A note's name is told to the computer alone.
+fn work_about(audience: Audience, item: &Item) -> Option<is::Work> {
+    let text = worked_text(item)?;
+    let (data, pilot) = (&item.data, &item.data["pilot"]);
+    let is_full = audience == Audience::Full;
+    let note = |file: &Value| {
+        let file = file.as_str().filter(|f| is_full && !f.is_empty())?;
+        Some(wire::NoteId(file.to_string()))
+    };
+    let tab = |tab: &Value| Some(tab_id(tab.as_str()?.parse::<TabId>().ok()?));
+    let small = |n: &Value| u32::try_from(n.as_u64()?).ok();
+    let seconds = |n: &Value| n.as_i64().map(|s| s * 1000);
+    let is_issue = issues::reference_in(text).is_some();
+    let title = text.split_once(": ").filter(|_| is_issue);
+    let start_failed = data["startFailed"].as_str();
+    let place = small(&data["place"]);
+    let says = if data["skipped"].is_string() {
+        "skipped by you".into()
+    } else if pilot.is_object() && pilot["closed"] != true {
+        // Its tab's number leads it, which the tab itself says.
+        let detail = item.detail.split_once(" · ");
+        detail.map_or(item.detail.as_str(), |(_, w)| w).to_string()
+    } else if start_failed.is_none() && place == Some(1) {
+        "opens next".into()
+    } else {
+        item.detail.clone()
+    };
+    let after = data["after"].as_array().into_iter().flatten();
+    let plan = note(&data["planFile"]);
+    let edition = data["plan"]
+        .as_str()
+        .filter(|_| plan.is_some())
+        .map(|text| {
+            let mut hasher = DefaultHasher::new();
+            text.hash(&mut hasher);
+            format!("{:x}", hasher.finish())
+        });
+    let page = worked_ticket(item)
+        .filter(|_| is_full && (is_issue || plan.is_none()))
+        .filter(|_| settings::is_on(settings::Key::BROWSER_VIEW))
+        .and_then(|t| t.link_now());
+    Some(is::Work {
+        title: title.map_or(text, |(_, words)| words).to_string(),
+        // A closed landing's tab id may be another tab's since.
+        tab: tab(&pilot["tab"]).filter(|_| pilot["closed"] != true),
+        place,
+        priority: small(&data["priority"]).and_then(|p| u8::try_from(p).ok()),
+        says,
+        progress: small(&pilot["done"]).map(|done| Progress {
+            done,
+            of: pilot_view::STAGES.len() as u32,
+        }),
+        failed: pilot["failed"] == true || start_failed.is_some(),
+        started: seconds(&pilot["started"]),
+        ended: seconds(&pilot["ended"]),
+        lands_by: pilot["way"]
+            .as_str()
+            .and_then(Way::parse)
+            .map(|way| way.chip().to_string()),
+        after: after
+            .map(|on| is::Blocker {
+                title: on["item"].as_str().unwrap_or_default().to_string(),
+                tab: tab(&on["tab"]),
+                plan: note(&on["plan"]),
+            })
+            .collect(),
+        page,
+        no_plan: (is_full && plan.is_none()).then(|| pilot_view::no_plan(data)),
+        plan,
+        plan_edition: edition,
+    })
 }
 
 fn standing_of(view: &View) -> is::Standing {
@@ -415,6 +510,7 @@ pub(crate) fn view_of(
 ) -> is::View {
     let is_usage = view.id == crate::usage::usage_view::ID;
     let is_resources = view.id == crate::usage::resources_view::ID;
+    let is_autopilot = view.id == crate::autopilot::mission_view::ID;
     let mut line = match &holds {
         Some(is::ViewHolds::Usage(usage)) => line_of(usage),
         Some(is::ViewHolds::Landing { repositories }) if audience == Audience::Full => {
@@ -446,6 +542,32 @@ pub(crate) fn view_of(
     } else if view.id == settings_view::ID && audience == Audience::Full {
         line = SETTINGS_LINE.into();
         settings_groups(view)
+    } else if is_autopilot && audience == Audience::Full {
+        // Its board's columns, and what its heading says over them.
+        let heading = view
+            .data
+            .items
+            .iter()
+            .find(|i| mission_views::is_summary(i));
+        if let Some(heading) = heading {
+            line = [heading.title.as_str(), heading.detail.as_str()]
+                .into_iter()
+                .filter(|w| !w.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
+        }
+        let place = |title: &str| pilot_view::COLUMNS.iter().position(|c| *c == title);
+        let mut groups = views::groups(view);
+        groups.sort_by_key(|g| place(&g.title).unwrap_or(pilot_view::COLUMNS.len()));
+        groups
+            .into_iter()
+            .map(|g| Titled {
+                title: g.title,
+                heading: None,
+                stands: None,
+                items: g.items,
+            })
+            .collect()
     } else {
         let groups = views::groups(view).into_iter();
         groups
@@ -506,7 +628,11 @@ pub(crate) fn view_of(
                         state: state_in(group.stands, item),
                         tab: tab_about(item),
                         pr: pr_about(item),
-                        ticket: ticket_about(item),
+                        ticket: ticket_about(item).or_else(|| {
+                            let is_told = is_autopilot && audience == Audience::Full;
+                            let ticket = is_told.then(|| worked_ticket(item)).flatten()?;
+                            Some(wire::TicketId(ticket.arg()))
+                        }),
                         search_text: item.data["search"].as_str().unwrap_or_default().into(),
                         part,
                         notice: notice_about(item),
@@ -516,6 +642,7 @@ pub(crate) fn view_of(
                         option: option_of(view.id, item),
                         resources: is_resources.then(|| resources::tab(item)).flatten(),
                         slot: is_resources.then(|| resources::slot(item)).flatten(),
+                        work: is_autopilot.then(|| work_about(audience, item)).flatten(),
                         offers: places
                             .next()
                             .map_or_else(Vec::new, |at| item_offers(at, item)),
@@ -531,6 +658,24 @@ pub(crate) fn view_of(
 }
 
 impl Server {
+    /// Whether an item of autopilot's is on a ticket, or has a plan note,
+    /// of this id.
+    pub(super) fn is_autopilots(&self, id: &str) -> bool {
+        self.autopilots_items().iter().any(|item| {
+            item.data["planFile"] == id || worked_ticket(item).is_some_and(|t| t.arg() == id)
+        })
+    }
+
+    pub(super) fn autopilots_tickets(&self) -> Vec<Ticket> {
+        let items = self.autopilots_items();
+        items.iter().filter_map(worked_ticket).collect()
+    }
+
+    fn autopilots_items(&self) -> Vec<Item> {
+        let pilot = self.part::<crate::autopilot::Autopilot>();
+        pilot.view(self, true, &[]).unwrap_or_default()
+    }
+
     pub(super) fn views_part(&mut self, audience: Audience, _now: &mut Now) -> Vec<is::View> {
         // The phone's own look keeps Usage too, the one of them it lists.
         let kinds: &[ViewKind] = match audience {
@@ -863,6 +1008,126 @@ mod tests {
             Some("GitHub can't be reached"),
         );
         assert_eq!(read(Audience::Full, &failed), None, "when it failed");
+    }
+
+    #[test]
+    fn autopilots_items_say_how_their_work_goes() {
+        let next = Item::new("next:a", "1. acme/web#7: Retry a hook")
+            .group("Next up")
+            .data(serde_json::json!({
+                "next": "acme/web#7: Retry a hook", "place": 1, "priority": 2,
+                "planName": "acme/web#7", "plan": "ready",
+            }));
+        let held = Item::new("held:b", "Count the retries")
+            .group("Blocked")
+            .detail("waits on acme/web#7: Retry a hook")
+            .data(serde_json::json!({
+                "next": "Count the retries", "planFile": "Plans/Count.md",
+                "after": [{ "item": "acme/web#7: Retry a hook", "tab": "@3", "plan": "Plans/Retry.md" }],
+            }));
+        let pilot = |tab: &str, closed: bool, detail: &str| {
+            Item::new(format!("pilot:{tab}"), "Log the retries")
+                .group(if closed { "Landed" } else { "Landing" })
+                .detail(detail)
+                .data(serde_json::json!({ "pilot": {
+                    "tab": tab, "item": "Log the retries", "done": 7, "failed": !closed,
+                    "closed": closed, "started": 100, "ended": 160, "way": "auto-merge",
+                }}))
+        };
+        let heading = Item::new("header:autopilot", "web")
+            .detail("1 of 2 working")
+            .data(serde_json::json!({ "header": true, "summary": true }));
+        let items = vec![
+            heading,
+            next,
+            held,
+            pilot("@3", false, "tab 3 · testing · 2 left"),
+            pilot("@4", true, "landed abc, its tab closed"),
+        ];
+        let view = View {
+            id: crate::autopilot::mission_view::ID,
+            title: "Autopilot".into(),
+            data: crate::items::ViewData {
+                items,
+                ..Default::default()
+            },
+            loaded: true,
+        };
+        let sent = |audience| view_of(audience, &view, None, Vec::new(), &|_, _| Vec::new());
+        let full = sent(Audience::Full);
+        assert_eq!(full.line, "web · 1 of 2 working");
+        let titles: Vec<&str> = full.groups.iter().map(|g| g.title.as_str()).collect();
+        assert_eq!(titles, ["Next up", "Blocked", "Landing", "Landed"]);
+        let work =
+            |view: &is::View, group: usize| view.groups[group].items[0].work.clone().unwrap();
+        let next = work(&full, 0);
+        assert_eq!(next.title, "Retry a hook");
+        assert_eq!(next.says, "opens next");
+        assert_eq!((next.place, next.priority), (Some(1), Some(2)));
+        assert_eq!(
+            full.groups[0].items[0].ticket,
+            Some(wire::TicketId("acme/web#7".into()))
+        );
+        let held = work(&full, 1);
+        assert_eq!(held.plan, Some(wire::NoteId("Plans/Count.md".into())));
+        assert_eq!(held.after[0].tab, Some(wire::TabId(3)));
+        let edition = |text: &str| {
+            let item = Item::new("held:b", "b")
+                .data(serde_json::json!({ "next": "b", "planFile": "b.md", "plan": text }));
+            work_about(Audience::Full, &item).unwrap().plan_edition
+        };
+        assert!(edition("One").is_some());
+        assert_ne!(edition("One"), edition("Two"));
+        let landing = work(&full, 2);
+        assert_eq!(landing.says, "testing · 2 left");
+        assert_eq!(landing.progress.map(|p| (p.done, p.of)), Some((7, 8)));
+        assert!(landing.failed);
+        assert_eq!(landing.lands_by.as_deref(), Some("auto-merge"));
+        assert_eq!(
+            (landing.started, landing.ended),
+            (Some(100_000), Some(160_000))
+        );
+        // Its tab's id may be another's since.
+        assert_eq!(work(&full, 3).tab, None);
+
+        let lost = Item::new("held:c", "c")
+            .data(serde_json::json!({ "next": "c", "planName": "Plan - Gone" }));
+        let why = |audience| work_about(audience, &lost).unwrap().no_plan;
+        assert_eq!(
+            why(Audience::Full).as_deref(),
+            Some("Plan not found: Plan - Gone")
+        );
+        assert_eq!(why(Audience::Phone), None);
+
+        // The phone keeps its own order, and is told of no note.
+        let phone = sent(Audience::Phone);
+        assert_eq!(phone.groups[0].title, "Landing");
+        let held = phone.groups.iter().find(|g| g.title == "Blocked").unwrap();
+        let held = held.items[0].work.clone().unwrap();
+        assert_eq!((held.plan, held.page), (None, None));
+        assert_eq!(held.after[0].plan, None);
+        assert!(
+            phone
+                .groups
+                .iter()
+                .all(|g| g.items.iter().all(|i| i.ticket.is_none()))
+        );
+    }
+
+    #[test]
+    fn a_settings_next_value_is_no_work_of_autopilots() {
+        let row = Item::new("setting:a", "A setting").data(serde_json::json!({ "next": "off" }));
+        let view = View {
+            id: crate::mission::settings_view::ID,
+            title: "Settings".into(),
+            data: crate::items::ViewData {
+                items: vec![row],
+                ..Default::default()
+            },
+            loaded: true,
+        };
+        let sent = view_of(Audience::Full, &view, None, Vec::new(), &|_, _| Vec::new());
+        assert_eq!(sent.groups[0].items[0].work, None);
     }
 
     #[test]

@@ -68,7 +68,7 @@ extension MissionControl {
         return Row(
             id: item.id, title: note.isEmpty ? name : note, under: note.isEmpty ? [when] : [when, name],
             right: "", rightState: nil, state: isOverdue ? .failed : .idle, number: tab?.number,
-            target: .item(view: reminders, item: item.id), whole: nil, time: item.time,
+            target: .item(view: reminders, item: item.id), beside: nil, time: item.time,
             words: words.joined(separator: " ").lowercased())
     }
 

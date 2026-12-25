@@ -173,8 +173,9 @@ public final class CoreClient {
         send(.input(pane: pane, input: .mouse(mouse.core)))
     }
 
-    /// The app's own view of a pane's page went to an address.
-    public func went(to address: String, in pane: Core.PaneId) {
+    /// The app's own view of a pane's page went to an address, or, in no pane,
+    /// one beside an item of mission control's.
+    public func went(to address: String, in pane: Core.PaneId?) {
         send(.page(pane: pane, address: address))
     }
 

@@ -629,6 +629,8 @@ pub struct Item {
     /// The command it is, at a slot of the queue for heavy work or waiting
     /// for one, in the Resources view: its group is the kind of slot.
     pub slot: Option<SlotUse>,
+    /// How autopilot's work on it goes, for one of its items.
+    pub work: Option<Work>,
     /// What can be done to it. None for one past the first of a long list
     /// (the notifications), whose offers are asked for (`Wanted::Offers`).
     pub offers: Vec<Offer>,
@@ -783,6 +785,48 @@ pub struct Notice {
     pub sidebar: InSidebar,
     /// What it led to ("you went to tab 5").
     pub led_to: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Work {
+    /// The item's words, without the issue they start with.
+    pub title: String,
+    /// The open tab working it.
+    pub tab: Option<TabId>,
+    /// Its place in line, from 1, before a tab has it.
+    pub place: Option<u32>,
+    /// An issue's, 1 the highest.
+    pub priority: Option<u8>,
+    /// Where it is, in words ("reviewing", "opens next").
+    pub says: String,
+    /// The stages it has been through, once a tab has it.
+    pub progress: Option<Progress>,
+    /// Whether a stage of it, or its last start, failed.
+    pub failed: bool,
+    /// When its tab opened, and when it landed.
+    pub started: Option<Millis>,
+    pub ended: Option<Millis>,
+    /// The way its repository lands, in words, while it is landing.
+    pub lands_by: Option<String>,
+    /// The open items it waits on.
+    pub after: Vec<Blocker>,
+    /// The web page of its issue or ticket, while the browser view is on.
+    pub page: Option<String>,
+    /// Its plan note.
+    pub plan: Option<NoteId>,
+    /// Differs once the plan's text does, to read it again by.
+    pub plan_edition: Option<String>,
+    /// Why there is no plan to show, in words, for one with none.
+    pub no_plan: Option<String>,
+}
+
+/// An open item another one waits on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Blocker {
+    pub title: String,
+    /// The tab working it.
+    pub tab: Option<TabId>,
+    pub plan: Option<NoteId>,
 }
 
 /// Whether the sidebar still shows a notification, or why not.

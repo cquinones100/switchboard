@@ -538,6 +538,7 @@
                     "option": null,
                     "resources": null,
                     "slot": null,
+                    "work": null,
                     "offers": [
                       {
                         "action": "open",
@@ -617,6 +618,7 @@
                     "option": null,
                     "resources": null,
                     "slot": null,
+                    "work": null,
                     "offers": []
                   }
                 ]
@@ -781,7 +783,103 @@
             "line": "",
             "needs_you": 0,
             "state": "idle",
-            "groups": [],
+            "groups": [
+              {
+                "title": "Blocked",
+                "heading": null,
+                "items": [
+                  {
+                    "id": "held:Count the retries",
+                    "title": "Count the retries",
+                    "detail": "waits on Retry a failed webhook",
+                    "time": null,
+                    "state": "idle",
+                    "tab": null,
+                    "pr": null,
+                    "ticket": null,
+                    "search_text": "",
+                    "part": null,
+                    "notice": null,
+                    "run": null,
+                    "routine": null,
+                    "news": null,
+                    "work": {
+                      "title": "Count the retries",
+                      "tab": null,
+                      "place": null,
+                      "priority": 2,
+                      "says": "waits on Retry a failed webhook",
+                      "progress": null,
+                      "failed": false,
+                      "started": null,
+                      "ended": null,
+                      "lands_by": null,
+                      "after": [
+                        {
+                          "title": "Retry a failed webhook",
+                          "tab": 16,
+                          "plan": "Plan - Retries.md"
+                        }
+                      ],
+                      "page": null,
+                      "plan": "Plan - Count the retries.md",
+                      "plan_edition": "5f1c",
+                      "no_plan": null
+                    },
+                    "option": null,
+                    "resources": null,
+                    "slot": null,
+                    "offers": []
+                  }
+                ]
+              },
+              {
+                "title": "Working",
+                "heading": null,
+                "items": [
+                  {
+                    "id": "pilot:@16",
+                    "title": "acme/web#7: Retry a failed webhook",
+                    "detail": "tab 5 · reviewing",
+                    "time": null,
+                    "state": "working",
+                    "tab": null,
+                    "pr": null,
+                    "ticket": "acme/web#7",
+                    "search_text": "",
+                    "part": null,
+                    "notice": null,
+                    "run": null,
+                    "routine": null,
+                    "news": null,
+                    "work": {
+                      "title": "Retry a failed webhook",
+                      "tab": 16,
+                      "place": null,
+                      "priority": null,
+                      "says": "reviewing",
+                      "progress": {
+                        "done": 3,
+                        "of": 8
+                      },
+                      "failed": false,
+                      "started": 1790000000000,
+                      "ended": null,
+                      "lands_by": null,
+                      "after": [],
+                      "page": "https://github.com/acme/web/issues/7",
+                      "plan": null,
+                      "plan_edition": null,
+                      "no_plan": "No plan"
+                    },
+                    "option": null,
+                    "resources": null,
+                    "slot": null,
+                    "offers": []
+                  }
+                ]
+              }
+            ],
             "offers": [],
             "standing": {
               "type": "loaded"
@@ -880,6 +978,7 @@
                     "option": null,
                     "resources": null,
                     "slot": null,
+                    "work": null,
                     "run": null,
                     "offers": []
                   }
@@ -970,6 +1069,7 @@
                     "option": null,
                     "resources": null,
                     "slot": null,
+                    "work": null,
                     "offers": []
                   }
                 ]
@@ -1008,6 +1108,7 @@
                     "option": null,
                     "resources": null,
                     "slot": null,
+                    "work": null,
                     "offers": []
                   }
                 ]
@@ -1046,6 +1147,7 @@
                     "notice": null,
                     "run": null,
                     "routine": null,
+                    "work": null,
                     "news": {
                       "by": "Sam",
                       "did": "commented",
@@ -1105,6 +1207,7 @@
                     "option": null,
                     "resources": null,
                     "slot": null,
+                    "work": null,
                     "offers": []
                   },
                   {
@@ -1125,6 +1228,7 @@
                     "option": null,
                     "resources": null,
                     "slot": null,
+                    "work": null,
                     "offers": []
                   }
                 ]
@@ -1355,6 +1459,7 @@
                     "news": null,
                     "resources": null,
                     "slot": null,
+                    "work": null,
                     "offers": []
                   },
                   {
@@ -1382,6 +1487,7 @@
                     "news": null,
                     "resources": null,
                     "slot": null,
+                    "work": null,
                     "offers": []
                   }
                 ]
@@ -1415,6 +1521,7 @@
                     "news": null,
                     "resources": null,
                     "slot": null,
+                    "work": null,
                     "offers": []
                   }
                 ]
@@ -1448,6 +1555,7 @@
                     "news": null,
                     "resources": null,
                     "slot": null,
+                    "work": null,
                     "offers": []
                   }
                 ]
@@ -1495,6 +1603,7 @@
                       "place": null,
                       "since": 1790000000000
                     },
+                    "work": null,
                     "offers": []
                   }
                 ]
@@ -1548,6 +1657,7 @@
                       }
                     },
                     "slot": null,
+                    "work": null,
                     "offers": [
                       {
                         "action": "end-process",

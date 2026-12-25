@@ -94,7 +94,7 @@ extension MissionControl {
         // A PR of no tab's is someone's, or yours left with none.
         let whose = tab ?? item.author ?? "no tab"
         var facts = item.number.map { ["PR \($0)"] } ?? []
-        if case .pr(let pr) = row.whole { facts.append(pr.repository) }
+        if case .whole(.pr(let pr)) = row.beside { facts.append(pr.repository) }
         return LandingPr(
             row: row, title: item.title, place: item.place,
             about: item.number.map { "PR \($0) · \(whose)" } ?? row.under.joined(separator: " · "),
