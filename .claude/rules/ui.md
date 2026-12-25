@@ -3,6 +3,7 @@ paths:
   - "src/**"
   - "crates/**"
   - "docs/design/**"
+  - "macos/Sources/**"
 ---
 
 # What the workspace draws and how it is driven

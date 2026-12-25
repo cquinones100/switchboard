@@ -190,7 +190,9 @@ struct SidebarView: View {
             .lineLimit(1).padding(.horizontal, 10).frame(height: 26)
             .background(isLit ? look.ring : isChosen ? look.lit : .clear, in: RoundedRectangle(cornerRadius: 7))
         }
-        .buttonStyle(Bare()).focusable(false).lit().padding(.top, 6)
+        .buttonStyle(Bare()).focusable(false).lit()
+        // While finding, every group stays unfolded.
+        .pointed(sidebar.filter == nil ? .pointingHand : .arrow).padding(.top, 6)
         .accessibilityLabel("\(section.group.name), \(section.tabs.count)")
         .accessibilityValue(section.isFolded ? "Folded" : "Unfolded")
     }
