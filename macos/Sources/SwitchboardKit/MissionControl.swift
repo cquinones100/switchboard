@@ -78,13 +78,15 @@ public struct MissionControl: Equatable {
         /// What its menu acts on.
         public let target: Core.Target
         /// What is read beside it.
-        public let whole: Core.Target?
+        public let whole: Core.Wanted?
         /// The sub-heading it is under.
         public var part: String?
         /// A notification the sidebar no longer shows.
         public var isDimmed = false
         var time: Core.Millis?
         let words: String
+        /// What it is in the CI view.
+        public var ci: CiRow?
     }
 
     /// The rows under one sub-heading, or under none.
@@ -97,6 +99,9 @@ public struct MissionControl: Equatable {
         public let title: String
         public let state: Core.ItemState
         public let rows: [Row]
+
+        /// How many it lists, a run with its failed checks being one.
+        public var count: Int { rows.filter { $0.ci?.check == nil }.count }
 
         /// Its rows by the sub-headings they stand under.
         public var parts: [Part] {
@@ -136,12 +141,23 @@ public struct MissionControl: Equatable {
         public private(set) var top = 0
         public private(set) var last = 0
         private var rows = 1
+        /// The line it starts at, kept to until it is scrolled.
+        private var start: Int?
+        private var isScrolled = false
 
-        mutating func move(by lines: Int) { top = min(max(top + lines, 0), last) }
+        mutating func move(by lines: Int) {
+            (start, isScrolled) = (nil, true)
+            top = min(max(top + lines, 0), last)
+        }
+        mutating func starts(at line: Int) {
+            guard !isScrolled else { return }
+            start = line
+            top = min(line, last)
+        }
         mutating func moveHalf(_ way: Int) { move(by: way * max(1, rows / 2)) }
         mutating func fits(last: Int, rows: Int) {
             (self.last, self.rows) = (last, rows)
-            top = min(top, last)
+            top = min(start ?? top, last)
         }
     }
 
@@ -162,14 +178,14 @@ public struct MissionControl: Equatable {
     /// Points: the list of views, and the list beside each pane.
     public private(set) var widths: Widths
     private var places: [Core.ViewId: Place] = [:]
-    private var read: Core.Target?
+    private var read: Core.Wanted?
 
     public struct Widths: Codable, Equatable {
         public private(set) var views = 212.0
         private var lists: [Core.ViewId: Double] = [:]
 
         public init() {}
-        public func list(_ view: Core.ViewId) -> Double { lists[view] ?? 372 }
+        public func list(_ view: Core.ViewId) -> Double { lists[view] ?? (view == MissionControl.ci ? 432 : 372) }
 
         mutating func resizeViews(to width: Double) { views = min(max(width, 150), 360) }
         mutating func resizeList(of view: Core.ViewId, to width: Double) {
@@ -205,6 +221,10 @@ public struct MissionControl: Equatable {
 
     /// The line under a view's title.
     public func line(of view: Core.ViewId) -> String {
+        if view == Self.ci, let shown = parts.views[view] {
+            let read = shown.readAt.map { "read \(WorkPage.ago($0, .now))" }
+            return [shown.line, read ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        }
         guard view == Self.tabs else { return parts.views[view]?.line ?? "" }
         let open = "\(parts.tabs.count) open"
         return switch parts.needy.count {
@@ -279,7 +299,7 @@ public struct MissionControl: Equatable {
             let rows = usage.tabs.enumerated().map { at, one in row(of: one, at: at) }
             return rows.isEmpty ? [] : [Section(title: "Today, by tab", state: .idle, rows: rows)]
         }
-        return grouped(view)
+        return view == Self.ci ? ciSections() : grouped(view)
     }
 
     private func row(of spender: Core.Spender, at place: Int) -> Row {
@@ -302,7 +322,7 @@ public struct MissionControl: Equatable {
     private func row(of item: Core.Item, in view: Core.ViewId) -> Row {
         let pr = view == "prs" ? item.pr.flatMap { parts.prs[$0] } : nil
         let words = [item.title, item.detail, item.searchText].joined(separator: " ").lowercased()
-        let whole = item.pr.map(Core.Target.pr) ?? item.ticket.map(Core.Target.ticket)
+        let whole = item.pr.map(Core.Wanted.pr) ?? item.ticket.map(Core.Wanted.ticket)
         // A setting's own actions are on the setting, its row only showing it.
         let setting = view == Self.settings ? Self.setting(item.id) : nil
         var value: String?
@@ -337,8 +357,11 @@ public struct MissionControl: Equatable {
             // A split source lists its parts first, which may hold older ones.
             return view == Self.notifications ? Self.newest(of: rows) : rows.first
         }
-        // One that has gone leaves its place to what came there.
-        return rows.first { $0.id == place.id } ?? (rows.isEmpty ? nil : rows[min(place.at, rows.count - 1)])
+        // One that has gone leaves its place to what came there, a check that
+        // fails no longer to its run.
+        let run = { (row: Row) in row.ci != nil && place.id.hasPrefix(row.id + Self.checkMark) }
+        return rows.first { $0.id == place.id } ?? rows.first(where: run)
+            ?? (rows.isEmpty ? nil : rows[min(place.at, rows.count - 1)])
     }
 
     /// The newest row, the first listed of equal ones.
@@ -350,10 +373,10 @@ public struct MissionControl: Equatable {
     }
 
     /// What is read beside the view in front.
-    public var reading: Core.Target? { isAlone ? reading(beside: listing(of: front)) : nil }
+    public var reading: Core.Wanted? { isAlone ? reading(beside: listing(of: front)) : nil }
 
     /// The same, of the listing of the view in front.
-    public func reading(beside listing: Listing) -> Core.Target? { isAlone ? listing.chosen?.whole : nil }
+    public func reading(beside listing: Listing) -> Core.Wanted? { isAlone ? listing.chosen?.whole : nil }
 
     /// The view that what is typed goes to.
     public var named: Core.ViewId? {
@@ -365,8 +388,9 @@ public struct MissionControl: Equatable {
     /// What the server is told the app has in front.
     public var viewing: Viewing {
         let typed = filter?.text ?? ""
+        let row = chosen(in: front)
         return Viewing(
-            view: front, item: chosen(in: front)?.id, filter: typed.isEmpty ? nil : typed,
+            view: front, item: row?.ci?.item ?? row?.id, filter: typed.isEmpty ? nil : typed,
             others: several?.views.filter { $0 != front } ?? [])
     }
 
@@ -389,7 +413,9 @@ public struct MissionControl: Equatable {
         if let typed = wanted.filter, !typed.isEmpty, canFilter(front) { filter = TypedLine(typed) }
         // Whichever of several is in front.
         places[Self.notifications] = nil
-        if let item = wanted.item { places[front] = Place(id: item, at: place(of: item)) }
+        // The server knows a run, not the check of it that was chosen.
+        let chosen = chosen(in: front)?.ci?.item
+        if let item = wanted.item, item != chosen { places[front] = Place(id: item, at: place(of: item)) }
         settle()
     }
 
@@ -444,6 +470,8 @@ public struct MissionControl: Equatable {
         (isFiltering, focus) = (true, .list)
     }
 
+    /// Has the pane beside start with this line in view, a few over it.
+    public mutating func startBeside(at line: Int) { beside.starts(at: max(0, line - Self.aboveWhy)) }
     public mutating func scrollBeside(by lines: Int) { beside.move(by: lines) }
     public mutating func besideFits(last: Int, rows: Int) { beside.fits(last: last, rows: rows) }
     public mutating func resizeViews(to width: Double) { widths.resizeViews(to: width) }

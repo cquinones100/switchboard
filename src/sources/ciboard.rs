@@ -101,6 +101,57 @@ pub fn counts_of(pr: &Value) -> (usize, usize, usize) {
     })
 }
 
+/// How long a PR's checks have run: in seconds once none does, else since
+/// when (ms). Checks at the same time count once, and the time between a run
+/// and a later one, of a check run again, isn't counted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Ran {
+    secs: Option<i64>,
+    since: Option<i64>,
+}
+
+fn ran(pr: &Value) -> Ran {
+    let at = |c: &Value, key: &str| -> Option<i64> {
+        let at: jiff::Timestamp = c.get(key)?.as_str()?.parse().ok()?;
+        Some(at.as_second())
+    };
+    let mut spans: Vec<(i64, i64)> = contexts(pr)
+        .filter_map(|c| {
+            let is_running = outcome_of(c) == Outcome::Running;
+            let end = if is_running {
+                i64::MAX
+            } else {
+                at(c, "completedAt")?
+            };
+            Some((at(c, "startedAt")?, end)).filter(|(start, end)| start <= end)
+        })
+        .collect();
+    spans.sort_unstable();
+    let Some(&(first, _)) = spans.first() else {
+        return Ran::default();
+    };
+    let (mut secs, mut reached) = (0, first);
+    for (start, end) in spans {
+        let start = start.max(reached);
+        if end == i64::MAX {
+            let since = Some((start - secs) * 1000);
+            return Ran { secs: None, since };
+        }
+        if end > reached {
+            secs += end - start;
+            reached = end;
+        }
+    }
+    // One still waits to start, so it is neither done nor running.
+    if contexts(pr).any(|c| outcome_of(c) == Outcome::Running) {
+        return Ran::default();
+    }
+    Ran {
+        secs: Some(secs),
+        since: None,
+    }
+}
+
 /// Seconds between two of GitHub's times.
 fn secs_between(start: &str, end: &str) -> Option<i64> {
     let start: jiff::Timestamp = start.parse().ok()?;
@@ -331,6 +382,7 @@ pub fn item_of(pr: &Value, failing: &[Failing], steps: &[Option<Step>]) -> Optio
         })
         .collect();
     let (failed, running, passed) = counts_of(pr);
+    let ran = ran(pr);
     Some(
         Item::new(url, format!("#{number} {}", text(pr, "/title")))
             .detail(detail)
@@ -343,6 +395,7 @@ pub fn item_of(pr: &Value, failing: &[Failing], steps: &[Option<Step>]) -> Optio
                     "state": "failing",
                     "failed": failed, "running": running, "passed": passed,
                     "total": failed + running + passed,
+                    "secs": ran.secs, "since": ran.since,
                     "check": first.map(|f| json!({ "name": f.name, "url": f.url, "job": f.job })),
                     "checks": checks,
                     "job": job,
@@ -374,6 +427,7 @@ pub fn progress_item(pr: &Value) -> Option<Item> {
     } else {
         ("passing", format!("{passed}/{total}"))
     };
+    let ran = ran(pr);
     Some(
         Item::new(url, format!("#{number} {}", text(pr, "/title")))
             .detail(detail)
@@ -389,6 +443,7 @@ pub fn progress_item(pr: &Value) -> Option<Item> {
                     "branch": text(pr, "/headRefName"),
                     "state": state,
                     "failed": failed, "running": running, "passed": passed, "total": total,
+                    "secs": ran.secs, "since": ran.since,
                 },
                 "search": repo,
             })),
@@ -883,6 +938,31 @@ mod tests {
         );
         let stale = pr_with(json!([run("test", "COMPLETED", json!("STALE"))]));
         assert_eq!(failing_of(&stale).len(), 1, "nor did a stale one");
+    }
+
+    #[test]
+    fn a_pr_s_checks_ran_for_as_long_as_any_of_them_did() {
+        let run = |start: &str, end: Value| {
+            let conclusion = end.as_str().map(|_| "SUCCESS");
+            let end = end.as_str().map(|e| format!("2026-10-28T{e}:00Z"));
+            json!({ "conclusion": conclusion, "startedAt": format!("2026-10-28T{start}:00Z"),
+                "completedAt": end })
+        };
+        let of = |checks: Value| {
+            let ran = ran(&pr_with(checks));
+            (ran.secs, ran.since)
+        };
+        let two = [run("10:00", json!("10:03")), run("10:01", json!("10:04"))];
+        assert_eq!(of(json!(two)), (Some(240), None), "at the same time");
+        let again = json!([two[0], two[1], run("12:00", json!("12:02"))]);
+        assert_eq!(of(again), (Some(360), None), "one run again later");
+        // Four minutes at first, then from noon on.
+        let at = "2026-10-28T11:56:00Z".parse::<jiff::Timestamp>().unwrap();
+        let running = json!([two[0], two[1], run("12:00", Value::Null)]);
+        assert_eq!(of(running), (None, Some(at.as_millisecond())));
+        let waiting = json!([two[0], { "status": "QUEUED", "startedAt": null }]);
+        assert_eq!(of(waiting), (None, None), "one that waits for a runner");
+        assert_eq!(of(json!([{ "state": "SUCCESS" }])), (None, None));
     }
 
     #[test]

@@ -14,6 +14,7 @@
 //! - `state`, `outside`, `views`, `conversation`, `grid`: each part built
 //!   from what the server holds. What only a file says (a conversation, a
 //!   note) is read off the server's task and comes back as an event.
+//! - `ci`: the CI view's runs, and a failed check's log.
 //! - `actions`, `options`: what can be done to a thing, and doing it.
 //! - `asks`: the server's questions, and pairing a phone.
 //! - `echo`: the keys typed whose echo is sent at once.
@@ -39,6 +40,7 @@
 
 mod actions;
 mod asks;
+mod ci;
 mod conversation;
 mod echo;
 mod grid;
@@ -510,6 +512,7 @@ impl Server {
             Wanted::Picture { picture } => {
                 self.whole_picture(id, audience, request.clone(), picture)
             }
+            Wanted::CheckLog { item, check } => self.check_log(audience, &item, &check),
             Wanted::Offers { on } => self.offers_asked(id, audience, request.clone(), &on),
         };
         match reply {

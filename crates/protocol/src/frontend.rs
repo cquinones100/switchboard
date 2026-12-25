@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::action::{Answer, Target};
 use crate::input::Input;
 use crate::state::Part;
-use crate::{NoteId, PaneId, PictureId, PrId, QuestionId, RequestId, TabId, TicketId};
+use crate::{ItemId, NoteId, PaneId, PictureId, PrId, QuestionId, RequestId, TabId, TicketId};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -105,6 +105,12 @@ pub enum Wanted {
     },
     Picture {
         picture: PictureId,
+    },
+    /// The part of a failed check's log that says why: the item of the CI
+    /// view it is in, and its `FailedCheck::id`.
+    CheckLog {
+        item: ItemId,
+        check: String,
     },
     /// What can be done to a thing now.
     Offers {

@@ -160,6 +160,16 @@ fn standing_of(view: &View) -> is::Standing {
     empty.map_or(is::Standing::Loaded, |words| is::Standing::Empty { words })
 }
 
+/// When the CI view was last read. No other view shows it, and each look
+/// would send one that says it again; a look that failed says when it failed,
+/// not how old what the view kept is.
+fn read_at(view: &View, standing: &is::Standing, audience: Audience) -> Option<i64> {
+    let is_said = view.key() == crate::sources::CI
+        && *standing == is::Standing::Loaded
+        && audience == Audience::Full;
+    view.data.at.filter(|_| is_said)
+}
+
 fn limit_of(limit: &Limit) -> is::Limit {
     is::Limit {
         key: limit.key.clone(),
@@ -397,6 +407,7 @@ pub(crate) fn view_of(
     let listed_first = groups.first().and_then(|(_, _, g)| g.first().copied());
     let first = first.or(listed_first.filter(|_| !is_notifications));
     let mut places = 0..;
+    let standing = standing_of(view);
     is::View {
         id: wire::ViewId(view.key()),
         heading: mission_views::place_of(view.id).0.name().to_string(),
@@ -425,6 +436,7 @@ pub(crate) fn view_of(
                         search_text: item.data["search"].as_str().unwrap_or_default().into(),
                         part,
                         notice: notice_about(item),
+                        run: super::ci::run_of(item),
                         offers: places
                             .next()
                             .map_or_else(Vec::new, |at| item_offers(at, item)),
@@ -433,7 +445,8 @@ pub(crate) fn view_of(
             })
             .collect(),
         offers,
-        standing: standing_of(view),
+        read_at: read_at(view, &standing, audience),
+        standing,
         holds,
     }
 }
@@ -649,6 +662,8 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mission::board_view::TICKETS;
+    use crate::mission::views::ViewId;
 
     fn setting(key: &str) -> Setting {
         let mut schema = settings::schema().into_iter();
@@ -729,6 +744,33 @@ mod tests {
         // The phone's keeps mission control's columns.
         let phones = view_of(Audience::Phone, &view, None, Vec::new(), &|_, _| Vec::new());
         assert_eq!(phones.groups[0].title, "Draft");
+    }
+
+    #[test]
+    fn only_a_ci_view_whose_last_look_answered_says_when_it_was_read() {
+        let view = |id, error: Option<&str>| View {
+            id,
+            title: String::new(),
+            data: crate::items::ViewData {
+                items: vec![Item::new("a", "A run")],
+                error: error.map(str::to_string),
+                at: Some(1_790_000_000_000),
+                ..Default::default()
+            },
+            loaded: true,
+        };
+        let read = |audience, view: &View| {
+            view_of(audience, view, None, Vec::new(), &|_, _| Vec::new()).read_at
+        };
+        let ci = view(ViewId::new(crate::sources::CI), None);
+        assert_eq!(read(Audience::Full, &ci), Some(1_790_000_000_000));
+        assert_eq!(read(Audience::Phone, &ci), None);
+        assert_eq!(read(Audience::Full, &view(TICKETS, None)), None);
+        let failed = view(
+            ViewId::new(crate::sources::CI),
+            Some("GitHub can't be reached"),
+        );
+        assert_eq!(read(Audience::Full, &failed), None, "when it failed");
     }
 
     #[test]

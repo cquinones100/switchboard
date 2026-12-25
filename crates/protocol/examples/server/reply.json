@@ -415,5 +415,24 @@
       "type": "refused",
       "why": "There is no pane 15."
     }
+  },
+  {
+    "type": "reply",
+    "request": 10,
+    "reply": {
+      "type": "check_log",
+      "log": {
+        "item": "https://github.com/acme/web/pull/41",
+        "check": "test (ubuntu)\thttps://github.com/acme/web/actions/runs/5/job/77",
+        "step": "cargo test",
+        "first": 1188,
+        "lines": [
+          "running 1037 tests",
+          "assertion `left <= right` failed: rows",
+          "  left: 41"
+        ],
+        "why_at": 1
+      }
+    }
   }
 ]

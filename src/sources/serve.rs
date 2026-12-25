@@ -1109,6 +1109,8 @@ impl Server {
                         "number": 0, "repo": repo, "url": url, "branch": t.branch,
                         "state": state,
                         "train": true,
+                        "prs": t.prs.iter().map(|p| p.number).collect::<Vec<_>>(),
+                        "since": (t.since > 0).then_some(t.since),
                         "landing": "Switchboard's merge queue",
                     },
                     "search": format!("{repo} {name} {}", numbers.join(" ")),

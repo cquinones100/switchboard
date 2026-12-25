@@ -14,6 +14,8 @@ struct MissionControlView: View {
         case filter, read
         case scroll(Int)
         case fits(last: Int, rows: Int)
+        /// The pane beside starts with this line in view.
+        case startAt(Int)
         /// How many rows the list has room for.
         case rows(Int)
         case views(Double)
@@ -34,7 +36,7 @@ struct MissionControlView: View {
                 SourceList(control: control, act: act).frame(width: control.widths.views)
                 Edge(width: control.widths.views) { act(.views($0)) }
                 VStack(spacing: 0) {
-                    ViewBar(control: control, act: act)
+                    ViewBar(control: control, line: control.line(of: control.front), act: act)
                     Divider()
                     if let several = control.several { cells(several) } else { alone }
                     Divider()
@@ -56,21 +58,27 @@ struct MissionControlView: View {
         let (control, view) = (model.control, model.control.front)
         let listing = control.listing(of: view)
         let reading = control.reading(beside: listing)
-        if control.canFilter(view) {
+        HStack(spacing: 0) {
             ViewItems(control: control, view: view, listing: listing, act: act)
-        } else {
-            HStack(spacing: 0) {
-                ViewItems(control: control, view: view, listing: listing, act: act)
-                    .frame(width: reading == nil ? nil : control.widths.list(view))
-                if let reading {
-                    Edge(width: control.widths.list(view)) { act(.list($0)) }
-                    ReadingPane(
-                        reply: model.read(of: reading), scroll: control.beside, hasKeys: control.focus == .beside,
-                        pictures: pictures, act: act
-                    )
-                    .id(reading)
-                }
+                .frame(width: reading == nil ? nil : control.widths.list(view))
+            if let reading {
+                Edge(width: control.widths.list(view)) { act(.list($0)) }
+                beside(reading, of: listing.chosen).id(reading)
             }
+        }
+    }
+
+    @ViewBuilder private func beside(_ reading: Core.Wanted, of row: MissionControl.Row?) -> some View {
+        let (reply, control) = (model.read(of: reading), model.control)
+        let hasKeys = control.focus == .beside
+        if case .checkLog(_, let id) = reading, let run = row?.ci?.run,
+            let check = run.failed.first(where: { $0.id == id })
+        {
+            CheckLogPane(
+                run: run, check: check, reply: reply, scroll: control.beside, hasKeys: hasKeys, act: act)
+        } else {
+            ReadingPane(
+                reply: reply, scroll: control.beside, hasKeys: hasKeys, pictures: pictures, act: act)
         }
     }
 
@@ -103,7 +111,9 @@ struct MissionControlView: View {
 
     private var foot: some View {
         let isTabs = model.control.front == MissionControl.tabs
-        let keys = ["Actions ↩", isTabs ? "Go to a tab M-1–9" : nil, "The view's menu m", "Keys ?"]
+        let isLog = if case .checkLog = model.control.reading { true } else { false }
+        let log = isLog ? ["Run or check j k", "Scroll the log J K", "Into the log ⌃W l"] : []
+        let keys = ["Actions ↩", isTabs ? "Go to a tab M-1–9" : nil] + log + ["The view's menu m", "Keys ?"]
         return Text(
             (model.control.isChoosingPane ? ["⌃W, then h l w: panes · j k: sections"] : keys.compactMap { $0 })
                 .joined(separator: " · ").replacingOccurrences(of: "M-1", with: "M-1".withMacKeys)
@@ -194,13 +204,14 @@ private struct SourceList: View {
 
 private struct ViewBar: View {
     let control: MissionControl
+    /// Given, so that how long ago it says goes on.
+    let line: String
     let act: (MissionControlView.Act) -> Void
 
     var body: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(control.title(of: control.front)).font(.system(size: 14, weight: .semibold))
-                let line = control.line(of: control.front)
                 if !line.isEmpty, line != control.says(control.front) { Text(line).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1) }
             }
             Spacer(minLength: 12)
@@ -240,7 +251,7 @@ private struct ViewBar: View {
     }
 }
 
-private struct Ring: ViewModifier {
+struct Ring: ViewModifier {
     let isOn: Bool
     let radius: Double
 
@@ -322,7 +333,14 @@ private struct ViewItems: View {
                 ForEach(Array(section.parts.enumerated()), id: \.offset) { _, part in
                     if let title = part.title { PartTitle(title: title, count: part.rows.count) }
                     ForEach(part.rows) { row in
-                        ItemRow(row: row, isChosen: isChosen(row), hasKeys: hasKeys).modifier(item(row))
+                        Group {
+                            if let ci = row.ci {
+                                CiRunRow(row: row, ci: ci, isChosen: isChosen(row), hasKeys: hasKeys)
+                            } else {
+                                ItemRow(row: row, isChosen: isChosen(row), hasKeys: hasKeys)
+                            }
+                        }
+                        .modifier(item(row))
                     }
                 }
             }
@@ -362,7 +380,7 @@ private struct SectionTitle: View {
         HStack {
             Text(section.title).fontWeight(.semibold)
             Spacer(minLength: 6)
-            Text("\(section.rows.count)").fontWeight(.medium)
+            Text("\(section.count)").fontWeight(.medium)
         }
         .foregroundStyle(section.state.color)
     }
