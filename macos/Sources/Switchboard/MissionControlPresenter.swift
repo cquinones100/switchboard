@@ -236,7 +236,9 @@ final class MissionControlPresenter {
             outside.actions.offers(on: [.view(view)]) { [weak self] offered in
                 for case .action(let offer, let target) in offered.map(\.does) where offer.does(act) {
                     self?.perform(.take(offer, on: target))
+                    return
                 }
+                self?.outside.actions.say(Actions.notAnswering, isWrong: true)
             }
         case .say(let words): outside.actions.say(words, isWrong: false)
         case nil: break

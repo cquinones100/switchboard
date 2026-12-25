@@ -151,7 +151,8 @@ public struct RoutineDetail: Equatable {
 
 extension Core.RoutineRun {
     var took: String {
-        if outcome == .skipped { return "" }
+        let hasNotStarted = outcome == .failed && seconds == 0 && spent == 0
+        if outcome == .skipped || hasNotStarted { return "" }
         let (minutes, rest) = (seconds / 60, seconds % 60)
         let length =
             switch seconds {

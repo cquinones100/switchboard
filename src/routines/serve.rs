@@ -133,7 +133,7 @@ impl Part for Routines {
 
 impl Routines {
     /// Reads the routines again when their folder changed (or on the
-    /// first look), with each one's runs of the last days.
+    /// first look), with each one's runs that `routine::kept` leaves.
     fn read(&mut self, ctx: &mut dyn Ctx) {
         let dir = routine::dir();
         if !self.read {

@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 use switchboard_protocol::state as is;
 
 use super::routine::{Routine, Run, WhenMissed};
-use super::{LATE_BY, Live};
+use super::{KEEP_DAYS, LATE_BY, Live};
 use crate::items::{Item, State};
 use crate::mission::page::{self, Paged, Stop};
 use crate::mission::views::View;
@@ -147,10 +147,14 @@ pub fn items(routines: &[Routine], f: &Facts<'_>) -> Vec<Item> {
             }
             item.detail = detail.join(" · ");
             item.time = next.map(|n| n * 1000);
-            item.state = match (live, last.as_ref().and_then(|l| l["mark"].as_str())) {
-                (Some(_), _) => State::Active,
-                (None, Some("✕")) => State::Attention,
-                _ => State::Idle,
+            // An old failure is still told, but no longer needs you.
+            let has_just_failed = runs
+                .last()
+                .is_some_and(|r| r.outcome.mark() == "✕" && r.at() >= now - KEEP_DAYS * 86_400);
+            item.state = match live {
+                Some(_) => State::Active,
+                None if has_just_failed => State::Attention,
+                None => State::Idle,
             };
             item.data = json!({
                 "routine": r.id,
@@ -1296,6 +1300,7 @@ mod tests {
         let refused = told(&items[1]).unwrap();
         assert_eq!(refused.runs[0].outcome, is::RoutineOutcome::Failed);
         assert_eq!(refused.output, None);
+        assert_eq!(items[1].state, State::Idle, "it failed long ago");
         assert_eq!(section_of(&items[2]), 2);
         assert!(items[2].detail.contains("ran once"), "{}", items[2].detail);
     }
