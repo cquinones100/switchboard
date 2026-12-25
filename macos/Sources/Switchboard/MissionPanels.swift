@@ -140,7 +140,7 @@ struct ViewsPickerView: View {
                                 Color.accentColor.opacity(isPicked && picker.focus == .layout ? 0.9 : 0),
                                 lineWidth: 2)
                         }
-                        .onClick { model.picker.lay(layout) }
+                        .contentShape(Rectangle()).onTapGesture { model.picker.lay(layout) }.pointed(when: !isPicked)
                         .accessibilityAddTraits(isPicked ? [.isButton, .isSelected] : .isButton)
                 }
             }

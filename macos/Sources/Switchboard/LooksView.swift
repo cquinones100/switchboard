@@ -82,7 +82,7 @@ struct LooksView: View {
                         .foregroundStyle(look.dim)
                 }
             }
-            .pointed()
+            .pointed(when: !isChosen)
             Group {
                 if item.pdf {
                     pdf(item, at).frame(height: 480)
@@ -106,7 +106,7 @@ struct LooksView: View {
         .contentShape(Rectangle())
         .onTapGesture { act(.go(at)) }
         // A PDF's pages have cursors of their own.
-        .pointed(when: !item.pdf)
+        .pointed(when: !item.pdf && !isChosen)
         .onRightClick { act(.take(at)) }
     }
 
