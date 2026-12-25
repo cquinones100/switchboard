@@ -1018,8 +1018,7 @@ impl Server {
         }
         // A zoomed pane covers the side panel the tab has once zoomed out.
         let (spread, pane) = s.unzoomed_areas(t);
-        let holds =
-            |r: &Rect| r.width >= pictures::LEAST_COLS && r.height >= pictures::LEAST_HEIGHT;
+        let holds = looks::holds_pictures;
         let beside = crate::mux::beside::spare_of(spread, pane).filter(holds);
         let tool = over.filter(|p| t.layout.contains(*p));
         if beside.is_none() && tool.is_none() {

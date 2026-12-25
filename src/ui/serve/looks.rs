@@ -41,6 +41,11 @@ fn is_in_side_panel(layer: &Layer) -> bool {
     layer.about.is_some() && layer.overlay.drawn().is_some_and(as_a_pane)
 }
 
+/// Whether spare columns have the room pictures need.
+pub(super) fn holds_pictures(room: &Rect) -> bool {
+    room.width >= pictures::LEAST_COLS && room.height >= pictures::LEAST_HEIGHT
+}
+
 /// Whether a frame to a native client holds a file.
 pub(super) fn holds(file: &Path) -> bool {
     std::fs::metadata(file).is_ok_and(|m| m.len() <= crate::mux::native::MOST_FILE)
@@ -270,19 +275,43 @@ impl Server {
         }
     }
 
-    /// Whether what fills a tab's side panel is views, which close for the
-    /// pictures as for another view (`in_place::beside`), never a split of
-    /// yours.
+    /// Whether what fills a tab's side panel closes for the pictures.
     fn views_give_way(&self, client: ClientId, tab: TabId) -> bool {
-        if self.is_native(client) {
-            let on = self.clients.get(&client);
-            return on.is_some_and(|c| c.has_view_beside(tab));
+        match self.clients.get(&client).filter(|c| c.native.is_some()) {
+            Some(app) => app.has_view_beside(tab),
+            None => self.views_in_side_panel(tab).is_some(),
         }
-        let spread = self
-            .session_of_tab(tab)
-            .zip(self.tabs.get(&tab))
-            .map(|(session, tab)| session.spread_for(tab));
-        spread.is_some_and(|s| s.height >= pictures::LEAST_HEIGHT) && self.beside(tab).is_some()
+    }
+
+    /// The views right of a tab's pane, or of its panes stacked by M-J, with
+    /// those parked behind them, when closing them leaves the pictures room
+    /// there; none with a split of yours among them. The pictures need less
+    /// room than a view does, so this isn't `in_place::beside`.
+    fn views_in_side_panel(&self, tab: TabId) -> Option<Vec<PaneId>> {
+        let t = self
+            .tabs
+            .get(&tab)
+            .filter(|t| !t.one_column() && !t.zoomed)?;
+        let spread = self.session_of_tab(tab)?.spread_for(t);
+        let runs_view = |p: PaneId| self.runs_view(p);
+        let placed = t.layout.place(spread).panes;
+        let (column, right): (Vec<_>, Vec<_>) =
+            placed.into_iter().partition(|(_, r)| r.x == spread.x);
+        let right: Vec<PaneId> = right.into_iter().map(|(p, _)| p).collect();
+        let is_beside_your_pane = column.iter().any(|(p, _)| !runs_view(*p));
+        if !is_beside_your_pane || !right.iter().all(|p| runs_view(*p)) {
+            return None;
+        }
+        let mut left = t.layout.clone();
+        for pane in &right {
+            left.remove(*pane);
+        }
+        let own = t.opts.get(crate::mux::layout::OWN_WIDTH);
+        let cap = crate::mux::layout::width_of(own.map(String::as_str));
+        let alone = crate::mux::layout::capped(spread, cap);
+        let has_room = left.one_column()
+            && crate::mux::beside::spare_of(spread, alone).is_some_and(|r| holds_pictures(&r));
+        has_room.then(|| self.with_parked_behind(tab, &right, &runs_view))?
     }
 
     /// Closes what the side panel shows (a box about the tab, the views
@@ -300,8 +329,8 @@ impl Server {
         self.close_layers(client, is_in_side_panel);
         if self.is_native(client) {
             self.clear_beside_in_the_app(client, tab);
-        } else {
-            self.clear_beside(tab);
+        } else if let Some(views) = self.views_in_side_panel(tab) {
+            self.close_views(tab, views);
         }
         self.look_spare(client, tab, None, pdfs)
     }

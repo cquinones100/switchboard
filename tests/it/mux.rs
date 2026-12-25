@@ -1943,6 +1943,42 @@ fn m_g_and_the_top_bars_pictures_take_the_side_panel_from_the_tabs_note() {
     assert_eq!(widths(&server.list()).len(), 2, "the note stays");
 }
 
+/// With a pane capped at `cap` and a picture kept, the note open and the
+/// panes stacked beside it when `stacked`, M-g has the picture in its place.
+fn m_g_closes_the_note(cap: u64, stacked: bool) {
+    let settings = format!(r#"{{"lone_pane_width": "{cap}"}}"#);
+    let server = TestServer::start_with_settings(&settings);
+    let mut client = server.attach_as("xterm-ghostty", 240, 40);
+    client.wait_text("SIDE PANEL");
+    let notes = server.home.join("Notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::write(notes.join("Plan.md"), "# Plan\n").unwrap();
+    server.ok(&["set", "@tab_note", "Plan.md"]);
+    let work = server.list()["sessions"][0]["tabs"][0]["panes"][0]["id"].clone();
+    let shot = picture_at(&server, "shot.png");
+    server.ok(&["look", &shot]);
+    client.wait_text("tab-1 shot.png");
+    note_beside(&server, &mut client);
+    if stacked {
+        server.ok(&["split", "-t", work.as_str().unwrap(), "-D"]);
+        client.wait_for("the panes stacked", |_| widths(&server.list()).len() == 3);
+    }
+    client.type_text(&format!("{ALT}g"));
+    client.wait_text("h Esc M-g");
+    let left = if stacked { vec![cap, cap] } else { vec![cap] };
+    assert_eq!(widths(&server.list()), left, "the note alone closed");
+}
+
+#[test]
+fn m_g_closes_the_note_where_only_pictures_have_room_beside_the_pane() {
+    m_g_closes_the_note(150, false);
+}
+
+#[test]
+fn m_g_closes_the_note_beside_stacked_panes() {
+    m_g_closes_the_note(80, true);
+}
+
 #[test]
 fn m_g_takes_the_side_panel_from_a_box_about_the_tab() {
     let server = TestServer::start_with_settings(r#"{"lone_pane_width": "80"}"#);
