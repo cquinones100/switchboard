@@ -24,6 +24,16 @@ final class TextInputTests: XCTestCase {
         XCTAssertEqual(sent, KeyMap.keys(typing: "日本").map { .key($0, on: nil) })
     }
 
+    func testThePointerIsHiddenOnceForEachPlaceTheMouseIsLeftIn() {
+        var hides = 0
+        let type = { (x: Double) in TypedPointer.hide(at: NSPoint(x: x, y: -9999)) { hides += 1 } }
+        type(1)
+        type(1)
+        XCTAssertEqual(hides, 1)
+        type(2)
+        XCTAssertEqual(hides, 2)
+    }
+
     func testWhatIsComposedIsCommittedOnceBeforeAnythingElse() {
         let view = WorkspaceView(pictures: Pictures())
         var sent: [ToServer] = []

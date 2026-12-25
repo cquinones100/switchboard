@@ -478,7 +478,7 @@ impl Server {
     pub(super) fn tickets_part(&mut self, audience: Audience, now: &mut Now) -> Vec<is::Ticket> {
         let mut tickets: Vec<Ticket> = Vec::new();
         for tab in self.tabs_on(audience, now) {
-            let ticket = self.ticket_of_tab(audience, tab);
+            let ticket = now.ticket(self, audience, tab);
             tickets.extend(ticket.filter(|t| !tickets.contains(t)));
         }
         // The last lookup's stay held once it is turned off.

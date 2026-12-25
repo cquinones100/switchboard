@@ -37,7 +37,7 @@ use std::time::{Duration, Instant};
 use super::answer::AnswerBox;
 use super::ask::Ask;
 use super::busy::Busy;
-use super::choices::{self, Choice, Ctx, Do};
+use super::choices::{self, Choice, Ctx, Do, MenuFacts};
 
 use super::mission_view;
 use super::notifications_view::NoticeLook;
@@ -2783,13 +2783,29 @@ impl Server {
     /// What an item's menu offers, with what the menus need to know of the
     /// tabs, the repositories and the suggestions.
     pub(crate) fn item_choices(&self, view: &ViewId, item: &Item, shown: &[Item]) -> Vec<Choice> {
+        self.item_choices_given(&self.menu_facts(), view, item, shown)
+    }
+
+    pub(crate) fn menu_facts(&self) -> MenuFacts {
+        MenuFacts {
+            tabs: self.sidebar_all_tabs(),
+            has_claude: util::which("claude").is_some(),
+        }
+    }
+
+    pub(crate) fn item_choices_given(
+        &self,
+        facts: &MenuFacts,
+        view: &ViewId,
+        item: &Item,
+        shown: &[Item],
+    ) -> Vec<Choice> {
         let repos_of = |p: &Path| {
             crate::sources::repo::remotes_of(p)
                 .all()
                 .map(|r| r.to_string())
                 .collect()
         };
-        let tabs = self.sidebar_all_tabs();
         let suggestions: Vec<(String, Vec<crate::usage::habits::Choice>)> = self
             .part::<crate::usage::Usage>()
             .suggestions
@@ -2809,12 +2825,12 @@ impl Server {
                 .unwrap_or_default()
         };
         let ctx = Ctx {
-            tabs: &tabs,
+            tabs: &facts.tabs,
             repos_of: &repos_of,
             home: paths::home(),
             habit: &habit,
             slack_reply: settings::is_on(settings::Key::SLACK_REPLY),
-            claude: util::which("claude").is_some(),
+            claude: facts.has_claude,
         };
 
         let among = mission_view::of(*view).and_then(|own| own.menu_among(self, shown));

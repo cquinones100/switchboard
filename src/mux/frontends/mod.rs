@@ -28,8 +28,10 @@
 //! The parts are worked out a moment after anything happens (`SETTLE`), at
 //! most that often, and only those someone follows; a pane's screen as its
 //! program draws, at most every `FRAME`, one limit for all of them, but for the
-//! first a pane draws after a key or a paste typed in it, which goes at once
-//! and alone (`echo`). Two kinds of frontend may see
+//! first a pane draws after a key or a paste typed in it, and the first that
+//! moves the cursor when that one didn't, which go at once and alone (`echo`).
+//! Working the parts out holds up a key typed meanwhile, so it reads nothing
+//! twice (`state::Now`, `Server::menu_facts`). Two kinds of frontend may see
 //! different things of one part, so each part is kept once for each
 //! audience (`limits::Audience`) that follows it, and one change is
 //! numbered for one audience: the numbers go up across the server's run,

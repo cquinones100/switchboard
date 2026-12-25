@@ -23,6 +23,7 @@ use crate::sidebar::TabState;
 use crate::sidebar::model::{self, Rules, Stage, TabModel};
 use crate::sidebar::text::Badge;
 use crate::tabs::color::{Shade, Step, Wears};
+use crate::tickets::Ticket;
 use crate::ui::palette;
 
 /// How often the apps in panes are asked for their commands.
@@ -32,6 +33,7 @@ const APPS_EVERY: Duration = Duration::from_secs(2);
 #[derive(Default)]
 pub(super) struct Now {
     listed: Option<Rc<Listed>>,
+    tickets: HashMap<(Audience, TabId), Option<Ticket>>,
 }
 
 pub(super) struct Listed {
@@ -46,6 +48,14 @@ impl Now {
     pub fn listed(&mut self, server: &Server) -> Rc<Listed> {
         self.listed
             .get_or_insert_with(|| Rc::new(server.frontends_tabs()))
+            .clone()
+    }
+
+    /// The ticket a tab is on, which is read from files.
+    pub fn ticket(&mut self, server: &Server, audience: Audience, tab: TabId) -> Option<Ticket> {
+        self.tickets
+            .entry((audience, tab))
+            .or_insert_with(|| server.ticket_of_tab(audience, tab))
             .clone()
     }
 }
@@ -216,7 +226,7 @@ pub(crate) struct Beside {
 pub(crate) fn tabs_of(
     staged: Vec<&(Stage, TabModel)>,
     rules: &Rules,
-    beside: impl Fn(&TabModel) -> Beside,
+    mut beside: impl FnMut(&TabModel) -> Beside,
 ) -> is::Holds {
     let mut groups: Vec<is::Group> = Vec::new();
     let mut places: HashMap<Stage, u32> = HashMap::new();
@@ -341,15 +351,17 @@ impl Server {
     pub(super) fn tabs_part(&mut self, audience: Audience, now: &mut Now) -> is::Holds {
         let listed = now.listed(self);
         let seen = Self::tabs_seen(&listed, audience);
-        tabs_of(seen, &listed.rules, |tab| self.tab_is_on(audience, tab))
+        tabs_of(seen, &listed.rules, |tab| {
+            let ticket = now.ticket(self, audience, tab.id);
+            self.tab_is_on(audience, tab, ticket)
+        })
     }
 
     /// What a tab is on beside what the sidebar's model of it says.
-    fn tab_is_on(&self, audience: Audience, tab: &TabModel) -> Beside {
+    fn tab_is_on(&self, audience: Audience, tab: &TabModel, ticket: Option<Ticket>) -> Beside {
         let agent = tab.claude_pane.and_then(|p| self.agents.get(p));
         let directory = self.tab_path(tab.id);
         let pr = self.pr_of_tab(audience, tab.id);
-        let ticket = self.ticket_of_tab(audience, tab.id);
         let panes = self.panes_of_tab(audience, tab).into_iter();
         Beside {
             is_wait_seen: agent.is_none_or(|a| a.wait_seen),

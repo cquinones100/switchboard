@@ -15,7 +15,7 @@ use tokio::sync::oneshot;
 use super::serve::{Remote, RemoteEvent};
 use super::views::{self, Kind};
 use crate::items::Item;
-use crate::mission::choices::{self, Do};
+use crate::mission::choices::{self, Do, MenuFacts};
 use crate::mission::view_acts;
 use crate::mission::views::View;
 use crate::mission::{Finish, Notice, NoticeLook, Ran, with_check};
@@ -133,12 +133,18 @@ impl Server {
     /// An item's mission control menu, and the notification a pick from it
     /// puts away: a notification's as mission control opens its row
     /// (`notice_row_menu`), none for a row it opens no menu for.
-    pub(crate) fn menu_away(&self, view: &View, item: &Item) -> (Vec<choices::Choice>, Notice) {
+    pub(crate) fn menu_away(
+        &self,
+        facts: &MenuFacts,
+        view: &View,
+        item: &Item,
+    ) -> (Vec<choices::Choice>, Notice) {
         if view.id == crate::mission::notifications_view::ID {
-            return self.notice_row_menu(item).unwrap_or_default();
+            return self.notice_row_menu(facts, item).unwrap_or_default();
         }
         let menu = Self::menu_item_away(view, item);
-        (self.item_choices(&view.id, &menu, &view.data.items), None)
+        let items = &view.data.items;
+        (self.item_choices_given(facts, &view.id, &menu, items), None)
     }
 
     /// What a view's own menu offers away from mission control: the Autopilot view's
@@ -191,7 +197,7 @@ impl Server {
         offered: &Offered,
         act: Do,
     ) -> Result<Ran, String> {
-        let notice = self.menu_away(view, item).1;
+        let notice = self.menu_away(&self.menu_facts(), view, item).1;
         let seen = choices::is_slack_message(&view.id, item).then(|| item.clone());
         let after = self.pick_before(&act, &offered.label, seen.as_ref(), &notice);
         let ran = if matches!(offered.kind, Kind::Run(_)) {

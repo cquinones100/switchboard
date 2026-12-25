@@ -25,7 +25,7 @@ use crate::autopilot::Act;
 use crate::day::calendar_view;
 use crate::day::slack_view;
 use crate::mission::Ran;
-use crate::mission::choices::{self, Do};
+use crate::mission::choices::{self, Do, MenuFacts};
 use crate::mission::mission_view::{self, MissionView};
 use crate::mission::slack_board;
 use crate::mission::view_acts::{self, Whole};
@@ -463,12 +463,13 @@ impl Server {
 
     pub(super) fn item_offers(
         &self,
+        facts: &MenuFacts,
         audience: Audience,
         view: &View,
         item: &crate::items::Item,
         goes_to: &dyn Fn(TabId) -> Option<String>,
     ) -> Vec<Offer> {
-        let options = self.item_options_named(audience, view, item, goes_to);
+        let options = self.item_options_named(facts, audience, view, item, goes_to);
         let options = options.iter();
         options.map(|o| offer_of(&o.offered, &o.named)).collect()
     }
@@ -481,6 +482,7 @@ impl Server {
 
     fn item_options_named(
         &self,
+        facts: &MenuFacts,
         audience: Audience,
         view: &View,
         item: &crate::items::Item,
@@ -495,7 +497,7 @@ impl Server {
             Some(self.panes.get(&pane)?.tab)
         };
         let is_app = audience == Audience::Full && self.draws_own_views().is_some();
-        let mut list = self.menu_away(view, item).0;
+        let mut list = self.menu_away(facts, view, item).0;
         if let Some(own) = mission_view::of(view.id).filter(|_| is_app) {
             list = own.menu_in_the_app(self, item, list);
         }
@@ -541,7 +543,7 @@ impl Server {
         label: &str,
         act: Do,
     ) -> Option<Ran> {
-        let notice = self.menu_away(view, item).1;
+        let notice = self.menu_away(&self.menu_facts(), view, item).1;
         let is_message = choices::is_slack_message(&view.id, item);
         let seen = is_message.then(|| item.clone());
         let after = self.pick_before(&act, label, seen.as_ref(), &notice);
@@ -698,7 +700,7 @@ impl Server {
                     own.item_opened(self, &item);
                 }
                 let view = self.view_acted_on(audience, &view, Some(&item));
-                self.item_offers(audience, &view, &item, &goes_to)
+                self.item_offers(&self.menu_facts(), audience, &view, &item, &goes_to)
             }
             None => {
                 let options = self.view_options_named(audience, &view);
@@ -757,7 +759,8 @@ impl Server {
         let mut options = match &item {
             Some(item) => {
                 let view = self.view_acted_on(audience, &view, Some(item));
-                self.item_options_named(audience, &view, item, &self.goes_to(audience))
+                let goes_to = self.goes_to(audience);
+                self.item_options_named(&self.menu_facts(), audience, &view, item, &goes_to)
             }
             None => self.view_options_named(audience, &view),
         };

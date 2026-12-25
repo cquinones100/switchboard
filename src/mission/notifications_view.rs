@@ -4,7 +4,7 @@
 //! the view it came from, put away after what is picked; a source's
 //! heading folding it or dismissing its notifications.
 
-use super::choices::{self, Choice, Ctx, Do};
+use super::choices::{self, Choice, Ctx, Do, MenuFacts};
 use super::history;
 use super::mission_view::{Asking, Canvas, MissionView};
 use super::render::{Row, fg, rows_bar};
@@ -673,9 +673,13 @@ impl Server {
     /// `notice_menu_choices` and `kept_notice`, none for a fold or a row
     /// whose service is off; else the notification's own menu, put away
     /// after what is picked.
-    pub(crate) fn notice_row_menu(&self, item: &Item) -> Option<(Vec<Choice>, Notice)> {
+    pub(crate) fn notice_row_menu(
+        &self,
+        facts: &MenuFacts,
+        item: &Item,
+    ) -> Option<(Vec<Choice>, Notice)> {
         if !Self::notice_history_on() {
-            let list = self.item_choices(&ID, item, &[]);
+            let list = self.item_choices_given(facts, &ID, item, &[]);
             return Some((list, notice_for(item, true)));
         }
         if !is_a_notice(item) {
@@ -690,7 +694,7 @@ impl Server {
         if service.is_some_and(|key| !settings::is_on(key)) {
             return None;
         }
-        Some((self.notice_menu_choices(item), kept_notice(item)))
+        Some((self.notice_menu_choices(facts, item), kept_notice(item)))
     }
 
     /// The words and times of what a source's dismissal would dismiss,
@@ -792,8 +796,8 @@ impl Server {
     /// A kept notification's menu: its menu as the sidebar's has it, but
     /// one the sidebar no longer shows is neither put away nor offered to
     /// be.
-    fn notice_menu_choices(&self, item: &Item) -> Vec<Choice> {
-        let list = self.item_choices(&ID, item, &[]);
+    fn notice_menu_choices(&self, facts: &MenuFacts, item: &Item) -> Vec<Choice> {
+        let list = self.item_choices_given(facts, &ID, item, &[]);
         if history::shown(item) {
             return list;
         }
@@ -824,7 +828,7 @@ impl Server {
         if self.notice_service_off(client, &item) {
             return;
         }
-        let list = self.notice_menu_choices(&item);
+        let list = self.notice_menu_choices(&self.menu_facts(), &item);
         if list.is_empty() {
             return;
         }
