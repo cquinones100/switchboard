@@ -46,7 +46,7 @@ b{font-weight:600}
 .w{min-width:0;flex:1}
 .w b{display:block;font-weight:500;line-height:var(--textline);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .w small{display:block;font-size:var(--small);line-height:var(--smallline);color:var(--d);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pill{flex:none;min-width:26px;height:var(--pill);padding:0 var(--space);border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:var(--small);font-weight:600;line-height:var(--smallline);box-shadow:inset 0 0 0 .5px rgba(0,0,0,.28)}
+.pill{flex:none;min-width:var(--pillwide);height:var(--pill);padding:0 var(--space,6px);border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:var(--small);font-weight:600;line-height:var(--smallline);box-shadow:inset 0 0 0 .5px rgba(0,0,0,.28)}
 .line .w{display:flex;gap:var(--space);align-items:baseline}
 .line .w b{flex:0 0 auto;max-width:132px}.line .w small{flex:1;text-align:right}
 .line .pill{order:-1}.line .st{order:-2}
@@ -58,14 +58,14 @@ b{font-weight:600}
 .notice b{font-weight:500;font-size:var(--plain)}.notice span{font-size:var(--small)}
 .foot{height:var(--foot);flex:none;border-top:1px solid var(--line);display:flex;align-items:center;padding:0 var(--apart,14px) 0 var(--apart,20px);font-size:var(--small);color:var(--d)}
 .foot kbd{margin-left:auto}
-.bar{height:var(--header);flex:none;position:relative;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;align-items:center;align-content:center;gap:var(--lead) 0;padding:3px var(--apart,14px) 0 var(--wide)}
-.band{position:absolute;left:0;right:0;top:0;height:3px}
+.bar{height:var(--header);flex:none;position:relative;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;align-items:center;align-content:center;gap:var(--lead) 0;padding:var(--band) var(--apart,14px) 0 var(--wide)}
+.band{position:absolute;left:0;right:0;top:0;height:var(--band)}
 .title{flex:1;min-width:0;display:flex;align-items:baseline;gap:var(--space,10px);white-space:nowrap}
 .title b{font-size:var(--title);line-height:var(--titleline)}.title small{font-size:var(--small);color:var(--t);opacity:.72}.title small i{font-style:normal;color:#6cb6ff}
 .tools{display:flex;gap:var(--space,14px)}
 .segs{display:flex;gap:2px;padding:2px;border-radius:var(--bend,8px);background:var(--fill)}
-.segs span{height:var(--segment);padding:0 var(--space,8px);border-radius:var(--bend,6px);display:flex;align-items:center;gap:var(--space,5px);font-size:var(--plain);font-weight:500;color:var(--d)}
-.segs em{font:600 var(--small)/var(--smallline) -apple-system,BlinkMacSystemFont,Inter,sans-serif;padding:0 var(--space,4px);border-radius:4px;background:var(--sel)}
+.segs span{height:var(--segment);padding:0 var(--space,8px);border-radius:var(--bend,6px);display:flex;align-items:center;gap:var(--space,5px);font-size:var(--plain);font-weight:500}
+.segs em{font:600 var(--small)/var(--smallline) -apple-system,BlinkMacSystemFont,Inter,sans-serif;padding:0 var(--space,4px);border-radius:4px;background:var(--sel);color:var(--d)}
 .segs .on{background:var(--seg);color:var(--t)}.segs .on em{background:var(--blue);color:#fff}
 .two .segs{order:3}.two .title{flex:1 0 60%}
 .one .segs{order:2;padding:0;margin-right:var(--apart)}.one .tools{order:3}
@@ -113,23 +113,25 @@ renderVals() {
 // set the variable: space within a row, inner inside a box, apart between parts, bend a corner.
 const LOOKS = [
   { name: 'Today', about: 'text of 13 and 11 pt · a tab 44 pt on two lines · rows of 24 to 36 pt · paddings of 6 to 20 pt',
-    text: 13, textline: 17, small: 11, smallline: 14, title: 14, titleline: 18, top: 52, button: 22, field: 28, fieldgap: 6, head: 26, headgap: 6, tab: 44, held: 24, row: 26, lead: 3, view: 30, foot: 38, header: 84, cap: 30, capbutton: 18, segment: 24, plain: 12, gap: 10, pad: 10, wide: 18, round: 7, corner: 10, pill: 18, inset: 14, insettop: 12, option: 30, choice: 36 },
+    text: 13, textline: 17, small: 11, smallline: 14, title: 14, titleline: 18, top: 52, button: 22, field: 28, fieldgap: 6, head: 26, headgap: 6, tab: 44, held: 24, row: 26, lead: 3, view: 30, foot: 38, header: 84, cap: 30, capbutton: 18, segment: 24, plain: 12, gap: 10, pad: 10, wide: 18, round: 7, corner: 10, pill: 18, pillwide: 30, band: 4, inset: 14, insettop: 12, option: 30, choice: 36 },
   { name: 'A · near the terminal', about: 'text of 11 pt, 10 at the smallest · 12 for titles · a tab 20 pt on one line · rows of 20 pt · paddings of 4 to 8 pt',
-    text: 11, textline: 13, small: 10, smallline: 12, title: 12, titleline: 14, top: 28, button: 20, field: 20, fieldgap: 4, head: 20, headgap: 2, tab: 20, held: 20, row: 20, lead: 1, view: 20, foot: 20, header: 30, cap: 20, capbutton: 20, segment: 20, plain: 11, gap: 4, pad: 6, wide: 8, round: 4, corner: 6, pill: 14, inset: 6, insettop: 4, option: 20, choice: 20, space: 4, inner: 6, apart: 8, bend: 4 },
+    text: 11, textline: 13, small: 10, smallline: 12, title: 12, titleline: 14, top: 28, button: 20, field: 20, fieldgap: 4, head: 20, headgap: 2, tab: 20, held: 20, row: 20, lead: 1, view: 20, foot: 20, header: 30, cap: 20, capbutton: 20, segment: 20, plain: 11, gap: 4, pad: 6, wide: 8, round: 4, corner: 6, pill: 14, pillwide: 26, band: 3, inset: 6, insettop: 4, option: 20, choice: 20, space: 4, inner: 6, apart: 8, bend: 4 },
   { name: 'B · in between', about: 'text of 12 pt, 11 at the smallest · 13 for titles · a tab 30 pt on two lines · rows of 24 pt · paddings of 6 to 10 pt',
-    text: 12, textline: 15, small: 11, smallline: 13, title: 13, titleline: 16, top: 36, button: 22, field: 24, fieldgap: 4, head: 24, headgap: 2, tab: 30, held: 24, row: 24, lead: 2, view: 24, foot: 24, header: 60, cap: 24, capbutton: 20, segment: 22, plain: 12, gap: 6, pad: 8, wide: 10, round: 5, corner: 8, pill: 16, inset: 10, insettop: 8, option: 24, choice: 24, space: 6, inner: 8, apart: 10, bend: 5 },
+    text: 12, textline: 15, small: 11, smallline: 13, title: 13, titleline: 16, top: 36, button: 22, field: 24, fieldgap: 4, head: 24, headgap: 2, tab: 30, held: 24, row: 24, lead: 2, view: 24, foot: 24, header: 60, cap: 24, capbutton: 20, segment: 22, plain: 12, gap: 6, pad: 8, wide: 10, round: 5, corner: 8, pill: 16, pillwide: 28, band: 3, inset: 10, insettop: 8, option: 24, choice: 24, space: 6, inner: 8, apart: 10, bend: 5 },
 ];
 const [TODAY, A, B] = LOOKS;
 const vars = (look) => Object.entries(look).filter(([, size]) => typeof size === 'number').map(([name, size]) => '--' + name + ':' + size + 'px').join(';');
 // "26 tabs, against today's 10", which each proposal says under its window.
 const against = (look, count, things) => look === TODAY ? count(TODAY) + ' ' + things : count(look) + ' ' + things + ', against today’s ' + count(TODAY);
 const MARK = { ask: 'M7 1.500a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11M7 4.200v3.300M7 9.700v.1', work: 'M7 1.500A5.500 5.500 0 1 1 1.500 7', land: 'M7 12V2.500M3 6.500l4-4 4 4', idle: 'M7 3.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7' };
-// Each tab's color as board 271 draws it (src/tabs/color.rs, soft), in the proposals alone: the app draws none today.
-const HUES = [140, 315, 93, 243, 64, 199, 264, 15, 129];
+// Each tab's color as the app draws it (board 271, src/tabs/color.rs, soft): a hue, and tab 9's the deep step.
+const HUES = [140, 315, 93, 243, 64, 199, 264, 15, 129], DEEP = 9;
 const colorOf = (n) => {
-  const hue = HUES[n - 1] ?? (n * 137) % 360, part = Math.floor((hue % 60) * 255 / 60), x = Math.floor(73 * (255 - Math.abs(part * 2 - 255)) / 255);
-  return [[73, x, 0], [x, 73, 0], [0, 73, x], [0, x, 73], [x, 0, 73], [73, 0, x]][Math.floor(hue / 60)].map((v) => v + 162);
+  const hue = HUES[n - 1] ?? (n * 137) % 360, [c, floor] = n === DEEP ? [126, 95] : [73, 162];
+  const part = Math.floor((hue % 60) * 255 / 60), x = Math.floor(c * (255 - Math.abs(part * 2 - 255)) / 255);
+  return [[c, x, 0], [x, c, 0], [0, c, x], [0, x, c], [x, 0, c], [c, 0, x]][Math.floor(hue / 60)].map((v) => v + floor);
 };
+const wordsOn = ([r, g, b]) => (299 * r + 587 * g + 114 * b) / 1000 > 140 ? 'rgba(0,0,0,.86)' : '#fff';
 const css = (n, alpha) => 'background:rgba(' + colorOf(n).join(',') + ',' + alpha + ')';
 const GROUPS = [
   { name: 'Needs You', tone: 'orange', mark: 'ask', tabs: [[2, 'stable note IDs', 'Asks to run git push'], [6, 'review PR 41', 'Asks: which fixture?'], [4, 'full titles', '2 of 401 tests failed'], [12, 'alert routing', 'Asks to edit routes.rs'], [15, 'notes export', 'Plan ready to read']] },
@@ -170,10 +172,10 @@ const ZSH = [line('~/notes % cargo run'), line('   Compiling notes v0.4.0', 'c')
   ...Array.from({ length: 40 }, (_, i) => line('10:' + (41 + Math.floor(i * 9 / 60)) + ':' + String(i * 9 % 60).padStart(2, '0') + ['  GET /notes          200', '  GET /notes/8e1f2a   200', '  PUT /notes/8e1f2a   200', '  GET /links          200'][i % 4], 'c'))];
 const looks = LOOKS.map((k) => {
   const rows = rowsIn(k), pane = (name, lines, flex, keys) => ({ name, cls: keys ? 'pane keys' : 'pane', flex: 'flex:' + flex + ' 1 0', height: 'height:' + rows * 18 + 'px', lines: lines.slice(0, rows) });
-  return { ...k, vars: vars(k), bar: k === A ? 'bar one' : 'bar two', about: k.about + (k === TODAY ? '' : ' · each tab’s color as board 271 draws it'), tint: k === TODAY ? '' : css(FRONT, .2), band: k === TODAY ? '' : css(FRONT, 1),
+  return { ...k, vars: vars(k), bar: k === A ? 'bar one' : 'bar two', tint: css(FRONT, .2), band: css(FRONT, 1),
     groups: GROUPS.map((g) => ({ name: g.name, count: g.tabs.length, tone: 'color:var(--' + g.tone + ')', tabs: g.tabs.map(([n, name, sub]) => ({
       cls: 'tab' + (k === A ? ' line' : '') + (n === FRONT ? ' on' : ''), mark: MARK[g.mark], tone: 'color:var(--' + (g.markTone ?? g.tone) + ')', name, sub, key: n < 10 ? '⌥' + n : n,
-      color: k === TODAY ? 'box-shadow:none;padding:0;font-weight:400;justify-content:flex-end;color:var(--d)' : css(n, 1) + ';color:rgba(0,0,0,.86)', panes: n === FRONT ? PANES : [] })) })),
+      color: css(n, 1) + ';color:' + wordsOn(colorOf(n)), panes: n === FRONT ? PANES : [] })) })),
     panes: [pane('Claude', CLAUDE, 1.62, true), pane('zsh', ZSH, 1, false)],
     tabsFit: against(k, tabsIn, 'sidebar tabs fit'), rowsFit: against(k, rowsIn, 'rows of the terminal’s own 13 pt text in each pane') };
 });

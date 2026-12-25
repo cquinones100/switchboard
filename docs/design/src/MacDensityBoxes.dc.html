@@ -45,7 +45,7 @@ b{font-weight:600}
 .item{display:flex;align-items:center;gap:var(--pad);padding:0 var(--pad);border-radius:var(--round);white-space:nowrap}
 .item kbd{margin-left:auto}.item em{font-size:var(--small);color:var(--d)}
 .palette .item{height:var(--choice);padding:0 var(--inner,12px);border-radius:var(--bend,8px)}.palette .item em{font-size:var(--plain)}
-.palette .item kbd{padding:2px var(--space,6px);border-radius:var(--bend,5px);background:var(--fill)}.palette kbd:empty{display:none}
+.palette .item kbd{height:var(--pill);line-height:var(--pill);padding:0 var(--space,6px);border-radius:var(--bend,5px);background:var(--fill)}.palette kbd:empty{display:none}
 .palette .item.on{background:rgba(10,132,255,.25)}
 .about{height:var(--told);flex:none;border-top:1px solid var(--line);display:flex;align-items:center;padding:0 var(--wide);font-size:var(--abouttext);line-height:var(--aboutline);color:var(--d)}
 .menu{right:24px;top:36px;width:340px;height:575px;padding:var(--listpad);border-radius:var(--smallcorner)}
@@ -57,7 +57,7 @@ b{font-weight:600}
 .question{left:24px;top:556px;width:420px;padding:var(--sheet)}
 .question h2{margin:0 0 var(--between);font-size:var(--asks);line-height:1.250;font-weight:600}
 .ends{border-radius:var(--bend,8px);background:var(--fill);padding:var(--pad);margin-bottom:var(--between)}.ends div{height:var(--ended);display:flex;align-items:center}
-.btns{display:flex;justify-content:flex-end;gap:var(--apart,12px);padding:2px}.btn{height:var(--press);padding:0 var(--pressx);border-radius:var(--round);background:var(--fill);display:flex;align-items:center;gap:var(--space,6px)}
+.btns{display:flex;justify-content:flex-end;gap:var(--apart,12px);padding:var(--ringpad)}.btn{height:var(--press);padding:0 var(--pressx);border-radius:var(--round);background:var(--fill);display:flex;align-items:center;gap:var(--space,6px)}
 .btn.go{background:var(--red);color:#fff;box-shadow:0 0 0 2px var(--blue)}.btn.go kbd{color:rgba(255,255,255,.8)}
 .message{right:24px;top:664px;width:520px;padding:var(--apart,18px);border-radius:var(--smallcorner)}
 .message p{margin:0 0 var(--inner,10px)}
@@ -72,7 +72,7 @@ b{font-weight:600}
 <div class="pop palette"><div class="typed"><i class="caret"></i>What do you want to do?</div><div class="options"><sc-for list="{{k.palette}}" as="o" hint-placeholder-count="10"><div class="{{o.cls}}">{{o.words}}<em>{{o.group}}</em><kbd>{{o.key}}</kbd></div></sc-for></div><div class="about">The branch against its PR's base, side by side, with the story of the change. Opens beside Claude, in the pane that has the keys, and closes with the same key.</div></div>
 <div class="pop menu"><h4>Do you want to run this command?</h4><code>git push origin stable-note-ids</code><sc-for list="{{answers}}" as="o" hint-placeholder-count="3"><div class="{{o.cls}}">{{o.words}}<kbd>{{o.key}}</kbd></div></sc-for><div class="sep"></div><div class="scroll" style="{{k.scroll}}"><sc-for list="{{k.menu}}" as="o" hint-placeholder-count="14"><div class="item">{{o.words}}<kbd>{{o.key}}</kbd></div></sc-for></div></div>
 <div class="pop question"><h2>Close “stable note IDs”? These are still running and will end:</h2><div class="ends"><div>Claude, waiting for your answer</div><div>cargo run, on screen in zsh</div></div><div class="btns"><div class="btn">Cancel</div><div class="btn go">Close tab<kbd>↩</kbd></div></div></div>
-<div class="pop message"><p>PR 2027 wasn't added to the merge queue: one of its checks failed.</p><div class="fact"><b>clippy</b>An unused import in src/sidebar/title.rs</div><div class="fact"><b>⌥V</b>Opens the PR beside its tab</div></div>
+<div class="pop message"><p>PR 2027 wasn't added to the merge queue: two of its checks failed.</p><div class="fact"><b>test (ubuntu)</b>2 of 401 tests failed</div><div class="fact"><b>clippy</b>An unused import in src/sidebar/title.rs</div><div class="fact"><b>⌥V</b>Opens the PR beside its tab</div></div>
 </div>
 <div class="fits">{{k.paletteFit}}<span>{{k.menuFit}}</span></div>
 </div></sc-for>
@@ -87,11 +87,11 @@ renderVals() {
 // set the variable: space within a row, inner inside a box, apart between parts, bend a corner.
 const LOOKS = [
   { name: 'Today', about: 'text of 13 and 11 pt · a tab 44 pt on two lines · rows of 24 to 36 pt · paddings of 6 to 20 pt',
-    text: 13, textline: 17, small: 11, smallline: 14, title: 14, titleline: 18, top: 52, button: 22, field: 28, fieldgap: 6, head: 26, headgap: 6, tab: 44, held: 24, row: 26, lead: 3, view: 30, foot: 38, header: 84, cap: 30, capbutton: 18, segment: 24, plain: 12, gap: 10, pad: 10, wide: 18, round: 7, corner: 10, pill: 18, inset: 14, insettop: 12, option: 30, choice: 36 },
+    text: 13, textline: 17, small: 11, smallline: 14, title: 14, titleline: 18, top: 52, button: 22, field: 28, fieldgap: 6, head: 26, headgap: 6, tab: 44, held: 24, row: 26, lead: 3, view: 30, foot: 38, header: 84, cap: 30, capbutton: 18, segment: 24, plain: 12, gap: 10, pad: 10, wide: 18, round: 7, corner: 10, pill: 18, pillwide: 30, band: 4, inset: 14, insettop: 12, option: 30, choice: 36 },
   { name: 'A · near the terminal', about: 'text of 11 pt, 10 at the smallest · 12 for titles · a tab 20 pt on one line · rows of 20 pt · paddings of 4 to 8 pt',
-    text: 11, textline: 13, small: 10, smallline: 12, title: 12, titleline: 14, top: 28, button: 20, field: 20, fieldgap: 4, head: 20, headgap: 2, tab: 20, held: 20, row: 20, lead: 1, view: 20, foot: 20, header: 30, cap: 20, capbutton: 20, segment: 20, plain: 11, gap: 4, pad: 6, wide: 8, round: 4, corner: 6, pill: 14, inset: 6, insettop: 4, option: 20, choice: 20, space: 4, inner: 6, apart: 8, bend: 4 },
+    text: 11, textline: 13, small: 10, smallline: 12, title: 12, titleline: 14, top: 28, button: 20, field: 20, fieldgap: 4, head: 20, headgap: 2, tab: 20, held: 20, row: 20, lead: 1, view: 20, foot: 20, header: 30, cap: 20, capbutton: 20, segment: 20, plain: 11, gap: 4, pad: 6, wide: 8, round: 4, corner: 6, pill: 14, pillwide: 26, band: 3, inset: 6, insettop: 4, option: 20, choice: 20, space: 4, inner: 6, apart: 8, bend: 4 },
   { name: 'B · in between', about: 'text of 12 pt, 11 at the smallest · 13 for titles · a tab 30 pt on two lines · rows of 24 pt · paddings of 6 to 10 pt',
-    text: 12, textline: 15, small: 11, smallline: 13, title: 13, titleline: 16, top: 36, button: 22, field: 24, fieldgap: 4, head: 24, headgap: 2, tab: 30, held: 24, row: 24, lead: 2, view: 24, foot: 24, header: 60, cap: 24, capbutton: 20, segment: 22, plain: 12, gap: 6, pad: 8, wide: 10, round: 5, corner: 8, pill: 16, inset: 10, insettop: 8, option: 24, choice: 24, space: 6, inner: 8, apart: 10, bend: 5 },
+    text: 12, textline: 15, small: 11, smallline: 13, title: 13, titleline: 16, top: 36, button: 22, field: 24, fieldgap: 4, head: 24, headgap: 2, tab: 30, held: 24, row: 24, lead: 2, view: 24, foot: 24, header: 60, cap: 24, capbutton: 20, segment: 22, plain: 12, gap: 6, pad: 8, wide: 10, round: 5, corner: 8, pill: 16, pillwide: 28, band: 3, inset: 10, insettop: 8, option: 24, choice: 24, space: 6, inner: 8, apart: 10, bend: 5 },
 ];
 const [TODAY, A, B] = LOOKS;
 const vars = (look) => Object.entries(look).filter(([, size]) => typeof size === 'number').map(([name, size]) => '--' + name + ':' + size + 'px').join(';');
@@ -101,8 +101,8 @@ const against = (look, count, things) => look === TODAY ? count(TODAY) + ' ' + t
 // today's width, and the palette and a tab's menu keep today's height too, so what is saved goes to more options; the question
 // and the message are as tall as their words.
 const partsOf = (k) => k === TODAY
-  ? { popcorner: 14, smallcorner: 12, ask: 56, asktext: 19, listpad: 6, told: 58, abouttext: 12, aboutline: 16, code: 12, sheet: 20, between: 12, asks: 15, ended: 20, press: 28, pressx: 14 }
-  : { popcorner: k.corner, smallcorner: k.corner, ask: k.top, asktext: k.title, listpad: k.gap, told: 2 * k.textline + k.pad, abouttext: k.text, aboutline: k.textline, code: k.small, sheet: k.wide, between: k.pad, asks: k.title, ended: k.row, press: k.field, pressx: k.wide };
+  ? { popcorner: 14, ringpad: 2, smallcorner: 12, ask: 56, asktext: 19, listpad: 6, told: 58, abouttext: 12, aboutline: 16, code: 12, sheet: 20, between: 12, asks: 15, ended: 20, press: 28, pressx: 14 }
+  : { popcorner: k.corner, ringpad: 0, smallcorner: k.corner, ask: k.top, asktext: k.title, listpad: k.gap, told: 2 * k.textline + k.pad, abouttext: k.text, aboutline: k.textline, code: k.small, sheet: k.wide, between: k.pad, asks: k.title, ended: k.row, press: k.field, pressx: k.wide };
 const full = (look) => ({ ...look, ...partsOf(look) });
 const PALETTE = [['Show what this branch changes', 'Git', '⌥D'], ['Open the tab’s PR', 'GitHub', '⌥V'], ['Open the tab’s ticket', 'Tickets', '⌥I'], ['Work on a ticket…', 'Tickets', '⌥⇧W'], ['New tab running Claude…', 'Tabs', '⌘T'], ['Close this tab', 'Tabs', '⌘W'], ['Reopen a closed tab…', 'Tabs', '⌘⇧T'], ['Find in this pane', 'Panes', '⌘F'], ['Fill the window with this pane', 'Panes', '⌥Z'], ['Mission Control', 'Go', '⌥Space'], ['Go to a tab…', 'Go', '⌥J'], ['Notes', 'Notes', '⌥E'], ['Add an item to the tab’s note…', 'Notes', ''], ['Remind me about this tab…', 'Tabs', ''], ['Rename this tab…', 'Tabs', ''], ['Copy the PR’s link', 'GitHub', ''], ['Run the checks that failed again', 'GitHub', ''], ['Pause autopilot', 'Autopilot', ''], ['What’s using the computer', 'System', ''], ['Read the day’s usage', 'System', ''], ['Settings', 'Switchboard', '⌘,'], ['Every key', 'Switchboard', '⌥/'], ['Restart Switchboard on the new build', 'Switchboard', '']];
 const MENU = [['Go to tab', '⌥2'], ['Rename…', ''], ['Remind me about it…', ''], ['Set its status…', ''], ['Have it wait on another tab…', ''], ['Pin it to the top', ''], ['Show what its branch changes', '⌥D'], ['Open its PR', '⌥V'], ['Open its ticket', '⌥I'], ['Open its note', '⌥E'], ['Show another of its PRs…', ''], ['Copy its PR’s link', ''], ['Copy its branch', ''], ['Open its directory in Finder', ''], ['Open lazygit', '⌥G'], ['Send its Claude a message…', ''], ['Stop its Claude', ''], ['Move it to a number…', ''], ['Its history', ''], ['Close it and its worktree…', ''], ['Close it', '⌘W'], ['Close every idle tab…', ''], ['Its settings', '']];
