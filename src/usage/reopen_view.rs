@@ -169,9 +169,13 @@ impl MissionView for ReopenView {
         }
     }
 
-    /// Its past sessions, and the worktrees.
+    /// Its closings, for a client that draws its own views, which has no
+    /// `while_open`, its past sessions, and the worktrees.
     fn while_shown(&self, s: &mut Server) {
-        s.with(|p: &mut Usage, ctx| p.want_past_sessions(ctx));
+        s.with(|p: &mut Usage, ctx| {
+            p.want_view(ctx, ViewKind::Reopen);
+            p.want_past_sessions(ctx);
+        });
         s.mission_worktrees(false);
         s.mission_revived(false);
     }

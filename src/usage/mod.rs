@@ -25,6 +25,7 @@ pub mod own;
 pub mod plugins;
 pub mod reopen;
 pub mod reopen_view;
+mod reopening;
 pub mod report;
 pub mod resources;
 pub mod resources_view;
@@ -115,6 +116,9 @@ pub struct Usage {
     surveyed: Option<Instant>,
     /// The tabs as last seen, and the ones closed.
     pub closed: closed::Closed,
+    /// The conversation each tab reopened lately is resuming, and since when:
+    /// it counts as open there before its Claude has said it runs it.
+    resuming: HashMap<crate::mux::TabId, (String, Instant)>,
     /// The screen of each tab closing, kept as its last pane went.
     closing_shots: HashMap<crate::mux::TabId, shots::Shot>,
     /// The Claude sessions of the last two weeks, when they were last read
