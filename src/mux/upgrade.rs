@@ -589,7 +589,7 @@ impl Server {
             if matches!(self.part_mut::<Upgrade>().shown, Some(Shown::Building(_))) {
                 if self.build_steps_shown(client) {
                     self.build_steps_hide(client);
-                } else {
+                } else if !(self.build_row_shows(client) && self.app_shows_steps(client)) {
                     self.build_steps_open(client);
                 }
                 return;
@@ -662,8 +662,17 @@ impl Server {
         let _ = asker.send(Answer::Reply(reply));
     }
 
-    /// Whether the build row shows on a client's screen: in the sidebar.
+    /// Whether the build row shows on a client's screen now: the macOS app's
+    /// mission control covers its sidebar.
     fn build_row_shows(&self, client: ClientId) -> bool {
+        self.has_build_row(client) && self.own_view_in_front(client).is_none()
+    }
+
+    /// Whether a client's sidebar has the build row, the macOS app's its own.
+    fn has_build_row(&self, client: ClientId) -> bool {
+        if self.is_native(client) {
+            return settings::is_on(Key::SIDEBAR);
+        }
         self.clients
             .get(&client)
             .is_some_and(|c| self.sidebar_shown(&c.session))
@@ -692,6 +701,19 @@ impl Server {
                 steps.shown = shown.clone();
             }
         }
+        self.frontends_restart_changed();
+    }
+
+    pub(super) fn restart_has_failed(&self) -> bool {
+        matches!(self.part::<Upgrade>().shown, Some(Shown::Failed { .. }))
+    }
+
+    /// A failure's row goes from every sidebar, once it has been read.
+    pub(super) fn clear_failed_restart(&mut self) {
+        if self.restart_has_failed() {
+            self.part_mut::<Upgrade>().shown = None;
+            self.build_changed();
+        }
     }
 
     /// The build's steps in a box beside the sidebar's build row (a click
@@ -704,10 +726,7 @@ impl Server {
         if matches!(shown, Shown::Restarted { .. }) {
             return;
         }
-        if matches!(shown, Shown::Failed { .. }) {
-            self.part_mut::<Upgrade>().shown = None;
-            self.build_changed();
-        }
+        self.clear_failed_restart();
         let at = self
             .part::<crate::sidebar::Sidebar>()
             .drawn
@@ -750,6 +769,7 @@ impl Server {
         let hash = env!("SWITCHBOARD_COMMIT").to_string();
         self.part_mut::<Upgrade>().shown = Some(Shown::Restarted {
             hash,
+            at: crate::util::now_ms() as i64,
             until: Instant::now() + super::build_row::RESTARTED_FOR,
         });
         if tokio::runtime::Handle::try_current().is_ok() {
@@ -843,6 +863,7 @@ impl Server {
                             text.push_str(&format!("\n{line}"));
                         }
                         self.latest_answered(text, false);
+                        let is_in_any = self.clients.keys().any(|c| self.has_build_row(*c));
                         let row_seen = match client {
                             Some(c) => self.build_row_shows(c),
                             None => self.clients.keys().any(|c| self.build_row_shows(*c)),
@@ -853,9 +874,9 @@ impl Server {
                             self.say(client, &said);
                         }
                         // The row says it failed until it is clicked, and
-                        // its steps say why: kept for a command whether or
-                        // not a sidebar shows it now.
-                        if let Some(build) = build.filter(|_| row_seen || by_command) {
+                        // its steps say why: kept while any sidebar has it,
+                        // and for a command whether or not one does now.
+                        if let Some(build) = build.filter(|_| is_in_any || by_command) {
                             self.part_mut::<Upgrade>().shown =
                                 Some(Shown::Failed { build, why, lines })
                         }

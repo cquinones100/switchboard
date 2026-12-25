@@ -6,6 +6,7 @@ extension Core {
     /// A part to follow.
     public enum Part: Codable, Hashable {
         case tabs, panes, prompts, prs, tickets, notes, views, notifications, settings, actions, jobs
+        case restart
         /// One pane's screen, and the conversation of the Claude in one.
         case grid(PaneId)
         case conversation(PaneId)
@@ -13,7 +14,7 @@ extension Core {
         private static let plain: [PartKind: Part] = [
             .tabs: .tabs, .panes: .panes, .prompts: .prompts, .prs: .prs, .tickets: .tickets,
             .notes: .notes, .views: .views, .notifications: .notifications, .settings: .settings,
-            .actions: .actions, .jobs: .jobs,
+            .actions: .actions, .jobs: .jobs, .restart: .restart,
         ]
 
         private enum Name: String, CodingKey { case type, pane }
@@ -44,7 +45,7 @@ extension Core {
 
     public enum PartKind: String, Codable {
         case tabs, panes, prompts, grid, conversation, prs, tickets, notes, views, notifications
-        case settings, actions, jobs
+        case settings, actions, jobs, restart
     }
 
     /// A part whole.
@@ -62,10 +63,11 @@ extension Core {
         case settings([Setting])
         case actions([Action])
         case jobs([Job])
+        case restart(Restart?)
 
         private enum Name: String, CodingKey {
             case type, groups, tabs, panes, prompts, grid, conversation, prs, tickets, notes, views
-            case notifications, settings, actions, jobs
+            case notifications, settings, actions, jobs, restart
         }
 
         public init(from decoder: Decoder) throws {
@@ -89,6 +91,7 @@ extension Core {
             case .settings: self = .settings(try of.decode([Setting].self, forKey: .settings))
             case .actions: self = .actions(try of.decode([Action].self, forKey: .actions))
             case .jobs: self = .jobs(try of.decode([Job].self, forKey: .jobs))
+            case .restart: self = .restart(try of.decodeIfPresent(Restart.self, forKey: .restart))
             }
         }
 
@@ -114,6 +117,7 @@ extension Core {
             case .settings(let settings): try put(.settings, .settings, settings)
             case .actions(let actions): try put(.actions, .actions, actions)
             case .jobs(let jobs): try put(.jobs, .jobs, jobs)
+            case .restart(let restart): try put(.restart, .restart, restart)
             }
         }
     }

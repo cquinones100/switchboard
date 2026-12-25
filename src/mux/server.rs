@@ -3978,7 +3978,7 @@ impl Server {
                 self.with(|p: &mut crate::usage::Usage, ctx| p.reopen_last(ctx, id))
             }
             Action::Upgrade => self.latest_asked(id),
-            Action::HideBuildRow => self.build_steps_hide(id),
+            Action::HideBuildRow => self.build_row_hide(id),
             Action::RestoreLayout => {
                 self.restore_layout_asked(super::persist::Asker::Client(id), None)
             }

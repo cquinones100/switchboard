@@ -1206,6 +1206,47 @@
             }
           }
         ]
+      },
+      {
+        "type": "restart",
+        "restart": {
+          "started": 1790000000000,
+          "head": "main at 1a2b3c4",
+          "state": {
+            "type": "going",
+            "stage": "build",
+            "built": {
+              "done": 212,
+              "of": 415
+            }
+          },
+          "steps": [
+            {
+              "stage": "update",
+              "state": "done",
+              "detail": "3 commits, 2s",
+              "since": null
+            },
+            {
+              "stage": "build",
+              "state": "going",
+              "detail": "212 of ~415",
+              "since": 1790000002000
+            },
+            {
+              "stage": "install",
+              "state": "to_come",
+              "detail": "~/.local/bin",
+              "since": null
+            },
+            {
+              "stage": "restart",
+              "state": "to_come",
+              "detail": "panes kept",
+              "since": null
+            }
+          ]
+        }
       }
     ]
   }

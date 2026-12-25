@@ -58,6 +58,9 @@
       },
       {
         "type": "jobs"
+      },
+      {
+        "type": "restart"
       }
     ],
     "last": {

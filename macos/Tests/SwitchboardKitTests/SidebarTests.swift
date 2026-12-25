@@ -249,6 +249,97 @@ final class SidebarTests: XCTestCase {
         XCTAssertEqual(sidebar.rows.last, .tab(1))
     }
 
+    private func restarting(_ state: String, from started: Int = 1000, steps: Int = 2) throws -> Core.Parts {
+        let all = [
+            #"{"stage":"update","state":"done","detail":"3 commits, 2s","since":null}"#,
+            #"{"stage":"build","state":"going","detail":"212 of ~415","since":3000}"#,
+        ]
+        let part = """
+            {"type":"restart","restart":{"started":\(started),"head":"main at 1a2b3c4","state":\(state),
+             "steps":[\(all.prefix(steps).joined(separator: ","))]}}
+            """
+        var parts = try usual()
+        parts.hold(try Core.decoder.decode(Core.Holds.self, from: Data(part.utf8)))
+        return parts
+    }
+
+    private let building = #"{"type":"going","stage":"build","built":{"done":212,"of":415}}"#
+    private let failed = #"{"type":"failed","cargo":true,"why":"cargo build failed","lines":["error: one","  --> a.rs"]}"#
+
+    func testItsRestartIsAtTheTopThroughItsStagesAndWhatItCameTo() throws {
+        var sidebar = Sidebar()
+        sidebar.hold(try usual(), front: 1)
+        XCTAssertNil(sidebar.restart)
+        XCTAssertFalse(sidebar.rows.contains(.restart))
+
+        sidebar.hold(try restarting(building), front: 1)
+        XCTAssertEqual(sidebar.rows.first, .restart)
+        var restart = try XCTUnwrap(sidebar.restart)
+        XCTAssertEqual(restart.words, "Building")
+        XCTAssertEqual(try XCTUnwrap(restart.portion), 212.0 / 415, accuracy: 0.001)
+        XCTAssertEqual(restart.taken(by: Date(timeIntervalSince1970: 42)), "41s")
+        XCTAssertEqual(restart.taken(by: Date(timeIntervalSince1970: 126)), "2m 05s")
+        XCTAssertEqual(restart.steps.map(\.words), ["Fetched", "Building"])
+        XCTAssertEqual(
+            restart.steps.map { $0.note(by: Date(timeIntervalSince1970: 42)) }, ["3 commits, 2s", "212 of ~415, 39s"])
+
+        sidebar.hold(try restarting(#"{"type":"going","stage":"restart","built":null}"#), front: 1)
+        restart = try XCTUnwrap(sidebar.restart)
+        XCTAssertEqual([restart.words, restart.note], ["Restarting", "every pane kept"])
+        XCTAssertNil(restart.portion)
+        XCTAssertNil(restart.taken(by: .now))
+
+        sidebar.hold(try restarting(#"{"type":"done","commit":"1a2b3c4"}"#, from: 9000, steps: 0), front: 1)
+        XCTAssertEqual(sidebar.restart?.words, "Restarted on 1a2b3c4")
+        sidebar.openSteps()
+        XCTAssertFalse(sidebar.areStepsOpen, "it has none")
+        sidebar.find()
+        XCTAssertFalse(sidebar.rows.contains(.restart), "a tab is what is found")
+    }
+
+    func testItsRestartsStepsOpenAndAFailureReadIsToBeCleared() throws {
+        var sidebar = Sidebar()
+        sidebar.hold(try restarting(building), front: 1)
+        sidebar.takeKeys()
+        XCTAssertEqual(sidebar.press(Key(.char("g"))), .moved)
+        XCTAssertEqual(sidebar.chosen, .restart)
+        XCTAssertNil(sidebar.on)
+        XCTAssertEqual(sidebar.press(Key(.named("Enter"))), .restart)
+        sidebar.openSteps()
+        XCTAssertTrue(sidebar.areStepsOpen)
+        XCTAssertFalse(sidebar.closeSteps(), "nothing to clear while it goes")
+
+        sidebar.openSteps()
+        sidebar.hold(try restarting(failed), front: 1)
+        XCTAssertFalse(sidebar.areStepsOpen, "they close as it ends")
+        let restart = try XCTUnwrap(sidebar.restart)
+        XCTAssertEqual([restart.words, restart.note], ["Build failed", "click for why"])
+        XCTAssertEqual(restart.failure, "error: one\n  --> a.rs")
+        XCTAssertFalse(sidebar.closeSteps(), "not read yet")
+        sidebar.openSteps()
+        XCTAssertTrue(sidebar.closeSteps())
+    }
+
+    func testItsRestartHiddenComesBackAsItEnds() throws {
+        var sidebar = Sidebar()
+        sidebar.hold(try restarting(building), front: 1)
+        sidebar.openSteps()
+        sidebar.hideRestart()
+        XCTAssertFalse(sidebar.areStepsOpen)
+        XCTAssertFalse(sidebar.rows.contains(.restart))
+        sidebar.hold(try restarting(#"{"type":"going","stage":"install","built":null}"#), front: 1)
+        XCTAssertNil(sidebar.restart)
+        sidebar.openSteps()
+        XCTAssertEqual(sidebar.rows.first, .restart, "asked for again")
+        sidebar.hideRestart()
+        sidebar.hold(try restarting(failed), front: 1)
+        XCTAssertEqual(sidebar.rows.first, .restart, "how it ended")
+        sidebar.hideRestart()
+        XCTAssertNotNil(sidebar.restart)
+        sidebar.hold(try restarting(building, from: 5000), front: 1)
+        XCTAssertNotNil(sidebar.restart, "another one")
+    }
+
     func testItsKeysStepOntoTheNotificationsAfterTheLastTab() throws {
         var sidebar = Sidebar()
         sidebar.hold(try notified(), front: 1)

@@ -3,7 +3,8 @@ import Foundation
 /// The sidebar at the window's left (board 242): the tabs of the session in
 /// front in the server's groups, and under the one in front its panes, so one
 /// opened elsewhere can be put on the screen, then the notifications, a line a
-/// source. While it has the keys one row is
+/// source, with Switchboard's own restart over them all while there is one.
+/// While it has the keys one row is
 /// lit, and it is moved through, searched and folded as the terminal's
 /// sidebar is.
 public struct Sidebar: Equatable {
@@ -23,6 +24,7 @@ public struct Sidebar: Equatable {
         case pane(Core.PaneId, of: Core.TabId)
         /// The notifications of a source, by its name.
         case notices(String)
+        case restart
     }
 
     public enum Does: Equatable {
@@ -36,11 +38,20 @@ public struct Sidebar: Equatable {
         case notifications(Core.ItemId)
         /// Opens the menu of a tab, going to it chosen or what comes first.
         case menu(Core.TabId, toGo: Bool)
+        /// Opens the steps of the restart, or closes them.
+        case restart
     }
 
     public private(set) var sections: [Section] = []
     public private(set) var notices: [Core.Parts.NoticeLine] = []
     public private(set) var rows: [Row] = []
+    /// Switchboard's restart, unless its row is hidden.
+    public private(set) var restart: Core.Restart?
+    /// Whether its steps are open beside its row.
+    public private(set) var areStepsOpen = false
+    /// The one hidden while it goes, by when it began.
+    private var hidden: Core.Millis?
+    private var latest: Core.Restart?
     public private(set) var hasKeys = false
     /// The row lit, while it has the keys.
     public private(set) var chosen: Row?
@@ -98,7 +109,39 @@ public struct Sidebar: Equatable {
         let known = Set(parts.groups.map(\.key))
         if parts.tabs.values.allSatisfy({ known.contains($0.group) }) { self.parts = parts }
         self.front = front
+        hold(parts.restart)
         awaited.map { reveal($0) }
+        list()
+    }
+
+    // MARK: Switchboard's restart
+
+    /// Its steps close as it ends, and its row comes back to say how.
+    private mutating func hold(_ now: Core.Restart?) {
+        if now?.started != latest?.started || now?.isGoing != latest?.isGoing { areStepsOpen = false }
+        latest = now
+        restart = now?.isGoing == true && now?.started == hidden ? nil : now
+    }
+
+    /// Opens its steps, its row back if it was hidden; one just made has none.
+    public mutating func openSteps() {
+        (hidden, restart) = (nil, latest)
+        areStepsOpen = restart?.steps.isEmpty == false
+        list()
+    }
+
+    /// Closes them: whether they said why it failed, which is then read.
+    public mutating func closeSteps() -> Bool {
+        defer { areStepsOpen = false }
+        return areStepsOpen && restart?.hasFailed == true
+    }
+
+    /// Takes its row away while it goes.
+    public mutating func hideRestart() {
+        guard let latest, latest.isGoing else { return }
+        hidden = latest.started
+        hold(latest)
+        areStepsOpen = false
         list()
     }
 
@@ -121,7 +164,10 @@ public struct Sidebar: Equatable {
             return [.group(section.id)] + tabs.flatMap { tab in [.tab(tab.id)] + panes(of: tab).map { .pane($0, of: tab.id) } }
         }
         // Finding a tab goes through the tabs alone.
-        if filter == nil { rows += notices.map { .notices($0.id) } }
+        if filter == nil {
+            rows += notices.map { .notices($0.id) }
+            if restart != nil { rows.insert(.restart, at: 0) }
+        }
         guard let chosen, !rows.contains(chosen) else { return }
         self.chosen = heading(over: chosen) ?? (rows.isEmpty ? nil : rows[min(at ?? 0, rows.count - 1)])
     }
@@ -158,7 +204,7 @@ public struct Sidebar: Equatable {
 
     private static func tab(of row: Row) -> Core.TabId? {
         switch row {
-        case .group, .notices: nil
+        case .group, .notices, .restart: nil
         case .tab(let tab), .pane(_, let tab): tab
         }
     }
@@ -230,7 +276,7 @@ public struct Sidebar: Equatable {
         switch chosen {
         case .tab(let tab): On(tab: tab, pane: nil)
         case .pane(let pane, let tab): On(tab: tab, pane: pane)
-        case .group, .notices, nil: nil
+        case .group, .notices, .restart, nil: nil
         }
     }
 
@@ -275,7 +321,7 @@ public struct Sidebar: Equatable {
             switch chosen {
             case .group(let group): fold(group)
             case .tab: return menu(toGo: true)
-            case .pane, .notices, nil: return chosen.map(go) ?? .moved
+            case .pane, .notices, .restart, nil: return chosen.map(go) ?? .moved
             }
         case (.char("l"), Mods()), (.named("Right"), Mods()):
             guard case .group(let group) = chosen else { return chosen.map(go) ?? .moved }
@@ -303,10 +349,11 @@ public struct Sidebar: Equatable {
 
     private func menu(toGo: Bool) -> Does { chosen.flatMap(Self.tab).map { .menu($0, toGo: toGo) } ?? .moved }
 
-    /// What a click on a tab's row, a pane's or a source's does.
+    /// What a click on a tab's row, a pane's, a source's or the restart's does.
     public func go(_ row: Row) -> Does {
         switch row {
         case .group: .moved
+        case .restart: .restart
         case .tab(let tab): .go(tab, nil)
         case .pane(let pane, let tab): .go(tab, pane)
         case .notices(let source): notices.first { $0.id == source }.map { .notifications($0.newest) } ?? .moved

@@ -86,6 +86,8 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     private lazy var sidebarView = KeyView(typing: typing, takesKeys: false)
     /// Where the sidebar's row lit is.
     private let litRow = Caret()
+    /// The steps of Switchboard's restart, beside its row.
+    let restartSteps = RestartSteps()
     private let header = NSHostingView(rootView: AnyView(EmptyView()))
     private let listEdge = DividerView()
 
@@ -161,6 +163,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         ) { [weak self] event in
             guard let self else { return event }
             takeFlags(event)
+            if restartSteps.isClosed(by: event, in: self) { closeRestartSteps() }
             if event.type == .flagsChanged || cover != nil { return event }
             leaveSeated(event)
             work.sees(event)
@@ -480,6 +483,10 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         case "toggle-sidebar":
             guard let client else { return Beep.play() }
             turnSidebar(on: !isSidebarOn, client)
+        case "restart-steps": does(.restart)
+        case "hide-build-row":
+            sidebar.hideRestart()
+            changed()
         case "sidebar-default-width": setWidth(Self.usualWidth)
         case "default-width": !sidebar.hasKeys ? arrange { $0.evenOut() } : setWidth(Self.usualWidth)
         case "tool-beside": arrange { $0.putBeside(true) }
@@ -569,7 +576,20 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         case .takeOff(let pane): desk.arrange { $0.takeOff(pane) }
         case .menu(let tab, let toGo): outside.openTabMenu(tab, toGo, besideLitRow)
         case .notifications(let item): outside.openNotifications(item)
+        case .restart: return sidebar.areStepsOpen ? closeRestartSteps() : openRestartSteps()
         }
+        changed()
+    }
+
+    private func openRestartSteps() {
+        if sidebarView.isHidden { return Beep.play() }
+        sidebar.openSteps()
+        changed()
+    }
+
+    /// How one failed is cleared once it has been read.
+    private func closeRestartSteps() {
+        if sidebar.closeSteps() { client?.run(Core.Restart.clearFailed, on: .nothing) }
         changed()
     }
 
@@ -839,8 +859,10 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
                         .filter { !$0.value.isEmpty },
                     find: isMetaHeld || sidebar.hasKeys ? "/" : "", notifications: heldKey("notifications"),
                     newTab: heldKey("new-claude-tab"), mission: heldKey("mission-control")),
-                stopped: stopped, lit: litRow, act: { [weak self] in self?.act($0) }),
+                stopped: stopped, lit: litRow, restartRow: restartSteps.row, act: { [weak self] in self?.act($0) }),
             look: look)
+        if sidebarView.isHidden, sidebar.areStepsOpen { return closeRestartSteps() }
+        restartSteps.show(sidebar.areStepsOpen ? sidebar.restart : nil, in: self, look: look)
         header.rootView = AnyView(headerView(front).environment(\.look, look))
         let (focused, shown) = (on?.pane, arrangement?.shown ?? [])
         let areKeysBeside = withKeys.map { $0.seat.pane == nil } ?? isOnWork
@@ -1117,6 +1139,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             return isTaken
         }
         lead = nil
+        if press == .key(RestartSteps.closes), takes(RestartSteps.closes) { return true }
         if let digit = tabsDigit(press, event) {
             sendKey(.key(digit))
             return true
@@ -1288,6 +1311,10 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     func willSend(_ key: Key) { _ = isTabs(key, after: false) }
 
     override func takes(_ key: Key) -> Bool {
+        if boxes?.isBlocking != true, restartSteps.isUp, key == RestartSteps.closes {
+            closeRestartSteps()
+            return true
+        }
         if boxes?.isBlocking == true || withKeys != nil || isTheServers { return false }
         if scrollsPDF(key) { return true }
         // A chosen picture has the keys, and the `M-` ones are the server's.

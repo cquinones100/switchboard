@@ -6,14 +6,21 @@
 //! terminal attached must stay attached, its keys still reaching the panes.
 
 use crate::common;
+use crate::native::NativeClient;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use common::TestServer;
+use common::frontend::{TestFrontend, refused};
 use common::stand_in::Release;
 use serde_json::Value;
+use switchboard::mux::native::wire::{FromNative, Viewing};
 use switchboard::mux::proto::{self, ClientMsg};
+use switchboard_protocol::action::{Outcome, Target, names};
+use switchboard_protocol::frontend::{Frontend, Wanted};
+use switchboard_protocol::server::{Change, Reply};
+use switchboard_protocol::state::{Holds, Part, Restart, RestartStage, RestartState};
 
 /// A program that says its pid, then writes a tick every 100ms.
 const TICKER: &str = "echo pid=$$; i=0; while :; do echo tick$i; i=$((i+1)); sleep 0.1; done";
@@ -950,10 +957,10 @@ fn spot(screen: &[String], text: &str) -> Option<(usize, usize)> {
         .find_map(|(y, l)| l.find(text).map(|x| (l[..x].chars().count() + 1, y + 1)))
 }
 
-#[test]
-fn the_restart_builds_in_the_sidebars_row_without_blocking() {
-    let dir = common::TempDir::new("sbc");
-    let checkout = dir.path().join("checkout");
+/// A server of a build from a checkout in `dir`, whose builds are
+/// `SLOW_CARGO`'s.
+fn building_slowly(dir: &Path) -> (TestServer, PathBuf) {
+    let checkout = dir.join("checkout");
     std::fs::create_dir_all(&checkout).unwrap();
     std::fs::write(checkout.join("Cargo.toml"), "").unwrap();
     let (server, _bin) = TestServer::start_from_copy_with_env(&[(
@@ -970,6 +977,138 @@ fn the_restart_builds_in_the_sidebars_row_without_blocking() {
         &server.home.join("bin/cargo"),
         &SLOW_CARGO.replace("$CARGO_TARGET_DIR", target.to_str().unwrap()),
     );
+    (server, checkout)
+}
+
+/// The macOS app follows the restart over the core protocol, across it too,
+/// and shows and hides its steps itself.
+#[test]
+fn the_app_is_sent_the_restart_as_it_goes() {
+    let dir = common::TempDir::new("sbq");
+    let (server, checkout) = building_slowly(dir.path());
+    let mut native = NativeClient::attach_drawing_views(&server, 120, 30);
+    native.wait("its tab", |c| c.on().is_some());
+    let mut mac = TestFrontend::connect(&server, Frontend::Mac, &[Part::Restart]);
+    let none = |p: &Holds| matches!(p, Holds::Restart { restart: None }).then_some(());
+    mac.state("no restart", none);
+    fn told(mac: &mut TestFrontend, what: &str, is_it: impl Fn(&RestartState) -> bool) -> Restart {
+        mac.changed(what, |c| match c {
+            Change::Whole {
+                part: Holds::Restart { restart: Some(r) },
+            } if is_it(&r.state) => Some(r.clone()),
+            _ => None,
+        })
+    }
+    fn is_at(stage: RestartStage) -> impl Fn(&RestartState) -> bool {
+        move |s| matches!(s, RestartState::Going { stage: at, .. } if *at == stage)
+    }
+    let clear = names::CLEAR_FAILED_RESTART;
+    let is_offered = |mac: &mut TestFrontend| {
+        let on = Target::Nothing;
+        let Reply::Offers { offers } = mac.ask(Wanted::Offers { on }) else {
+            panic!("no offers");
+        };
+        offers.iter().any(|o| o.action == clear)
+    };
+    assert!(!is_offered(&mut mac));
+
+    // A failed one says why, until it is cleared.
+    std::fs::write(checkout.join("broken"), "").unwrap();
+    server.ok(&["press", "upgrade"]);
+    told(&mut mac, "the build", is_at(RestartStage::Build));
+    let failed = told(&mut mac, "the failure", |s| {
+        matches!(s, RestartState::Failed { .. })
+    });
+    let RestartState::Failed { cargo, lines, .. } = failed.state else {
+        unreachable!()
+    };
+    assert!(cargo && lines.iter().any(|l| l.contains("mismatched types")));
+    assert!(is_offered(&mut mac));
+    let cleared = mac.run(clear, Target::Nothing, &[]);
+    assert!(matches!(cleared, Outcome::Done(_)), "{cleared:?}");
+    mac.changed("it cleared", |c| match c {
+        Change::Whole { part } => none(part),
+        _ => None,
+    });
+    refused(mac.run(clear, Target::Nothing, &[]));
+
+    // One asked for where no sidebar shows it still says so in the app's.
+    let mut narrow = server.attach(40, 30);
+    narrow.wait_text("$");
+    narrow.type_text("echo in''it\r");
+    narrow.wait_text("init");
+    server.ok(&["press", "upgrade"]);
+    told(&mut mac, "the failure asked for elsewhere", |s| {
+        matches!(s, RestartState::Failed { .. })
+    });
+    narrow.wait_text("The build failed");
+    mac.run(clear, Target::Nothing, &[]);
+    mac.changed("it cleared too", |c| match c {
+        Change::Whole { part } => none(part),
+        _ => None,
+    });
+    drop(narrow);
+
+    // Over the app's mission control, which covers its row, boxes say it.
+    native.send(FromNative::Viewing(Some(Viewing {
+        view: "tabs".into(),
+        item: None,
+        filter: None,
+        others: Vec::new(),
+    })));
+    native.settle();
+    let says = |c: &NativeClient, words: &str| format!("{:?}", c.boxes.shown).contains(words);
+    server.ok(&["press", "upgrade"]);
+    native.wait("the build in a box", |c| says(c, "Building Switchboard in"));
+    native.wait("the failure in a box", |c| says(c, "The build failed"));
+    told(&mut mac, "the failure under it", |s| {
+        matches!(s, RestartState::Failed { .. })
+    });
+    mac.run(clear, Target::Nothing, &[]);
+    mac.changed("it cleared again", |c| match c {
+        Change::Whole { part } => none(part),
+        _ => None,
+    });
+    native.key("Escape");
+    native.wait("the box closed", |c| c.boxes.shown.is_empty());
+    native.send(FromNative::Viewing(None));
+    native.settle();
+
+    // A second press is the app's to show the steps by, as hiding them is.
+    std::fs::remove_file(checkout.join("broken")).unwrap();
+    let wrapper = dir.path().join("wrapper");
+    common::stand_in::install(
+        &wrapper,
+        &format!("#!/bin/sh\nexec {} \"$@\"\n", common::BIN),
+    );
+    std::fs::write(checkout.join("pace"), "0.6").unwrap();
+    std::fs::write(checkout.join("new"), wrapper.to_str().unwrap()).unwrap();
+    server.ok(&["press", "upgrade"]);
+    told(&mut mac, "the build", is_at(RestartStage::Build));
+    server.ok(&["press", "upgrade"]);
+    server.ok(&["press", "hide-build-row"]);
+    native.wait("its steps shown and hidden", |c| {
+        c.told_to
+            .ends_with(&["restart-steps".into(), "hide-build-row".into()])
+    });
+    assert!(native.boxes.shown.is_empty(), "no box of the server's");
+    told(&mut mac, "the install", is_at(RestartStage::Install));
+    told(&mut mac, "the restart", is_at(RestartStage::Restart));
+    // On the same connection, from the new build, and gone after a while.
+    let done = told(&mut mac, "the new build", |s| {
+        matches!(s, RestartState::Done { .. })
+    });
+    assert!(done.steps.is_empty());
+    mac.changed("its line gone", |c| match c {
+        Change::Whole { part } => none(part),
+        _ => None,
+    });
+}
+
+#[test]
+fn the_restart_builds_in_the_sidebars_row_without_blocking() {
+    let dir = common::TempDir::new("sbc");
+    let (server, checkout) = building_slowly(dir.path());
     let mut client = server.attach(120, 30);
     client.wait_text("$");
 

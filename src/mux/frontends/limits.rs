@@ -47,7 +47,7 @@ impl Audience {
     }
 }
 
-const EVERY_PART: [PartKind; 13] = [
+const EVERY_PART: [PartKind; 14] = [
     PartKind::Tabs,
     PartKind::Panes,
     PartKind::Prompts,
@@ -61,6 +61,7 @@ const EVERY_PART: [PartKind; 13] = [
     PartKind::Settings,
     PartKind::Actions,
     PartKind::Jobs,
+    PartKind::Restart,
 ];
 
 /// The phone's, beside a Claude pane's screen while Settings' `phone_screen`
@@ -113,6 +114,7 @@ fn kind_of(part: &Followed) -> PartKind {
         Followed::Settings => PartKind::Settings,
         Followed::Actions => PartKind::Actions,
         Followed::Jobs => PartKind::Jobs,
+        Followed::Restart => PartKind::Restart,
     }
 }
 

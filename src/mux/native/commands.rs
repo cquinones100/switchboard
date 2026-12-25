@@ -263,6 +263,9 @@ fn has_macs_key(action: &Action) -> bool {
 const EVENS: &str = "Even out this tab's panes";
 const EVENS_DETAIL: &str = "Gives the panes on the screen as much room as each other, as a double click on the edge between two does. While the sidebar has the keys, it takes its usual width instead.";
 
+/// What `hide-build-row` does in the app.
+const HIDES_DETAIL: &str = "Takes the restart's row out of the sidebar, its steps with it; the build goes on, and the row comes back to say how it ended.";
+
 /// The commands as the menu bar lists them, the front app's first.
 fn listed(commands: &palette::Commands, pressed: &Pressed) -> Vec<Command> {
     let menu = |tags: &str| {
@@ -303,6 +306,7 @@ fn listed(commands: &palette::Commands, pressed: &Pressed) -> Vec<Command> {
             hidden: e.hidden,
             detail: match e.action {
                 _ if evens => EVENS_DETAIL.into(),
+                Action::HideBuildRow => HIDES_DETAIL.into(),
                 _ => e.action.detail(),
             },
             tags: all(&e.tags),
