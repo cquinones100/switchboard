@@ -15,7 +15,21 @@ public struct Sidebar: Equatable {
 
         public var id: String { group.key }
         /// Whether its tabs wait on you.
-        public var needsYou: Bool { group.key == Core.Parts.needs }
+        public var needsYou: Bool { [Core.Parts.needs, Core.Parts.elsewhere].contains(group.key) }
+        /// Whether its rows name their repository.
+        public var namesRepository: Bool { group.key == Core.Parts.elsewhere }
+        /// The repositories under Other repos, for its heading.
+        public var repositories: [String] {
+            if group.key != Core.Parts.others { return [] }
+            var names: [String] = []
+            for name in tabs.compactMap(\.repository) where !names.contains(name) { names.append(name) }
+            return names
+        }
+    }
+
+    public struct Share: Equatable {
+        public let its: Int
+        public let all: Int
     }
 
     public enum Row: Hashable {
@@ -59,7 +73,16 @@ public struct Sidebar: Equatable {
     public private(set) var filter: TypedLine?
     /// The groups folded, by their keys.
     public private(set) var folded: Set<String>
+    /// The repository each session is filtered to.
+    public private(set) var filters: [String: RepositoryFilter]
+    /// How many tabs of the session a filter lists are its repository's, and
+    /// how many there are.
+    public private(set) var share = Share(its: 0, all: 0)
+    /// How many reminders to come it leaves out, as Settings says.
+    public private(set) var leftOut = 0
+    /// What the server sent, and its tabs as they are grouped here.
     private var parts = Core.Parts()
+    private var filed = Core.Parts()
     /// The groups, and each tab's group and place, held while it has the
     /// keys: going to a tab marks it seen, which would move it from under
     /// the lit row (src/sidebar/model.rs's `grouped`).
@@ -88,7 +111,19 @@ public struct Sidebar: Equatable {
 
         func place(of tab: Core.Tab) -> Place? {
             guard let its = places[tab.id] else { return nil }
-            return [its.group, tab.group].contains(Self.waiting) && its.group != tab.group ? nil : its
+            if its.group == tab.group { return its }
+            let elsewhere = [Core.Parts.elsewhere, Core.Parts.others]
+            return switch its.group {
+            case Self.waiting, Core.Parts.others: nil
+            // Its reminder done with, it stays while it is another's.
+            case Core.Parts.elsewhere: elsewhere.contains(tab.group) ? its : nil
+            default: tab.group == Self.waiting ? nil : its
+            }
+        }
+
+        /// Holds a tab where it is now, after all the others.
+        mutating func hold(_ tab: Core.Tab) {
+            places[tab.id] = Place(group: tab.group, at: (places.values.map(\.at).max() ?? 0) + 1)
         }
 
         /// The groups there are now, with those emptied since where they were.
@@ -102,7 +137,9 @@ public struct Sidebar: Equatable {
         }
     }
 
-    public init(folded: Set<String> = []) { self.folded = folded }
+    public init(folded: Set<String> = [], filters: [String: RepositoryFilter] = [:]) {
+        (self.folded, self.filters) = (folded, filters)
+    }
 
     public mutating func hold(_ parts: Core.Parts, front: Core.TabId?) {
         // A tab filed under a group yet to come is listed with it, said next.
@@ -110,8 +147,77 @@ public struct Sidebar: Equatable {
         if parts.tabs.values.allSatisfy({ known.contains($0.group) }) { self.parts = parts }
         self.front = front
         hold(parts.restart)
+        file()
         awaited.map { reveal($0) }
         list()
+    }
+
+    // MARK: Its repository
+
+    /// The session of the tab in front.
+    private var session: String? {
+        (front.flatMap { parts.tabs[$0] } ?? parts.tabs.values.min { $0.number < $1.number })?.session
+    }
+
+    /// The repository it is filtered to.
+    public var repository: String? { session.flatMap { filters[$0]?.repository } }
+
+    /// Its name, told from another of the session's of the same name.
+    public var repositoryName: String? {
+        repository.map { Repositories(of: parts.tabs.values.filter { $0.session == session }).title(of: $0) }
+    }
+
+    /// Filters it to a repository, or to none.
+    public mutating func filter(to repository: String?) {
+        guard let session else { return }
+        filters[session, default: RepositoryFilter()].set(repository)
+        file()
+        if held != nil { held = Held(filed) }
+        list()
+    }
+
+    /// The list of the session's repositories, given the tabs last in front.
+    public func repositories(fronted: [Core.TabId]) -> OptionsMenu {
+        let its = parts.tabs.values.filter { $0.session == session }
+        let recent = session.flatMap { filters[$0]?.recent } ?? []
+        return Repositories(of: its, recent: recent, fronted: fronted).menu(now: repository)
+    }
+
+    /// Groups the tabs by the filter, without the reminders it leaves out,
+    /// each of which has no place held for when it is due.
+    private mutating func file() {
+        let out = parts.tabs.values.filter(parts.isLeftOut)
+        var its = parts
+        for tab in out {
+            its.tabs[tab.id] = nil
+            held?.places[tab.id] = nil
+        }
+        filed = its.filed(under: repository)
+        // One that comes due is held there, so that seeing it, which does with
+        // its reminder, doesn't fold it away under Other repos.
+        for tab in filed.tabs(in: Core.Parts.elsewhere) where held?.place(of: tab) == nil { held?.hold(tab) }
+        leftOut = out.count { $0.session == session }
+        let listed = its.tabs.values.filter { $0.session == session }
+        share = Share(its: listed.count { $0.repositoryKey == repository }, all: listed.count)
+        let names = Repositories(of: parts.tabs.values.filter { $0.session == session })
+        for tab in listed {
+            guard let key = tab.repositoryKey, names.isShared(key) else { continue }
+            filed.tabs[tab.id]?.repository = names.title(of: key)
+        }
+    }
+
+    private func isFolded(_ group: String) -> Bool {
+        group == Core.Parts.others ? session.flatMap { filters[$0]?.isOpen } != true : folded.contains(group)
+    }
+
+    private mutating func set(_ group: String, isFolded: Bool, in session: String?) {
+        if group == Core.Parts.others {
+            session.map { filters[$0]?.isOpen = !isFolded }
+        } else if isFolded {
+            folded.insert(group)
+        } else {
+            folded.remove(group)
+        }
     }
 
     // MARK: Switchboard's restart
@@ -147,14 +253,14 @@ public struct Sidebar: Equatable {
 
     private mutating func list() {
         let at = chosen.flatMap { rows.firstIndex(of: $0) }
-        let session = (front.flatMap { parts.tabs[$0] } ?? parts.tabs.values.min { $0.number < $1.number })?.session
+        let session = session
         let terms = (filter?.text ?? "").lowercased().split(whereSeparator: \.isWhitespace)
-        let groups = held?.groups(with: parts.groups) ?? parts.groups
+        let groups = held?.groups(with: filed.groups) ?? filed.groups
         sections = groups.compactMap { group in
             let tabs = tabs(in: group.key).filter { tab in
                 tab.session == session && terms.allSatisfy { tab.name.lowercased().contains($0) }
             }
-            let isFolded = filter == nil && folded.contains(group.key)
+            let isFolded = filter == nil && isFolded(group.key)
             return tabs.isEmpty ? nil : Section(group: group, tabs: tabs, isFolded: isFolded)
         }
         notices = parts.noticeLines
@@ -174,8 +280,8 @@ public struct Sidebar: Equatable {
 
     /// The tabs of a group in its order, those held there first.
     private func tabs(in group: String) -> [Core.Tab] {
-        guard let held else { return parts.tabs(in: group) }
-        let its = parts.tabs.values.filter { (held.place(of: $0)?.group ?? $0.group) == group }
+        guard let held else { return filed.tabs(in: group) }
+        let its = filed.tabs.values.filter { (held.place(of: $0)?.group ?? $0.group) == group }
         return its.sorted { one, other in
             switch (held.place(of: one), held.place(of: other)) {
             case (let one?, let other?): one.at < other.at
@@ -235,7 +341,7 @@ public struct Sidebar: Equatable {
 
     private mutating func holdStill() {
         hasKeys = true
-        held = held ?? Held(parts)
+        held = held ?? Held(filed)
     }
 
     /// What is typed goes in "Find a tab", the tab it was on lit until then,
@@ -325,7 +431,7 @@ public struct Sidebar: Equatable {
             }
         case (.char("l"), Mods()), (.named("Right"), Mods()):
             guard case .group(let group) = chosen else { return chosen.map(go) ?? .moved }
-            if folded.contains(group) { fold(group) }
+            if isFolded(group) { fold(group) }
         case (.char("z"), Mods()):
             if case .group(let group) = chosen {
                 fold(group)
@@ -368,8 +474,8 @@ public struct Sidebar: Equatable {
     public mutating func fold(_ group: String) -> Does {
         if filter != nil { return .moved }
         let before = chosen
-        let isUnfolding = folded.remove(group) != nil
-        if !isUnfolding { folded.insert(group) }
+        let isUnfolding = isFolded(group)
+        set(group, isFolded: !isUnfolding, in: session)
         list()
         if isUnfolding, chosen == .group(group), let first = sections.first(where: { $0.id == group })?.tabs.first {
             chosen = .tab(first.id)
@@ -380,7 +486,11 @@ public struct Sidebar: Equatable {
     /// Unfolds the group of a tab gone to, one just opened once it is listed.
     public mutating func reveal(_ tab: Core.TabId) {
         awaited = parts.tabs[tab] == nil ? tab : nil
-        guard let group = parts.tabs[tab]?.group, folded.remove(group) != nil else { return }
+        // It may be of another session, whose filter is its own.
+        guard let its = parts.tabs[tab], !parts.isLeftOut(its),
+            let group = parts.filed(under: filters[its.session]?.repository).tabs[tab]?.group
+        else { return }
+        set(group, isFolded: false, in: its.session)
         list()
     }
 }

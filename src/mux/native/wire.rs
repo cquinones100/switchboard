@@ -7,6 +7,9 @@
 //! would not know, bumps `VERSION`; a field added reads with a default and
 //! doesn't.
 
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 
 use crate::mission::described;
@@ -17,7 +20,7 @@ pub use crate::ui::windows::Window;
 use switchboard_ui::describe::{Act, Described};
 
 /// This protocol's version, which each side names as a client attaches.
-pub const VERSION: u32 = 10;
+pub const VERSION: u32 = 11;
 
 /// The tab the client has in front and the pane in it with the keys, which
 /// are its own: what a key, a paste or a command is for, whatever the session
@@ -35,6 +38,10 @@ pub enum FromNative {
     /// What it has in front, as it attaches, as the server says its version
     /// again after an upgrade, and as it changes.
     Here(On),
+    /// The repository its own sidebar is filtered to in each session, by the
+    /// directory of the main clone, one with no filter left out: as it
+    /// attaches, as the server says its version again, and as it changes.
+    Repositories(BTreeMap<String, PathBuf>),
     /// A key pressed, as the server's input names one, or a character
     /// typed. Easy mode's Cmd keys come as the Ctrl-Alt-Shift ones Ghostty
     /// sends for them (src/mux/passthrough.rs).

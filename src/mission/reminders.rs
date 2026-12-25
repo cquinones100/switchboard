@@ -196,9 +196,10 @@ impl MissionView for RemindersView {
         item: &Item,
         list: Vec<Choice>,
     ) -> Vec<Choice> {
-        let mut tabs = facts.tabs.iter();
-        let tab = tabs.find(|t| item.target == Target::Tab(t.id));
-        tab.map_or(list, |tab| s.tab_choices_now(tab, &facts.tabs))
+        let Target::Tab(tab) = item.target else {
+            return list;
+        };
+        s.tab_choices_in_the_app(tab, &facts.tabs).unwrap_or(list)
     }
 
     fn act(&self, _s: &mut Server, _client: ClientId, _item: &str, _act: &str) -> Option<String> {

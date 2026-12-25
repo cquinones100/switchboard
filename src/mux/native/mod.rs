@@ -69,7 +69,7 @@ pub mod views;
 pub mod wire;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ratatui::buffer::{Buffer, Cell};
 use serde::{Deserialize, Serialize};
@@ -148,6 +148,8 @@ pub(super) fn encode(msg: &ServerMsg, native: bool) -> Vec<u8> {
 pub struct Native {
     /// Its own tab in front and pane with the keys.
     own: guise::Own,
+    /// The repository its own sidebar is filtered to, by session.
+    repositories: BTreeMap<String, PathBuf>,
     /// How it was last told its panes are drawn and typed in.
     look: Option<wire::Look>,
     pictures: Sent,
@@ -191,6 +193,9 @@ pub struct Handed {
     pub trail: Trail,
     #[serde(default)]
     pub panes: Vec<On>,
+    /// The repository its own sidebar is filtered to, by session.
+    #[serde(default)]
+    pub repositories: BTreeMap<String, PathBuf>,
     /// Whether it can show notifications, and whether its window is without
     /// the keys, neither of which it says again.
     #[serde(default)]
@@ -269,6 +274,7 @@ impl Native {
         }
         Ok(Some(Native {
             own: guise::Own::taken_up(&handed),
+            repositories: handed.repositories,
             pictures: Sent::of(handed.pictures),
             notices: handed.notices,
             behind: handed.behind,
@@ -298,6 +304,7 @@ impl Native {
             last: self.own.last,
             trail: self.own.trail.clone(),
             panes: self.own.panes.clone(),
+            repositories: self.repositories.clone(),
             notices: self.notices,
             behind: self.behind,
             quick_look: self.quick_look,
@@ -624,6 +631,12 @@ impl Server {
     fn native_does(&mut self, id: ClientId, sent: FromNative) {
         let input = match sent {
             FromNative::Here(_) => return,
+            FromNative::Repositories(now) => {
+                if let Some(n) = self.clients.get_mut(&id).and_then(|c| c.native.as_mut()) {
+                    n.repositories = now;
+                }
+                return;
+            }
             FromNative::Key { key, .. } if self.own_views_take(id, key.normalized()) => return,
             FromNative::Viewing(now) => return self.native_viewing(id, now),
             FromNative::Key { key, .. } => Input::Key(key.normalized()),
@@ -970,6 +983,7 @@ mod tests {
         let handed = |version| Handed {
             version,
             pictures: vec![(7, 40)],
+            repositories: BTreeMap::from([("main".into(), "/home/sam/web".into())]),
             quick_look: true,
             ..Handed::default()
         };

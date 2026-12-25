@@ -136,7 +136,7 @@ impl Server {
     }
 
     /// A client that draws its own views, the one last used.
-    pub(in crate::mux) fn draws_own_views(&self) -> Option<ClientId> {
+    pub(crate) fn draws_own_views(&self) -> Option<ClientId> {
         let clients = self.clients.values();
         let draws = |c: &&Client| c.native.as_ref().is_some_and(|n| n.own_views.draws);
         clients

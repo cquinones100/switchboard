@@ -5,7 +5,7 @@ import Foundation
 /// from 0 at the top left.
 public enum Wire {
     /// The version of the protocol the app speaks (`native::VERSION`).
-    public static let version = 10
+    public static let version = 11
 }
 
 public struct Mods: Codable, Hashable {
@@ -114,6 +114,9 @@ public enum ToServer: Encodable, Equatable {
     case resize(GridSize)
     /// What the app has in front, as it changes and as a server says hello.
     case here(On)
+    /// The repository the sidebar is filtered to in each session that has a
+    /// filter, said as `here` is.
+    case repositories([String: String])
     case key(Key, on: On?)
     /// A key for the pane's program, which no binding takes.
     case program(Key, on: On?)
@@ -184,7 +187,7 @@ public enum ToServer: Encodable, Equatable {
 
     private enum Outer: String, CodingKey { case Attach, Resize, Native }
     private enum Inner: String, CodingKey {
-        case Here, Key, Program, Paste, Focus, Run, Listed, Picked, Notices, Open, Answer, Reply
+        case Here, Repositories, Key, Program, Paste, Focus, Run, Listed, Picked, Notices, Open, Answer, Reply
         case Front, Act, Over, Mission, Viewing, View
     }
 
@@ -264,6 +267,7 @@ public enum ToServer: Encodable, Equatable {
         var inner = outer.nestedContainer(keyedBy: Inner.self, forKey: .Native)
         switch self {
         case .here(let on): try inner.encode(on, forKey: .Here)
+        case .repositories(let now): try inner.encode(now, forKey: .Repositories)
         case .key(let key, let on): try inner.encode(Pressed(on: on, key: key), forKey: .Key)
         case .program(let key, let on): try inner.encode(Pressed(on: on, key: key), forKey: .Program)
         case .run(let name, let on): try inner.encode(Ran(on: on, name: name), forKey: .Run)

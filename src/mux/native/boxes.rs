@@ -18,6 +18,7 @@
 //! beside go by where its parts were drawn (src/mission/described.rs).
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ratatui::buffer::Buffer;
@@ -83,6 +84,18 @@ fn drawn_in(buf: &Buffer) -> Option<Rect> {
 impl Server {
     pub(crate) fn is_native(&self, id: ClientId) -> bool {
         self.clients.get(&id).is_some_and(|c| c.native.is_some())
+    }
+
+    /// The repository a client shows a session's tabs filtered to: a native
+    /// one's own, else the session's sidebar's.
+    pub(crate) fn repo_shown(&self, client: Option<ClientId>, session: &str) -> Option<&Path> {
+        let native = client
+            .and_then(|id| self.clients.get(&id))
+            .and_then(|c| c.native.as_ref());
+        match native {
+            Some(native) => native.repositories.get(session).map(PathBuf::as_path),
+            None => self.sidebar_repo(session),
+        }
     }
 
     /// Sends a client its boxes and its mission control where they changed;

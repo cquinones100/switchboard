@@ -257,6 +257,10 @@ fn tab_of(stage: Stage, place: u32, tab: &TabModel, rules: &Rules, beside: Besid
             .as_ref()
             .and_then(|d| d.file_name())
             .map(|n| n.to_string_lossy().into_owned()),
+        repository_key: tab
+            .repo_dir
+            .as_ref()
+            .map(|d| d.to_string_lossy().into_owned()),
         group: stage.key().to_string(),
         place,
         claude: claude_of(tab.state),

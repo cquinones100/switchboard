@@ -3,7 +3,7 @@ import SwitchboardKit
 
 /// A tab's menu in the sidebar, beside its row (board 244): what its Claude
 /// asks and what can be done to the tab, the first there at once and the rest
-/// once the server has said.
+/// once the server has said; and the list of the repositories to filter it to.
 final class TabMenuPanel {
     struct Outside {
         let window: () -> NSWindow
@@ -18,6 +18,8 @@ final class TabMenuPanel {
     private let outside: Outside
     private(set) var shown: (panel: KeyPanel, model: OptionsModel)?
     private var watch: Any?
+    /// Takes the repository picked in the list of them.
+    private var pick: (String?) -> Void = { _ in }
 
     init(_ outside: Outside) { self.outside = outside }
 
@@ -30,14 +32,7 @@ final class TabMenuPanel {
         let first = OptionsMenu.first(of: tab, asking: asks, keys: KeyTable.current)
         let model = OptionsModel(OptionsMenu(of: tab, asking: asks))
         model.menu.start(first, choosing: toGo ? first.count - 1 : 0)
-        let panel = KeyPanel(.floating, OptionsView(model: model) { [weak self] in self?.take($0) })
-        panel.press = { [weak self] in self?.press($0) ?? false }
-        shown = (panel, model)
-        let window = outside.window()
-        panel.place(over: window, at: place)
-        window.addChildWindow(panel, ordered: .above)
-        panel.makeKey()
-        watch = panel.watchClicksElsewhere { [weak self] in self?.close() }
+        show(model, at: place)
         let panes = tab.panes.filter { client.panes[$0]?.runsClaude == true }
         var told: [Core.PaneId: [OptionsMenu.Option]] = [:]
         for pane in panes {
@@ -51,6 +46,25 @@ final class TabMenuPanel {
                     + OptionsMenu.offered(
                         offers, of: id, actions: client.actions, commands: outside.commands(), keys: KeyTable.current))
         }
+    }
+
+    /// Opens the list of repositories in the window's middle.
+    func open(_ repositories: OptionsMenu, pick: @escaping (String?) -> Void) {
+        close()
+        self.pick = pick
+        let model = OptionsModel(repositories)
+        show(model, at: nil)
+    }
+
+    private func show(_ model: OptionsModel, at place: NSPoint?) {
+        let panel = KeyPanel(.floating, OptionsView(model: model) { [weak self] in self?.take($0) })
+        panel.press = { [weak self] in self?.press($0) ?? false }
+        shown = (panel, model)
+        let window = outside.window()
+        panel.place(over: window, at: place)
+        window.addChildWindow(panel, ordered: .above)
+        panel.makeKey()
+        watch = panel.watchClicksElsewhere { [weak self] in self?.close() }
     }
 
     func close() {
@@ -88,6 +102,7 @@ final class TabMenuPanel {
         switch option.does {
         case .action(let offer, let target): outside.take(offer, target)
         case .goTo(let tab): outside.go(tab)
+        case .repository(let key): pick(key)
         case .answer(let prompt, let number):
             guard let client = outside.client() else { return outside.say(Actions.notAnswering) }
             client.run("answer", on: .prompt(prompt), given: ["choice": [String(number)]])

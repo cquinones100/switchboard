@@ -114,6 +114,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             openNotifications: { [weak self] in
                 self?.missionControl.goTo(Viewing(view: "notifications", item: $0))
             },
+            openReminders: { [weak self] in self?.missionControl.goTo(Viewing(view: MissionControl.reminders, item: nil)) },
+            openRepositories: { [weak self] in self?.actions.tabMenu.open($0, pick: $1) },
+            filtered: { [weak self] in self?.missionControl.filterChanged() },
             say: { [weak self] in self?.actions.say($0, isWrong: false) },
             looks: { [weak self] in self?.actions.inFront = $0 },
             told: { [weak self] in

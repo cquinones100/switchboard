@@ -16,12 +16,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::common::frontend::TestFrontend;
+use crate::native::NativeClient;
 use common::TestServer;
 use common::http::{Fake, Reply};
 use serde_json::{Value, json};
+use switchboard::mux::native::wire::{FromNative, Viewing};
 use switchboard::mux::proto::ClientMsg;
 use switchboard_protocol::action::{Outcome, Target, names};
-use switchboard_protocol::frontend::Frontend;
+use switchboard_protocol::frontend::{Frontend, Wanted};
+use switchboard_protocol::server::Reply as CoreReply;
+use switchboard_protocol::{ItemId, TabId, ViewId};
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
@@ -362,6 +366,49 @@ fn a_tab_whose_made_pr_merged_stays_under_merged_back_on_the_default_branch() {
         question.ends && question.list[0].contains("#2050"),
         "{question:?}"
     );
+
+    // In the app they are those of its own filter, whatever the terminal's.
+    let mut native = NativeClient::attach_drawing_views(&server, 200, 40);
+    native.send(FromNative::Viewing(Some(Viewing {
+        view: "tabs".into(),
+        item: None,
+        filter: None,
+        others: Vec::new(),
+        day: None,
+    })));
+    server.ok(&["sidebar-repo", &server.dir.path().to_string_lossy()]);
+    let its_id: u32 = t["id"].as_str().unwrap()[1..].parse().unwrap();
+    server.ok(&[
+        "set",
+        "-t",
+        &format!("@{its_id}"),
+        "@remind_at",
+        "4000000000",
+    ]);
+    let mut merged_under = |filter: Option<&Path>| {
+        let filter = filter.map(|dir| ("main".to_string(), dir.canonicalize().unwrap()));
+        native.send(FromNative::Repositories(filter.into_iter().collect()));
+        native.settle();
+        let asks = mac.run(names::CLOSE_MERGED_TABS, Target::Nothing, &[]);
+        let on = Target::Tab { tab: TabId(its_id) };
+        let its_reminder = Target::Item {
+            view: ViewId("reminders".into()),
+            item: ItemId(format!("remind:{its_id}")),
+        };
+        let in_the_views = matches!(asks, Outcome::Asks { .. });
+        for on in [on, its_reminder] {
+            let CoreReply::Offers { offers } = mac.ask(Wanted::Offers { on }) else {
+                panic!("no offers");
+            };
+            assert!(!offers.is_empty());
+            let in_its_menu = offers.iter().any(|o| o.action == "close-merged");
+            assert_eq!(in_its_menu, in_the_views, "{offers:?}");
+        }
+        in_the_views
+    };
+    assert!(merged_under(None));
+    assert!(!merged_under(Some(server.dir.path())));
+    assert!(merged_under(Some(&dir)));
 
     // Other work on a new branch takes it out of Merged and off the list.
     git(&dir, &["checkout", "-q", "-b", "web-151"]);

@@ -15,6 +15,10 @@ fn every_message_of_the_native_protocol_has_a_place() {
 const NATIVE: &[(&str, Covered)] = &[
     ("FromNative.Here", At("Looking.tab")),
     (
+        "FromNative.Repositories",
+        Instead("nothing yet: only the native app's keys walk the tabs by its filter"),
+    ),
+    (
         "FromNative.Key",
         Instead(
             "a frontend's own keys, which it does what they do for, or `Input` for a pane's program",

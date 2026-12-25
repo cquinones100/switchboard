@@ -9,7 +9,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use crate::common::{self, TestServer};
+use crate::common::{self, TestClient, TestServer};
 use switchboard::mux::input::Key;
 use switchboard::mux::native::VERSION;
 use switchboard::mux::native::wire::{
@@ -18,6 +18,7 @@ use switchboard::mux::native::wire::{
 };
 use switchboard::mux::proto::{self, ClientMsg, ServerMsg};
 use switchboard::mux::{Direction, PaneId, TabId};
+use switchboard_protocol::action::{Outcome, Target};
 use switchboard_protocol::frontend::{Frontend, FrontendMessage, Hello, Looking, OnScreen, Wanted};
 use switchboard_protocol::grid::{self, Grid};
 use switchboard_protocol::server::{Change, Reply, ServerMessage};
@@ -1443,6 +1444,117 @@ fn typing_in_another_tab_of_the_apps_keeps_a_reminder() {
     assert_eq!(option("@remind_at"), "1");
 }
 
+/// M-a in the app follows the app's own filter to a repository, whatever the
+/// terminal's is: it passes over a tab waiting under the app's Other repos,
+/// not over one only the terminal's filter leaves out, and goes to another
+/// repository's reminder come due after the filtered one's own tabs. The
+/// terminal's sidebar stays as it was.
+#[test]
+fn the_app_goes_to_what_needs_you_by_its_own_filter() {
+    let server = TestServer::start();
+    let [alpha, beta] = ["alpha", "beta"].map(|name| {
+        let dir = server.dir.path().join(name);
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::write(dir.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        dir.canonicalize().unwrap()
+    });
+    let mut native = NativeClient::attach_drawing_views(&server, 120, 30);
+    native.wait_text("$");
+    for dir in [&alpha, &beta, &beta] {
+        server.ok(&["new-tab", "-d", "-c", &dir.to_string_lossy()]);
+    }
+    let key = |dir: &std::path::Path| Some(dir.to_string_lossy().into_owned());
+    native.wait("each tab's repository", |c| {
+        let of = |dir| {
+            c.tabs
+                .iter()
+                .filter(|t| t.repository_key == key(dir))
+                .count()
+        };
+        (of(&alpha), of(&beta)) == (1, 2)
+    });
+    let of = |dir: &std::path::Path| -> Vec<TabId> {
+        let its = native.tabs.iter().filter(|t| t.repository_key == key(dir));
+        its.map(|t| TabId(t.id.0)).collect()
+    };
+    let (first, ant, bee, wasp) = (
+        tab_at(&server, 0),
+        of(&alpha)[0],
+        of(&beta)[0],
+        of(&beta)[1],
+    );
+    for tab in [ant, bee] {
+        let tabs = server.list()["sessions"][0]["tabs"]
+            .as_array()
+            .unwrap()
+            .clone();
+        let its = tabs.iter().find(|t| t["id"] == tab.to_string()).unwrap();
+        let pane = its["panes"][0].clone();
+        let session = serde_json::json!({"sessionId": format!("s-{tab}")});
+        crate::agent::session_file(&server.home, pane["pid"].as_u64().unwrap(), session);
+        let pane = pane["id"].clone();
+        let ask = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "ls"}});
+        crate::agent::hook(&server, pane.as_str().unwrap(), "PermissionRequest", ask);
+    }
+    native.wait("both waiting", |c| {
+        c.tabs.iter().filter(|t| t.group == "needs").count() == 2
+    });
+
+    // The terminal's filter is to the other one.
+    server.ok(&["sidebar-repo", &beta.to_string_lossy()]);
+    let filters = BTreeMap::from([("main".to_string(), alpha.clone())]);
+    native.send(FromNative::Repositories(filters.clone()));
+    let next = |native: &mut NativeClient, from: TabId| {
+        native.go(from);
+        native.settle();
+        native.key("M-a");
+        native.settle();
+        native.tab
+    };
+    assert_eq!(next(&mut native, first), Some(ant));
+    assert_eq!(
+        next(&mut native, ant),
+        Some(ant),
+        "bee is under Other repos"
+    );
+    // The box that says so takes the next key.
+    native.type_text("\n");
+    native.wait("its box closed", |c| c.boxes.shown.is_empty());
+
+    native.send(FromNative::Repositories(BTreeMap::new()));
+    assert_eq!(next(&mut native, ant), Some(bee));
+    native.send(FromNative::Repositories(filters));
+
+    server.ok(&["set", "-t", &wasp.to_string(), "@remind_at", "1"]);
+    native.wait("its reminder due", |c| {
+        c.tabs
+            .iter()
+            .any(|t| t.reminder.as_ref().is_some_and(|r| r.due))
+    });
+    // The box that tells it takes the first key.
+    native.wait("its box", |c| !c.boxes.shown.is_empty());
+    native.type_text("\n");
+    native.wait("its box closed", |c| c.boxes.shown.is_empty());
+    assert_eq!(next(&mut native, first), Some(ant));
+    assert_eq!(next(&mut native, ant), Some(wasp));
+
+    // A tab's menu goes there in the app alone too.
+    native.go(first);
+    native.settle();
+    let mut mac = TestFrontend::connect(&server, Frontend::Mac, &[]);
+    let on = Target::Tab {
+        tab: core::TabId(ant.0),
+    };
+    let done = mac.run("open-diff", on, &[]);
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    native.wait("the app at its tab", |c| c.tab == Some(ant));
+    assert_eq!(server.list()["sessions"][0]["tabs"][0]["current"], true);
+
+    let side = server.list()["sessions"][0]["sidebar"].clone();
+    assert_eq!(side["repo"], beta.to_string_lossy().as_ref());
+    assert_eq!(side["repo_open"], false);
+}
+
 /// What a pane's program copies reaches the clipboard from the pane the app
 /// has the keys in alone, wherever the terminal's are.
 #[test]
@@ -2858,4 +2970,38 @@ fn a_note_opened_as_notes_comes_back_with_the_server_opens_in_that_tab() {
         c.lines().iter().filter(|l| l.contains("Second")).count() > 1
     });
     assert_eq!(tabs(&server).as_array().unwrap().len(), before);
+}
+
+/// A tool opened from the app's menu of a tab in another session is put in
+/// that tab, not in the one in front there, which stays so.
+#[test]
+fn a_tool_opened_on_another_sessions_tab_is_in_that_tab() {
+    let server = TestServer::start();
+    common::stand_in::lazygit(&server.home.join("bin"));
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    let mut terminal = TestClient::attach(&server.socket(), Some("side"), 100, 30);
+    terminal.wait_text("$");
+    let made = server.ok(&["new-tab", "-d", "-s", "side"]);
+    let its_id = made.split_whitespace().next().unwrap().to_string();
+    let tab: u32 = its_id[1..].parse().unwrap();
+    native.settle();
+    let mut mac = TestFrontend::connect(&server, Frontend::Mac, &[]);
+    let on = Target::Tab {
+        tab: core::TabId(tab),
+    };
+    let done = mac.run("open-lazygit", on, &[]);
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    native.wait("the app at its tab", |c| c.tab == Some(TabId(tab)));
+    let sessions = server.list()["sessions"].as_array().unwrap().clone();
+    let tabs = sessions.iter().flat_map(|s| s["tabs"].as_array().unwrap());
+    let with_it: Vec<_> = tabs
+        .filter(|t| {
+            let mut panes = t["panes"].as_array().unwrap().iter();
+            panes.any(|p| p["options"]["@in_place"] == "lazygit")
+        })
+        .collect();
+    assert_eq!(with_it.len(), 1, "{sessions:?}");
+    assert_eq!(with_it[0]["id"], its_id.as_str());
+    assert_eq!(with_it[0]["current"], false);
 }

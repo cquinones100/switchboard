@@ -187,6 +187,11 @@ final class MissionControlPresenter {
         if isOpen { change { $0.keysChanged() } }
     }
 
+    /// The sidebar is filtered to another repository.
+    func filterChanged() {
+        if isOpen { change { $0.filter(to: workspace.sidebar.repository) } }
+    }
+
     /// Opens on a view, as the server asked.
     func open(_ viewing: Viewing) {
         told = viewing
@@ -212,6 +217,7 @@ final class MissionControlPresenter {
         waiting = nil
         change { control in
             if let parts { control.hold(parts) }
+            control.filter(to: workspace.sidebar.repository)
             if isOpening { control.startOver() }
             control.open(viewing)
         }
@@ -850,8 +856,8 @@ final class MissionControlPresenter {
         case .sort(let sort): change { $0.sort = sort }
         case .reopenOnly(let kind): change { $0.showReopen(only: kind) }
         case .foldMerged: change { $0.foldMerged() }
-        // Only a tab's menu in the sidebar answers.
-        case .answer: break
+        // Only the sidebar's menus answer and list the repositories.
+        case .answer, .repository: break
         case .settings:
             let title = model.control.title(of: model.control.front)
             change { $0.show("settings", filteredBy: title) }

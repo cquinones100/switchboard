@@ -105,6 +105,7 @@
         "name": "Webhook retries",
         "session": "main",
         "repository": "web",
+        "repository_key": "/home/sam/web",
         "group": "needs",
         "place": 0,
         "claude": "waiting",

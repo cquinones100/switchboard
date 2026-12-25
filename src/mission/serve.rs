@@ -906,8 +906,8 @@ impl Server {
             .get(&client)
             .map(|c| c.session.clone())
             .unwrap_or_default();
-        let mut tabs = self.sidebar_all_marked(&session);
-        let repo_filter = self.sidebar_repo(&session).map(|r| {
+        let mut tabs = self.sidebar_all_marked(Some(client), &session);
+        let repo_filter = self.repo_shown(Some(client), &session).map(|r| {
             r.file_name()
                 .unwrap_or(r.as_os_str())
                 .to_string_lossy()
@@ -2548,6 +2548,26 @@ impl Server {
         list
     }
 
+    /// Those of a tab's menu in the macOS app while it draws the views: what
+    /// it does to every merged tab is to those under Merged there, by the
+    /// app's own filter. `all` is every tab.
+    pub(crate) fn tab_choices_in_the_app(
+        &self,
+        tab: TabId,
+        all: &[crate::sidebar::model::TabModel],
+    ) -> Option<Vec<Choice>> {
+        let client = self.draws_own_views()?;
+        let session = &self.clients.get(&client)?.session;
+        let tab = all.iter().find(|t| t.id == tab)?;
+        let Some(repo) = self.repo_shown(Some(client), session) else {
+            return Some(self.tab_choices_now(tab, all));
+        };
+        let mut its = all.to_vec();
+        crate::sidebar::serve::mark_elsewhere(&mut its, repo);
+        its.retain(|t| !t.elsewhere);
+        Some(self.tab_choices_now(tab, &its))
+    }
+
     /// Enter on what is chosen: a tab's menu; on an item, its own menu, or
     /// what it does by itself (a heading opening, a setting changing, a
     /// plugin's item opening).
@@ -2922,7 +2942,7 @@ impl Server {
             .get(&client)
             .map(|c| c.session.clone())
             .unwrap_or_default();
-        let merged = self.merged_tabs(&session);
+        let merged = self.merged_tabs(Some(client), &session);
         let dir = self
             .current_pane(client)
             .and_then(|p| self.pane_dir(p))

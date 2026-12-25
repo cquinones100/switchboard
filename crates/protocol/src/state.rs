@@ -136,6 +136,9 @@ pub struct Tab {
     pub name: String,
     pub session: String,
     pub repository: Option<String>,
+    /// What tells its repository from another of the same name: the
+    /// directory of its main clone, a worktree's too.
+    pub repository_key: Option<String>,
     /// Its group's key, and its place in it from 0.
     pub group: String,
     pub place: u32,

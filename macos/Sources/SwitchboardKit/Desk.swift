@@ -32,6 +32,9 @@ public struct Desk {
 
     public var kept: Kept { Kept(front: front, arrangements: arrangements) }
 
+    /// The tabs by when they were last in front, the one that is first.
+    public var fronted: [Core.TabId] { (front.map { [$0] } ?? []) + before.reversed() }
+
     public var arrangement: Arrangement? { front.flatMap { arrangements[$0] } }
 
     /// The tab in front and the pane with the keys.

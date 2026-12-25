@@ -23,6 +23,11 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         var openTabMenu: (Core.TabId, Bool, NSPoint?) -> Void = { _, _, _ in }
         /// Opens mission control's Notifications on one of them.
         var openNotifications: (Core.ItemId) -> Void = { _ in }
+        var openReminders: () -> Void = {}
+        /// Opens the list of repositories, and gives the one picked.
+        var openRepositories: (OptionsMenu, @escaping (String?) -> Void) -> Void = { _, _ in }
+        /// The sidebar is filtered to another repository.
+        var filtered: () -> Void = {}
         var say: (String) -> Void = { _ in }
         /// What the window has in front changed.
         var looks: (Actions.InFront) -> Void = { _ in }
@@ -52,6 +57,10 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     private var desk: Desk
     private var kept: Desk.Kept
     private(set) var sidebar: Sidebar
+    private var keptFilters: [String: RepositoryFilter]
+    /// The repositories the server and mission control were last told of.
+    private var sentRepositories: [String: String]?
+    private var repositoryShown: String?
     /// Settings' `sidebar`, as the server last said it.
     private(set) var isSidebarOn = true
     /// What `M-S` last asked of the setting, which goes until the server's
@@ -125,7 +134,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     /// What had the keys when last looked, for a page to be given them once.
     private var pageWithKeys: Core.PaneId?
 
-    private static let deskKey = "desk", widthKey = "tabsWidth", foldedKey = "tabsFolded"
+    private static let deskKey = "desk", widthKey = "tabsWidth", foldedKey = "tabsFolded", filtersKey = "tabsRepositories"
     private static let usualWidth = 268.0
     private static let widths = 180.0...480.0
     private let defaults: UserDefaults
@@ -137,7 +146,10 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         kept = defaults.data(forKey: Self.deskKey)
             .flatMap { try? JSONDecoder().decode(Desk.Kept.self, from: $0) } ?? Desk().kept
         desk = Desk(kept)
-        sidebar = Sidebar(folded: Set(defaults.stringArray(forKey: Self.foldedKey) ?? []))
+        let filters = defaults.data(forKey: Self.filtersKey)
+            .flatMap { try? JSONDecoder().decode([String: RepositoryFilter].self, from: $0) }
+        sidebar = Sidebar(folded: Set(defaults.stringArray(forKey: Self.foldedKey) ?? []), filters: filters ?? [:])
+        keptFilters = sidebar.filters
         painter = CellPainter(font: FontChoice.current, scale: 2, theme: .dark)
         super.init(frame: .zero)
         typing = Typing(
@@ -209,7 +221,8 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     func take(_ message: FromServer) {
         switch message {
         case .hello:
-            (sentOn, named) = (nil, [:])
+            (sentOn, named, sentRepositories) = (nil, [:], nil)
+            tellRepositories()
             tell()
             work.serverIsNew()
         case .go(let tab, let pane):
@@ -294,6 +307,29 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         sidebar.hold(parts, front: desk.front)
         let folded = sidebar.folded.sorted()
         if folded != defaults.stringArray(forKey: Self.foldedKey) ?? [] { defaults.set(folded, forKey: Self.foldedKey) }
+        if sidebar.filters != keptFilters {
+            keptFilters = sidebar.filters
+            defaults.set(try? JSONEncoder().encode(keptFilters), forKey: Self.filtersKey)
+        }
+        tellRepositories()
+        if sidebar.repository != repositoryShown {
+            repositoryShown = sidebar.repository
+            outside.filtered()
+        }
+    }
+
+    /// Says what the sidebar is filtered to, which `M-a` goes by.
+    private func tellRepositories() {
+        let now = sidebar.filters.compactMapValues(\.repository)
+        if now == sentRepositories { return }
+        sentRepositories = now
+        outside.send(.repositories(now))
+    }
+
+    private func filter(to repository: String?) {
+        sidebar.filter(to: repository)
+        outside.say(sidebar.repositoryName.map { "Sidebar: \($0) only" } ?? "Sidebar: every repository")
+        changed()
     }
 
     /// Whether the server knows what is in front, and so takes what is chosen
@@ -373,11 +409,12 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     /// panes are arranged is the app's.
     func clear() {
         (client, commands, keys, easy, stopped) = (nil, [], nil, [], [])
-        (sentSize, sentOn, sentFocus, pageWithKeys) = (nil, nil, nil, nil)
+        (sentSize, sentOn, sentFocus, pageWithKeys, sentRepositories) = (nil, nil, nil, nil, nil)
+        repositoryShown = nil
         named = [:]
         (panes.values.map { $0 as NSView } + pages.values.map { $0 as NSView } + dividers).forEach { $0.removeFromSuperview() }
         (panes, away, pages, dividers) = ([:], [:], [:], [])
-        (sidebar, sidebarAsked) = (Sidebar(folded: sidebar.folded), nil)
+        (sidebar, sidebarAsked) = (Sidebar(folded: sidebar.folded, filters: sidebar.filters), nil)
         work.clear()
         desk = Desk(kept)
         forgetComposed()
@@ -491,7 +528,9 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         case "default-width": !sidebar.hasKeys ? arrange { $0.evenOut() } : setWidth(Self.usualWidth)
         case "tool-beside": arrange { $0.putBeside(true) }
         case "tool-alone": arrange { $0.putBeside(false) }
-        // The sidebar has no repository to go by.
+        case "sidebar-repo":
+            outside.openRepositories(sidebar.repositories(fronted: desk.fronted)) { [weak self] in self?.filter(to: $0) }
+        case "sidebar-all": filter(to: nil)
         default: Beep.play()
         }
     }
@@ -602,6 +641,8 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             window?.makeKeyAndOrderFront(nil)
             return outside.openTabMenu(tab, false, NSEvent.mouseLocation)
         case .run(let command): return run(command)
+        case .everyRepository: return filter(to: nil)
+        case .reminders: return outside.openReminders()
         case .fold(let group): return does(sidebar.fold(group))
         case .find:
             commitComposed()
@@ -858,7 +899,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
                     tabs: Dictionary(tabs.map { ($0.number, tabKey($0.number)) }) { _, last in last }
                         .filter { !$0.value.isEmpty },
                     find: isMetaHeld || sidebar.hasKeys ? "/" : "", notifications: heldKey("notifications"),
-                    newTab: heldKey("new-claude-tab"), mission: heldKey("mission-control")),
+                    repository: heldKey("sidebar-repo"), newTab: heldKey("new-claude-tab"), mission: heldKey("mission-control")),
                 stopped: stopped, lit: litRow, restartRow: restartSteps.row, act: { [weak self] in self?.act($0) }),
             look: look)
         if sidebarView.isHidden, sidebar.areStepsOpen { return closeRestartSteps() }

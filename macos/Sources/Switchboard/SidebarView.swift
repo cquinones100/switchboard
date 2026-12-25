@@ -74,6 +74,10 @@ struct SidebarView: View {
         case menu(Core.TabId)
         case fold(String)
         case find
+        /// Clears the filter to a repository.
+        case everyRepository
+        /// Opens mission control's Reminders.
+        case reminders
         /// Runs a command of the server's, by its name.
         case run(String)
     }
@@ -85,6 +89,7 @@ struct SidebarView: View {
         let tabs: [Int: String]
         let find: String
         let notifications: String
+        let repository: String
         let newTab: String
         let mission: String
     }
@@ -119,6 +124,7 @@ struct SidebarView: View {
             }
             .padding(.trailing, 14).frame(height: TabHeader.firstRowMiddle * 2)
             find
+            if let name = sidebar.repositoryName { repository(name) }
             if let restart = sidebar.restart {
                 let isChosen = sidebar.chosen == .restart
                 RestartRow(restart: restart, isChosen: isChosen, isLit: isChosen && isWindowKey, place: restartRow) {
@@ -128,9 +134,10 @@ struct SidebarView: View {
             ScrollViewReader { scroll in
                 ScrollView {
                     VStack(spacing: 0) {
+                        if sidebar.leftOut > 0 { reminders }
                         ForEach(sidebar.sections) { section in
                             heading(section).id(Sidebar.Row.group(section.id))
-                            if !section.isFolded { ForEach(section.tabs) { rows($0) } }
+                            if !section.isFolded { ForEach(section.tabs) { rows($0, in: section) } }
                         }
                         if sidebar.filter != nil, sidebar.sections.isEmpty {
                             Text("Nothing matches").font(.system(size: 12)).foregroundStyle(look.quiet)
@@ -193,31 +200,74 @@ struct SidebarView: View {
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
     }
 
+    private func repository(_ name: String) -> some View {
+        Button { act(.everyRepository) } label: {
+            HStack(spacing: 7) {
+                Text(name).font(.system(size: 12, weight: .medium)).foregroundStyle(look.text).truncationMode(.middle)
+                Text("\(sidebar.share.its) of \(sidebar.share.all)").font(.system(size: 11)).foregroundStyle(look.quiet)
+                    .layoutPriority(1)
+                Spacer(minLength: 0)
+                KeyChip(key: keys.repository)
+                Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).foregroundStyle(look.quiet)
+            }
+            .lineLimit(1).padding(.horizontal, 9).frame(height: 26)
+            .background(look.lit, in: RoundedRectangle(cornerRadius: 7))
+        }
+        .buttonStyle(Bare()).focusable(false).lit().help("Show every repository's tabs")
+        .padding(.horizontal, 14).padding(.bottom, 6)
+        .accessibilityLabel("Filtered to \(name), \(sidebar.share.its) of \(sidebar.share.all) tabs")
+    }
+
+    private var reminders: some View {
+        let words = sidebar.leftOut == 1 ? "1 reminder" : "\(sidebar.leftOut) reminders"
+        return HStack {
+            Button { act(.reminders) } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: Core.Badge.later.mark.symbol).font(.system(size: 11))
+                    Text("\(sidebar.leftOut)").font(.system(size: 11, weight: .medium))
+                }
+                .foregroundStyle(look.quiet).padding(.horizontal, 9).frame(height: 22)
+                .background(look.lit.opacity(0.6), in: Capsule())
+            }
+            .buttonStyle(Bare()).focusable(false).lit().help("\(words) to come, left out of the sidebar")
+            .accessibilityLabel("\(words) to come")
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 4).padding(.top, 6)
+    }
+
     private func heading(_ section: Sidebar.Section) -> some View {
         let isChosen = sidebar.chosen == .group(section.id), isLit = isChosen && isWindowKey
         let quiet = isLit ? .white : look.quiet
+        let names = section.isFolded ? section.repositories.joined(separator: " · ") : ""
         return Button { act(.fold(section.id)) } label: {
-            HStack(spacing: 6) {
-                Text(section.group.name).font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(isLit ? .white : section.needsYou ? .orange : look.quiet)
-                Image(systemName: section.isFolded ? "chevron.right" : "chevron.down")
-                    .font(.system(size: 8, weight: .semibold)).foregroundStyle(quiet)
-                Spacer(minLength: 0)
-                // Folded, one waiting on you still shows.
-                if section.isFolded {
-                    HStack(spacing: 4) {
-                        ForEach(section.tabs.prefix(8)) { tab in mark(tab, isLit: isLit).font(.system(size: 10)) }
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 6) {
+                    Text(section.group.name).font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(isLit ? .white : section.needsYou ? .orange : look.quiet)
+                    Image(systemName: section.isFolded ? "chevron.right" : "chevron.down")
+                        .font(.system(size: 8, weight: .semibold)).foregroundStyle(quiet)
+                    Spacer(minLength: 0)
+                    // Folded, one waiting on you still shows.
+                    if section.isFolded {
+                        HStack(spacing: 4) {
+                            ForEach(section.tabs.prefix(8)) { tab in mark(tab, isLit: isLit).font(.system(size: 10)) }
+                        }
                     }
+                    Text("\(section.tabs.count)").font(.system(size: 11)).foregroundStyle(quiet)
                 }
-                Text("\(section.tabs.count)").font(.system(size: 11)).foregroundStyle(quiet)
+                .frame(height: 26)
+                if !names.isEmpty {
+                    Text(names).font(.system(size: 11)).foregroundStyle(quiet).padding(.bottom, 6)
+                }
             }
-            .lineLimit(1).padding(.horizontal, 10).frame(height: 26)
+            .lineLimit(1).padding(.horizontal, 10)
             .background(isLit ? look.ring : isChosen ? look.lit : .clear, in: RoundedRectangle(cornerRadius: 7))
         }
         .buttonStyle(Bare()).focusable(false).lit()
         // While finding, every group stays unfolded.
         .pointed(sidebar.filter == nil ? .pointingHand : .arrow).padding(.top, 6)
-        .accessibilityLabel("\(section.group.name), \(section.tabs.count)")
+        .accessibilityLabel("\(section.group.name), \(section.tabs.count)\(names.isEmpty ? "" : ", \(names)")")
         .accessibilityValue(section.isFolded ? "Folded" : "Unfolded")
     }
 
@@ -253,12 +303,12 @@ struct SidebarView: View {
         .accessibilityLabel("\(line.title), \(line.count), \(line.words)")
     }
 
-    @ViewBuilder private func rows(_ tab: Core.Tab) -> some View {
-        row(tab).id(Sidebar.Row.tab(tab.id))
+    @ViewBuilder private func rows(_ tab: Core.Tab, in section: Sidebar.Section) -> some View {
+        row(tab, from: section.namesRepository ? tab.repository : nil).id(Sidebar.Row.tab(tab.id))
         ForEach(sidebar.panes(of: tab), id: \.self) { row($0, of: tab.id).id(Sidebar.Row.pane($0, of: tab.id)) }
     }
 
-    private func row(_ tab: Core.Tab) -> some View {
+    private func row(_ tab: Core.Tab, from repository: String?) -> some View {
         let isChosen = sidebar.chosen == .tab(tab.id), isLit = isChosen && isWindowKey
         let quiet = isLit ? .white.opacity(0.8) : look.quiet
         return Button { act(.does(sidebar.go(.tab(tab.id)))) } label: {
@@ -267,7 +317,8 @@ struct SidebarView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(tab.name).font(.system(size: 13, weight: .medium))
                         .foregroundStyle(isLit ? .white : look.text)
-                    let under = tab.says.isEmpty ? tab.waitsOn ?? tab.branch ?? "" : tab.says
+                    let its = tab.says.isEmpty ? tab.waitsOn ?? tab.branch ?? "" : tab.says
+                    let under = [repository ?? "", its].filter { !$0.isEmpty }.joined(separator: " · ")
                     if !under.isEmpty { Text(under).font(.system(size: 11)).foregroundStyle(quiet) }
                 }
                 Spacer(minLength: 0)

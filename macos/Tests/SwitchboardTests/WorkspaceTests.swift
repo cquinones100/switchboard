@@ -124,6 +124,8 @@ final class WorkspaceTests: XCTestCase {
         }
         workspace.outside.openTabMenu = { [weak self] in self?.actions.tabMenu.open(of: $0, toGo: $1, at: $2) }
         workspace.outside.say = { [weak self] in self?.saying.append($0) }
+        workspace.outside.openRepositories = { [weak self] in self?.actions.tabMenu.open($0, pick: $1) }
+        workspace.outside.filtered = { [weak self] in self?.mission.filterChanged() }
         workspace.outside.told = { [weak self] in self?.told.append(self?.sent.last) }
         mission = MissionControlPresenter(
             MissionControlPresenter.Outside(
@@ -327,7 +329,7 @@ final class WorkspaceTests: XCTestCase {
         let usual = Beep.play
         defer { Beep.play = usual }
         Beep.play = { beeps += 1 }
-        workspace.take(.perform("sidebar-repo"))
+        workspace.take(.perform("nothing-of-the-apps"))
         XCTAssertEqual(beeps, 1)
 
         // Tabs yet to come over a new connection leave the sidebar its keys.
@@ -627,6 +629,54 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertTrue(workspace.restartSteps.isUp)
         workspace.take(.perform("restart-steps"))
         XCTAssertFalse(workspace.restartSteps.isUp)
+    }
+
+    func testTheSidebarIsFilteredToARepositoryAndSoWhenOpenedAgain() throws {
+        let server = try startServer()
+        try open(server)
+        let session = try XCTUnwrap(workspace.client?.inOrder.first?.session)
+        for name in ["alpha", "beta"] {
+            let folder = home.appending(path: "\(name)/.git")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try "ref: refs/heads/main\n".write(to: folder.appending(path: "HEAD"), atomically: true, encoding: .utf8)
+            run(server, ["new-tab", "-d", "-c", home.appending(path: name).path, "-n", name])
+        }
+        try wait("each tab's repository") {
+            Set(self.workspace.client?.inOrder.compactMap(\.repository) ?? []).isSuperset(of: ["alpha", "beta"])
+        }
+        workspace.take(.perform("sidebar-repo"))
+        let menu = try XCTUnwrap(actions.tabMenu.shown?.model.menu)
+        XCTAssertEqual(menu.shown.last?.words, "Every repository")
+        try picture("repositories", of: actions.tabMenu.shown?.panel.contentView)
+        try menuKey(44, "/")
+        for (code, typed) in [(0, "a"), (37, "l"), (35, "p")] as [(UInt16, String)] { try menuKey(code, typed) }
+        try menuKey(36, "\r")
+        XCTAssertNil(actions.tabMenu.shown)
+        XCTAssertEqual(workspace.sidebar.repositoryName, "alpha")
+        XCTAssertEqual(saying.last, "Sidebar: alpha only")
+        XCTAssertEqual(workspace.sidebar.sections.last?.isFolded, true)
+        let alpha = try XCTUnwrap(workspace.sidebar.repository)
+        XCTAssertEqual(sent.last { if case .repositories = $0 { true } else { false } }, .repositories([session: alpha]))
+        try picture("filtered")
+
+        // A server saying hello, after an upgrade, is told again.
+        sent = []
+        workspace.take(.hello(version: Wire.version))
+        XCTAssertTrue(sent.contains(.repositories([session: alpha])))
+
+        connection?.close()
+        told = []
+        try open(server)
+        try wait("the filter kept") { self.workspace.sidebar.repositoryName == "alpha" }
+        workspace.take(.perform("sidebar-all"))
+        XCTAssertNil(workspace.sidebar.repository)
+        XCTAssertEqual(saying.last, "Sidebar: every repository")
+
+        run(server, ["setting", "sidebar_reminders", "off"])
+        let beta = try XCTUnwrap(workspace.client?.inOrder.first { $0.name == "beta" })
+        run(server, ["set", "-t", "@\(beta.id)", "@remind_at", "\(Int(Date.now.timeIntervalSince1970) + 3600)"])
+        try wait("it left out") { self.workspace.sidebar.leftOut == 1 }
+        try picture("left out")
     }
 
     func testTheSidebarListsTheNotificationsUnderItsTabs() throws {
