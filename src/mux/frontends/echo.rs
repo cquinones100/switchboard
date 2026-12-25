@@ -95,6 +95,10 @@ impl Typed {
         if let Some(at) = keys.iter().position(|key| key.may_have_echo_in(drawn)) {
             if keys[at].is_moved(drawn) {
                 keys.remove(at);
+                // Theirs moves it from here.
+                for key in keys.iter_mut() {
+                    key.cursor = drawn.cursor;
+                }
             } else {
                 keys[at].is_sent_unmoved = true;
             }
@@ -161,6 +165,18 @@ mod tests {
         assert!(typed.is_echo(PANE, echo, now));
         typed.sent(PANE, echo, now);
         assert!(!typed.is_echo(PANE, with_cursor(9, 4), now));
+    }
+
+    #[test]
+    fn a_key_typed_before_the_last_ones_echo_waits_for_its_own() {
+        let now = Instant::now();
+        let mut typed = Typed::default();
+        typed.add(PANE, with_cursor(5, 2), now);
+        typed.add(PANE, with_cursor(5, 2), now);
+        typed.sent(PANE, with_cursor(6, 3), now);
+        let spinner = with_cursor(7, 3);
+        typed.sent(PANE, spinner, now);
+        assert!(typed.is_echo(PANE, with_cursor(8, 4), now));
     }
 
     #[test]
