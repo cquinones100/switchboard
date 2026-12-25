@@ -46,6 +46,7 @@
 //! - `input`: what is typed to a pane's program.
 
 pub mod action;
+pub mod calendar;
 pub mod frontend;
 pub mod grid;
 pub mod input;

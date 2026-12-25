@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use jiff::Zoned;
 use switchboard_protocol as wire;
+use switchboard_protocol::calendar as held;
 use switchboard_protocol::state as is;
 
 use crate::day::Day;
@@ -21,20 +22,20 @@ use crate::util;
 /// The note items that name an event, by its item's id.
 type Notes<'a> = &'a dyn Fn(&str) -> &'a [NoteLine];
 
-fn reply_of(words: &str) -> is::EventReply {
+fn reply_of(words: &str) -> held::EventReply {
     match words {
-        "going" => is::EventReply::Going,
-        "yours" => is::EventReply::Yours,
-        "maybe" => is::EventReply::Maybe,
-        "not going" | "declined" => is::EventReply::NotGoing,
-        _ => is::EventReply::NotAnswered,
+        "going" => held::EventReply::Going,
+        "yours" => held::EventReply::Yours,
+        "maybe" => held::EventReply::Maybe,
+        "not going" | "declined" => held::EventReply::NotGoing,
+        _ => held::EventReply::NotAnswered,
     }
 }
 
-fn work_of(e: &CalEvent, views: &[View], notes: &[NoteLine]) -> Vec<is::EventWork> {
+fn work_of(e: &CalEvent, views: &[View], notes: &[NoteLine]) -> Vec<held::EventWork> {
     let named = e.refs.iter().map(|r| {
         let known = drawn::known_work(r, views);
-        is::EventWork {
+        held::EventWork {
             id: Some(r.id.clone()),
             state: match &known {
                 Some(work) if work.is_done => is::ItemState::Passed,
@@ -45,7 +46,7 @@ fn work_of(e: &CalEvent, views: &[View], notes: &[NoteLine]) -> Vec<is::EventWor
             stands: known.map_or(String::new(), |w| w.state),
         }
     });
-    let noted = notes.iter().map(|n| is::EventWork {
+    let noted = notes.iter().map(|n| held::EventWork {
         id: None,
         title: n.item.clone(),
         stands: if n.needs_choice {
@@ -62,20 +63,20 @@ fn work_of(e: &CalEvent, views: &[View], notes: &[NoteLine]) -> Vec<is::EventWor
     named.chain(noted).collect()
 }
 
-fn event_of(item: &Item, now: &Zoned, views: &[View], notes: Notes) -> Option<is::Event> {
+fn event_of(item: &Item, now: &Zoned, views: &[View], notes: Notes) -> Option<held::Event> {
     let e: CalEvent = serde_json::from_value(item.data.clone()).ok()?;
     let tz = now.time_zone();
     let moved_from = e.moved_from.as_deref();
     let moved_from = moved_from.and_then(|at| calendar::parse_instant(at, tz));
     // A day /today saved names the organizer alone.
     let is_marked = e.attendees.iter().any(|a| a.organizes);
-    let attendees = e.attendees.iter().map(|a| is::Attendee {
+    let attendees = e.attendees.iter().map(|a| held::Attendee {
         name: a.name.clone(),
         reply: reply_of(&a.reply),
         organizes: a.organizes || !is_marked && e.organizer.as_ref() == Some(&a.name),
         is_you: a.is_you,
     });
-    Some(is::Event {
+    Some(held::Event {
         item: wire::ItemId(item.id.clone()),
         title: e.title.clone(),
         detail: item.detail.clone(),
@@ -85,7 +86,7 @@ fn event_of(item: &Item, now: &Zoned, views: &[View], notes: Notes) -> Option<is
         moved_from: moved_from.map(|t| t.as_millisecond()),
         you: reply_of(&e.you),
         can_answer: !calendar::rsvp_choices(&e).is_empty(),
-        call: e.join.as_ref().map(|link| is::Call {
+        call: e.join.as_ref().map(|link| held::Call {
             link: link.clone(),
             place: drawn::place(link),
         }),
@@ -105,7 +106,7 @@ fn calendar_of(
     now: &Zoned,
     views: &[View],
     notes: Notes,
-) -> Option<is::Calendar> {
+) -> Option<held::Calendar> {
     if today.setup.is_some() {
         return None;
     }
@@ -118,8 +119,8 @@ fn calendar_of(
         })
         .collect();
     days.insert(date.clone(), today.clone());
-    let days = days.into_iter().map(|(date, view)| is::CalendarDay {
-        next: calendar::next_day(feed, &date, now.time_zone()).map(|next| is::NextDay {
+    let days = days.into_iter().map(|(date, view)| held::CalendarDay {
+        next: calendar::next_day(feed, &date, now.time_zone()).map(|next| held::NextDay {
             date: next.date,
             passes_weekend: next.skipped,
         }),
@@ -131,7 +132,7 @@ fn calendar_of(
             .collect(),
         date,
     });
-    Some(is::Calendar {
+    Some(held::Calendar {
         today: date,
         days: days.collect(),
         beyond: calendar::no_such_day(feed),
@@ -141,7 +142,7 @@ fn calendar_of(
 impl Server {
     /// What the Calendar view holds, beside the other `views`, whose tickets
     /// and PRs its events name.
-    pub(super) fn calendar_held(&self, view: &View, views: &[View]) -> Option<is::Calendar> {
+    pub(super) fn calendar_held(&self, view: &View, views: &[View]) -> Option<held::Calendar> {
         if !view.loaded {
             return None;
         }
@@ -237,7 +238,7 @@ mod tests {
             dates,
             ["2026-11-06", "2026-11-07", "2026-11-08", "2026-11-09"]
         );
-        let monday = is::NextDay {
+        let monday = held::NextDay {
             date: "2026-11-09".into(),
             passes_weekend: true,
         };
@@ -247,7 +248,7 @@ mod tests {
 
         let event = &held.days[0].events[0];
         assert_eq!(event.item.0, "review-2026-11-06");
-        assert_eq!(event.you, is::EventReply::NotAnswered);
+        assert_eq!(event.you, held::EventReply::NotAnswered);
         assert_eq!(event.call.as_ref().unwrap().place, "Google Meet");
         let who = event.attendees.iter().map(|a| (a.organizes, a.is_you));
         assert_eq!(

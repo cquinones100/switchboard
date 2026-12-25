@@ -1723,7 +1723,8 @@ fn offered(app: &mut TestFrontend, on: &Target) -> Vec<Offer> {
 
 #[test]
 fn the_calendar_holds_its_day_and_each_event_has_its_menu() {
-    use switchboard_protocol::state::{EventReply, View, ViewHolds};
+    use switchboard_protocol::calendar::EventReply;
+    use switchboard_protocol::state::{View, ViewHolds};
     let mut server = started();
     let now = jiff::Zoned::now();
     let date = now.date().to_string();
