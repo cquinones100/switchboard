@@ -28,7 +28,7 @@ width:1280px;position:relative;overflow:hidden;background:#17182a;font-family:-a
 .lights .new{margin-left:auto}
 .icon{width:var(--button);height:var(--button);flex:none;border-radius:var(--round);display:flex;align-items:center;justify-content:center;color:var(--d)}
 .icon svg,.st svg{display:block;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
-.find{height:var(--field);flex:none;border-radius:var(--round);background:var(--fill);display:flex;align-items:center;gap:6px;padding:0 var(--pad);color:var(--d);font-size:var(--text)}
+.find{height:var(--field);flex:none;border-radius:var(--round);background:var(--fill);display:flex;align-items:center;gap:6px;padding:0 var(--pad);color:var(--d);font-size:var(--plain)}
 .find kbd{margin-left:auto}
 kbd{font:500 var(--small)/var(--smallline) -apple-system,BlinkMacSystemFont,'SF Pro Text',Inter,sans-serif;color:var(--f);white-space:nowrap}
 .main{flex:1;min-width:0;display:flex;flex-direction:column}
@@ -37,7 +37,7 @@ b{font-weight:600}
 .orange{color:var(--orange)}.blue{color:var(--blue)}.green{color:var(--green)}.purple{color:var(--purple)}.red{color:var(--red)}.dim{color:var(--d)}.faint{color:var(--f)}
 .window{background:var(--win);display:block}
 .lights{position:absolute;left:0;top:0;height:28px}
-.pop{position:absolute;border-radius:var(--box);background:var(--pop);box-shadow:0 0 0 .5px rgba(0,0,0,.5),inset 0 0 0 .5px var(--line),0 18px 44px rgba(0,0,0,.45);overflow:hidden}
+.pop{position:absolute;border-radius:var(--popcorner);background:var(--pop);box-shadow:0 0 0 .5px rgba(0,0,0,.5),inset 0 0 0 .5px var(--line),0 18px 44px rgba(0,0,0,.45);overflow:hidden}
 .palette{left:24px;top:36px;width:620px;height:494px;display:flex;flex-direction:column}
 .typed{height:var(--ask);flex:none;display:flex;align-items:center;padding:0 var(--wide);font-size:var(--asktext);line-height:1.200;color:var(--d);border-bottom:1px solid var(--line)}
 .caret{width:2px;height:1.200em;background:var(--blue);margin-right:2px}
@@ -47,7 +47,7 @@ b{font-weight:600}
 .palette .item{height:var(--choice)}
 .palette .item.on{background:rgba(10,132,255,.25)}
 .about{height:var(--told);flex:none;border-top:1px solid var(--line);display:flex;align-items:center;padding:0 var(--wide);font-size:var(--abouttext);line-height:var(--aboutline);color:var(--d)}
-.menu{right:24px;top:36px;width:340px;padding:var(--listpad)}
+.menu{right:24px;top:36px;width:340px;height:573px;padding:var(--listpad)}
 .menu .item{height:var(--option)}.menu .item.on{background:var(--blue);color:#fff}.menu .item.on kbd{color:rgba(255,255,255,.7)}
 .menu h4{margin:0;padding:4px var(--pad);font-size:var(--small);line-height:var(--smallline);font-weight:600;color:var(--d)}
 .menu code{display:block;padding:0 var(--pad) 6px;font:var(--code)/var(--smallline) 'JetBrains Mono','SF Mono',monospace;color:var(--d)}
@@ -58,7 +58,7 @@ b{font-weight:600}
 .ends{border-radius:var(--round);background:var(--fill);padding:var(--pad);margin-bottom:var(--between)}.ends div{height:var(--ended);display:flex;align-items:center}
 .btns{display:flex;justify-content:flex-end;gap:8px;padding:3px}.btn{height:var(--press);padding:0 var(--pressx);border-radius:var(--round);background:var(--fill);display:flex;align-items:center;gap:6px;font-weight:500}
 .btn.go{background:var(--red);color:#fff;box-shadow:0 0 0 2px var(--win),0 0 0 4px var(--blue)}.btn.go kbd{color:rgba(255,255,255,.8)}
-.message{right:24px;top:672px;width:520px;padding:var(--sheet)}
+.message{right:24px;top:664px;width:520px;padding:var(--sheet)}
 .message p{margin:0 0 var(--between)}
 .message .fact{display:flex;gap:8px;font-size:var(--abouttext);line-height:var(--aboutline);color:var(--d)}.message .fact b{font:var(--code)/var(--aboutline) 'JetBrains Mono','SF Mono',monospace;color:var(--yellow);width:76px;flex:none}
 </style>
@@ -71,7 +71,7 @@ b{font-weight:600}
 <div class="pop palette"><div class="typed"><i class="caret"></i>What do you want to do?</div><div class="options"><sc-for list="{{k.palette}}" as="o" hint-placeholder-count="10"><div class="{{o.cls}}">{{o.words}}<em>{{o.group}}</em><kbd>{{o.key}}</kbd></div></sc-for></div><div class="about">The branch against its PR's base, side by side, with the story of the change. Opens beside Claude, in the pane that has the keys, and closes with the same key.</div></div>
 <div class="pop menu"><h4>Do you want to run this command?</h4><code>git push origin stable-note-ids</code><sc-for list="{{answers}}" as="o" hint-placeholder-count="3"><div class="{{o.cls}}">{{o.words}}<kbd>{{o.key}}</kbd></div></sc-for><div class="sep"></div><div class="scroll" style="{{k.scroll}}"><sc-for list="{{k.menu}}" as="o" hint-placeholder-count="14"><div class="item">{{o.words}}<kbd>{{o.key}}</kbd></div></sc-for></div></div>
 <div class="pop question"><h2>Close “stable note IDs”? These are still running and will end:</h2><div class="ends"><div>Claude, waiting for your answer</div><div>cargo run, on screen in zsh</div></div><div class="btns"><div class="btn">Cancel</div><div class="btn go">Close tab<kbd>↩</kbd></div></div></div>
-<div class="pop message"><p>PR 2027 wasn't added to the merge queue: one of its checks failed.</p><div class="fact"><b>clippy</b>An unused import in src/notes/links.rs</div><div class="fact"><b>⌥V</b>Opens the PR beside its tab</div></div>
+<div class="pop message"><p>PR 2027 wasn't added to the merge queue: one of its checks failed.</p><div class="fact"><b>clippy</b>An unused import in src/sidebar/title.rs</div><div class="fact"><b>⌥V</b>Opens the PR beside its tab</div></div>
 </div>
 <div class="fits">{{k.paletteFit}}<span>{{k.menuFit}}</span></div>
 </div></sc-for>
@@ -83,31 +83,31 @@ renderVals() {
 // THREE DENSITIES OF ONE WINDOW: each look is one scale, in points, that every part of the app takes its sizes from. Today's are
 // the numbers the views hold now (macos/Sources/Switchboard); A and B are the proposals. What fits is counted from the scale.
 const LOOKS = [
-  { name: 'Today', about: 'text of 13 and 11 pt · a tab 44 pt on two lines · rows of 24 to 36 pt · paddings of 8 to 20 pt',
-    text: 13, textline: 17, small: 11, smallline: 14, title: 14, titleline: 18, top: 52, button: 22, field: 28, fieldgap: 6, head: 26, headgap: 6, tab: 44, row: 26, view: 30, foot: 38, header: 84, cap: 30, capbutton: 18, segment: 24, segtext: 12, gap: 10, pad: 10, wide: 18, round: 7, corner: 10, pill: 18, inset: 14, insettop: 12, option: 30, choice: 36 },
-  { name: 'A · near the terminal', about: 'text of 11 pt, 10 at the smallest · a tab 20 pt on one line · rows of 20 pt · paddings of 4 to 8 pt',
-    text: 11, textline: 13, small: 10, smallline: 12, title: 12, titleline: 14, top: 28, button: 20, field: 20, fieldgap: 4, head: 20, headgap: 2, tab: 20, row: 20, view: 20, foot: 20, header: 30, cap: 20, capbutton: 20, segment: 20, segtext: 11, gap: 4, pad: 6, wide: 8, round: 4, corner: 6, pill: 14, inset: 6, insettop: 4, option: 20, choice: 20 },
-  { name: 'B · in between', about: 'text of 12 pt, 11 at the smallest · a tab 30 pt on two lines · rows of 24 pt · paddings of 6 to 10 pt',
-    text: 12, textline: 15, small: 11, smallline: 13, title: 13, titleline: 16, top: 36, button: 22, field: 24, fieldgap: 4, head: 24, headgap: 2, tab: 30, row: 24, view: 24, foot: 24, header: 60, cap: 24, capbutton: 20, segment: 22, segtext: 12, gap: 6, pad: 8, wide: 10, round: 5, corner: 8, pill: 16, inset: 10, insettop: 8, option: 24, choice: 24 },
+  { name: 'Today', about: 'text of 13 and 11 pt · a tab 44 pt on two lines · rows of 24 to 36 pt · paddings of 6 to 20 pt',
+    text: 13, textline: 17, small: 11, smallline: 14, title: 14, titleline: 18, top: 52, button: 22, field: 28, fieldgap: 6, head: 26, headgap: 6, tab: 44, held: 24, row: 26, lead: 3, view: 30, foot: 38, header: 84, cap: 30, capbutton: 18, segment: 24, plain: 12, gap: 10, pad: 10, wide: 18, round: 7, corner: 10, pill: 18, inset: 14, insettop: 12, option: 30, choice: 36 },
+  { name: 'A · near the terminal', about: 'text of 11 pt, 10 at the smallest · 12 for titles · a tab 20 pt on one line · rows of 20 pt · paddings of 4 to 8 pt',
+    text: 11, textline: 13, small: 10, smallline: 12, title: 12, titleline: 14, top: 28, button: 20, field: 20, fieldgap: 4, head: 20, headgap: 2, tab: 20, held: 20, row: 20, lead: 1, view: 20, foot: 20, header: 30, cap: 20, capbutton: 20, segment: 20, plain: 11, gap: 4, pad: 6, wide: 8, round: 4, corner: 6, pill: 14, inset: 6, insettop: 4, option: 20, choice: 20 },
+  { name: 'B · in between', about: 'text of 12 pt, 11 at the smallest · 13 for titles · a tab 30 pt on two lines · rows of 24 pt · paddings of 6 to 10 pt',
+    text: 12, textline: 15, small: 11, smallline: 13, title: 13, titleline: 16, top: 36, button: 22, field: 24, fieldgap: 4, head: 24, headgap: 2, tab: 30, held: 24, row: 24, lead: 2, view: 24, foot: 24, header: 60, cap: 24, capbutton: 20, segment: 22, plain: 12, gap: 6, pad: 8, wide: 10, round: 5, corner: 8, pill: 16, inset: 10, insettop: 8, option: 24, choice: 24 },
 ];
 const [TODAY, A, B] = LOOKS;
 const vars = (look) => Object.entries(look).filter(([, size]) => typeof size === 'number').map(([name, size]) => '--' + name + ':' + size + 'px').join(';');
 // "26 tabs, against today's 10", which each proposal says under its window.
 const against = (look, count, things) => look === TODAY ? count(TODAY) + ' ' + things : count(look) + ' ' + things + ', against today’s ' + count(TODAY);
-// What only the boxes have. Every box keeps today's width; the palette and a tab's menu keep today's height too, so what is
-// saved goes to more options, and the question and the message are as tall as their words.
-const MORE = new Map([
-  [TODAY, { box: 14, ask: 56, asktext: 19, listpad: 6, told: 58, abouttext: 12, aboutline: 16, code: 12, sheet: 20, between: 12, asks: 15, ended: 20, press: 28, pressx: 14 }],
-  [A, { box: 8, ask: 28, asktext: 13, listpad: 4, told: 32, abouttext: 11, aboutline: 13, code: 11, sheet: 8, between: 6, asks: 12, ended: 16, press: 20, pressx: 8 }],
-  [B, { box: 10, ask: 36, asktext: 15, listpad: 4, told: 40, abouttext: 12, aboutline: 15, code: 11, sheet: 10, between: 8, asks: 13, ended: 18, press: 24, pressx: 10 }],
-]);
-const full = (look) => ({ ...look, ...MORE.get(look) });
+// The boxes' parts. Today each box sets numbers of its own; in A and B every part takes one of the scale's. Every box keeps
+// today's width, and the palette and a tab's menu keep today's height too, so what is saved goes to more options; the question
+// and the message are as tall as their words.
+const partsOf = (k) => k === TODAY
+  ? { popcorner: 14, ask: 56, asktext: 19, listpad: 6, told: 58, abouttext: 12, aboutline: 16, code: 12, sheet: 20, between: 12, asks: 15, ended: 20, press: 28, pressx: 14 }
+  : { popcorner: k.corner, ask: k.top, asktext: k.title, listpad: k.gap, told: 2 * k.textline + k.pad, abouttext: k.text, aboutline: k.textline, code: k.small, sheet: k.wide, between: k.pad, asks: k.title, ended: k.row, press: k.field, pressx: k.wide };
+const full = (look) => ({ ...look, ...partsOf(look) });
 const PALETTE = [['Show what this branch changes', 'Git', '⌥D'], ['Open the tab’s PR', 'GitHub', '⌥V'], ['Open the tab’s ticket', 'Tickets', '⌥I'], ['Work on a ticket…', 'Tickets', '⌥⇧W'], ['New tab running Claude…', 'Tabs', '⌘T'], ['Close this tab', 'Tabs', '⌘W'], ['Reopen a closed tab…', 'Tabs', '⌘⇧T'], ['Find in this pane', 'Panes', '⌘F'], ['Fill the window with this pane', 'Panes', '⌥Z'], ['Mission Control', 'Go', '⌥Space'], ['Go to a tab…', 'Go', '⌥J'], ['Notes', 'Notes', '⌥E'], ['Add an item to the tab’s note…', 'Notes', ''], ['Remind me about this tab…', 'Tabs', ''], ['Rename this tab…', 'Tabs', ''], ['Copy the PR’s link', 'GitHub', ''], ['Run the checks that failed again', 'GitHub', ''], ['Pause autopilot', 'Autopilot', ''], ['What’s using the computer', 'System', ''], ['Read the day’s usage', 'System', ''], ['Settings', 'Switchboard', '⌘,'], ['Every key', 'Switchboard', '⌥/'], ['Restart Switchboard on the new build', 'Switchboard', '']];
 const MENU = [['Go to tab', '⌥2'], ['Rename…', ''], ['Remind me about it…', ''], ['Set its status…', ''], ['Have it wait on another tab…', ''], ['Pin it to the top', ''], ['Show what its branch changes', '⌥D'], ['Open its PR', '⌥V'], ['Open its ticket', '⌥I'], ['Open its note', '⌥E'], ['Show another of its PRs…', ''], ['Copy its PR’s link', ''], ['Copy its branch', ''], ['Open its directory in Finder', ''], ['Open lazygit', '⌥G'], ['Send its Claude a message…', ''], ['Stop its Claude', ''], ['Move it to a number…', ''], ['Its history', ''], ['Close it and its worktree…', ''], ['Close it', '⌘W'], ['Close every idle tab…', ''], ['Its settings', '']];
 const answers = [['Yes', 1], ['Yes, and don’t ask again for git push', 2], ['No, and tell Claude what to do instead', 3]].map(([words, key], at) => ({ words, key, cls: at ? 'item' : 'item on' }));
-const HEIGHTS = { palette: 494, menu: 14 * TODAY.option };
+const HEIGHTS = { palette: 494, menu: 573 };
 const paletteIn = (look) => { const k = full(look); return Math.floor((HEIGHTS.palette - k.ask - k.told - k.listpad) / k.choice); };
-const menuIn = (look) => Math.floor(HEIGHTS.menu / look.option);
+// Under what the menu's Claude asks, its answers and the line under those.
+const menuIn = (look) => { const k = full(look); return Math.floor((HEIGHTS.menu - 2 * k.listpad - 2 * k.smallline - 14 - answers.length * k.option - 9) / k.option); };
 const looks = LOOKS.map((look) => ({ ...look, vars: vars(full(look)),
   palette: PALETTE.map(([words, group, key], at) => ({ words, group, key, cls: at ? 'item' : 'item on' })),
   menu: MENU.map(([words, key]) => ({ words, key })), scroll: 'height:' + menuIn(look) * look.option + 'px',

@@ -28,7 +28,7 @@ width:1280px;position:relative;overflow:hidden;background:#17182a;font-family:-a
 .lights .new{margin-left:auto}
 .icon{width:var(--button);height:var(--button);flex:none;border-radius:var(--round);display:flex;align-items:center;justify-content:center;color:var(--d)}
 .icon svg,.st svg{display:block;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
-.find{height:var(--field);flex:none;border-radius:var(--round);background:var(--fill);display:flex;align-items:center;gap:6px;padding:0 var(--pad);color:var(--d);font-size:var(--text)}
+.find{height:var(--field);flex:none;border-radius:var(--round);background:var(--fill);display:flex;align-items:center;gap:6px;padding:0 var(--pad);color:var(--d);font-size:var(--plain)}
 .find kbd{margin-left:auto}
 kbd{font:500 var(--small)/var(--smallline) -apple-system,BlinkMacSystemFont,'SF Pro Text',Inter,sans-serif;color:var(--f);white-space:nowrap}
 .main{flex:1;min-width:0;display:flex;flex-direction:column}
@@ -50,12 +50,12 @@ b{font-weight:600}
 .line .w{display:flex;gap:6px;align-items:baseline}
 .line .w b{flex:0 0 auto;max-width:132px}.line .w small{flex:1;text-align:right}
 .line .pill{order:-1}.line .st{order:-2}
-.held{display:flex;align-items:center;gap:8px;height:var(--row);padding:0 var(--pad) 0 34px;color:var(--d)}
+.held{display:flex;align-items:center;gap:8px;height:var(--held);padding:0 var(--pad) 0 34px;font-size:var(--plain);color:var(--d)}
 .held i{width:9px;height:7px;border-radius:1.500px;background:currentColor}
 .held.on{color:var(--t)}
 .notices{border-top:1px solid var(--line);padding:0 var(--pad) var(--pad);flex:none}
 .notice{display:flex;align-items:center;gap:6px;height:var(--row);padding:0 var(--pad);white-space:nowrap}
-.notice b{font-weight:500}.notice span{font-size:var(--small)}
+.notice b{font-weight:500;font-size:var(--plain)}.notice span{font-size:var(--small)}
 .foot{height:var(--foot);flex:none;border-top:1px solid var(--line);display:flex;align-items:center;padding:0 var(--wide);font-size:var(--small);color:var(--d)}
 .foot kbd{margin-left:auto}
 .bar{height:var(--header);flex:none;position:relative;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;align-items:center;align-content:center;gap:2px 0;padding:3px var(--wide) 0}
@@ -64,7 +64,7 @@ b{font-weight:600}
 .title b{font-size:var(--title);line-height:var(--titleline)}.title small{font-size:var(--small);color:var(--t);opacity:.72}.title small i{font-style:normal;color:#6cb6ff}
 .tools{display:flex;gap:var(--gap)}
 .segs{display:flex;padding:2px;border-radius:var(--round);background:var(--fill)}
-.segs span{height:var(--segment);padding:0 7px;border-radius:var(--round);display:flex;align-items:center;gap:5px;font-size:var(--segtext);font-weight:500;color:var(--d)}
+.segs span{height:var(--segment);padding:0 7px;border-radius:var(--round);display:flex;align-items:center;gap:5px;font-size:var(--plain);font-weight:500;color:var(--d)}
 .segs em{font:600 var(--small)/var(--smallline) -apple-system,BlinkMacSystemFont,Inter,sans-serif;padding:0 4px;border-radius:4px;background:var(--sel)}
 .segs .on{background:var(--seg);color:var(--t)}.segs .on em{background:var(--blue);color:#fff}
 .two .segs{order:3}.two .title{flex:1 0 60%}
@@ -110,12 +110,12 @@ renderVals() {
 // THREE DENSITIES OF ONE WINDOW: each look is one scale, in points, that every part of the app takes its sizes from. Today's are
 // the numbers the views hold now (macos/Sources/Switchboard); A and B are the proposals. What fits is counted from the scale.
 const LOOKS = [
-  { name: 'Today', about: 'text of 13 and 11 pt · a tab 44 pt on two lines · rows of 24 to 36 pt · paddings of 8 to 20 pt',
-    text: 13, textline: 17, small: 11, smallline: 14, title: 14, titleline: 18, top: 52, button: 22, field: 28, fieldgap: 6, head: 26, headgap: 6, tab: 44, row: 26, view: 30, foot: 38, header: 84, cap: 30, capbutton: 18, segment: 24, segtext: 12, gap: 10, pad: 10, wide: 18, round: 7, corner: 10, pill: 18, inset: 14, insettop: 12, option: 30, choice: 36 },
-  { name: 'A · near the terminal', about: 'text of 11 pt, 10 at the smallest · a tab 20 pt on one line · rows of 20 pt · paddings of 4 to 8 pt',
-    text: 11, textline: 13, small: 10, smallline: 12, title: 12, titleline: 14, top: 28, button: 20, field: 20, fieldgap: 4, head: 20, headgap: 2, tab: 20, row: 20, view: 20, foot: 20, header: 30, cap: 20, capbutton: 20, segment: 20, segtext: 11, gap: 4, pad: 6, wide: 8, round: 4, corner: 6, pill: 14, inset: 6, insettop: 4, option: 20, choice: 20 },
-  { name: 'B · in between', about: 'text of 12 pt, 11 at the smallest · a tab 30 pt on two lines · rows of 24 pt · paddings of 6 to 10 pt',
-    text: 12, textline: 15, small: 11, smallline: 13, title: 13, titleline: 16, top: 36, button: 22, field: 24, fieldgap: 4, head: 24, headgap: 2, tab: 30, row: 24, view: 24, foot: 24, header: 60, cap: 24, capbutton: 20, segment: 22, segtext: 12, gap: 6, pad: 8, wide: 10, round: 5, corner: 8, pill: 16, inset: 10, insettop: 8, option: 24, choice: 24 },
+  { name: 'Today', about: 'text of 13 and 11 pt · a tab 44 pt on two lines · rows of 24 to 36 pt · paddings of 6 to 20 pt',
+    text: 13, textline: 17, small: 11, smallline: 14, title: 14, titleline: 18, top: 52, button: 22, field: 28, fieldgap: 6, head: 26, headgap: 6, tab: 44, held: 24, row: 26, lead: 3, view: 30, foot: 38, header: 84, cap: 30, capbutton: 18, segment: 24, plain: 12, gap: 10, pad: 10, wide: 18, round: 7, corner: 10, pill: 18, inset: 14, insettop: 12, option: 30, choice: 36 },
+  { name: 'A · near the terminal', about: 'text of 11 pt, 10 at the smallest · 12 for titles · a tab 20 pt on one line · rows of 20 pt · paddings of 4 to 8 pt',
+    text: 11, textline: 13, small: 10, smallline: 12, title: 12, titleline: 14, top: 28, button: 20, field: 20, fieldgap: 4, head: 20, headgap: 2, tab: 20, held: 20, row: 20, lead: 1, view: 20, foot: 20, header: 30, cap: 20, capbutton: 20, segment: 20, plain: 11, gap: 4, pad: 6, wide: 8, round: 4, corner: 6, pill: 14, inset: 6, insettop: 4, option: 20, choice: 20 },
+  { name: 'B · in between', about: 'text of 12 pt, 11 at the smallest · 13 for titles · a tab 30 pt on two lines · rows of 24 pt · paddings of 6 to 10 pt',
+    text: 12, textline: 15, small: 11, smallline: 13, title: 13, titleline: 16, top: 36, button: 22, field: 24, fieldgap: 4, head: 24, headgap: 2, tab: 30, held: 24, row: 24, lead: 2, view: 24, foot: 24, header: 60, cap: 24, capbutton: 20, segment: 22, plain: 12, gap: 6, pad: 8, wide: 10, round: 5, corner: 8, pill: 16, inset: 10, insettop: 8, option: 24, choice: 24 },
 ];
 const [TODAY, A, B] = LOOKS;
 const vars = (look) => Object.entries(look).filter(([, size]) => typeof size === 'number').map(([name, size]) => '--' + name + ':' + size + 'px').join(';');
@@ -132,7 +132,7 @@ const css = (n, alpha) => 'background:rgba(' + colorOf(n).join(',') + ',' + alph
 const GROUPS = [
   { name: 'Needs You', tone: 'orange', mark: 'ask', tabs: [[2, 'stable note IDs', 'Asks to run git push'], [6, 'review PR 41', 'Asks: which fixture?'], [4, 'full titles', '2 of 401 tests failed'], [12, 'alert routing', 'Asks to edit routes.rs'], [15, 'notes export', 'Plan ready to read']] },
   { name: 'Working', tone: 'd', mark: 'work', tabs: [[1, 'planning', 'Watching fork parity'], [3, 'uncommitted diff', 'Editing diffview.rs'], [7, 'Rust port notes', 'Reading upgrade.rs'], [10, 'image cache', 'Running 42 tests'], [11, 'sync retry', 'Editing backoff.rs'], [13, 'calendar RSVP', 'Review round 2'], [14, 'settings layout', 'Writing the test'], [16, 'palette ranking', 'Reading palette.rs'], [17, 'hover highlight', 'Editing pointer.rs'], [18, 'billing page', 'Building'], [19, 'search index', 'Running clippy'], [20, 'note links', 'Editing links.rs']] },
-  { name: 'Landing', tone: 'd', mark: 'land', markTone: 'purple', tabs: [[5, 'benchmark harness', '2nd in the queue'], [21, 'tab colors', 'Train 3, testing'], [22, 'undo in notes', 'Checks running'], [23, 'folded groups', 'Waiting on review']] },
+  { name: 'Landing', tone: 'd', mark: 'land', markTone: 'purple', tabs: [[5, 'benchmark harness', 'Train 3, testing'], [21, 'tab colors', 'Train 3, testing'], [22, 'undo in notes', 'Train 4, waiting'], [23, 'folded groups', 'Train 4, waiting']] },
   { name: 'Idle', tone: 'd', mark: 'idle', markTone: 'f', tabs: [[8, 'handoff', '58 minutes'], [9, 'oncall watch', '14 minutes'], [24, 'deploy notes', '1 hour'], [25, 'fixture cleanup', '2 hours'], [26, 'schema sketch', '2 hours'], [27, 'log reader', '3 hours'], [28, 'keyboard map', '5 hours'], [29, 'week summary', '1 day'], [30, 'font fallback', '1 day'], [31, 'crash report', '2 days'], [32, 'old migration', '3 days']] },
 ];
 const FRONT = 2, PANES = [{ name: 'Claude' }, { name: 'zsh' }];
@@ -149,7 +149,7 @@ const tabsIn = (k) => {
       at += k.tab;
       if (at > room) return count;
       count++;
-      if (n === FRONT) at += PANES.length * k.row;
+      if (n === FRONT) at += PANES.length * k.held;
     }
   }
   return count;
