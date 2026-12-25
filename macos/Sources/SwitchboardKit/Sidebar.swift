@@ -28,6 +28,9 @@ public struct Sidebar: Equatable {
     public enum Does: Equatable {
         case notIts, moved, leave
         case go(Core.TabId, Core.PaneId?)
+        /// Brings the tab moved onto to the front, or a pane in it, the keys
+        /// staying in the sidebar.
+        case bring(Core.TabId, Core.PaneId?)
         case takeOff(Core.PaneId)
         /// Opens mission control's Notifications on one of them.
         case notifications(Core.ItemId)
@@ -46,9 +49,47 @@ public struct Sidebar: Equatable {
     /// The groups folded, by their keys.
     public private(set) var folded: Set<String>
     private var parts = Core.Parts()
+    /// The groups, and each tab's group and place, held while it has the
+    /// keys: going to a tab marks it seen, which would move it from under
+    /// the lit row (src/sidebar/model.rs's `grouped`).
+    private var held: Held?
     private var front: Core.TabId?
     /// A tab gone to that isn't listed yet.
     private var awaited: Core.TabId?
+
+    private struct Held: Equatable {
+        /// The group of the tabs waiting on another, which hold no place.
+        static let waiting = "waiting"
+
+        struct Place: Equatable {
+            let group: String
+            let at: Int
+        }
+
+        let groups: [Core.Group]
+        var places: [Core.TabId: Place]
+
+        init(_ parts: Core.Parts) {
+            groups = parts.groups
+            let tabs = parts.groups.flatMap { parts.tabs(in: $0.key) }
+            places = Dictionary(uniqueKeysWithValues: tabs.enumerated().map { ($1.id, Place(group: $1.group, at: $0)) })
+        }
+
+        func place(of tab: Core.Tab) -> Place? {
+            guard let its = places[tab.id] else { return nil }
+            return [its.group, tab.group].contains(Self.waiting) && its.group != tab.group ? nil : its
+        }
+
+        /// The groups there are now, with those emptied since where they were.
+        func groups(with now: [Core.Group]) -> [Core.Group] {
+            var all = now
+            for (i, group) in groups.enumerated() where !all.contains(where: { $0.key == group.key }) {
+                let before = groups[..<i].last.flatMap { last in all.firstIndex { $0.key == last.key } }
+                all.insert(group, at: before.map { $0 + 1 } ?? 0)
+            }
+            return all
+        }
+    }
 
     public init(folded: Set<String> = []) { self.folded = folded }
 
@@ -65,8 +106,9 @@ public struct Sidebar: Equatable {
         let at = chosen.flatMap { rows.firstIndex(of: $0) }
         let session = (front.flatMap { parts.tabs[$0] } ?? parts.tabs.values.min { $0.number < $1.number })?.session
         let terms = (filter?.text ?? "").lowercased().split(whereSeparator: \.isWhitespace)
-        sections = parts.groups.compactMap { group in
-            let tabs = parts.tabs(in: group.key).filter { tab in
+        let groups = held?.groups(with: parts.groups) ?? parts.groups
+        sections = groups.compactMap { group in
+            let tabs = tabs(in: group.key).filter { tab in
                 tab.session == session && terms.allSatisfy { tab.name.lowercased().contains($0) }
             }
             let isFolded = filter == nil && folded.contains(group.key)
@@ -82,6 +124,20 @@ public struct Sidebar: Equatable {
         if filter == nil { rows += notices.map { .notices($0.id) } }
         guard let chosen, !rows.contains(chosen) else { return }
         self.chosen = heading(over: chosen) ?? (rows.isEmpty ? nil : rows[min(at ?? 0, rows.count - 1)])
+    }
+
+    /// The tabs of a group in its order, those held there first.
+    private func tabs(in group: String) -> [Core.Tab] {
+        guard let held else { return parts.tabs(in: group) }
+        let its = parts.tabs.values.filter { (held.place(of: $0)?.group ?? $0.group) == group }
+        return its.sorted { one, other in
+            switch (held.place(of: one), held.place(of: other)) {
+            case (let one?, let other?): one.at < other.at
+            case (_?, nil): true
+            case (nil, _?): false
+            case (nil, nil): one.place < other.place
+            }
+        }
     }
 
     /// The panes listed under a tab: those of the one in front, with more
@@ -111,7 +167,7 @@ public struct Sidebar: Equatable {
 
     /// Gives it the keys, on the row of the tab in front.
     public mutating func takeKeys() {
-        hasKeys = true
+        holdStill()
         let its = front.map(Row.tab)
         chosen = its.flatMap { rows.contains($0) ? $0 : heading(over: $0) } ?? rows.first
     }
@@ -119,22 +175,40 @@ public struct Sidebar: Equatable {
     /// Takes them back, every tab listed again.
     public mutating func leave() {
         (hasKeys, chosen) = (false, nil)
-        if filter != nil {
-            filter = nil
-            list()
-        }
+        if filter == nil && held == nil { return }
+        (filter, held) = (nil, nil)
+        list()
     }
 
-    /// What is typed goes in "Find a tab".
-    public mutating func find() {
+    /// Holds a tab no more, whose status is being set by hand: it moves to
+    /// the group you file it under.
+    public mutating func letGo(_ tab: Core.TabId) {
+        held?.places[tab] = nil
+        list()
+    }
+
+    private mutating func holdStill() {
         hasKeys = true
-        if filter == nil { search(TypedLine()) }
+        held = held ?? Held(parts)
     }
 
-    public mutating func paste(_ line: String) {
-        guard var typed = filter else { return }
+    /// What is typed goes in "Find a tab", the tab it was on lit until then,
+    /// or the one in front.
+    public mutating func find() {
+        holdStill()
+        if filter != nil { return }
+        let tab = chosen.flatMap(Self.tab) ?? front
+        filter = TypedLine()
+        list()
+        chosen = tab.map(Row.tab).flatMap { rows.contains($0) ? $0 : nil } ?? rows.first
+    }
+
+    public mutating func paste(_ line: String) -> Does {
+        guard var typed = filter else { return .moved }
+        let before = chosen
         for key in KeyMap.keys(typing: line) { _ = typed.take(key) }
         search(typed)
+        return landed(from: before)
     }
 
     /// Lists what matches, its first tab lit.
@@ -162,6 +236,18 @@ public struct Sidebar: Equatable {
 
     public mutating func press(_ key: Key) -> Does {
         guard hasKeys else { return .notIts }
+        let before = chosen
+        let does = take(key)
+        return does == .moved ? landed(from: before) : does
+    }
+
+    /// What moving to the row lit does: a tab's or a pane's comes to the front.
+    private func landed(from before: Row?) -> Does {
+        guard chosen != before, let on else { return .moved }
+        return .bring(on.tab, on.pane)
+    }
+
+    private mutating func take(_ key: Key) -> Does {
         switch (key.code, key.mods) {
         case (.named("Down"), Mods()), (.char("n"), Mods(ctrl: true)): return move(1)
         case (.named("Up"), Mods()), (.char("p"), Mods(ctrl: true)): return move(-1)
@@ -231,14 +317,17 @@ public struct Sidebar: Equatable {
 
     /// Folds a group or unfolds it, a lit heading's first tab lit once it
     /// shows. While finding, every group is unfolded.
-    public mutating func fold(_ group: String) {
-        if filter != nil { return }
+    @discardableResult
+    public mutating func fold(_ group: String) -> Does {
+        if filter != nil { return .moved }
+        let before = chosen
         let isUnfolding = folded.remove(group) != nil
         if !isUnfolding { folded.insert(group) }
         list()
         if isUnfolding, chosen == .group(group), let first = sections.first(where: { $0.id == group })?.tabs.first {
             chosen = .tab(first.id)
         }
+        return landed(from: before)
     }
 
     /// Unfolds the group of a tab gone to, one just opened once it is listed.

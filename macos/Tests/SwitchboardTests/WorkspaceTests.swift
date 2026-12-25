@@ -289,8 +289,25 @@ final class WorkspaceTests: XCTestCase {
         workspace.take(.perform("select-pane-left"))
         XCTAssertNil(workspace.on?.pane)
         press("j")
+        workspace.take(.perform("zoom"))
+        workspace.take(.perform("focus-sidebar"))
+        press("j")
+        press("j")
+        XCTAssertEqual(panes().map(\.pane), [second.pane], "zoomed as the last one was")
+        press("k")
+        XCTAssertEqual(panes().map(\.pane), [first.pane])
+        workspace.take(.perform("zoom"))
+        workspace.take(.perform("focus-sidebar"))
+        press("j")
         press("x")
         XCTAssertEqual(panes().map(\.pane), [second.pane], "the first is left running")
+        // A command there is for the pane in front, named before it alone.
+        let inFront = try XCTUnwrap(workspace.on).tab, noPane = On(tab: inFront, pane: nil)
+        let key = Key(.char("Q"))
+        XCTAssertEqual(sent.last, .here(noPane))
+        press("Q")
+        XCTAssertEqual(
+            Array(sent.suffix(3)), [.here(On(tab: inFront, pane: second.pane)), .here(noPane), .key(key, on: noPane)])
         try picture("sidebar")
         workspace.sendKey(.key(Key(.named("Enter"))))
         XCTAssertEqual(workspace.on?.pane, first.pane)
@@ -469,15 +486,25 @@ final class WorkspaceTests: XCTestCase {
         workspace.take(.perform("focus-sidebar"))
         workspace.insertText("/bet", replacementRange: NSRange(location: NSNotFound, length: 0))
         XCTAssertEqual(workspace.sidebar.rows, [.tab(second)])
+        XCTAssertEqual(workspace.on, On(tab: second, pane: nil), "in front as it is found")
         try picture("find")
         key("Enter")
         XCTAssertEqual(workspace.on?.tab, second)
         XCTAssertFalse(workspace.sidebar.hasKeys)
 
-        // The menu of a tab that isn't in front, on going there, then on what
-        // flags it.
+        // Moved onto, a tab comes to the front, and the next key moves on.
         workspace.take(.perform("select-pane-left"))
+        let its = panes().map(\.pane)
         press("k")
+        XCTAssertEqual(workspace.on, On(tab: first, pane: nil))
+        XCTAssertNotEqual(panes().map(\.pane), its)
+        XCTAssertTrue(workspace.sidebar.hasKeys)
+        press("j")
+        XCTAssertEqual(workspace.on, On(tab: second, pane: nil))
+        XCTAssertEqual(panes().map(\.pane), its)
+        press("k")
+
+        // Its menu, on going there, then on what flags it.
         XCTAssertEqual(workspace.sidebar.on, On(tab: first, pane: nil))
         key("Enter")
         try wait("what can be done") { (self.actions.tabMenu.shown?.model.menu.options?.count ?? 0) > 3 }
@@ -493,10 +520,13 @@ final class WorkspaceTests: XCTestCase {
         try menuKey(3, "f", .option)
         XCTAssertNil(actions.tabMenu.shown)
         try wait("it flagged") { self.workspace.client?.tab(first)?.flagged == true }
+        XCTAssertEqual(workspace.sidebar.sections.map(\.id), ["other"], "held where it was")
         try wait("the tip on flagging") { self.boxesUp == 1 }
         key("Esc")
         try wait("it gone") { self.boxesUp == 0 }
         XCTAssertTrue(workspace.sidebar.hasKeys, "which it keeps")
+        workspace.prepare(for: .run("tab-status", on: workspace.on))
+        XCTAssertEqual(workspace.sidebar.sections.map(\.id), ["flagged", "other"], "let go for its status to be set")
         key("Enter")
         try menuKey(18, "1", .option)
         XCTAssertEqual(workspace.on?.tab, first)

@@ -24,13 +24,14 @@ final class SidebarTests: XCTestCase {
             """
     }
 
-    private func parts(_ tabs: [String], prompts: [String] = []) throws -> Core.Parts {
-        let groups = """
-            [{"key":"needs","name":"Needs you"},{"key":"working","name":"Working"},{"key":"idle","name":"Idle"}]
-            """
+    private static let usualGroups = [
+        #"{"key":"needs","name":"Needs you"}"#, #"{"key":"working","name":"Working"}"#, #"{"key":"idle","name":"Idle"}"#,
+    ]
+
+    private func parts(_ tabs: [String], prompts: [String] = [], groups: [String] = usualGroups) throws -> Core.Parts {
         var parts = Core.Parts()
         for part in [
-            #"{"type":"tabs","groups":\#(groups),"tabs":[\#(tabs.joined(separator: ","))]}"#,
+            #"{"type":"tabs","groups":[\#(groups.joined(separator: ","))],"tabs":[\#(tabs.joined(separator: ","))]}"#,
             #"{"type":"prompts","prompts":[\#(prompts.joined(separator: ","))]}"#,
         ] {
             parts.hold(try Core.decoder.decode(Core.Holds.self, from: Data(part.utf8)))
@@ -64,19 +65,22 @@ final class SidebarTests: XCTestCase {
         XCTAssertEqual(sidebar.chosen, .tab(2))
         XCTAssertEqual(sidebar.press(Key(.named("Enter"))), .menu(2, toGo: true))
         XCTAssertEqual(sidebar.press(Key(.char("m"))), .menu(2, toGo: false))
-        XCTAssertEqual(sidebar.press(Key(.char("j"))), .moved)
+        XCTAssertEqual(sidebar.press(Key(.char("j"))), .bring(2, 5))
         XCTAssertEqual(sidebar.on, On(tab: 2, pane: 5))
         XCTAssertEqual(sidebar.press(Key(.char("x"))), .takeOff(5))
         XCTAssertEqual(sidebar.press(Key(.named("Enter"))), .go(2, 5))
         sidebar.hold(try usual(), front: 1)
         XCTAssertEqual(sidebar.chosen, .group("working"), "the nearest row left")
         XCTAssertNil(sidebar.on)
-        XCTAssertEqual(sidebar.press(Key(.char("G"))), .moved)
+        XCTAssertEqual(sidebar.press(Key(.char("G"))), .bring(1, nil))
         XCTAssertEqual(sidebar.press(Key(.char("l"))), .go(1, nil))
         XCTAssertEqual(sidebar.press(Key(.named("Right"))), .go(1, nil))
         XCTAssertEqual(sidebar.press(Key(.named("Esc"))), .leave)
         // A tab that moves to another group stays the one lit.
+        sidebar.leave()
         let moved = try parts([tab(1, "planning", in: "needs"), tab(3, "review", in: "working")])
+        sidebar.hold(moved, front: 1)
+        sidebar.takeKeys()
         sidebar.hold(moved, front: 3)
         XCTAssertEqual(sidebar.chosen, .tab(1))
         XCTAssertEqual(sidebar.rows, [.group("needs"), .tab(1), .group("working"), .tab(3)])
@@ -86,6 +90,60 @@ final class SidebarTests: XCTestCase {
         XCTAssertEqual(sidebar.chosen, .tab(1))
     }
 
+    func testMovingOntoATabBringsItToTheFrontAndKeepsTheKeys() throws {
+        var sidebar = Sidebar()
+        sidebar.hold(try usual(), front: 1)
+        sidebar.takeKeys()
+        XCTAssertEqual(sidebar.press(Key(.char("k"))), .bring(3, nil))
+        XCTAssertTrue(sidebar.hasKeys)
+        sidebar.hold(try usual(), front: 3)
+        XCTAssertEqual(sidebar.chosen, .tab(3))
+        XCTAssertEqual(sidebar.press(Key(.named("Up"))), .moved, "a heading brings nothing")
+        XCTAssertEqual(sidebar.chosen, .group("working"))
+        XCTAssertEqual(sidebar.press(Key(.char("p"), Mods(ctrl: true))), .bring(2, nil))
+        // In front, its panes are listed under it, and stepped through next.
+        sidebar.hold(try usual(), front: 2)
+        XCTAssertEqual(sidebar.press(Key(.named("Down"))), .bring(2, 5))
+        XCTAssertEqual(sidebar.press(Key(.char("n"), Mods(ctrl: true))), .bring(2, 6))
+        XCTAssertEqual(sidebar.press(Key(.char("j"))), .moved)
+        XCTAssertEqual(sidebar.press(Key(.char("j"))), .bring(3, nil))
+        sidebar.hold(try usual(), front: 3)
+        XCTAssertEqual(sidebar.chosen, .tab(3))
+        XCTAssertEqual(sidebar.press(Key(.char("j"))), .bring(1, nil), "on from it")
+        XCTAssertEqual(sidebar.press(Key(.char("j"))), .moved, "no further")
+        XCTAssertTrue(sidebar.hasKeys)
+    }
+
+    func testTheTabsHoldStillWhileItHasTheKeys() throws {
+        let asking = ["a", "b"].enumerated().map { tab($0 + 1, $1, in: "needs", at: $0) }
+        var sidebar = Sidebar()
+        sidebar.hold(try parts(asking + [tab(3, "c", in: "idle")]), front: 3)
+        sidebar.takeKeys()
+        let rows = sidebar.rows
+        XCTAssertEqual(rows, [.group("needs"), .tab(1), .tab(2), .group("idle"), .tab(3)])
+        XCTAssertEqual(sidebar.press(Key(.char("g"))), .moved)
+        XCTAssertEqual(sidebar.press(Key(.char("j"))), .bring(1, nil))
+        // Seen, each is idle, their group no longer sent, and one is opened.
+        let idle = [#"{"key":"idle","name":"Idle"}"#], waiting = [#"{"key":"waiting","name":"Waiting on a tab"}"#]
+        let (c, d) = (tab(3, "c", in: "idle"), tab(4, "d", in: "idle", at: 1))
+        let seen = try parts([c, d, tab(1, "a", in: "idle", at: 2), tab(2, "b", in: "idle", at: 3)], groups: idle)
+        sidebar.hold(seen, front: 1)
+        XCTAssertEqual(sidebar.rows, rows + [.tab(4)])
+        XCTAssertEqual(sidebar.press(Key(.char("j"))), .bring(2, nil), "none skipped")
+        // One whose status is set by hand goes where it is filed.
+        var filed = sidebar
+        filed.letGo(1)
+        XCTAssertEqual(filed.rows, [.group("needs"), .tab(2), .group("idle"), .tab(3), .tab(4), .tab(1)])
+        // One that starts to wait on another tab goes where it does.
+        let waits = [c, d, tab(1, "a", in: "waiting"), tab(2, "b", in: "idle", at: 3)]
+        sidebar.hold(try parts(waits, groups: waiting + idle), front: 2)
+        XCTAssertEqual(sidebar.sections.first { $0.id == "waiting" }?.tabs.map(\.id), [1])
+        sidebar.hold(seen, front: 2)
+        sidebar.leave()
+        XCTAssertEqual(sidebar.rows.first, .group("idle"))
+        XCTAssertEqual(sidebar.sections.count, 1)
+    }
+
     func testGroupsFoldAndATabGoneToUnfoldsItsOwn() throws {
         var sidebar = Sidebar()
         sidebar.hold(try usual(), front: 1)
@@ -93,8 +151,10 @@ final class SidebarTests: XCTestCase {
         XCTAssertEqual(sidebar.press(Key(.char("z"))), .moved)
         XCTAssertEqual(sidebar.rows, [.group("needs"), .tab(2), .group("working")])
         XCTAssertEqual(sidebar.chosen, .group("working"))
-        XCTAssertEqual(sidebar.press(Key(.char("l"))), .moved)
+        XCTAssertEqual(sidebar.press(Key(.char("l"))), .bring(3, nil))
         XCTAssertEqual(sidebar.chosen, .tab(3), "its first tab, which stays where it is")
+        XCTAssertEqual(sidebar.fold("working"), .moved)
+        XCTAssertEqual(sidebar.fold("working"), .bring(3, nil), "by a click too")
         sidebar.fold("working")
         sidebar.leave()
         sidebar.takeKeys()
@@ -118,7 +178,11 @@ final class SidebarTests: XCTestCase {
         var sidebar = Sidebar(folded: ["working"])
         sidebar.hold(try usual(), front: 2)
         sidebar.takeKeys()
-        for key in KeyMap.keys(typing: "/NN") { XCTAssertEqual(sidebar.press(key), .moved) }
+        XCTAssertEqual(sidebar.press(Key(.char("j"))), .bring(2, 5))
+        XCTAssertEqual(sidebar.press(Key(.char("/"))), .bring(2, nil), "from its pane's row")
+        XCTAssertEqual(sidebar.chosen, .tab(2), "where it was until something is typed")
+        XCTAssertEqual(sidebar.press(Key(.char("N"))), .moved, "still the first")
+        XCTAssertEqual(sidebar.press(Key(.char("N"))), .bring(1, nil))
         XCTAssertEqual(sidebar.filter?.text, "NN")
         XCTAssertEqual(sidebar.rows, [.tab(1)], "folded or not")
         XCTAssertEqual(sidebar.press(Key(.named("Enter"))), .go(1, nil))
@@ -131,7 +195,7 @@ final class SidebarTests: XCTestCase {
         XCTAssertNil(sidebar.filter)
         XCTAssertNotNil(sidebar.chosen)
         sidebar.find()
-        sidebar.paste("rev")
+        XCTAssertEqual(sidebar.paste("rev"), .bring(3, nil))
         XCTAssertEqual(sidebar.rows, [.tab(3)])
         sidebar.leave()
         XCTAssertEqual(sidebar.rows.first, .group("needs"), "every tab again")
@@ -198,7 +262,7 @@ final class SidebarTests: XCTestCase {
         XCTAssertEqual(sidebar.go(.notices("PRs")), .notifications("prs\tmerged:7\u{1f}60"))
         XCTAssertEqual(sidebar.press(Key(.char("m"))), .moved, "a tab's alone")
         XCTAssertEqual(sidebar.press(Key(.char("k"))), .moved)
-        XCTAssertEqual(sidebar.press(Key(.char("k"))), .moved)
+        XCTAssertEqual(sidebar.press(Key(.char("k"))), .bring(1, nil))
         XCTAssertEqual(sidebar.chosen, .tab(1))
         sidebar.find()
         XCTAssertFalse(sidebar.rows.contains(.notices("PRs")), "a tab is what is found")

@@ -93,6 +93,20 @@ final class WorkViewsTests: XCTestCase {
         XCTAssertEqual(again, [.pr("acme/web#42")])
     }
 
+    func testOneReadAgainLeavesTheSidebarItsKeys() throws {
+        let view = workspace { _ in "It" }
+        view.changed()
+        view.take(.perform("focus-sidebar"))
+        let opened = by(.pr("acme/web#41", several: false, own: true))
+        view.take(.view(tab: 1, opened))
+        XCTAssertFalse(view.sidebar.hasKeys, "opened, it takes them")
+        view.take(.perform("focus-sidebar"))
+        view.take(.view(tab: 1, opened))
+        XCTAssertTrue(view.sidebar.hasKeys)
+        view.take(.view(tab: 1, by(.ticket("ABC-1"))))
+        XCTAssertFalse(view.sidebar.hasKeys)
+    }
+
     func testThePicturesInItsTextAreAskedForOnceAndShown() throws {
         let view = workspace { _ in "It" }
         view.work.whole = { target, answer in

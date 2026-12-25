@@ -101,7 +101,8 @@ public struct GridSize: Encodable, Equatable {
 /// run is for.
 public struct On: Codable, Equatable {
     public let tab: Int
-    /// None while the sidebar has the keys.
+    /// None while the sidebar has the keys, but for the one in front, named
+    /// just before a key or a command given there.
     public let pane: Int?
 
     public init(tab: Int, pane: Int?) { (self.tab, self.pane) = (tab, pane) }

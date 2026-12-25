@@ -36,7 +36,7 @@ switchboard <command>     ──┘            ├─ background tasks: GitHub, 
 
   | Message | From | Holds |
   | --- | --- | --- |
-  | `Here` | client | the tab it has in front and its pane with the keys, none while its sidebar has them |
+  | `Here` | client | the tab it has in front and its pane with the keys, none while its sidebar has them but for the one in front named just before a key or a command given there |
   | `Key`, `Paste` | client | input, as the server's own parses into, and the tab and pane it is for |
   | `Focus` | client | whether the window has the keys |
   | `Notices` | client | whether it can show notifications |

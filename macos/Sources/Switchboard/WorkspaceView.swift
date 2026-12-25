@@ -32,7 +32,15 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
 
     var outside = Outside()
     /// The core protocol's connection, whose parts it shows.
-    var client: CoreClient? { didSet { if client !== oldValue { (Array(panes.values) + away.values).forEach { $0.grid.forgetReading() } } } }
+    var client: CoreClient? {
+        didSet {
+            if client === oldValue { return }
+            (Array(panes.values) + away.values).forEach { $0.grid.forgetReading() }
+            client?.running = { [weak self] action, on in
+                if action == "set-tab-status", case .tab(let tab) = on { self?.sidebar.letGo(tab) }
+            }
+        }
+    }
     var commands: [Command] = [] { didSet { if commands != oldValue { drawAround() } } }
 
     private(set) var painter: CellPainter
@@ -109,6 +117,8 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
 
     private var sentSize: GridSize?
     private var sentOn: On?
+    /// The pane last named to the server in each tab.
+    private var named: [Core.TabId: Core.PaneId] = [:]
     private var sentFocus: Bool?
     /// What had the keys when last looked, for a page to be given them once.
     private var pageWithKeys: Core.PaneId?
@@ -129,7 +139,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         painter = CellPainter(font: FontChoice.current, scale: 2, theme: .dark)
         super.init(frame: .zero)
         typing = Typing(
-            send: { [weak self] in self?.outside.send($0) }, keys: { [weak self] in self?.keys },
+            send: { [weak self] in self?.command($0) }, keys: { [weak self] in self?.keys },
             isEasy: { [weak self] in self.map { !$0.isOnWork && $0.on?.pane.map($0.easy.contains) ?? false } ?? false },
             on: { [weak self] in self?.on })
         wantsLayer = true
@@ -196,7 +206,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     func take(_ message: FromServer) {
         switch message {
         case .hello:
-            sentOn = nil
+            (sentOn, named) = (nil, [:])
             tell()
             work.serverIsNew()
         case .go(let tab, let pane):
@@ -210,8 +220,11 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             changed()
         case .perform(let name): perform(name)
         case .view(let tab, let view):
+            // One told of again as it is read leaves the sidebar its keys.
+            let had = work.stands(in: tab)
+            let isAsBefore = had?.keys == true && had?.over == view?.over && had?.shown.target == view?.shown.target
             work.show(view, in: tab)
-            if view?.keys == true, tab == desk.front { sidebar.leave() }
+            if view?.keys == true, !isAsBefore, tab == desk.front { sidebar.leave() }
             changed()
         case .viewLeft(let tab):
             work.give(keys: false, in: tab)
@@ -294,9 +307,43 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     private func tell() {
         guard let on, on != sentOn, client?.isReady == true else { return }
         let isFirst = !isTold
-        sentOn = on
-        outside.send(.here(on))
+        say(on)
         if isFirst { outside.told() }
+    }
+
+    private func say(_ on: On) {
+        sentOn = on
+        on.pane.map { named[on.tab] = $0 }
+        outside.send(.here(on))
+    }
+
+    private func command(_ message: ToServer) {
+        prepare(for: message)
+        outside.send(message)
+    }
+
+    /// Before a key or a command goes to the server: one that sets the status
+    /// of a tab has the sidebar let go of it.
+    func prepare(for message: ToServer) {
+        let isStatus: Bool, tab: Core.TabId?
+        switch message {
+        case .key(let key, let on):
+            (isStatus, tab) = (commands.contains { $0.name == Self.status && $0.key == key }, on?.tab)
+        case .run(let name, let on): (isStatus, tab) = (name == Self.status, on?.tab)
+        default: return
+        }
+        if isStatus, let tab { sidebar.letGo(tab) }
+        nameFocused()
+    }
+
+    private static let status = "tab-status"
+
+    /// Names the pane in front while the sidebar has the keys, as what is sent
+    /// then names none: the server has it be for the last one with the keys.
+    private func nameFocused() {
+        guard sidebar.hasKeys, isTold, let its = desk.on, let pane = its.pane, named[its.tab] != pane else { return }
+        say(its)
+        tell()
     }
 
     /// To a tab or a pane of it, out from under a view of the app's own.
@@ -324,6 +371,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     func clear() {
         (client, commands, keys, easy, stopped) = (nil, [], nil, [], [])
         (sentSize, sentOn, sentFocus, pageWithKeys) = (nil, nil, nil, nil)
+        named = [:]
         (panes.values.map { $0 as NSView } + pages.values.map { $0 as NSView } + dividers).forEach { $0.removeFromSuperview() }
         (panes, away, pages, dividers) = ([:], [:], [:], [])
         (sidebar, sidebarAsked) = (Sidebar(folded: sidebar.folded), nil)
@@ -511,6 +559,13 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             sidebar.reveal(tab)
             pane.map(work.reveal)
             desk.go(to: tab, pane)
+        case .bring(let tab, let pane):
+            // A tool in the pane's place or a view over it stays, stepped past.
+            let isZoomed = arrangement?.isZoomed == true
+            desk.go(to: tab, pane.map { arrangement?.tool(inPlaceOf: $0) ?? $0 })
+            // The next pane has the room the last one had.
+            if pane != nil, isZoomed, arrangement?.isZoomed == false { desk.arrange { $0.zoom() } }
+            if pane != nil, workBeside != nil { give(workKeys: false) }
         case .takeOff(let pane): desk.arrange { $0.takeOff(pane) }
         case .menu(let tab, let toGo): outside.openTabMenu(tab, toGo, besideLitRow)
         case .notifications(let item): outside.openNotifications(item)
@@ -527,7 +582,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             window?.makeKeyAndOrderFront(nil)
             return outside.openTabMenu(tab, false, NSEvent.mouseLocation)
         case .run(let command): return run(command)
-        case .fold(let group): sidebar.fold(group)
+        case .fold(let group): return does(sidebar.fold(group))
         case .find:
             commitComposed()
             sidebar.find()
@@ -873,7 +928,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             })
     }
 
-    private func run(_ command: String) { outside.send(.run(command, on: on)) }
+    private func run(_ name: String) { command(.run(name, on: on)) }
 
     /// Shows the keys of the buttons once `M-` is held a moment by itself.
     func takeFlags(_ event: NSEvent) {
@@ -1254,8 +1309,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     override func takes(pasted text: String) -> Bool {
         if boxes?.isBlocking == true || withKeys != nil || looks?.held.chosen != nil { return false }
         if sidebar.hasKeys {
-            sidebar.paste(text.split(whereSeparator: \.isNewline).joined(separator: " "))
-            changed()
+            does(sidebar.paste(text.split(whereSeparator: \.isNewline).joined(separator: " ")))
             return true
         }
         if isOnWork {
