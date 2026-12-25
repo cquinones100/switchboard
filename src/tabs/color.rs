@@ -817,8 +817,6 @@ mod tests {
         ("f", "6eef23"),
     ];
 
-    /// Real directories, read through git's own files, take the keys and
-    /// names accent-color.sh gave them, and the colors pinned above.
     /// The macOS app draws them itself, and holds itself to the same ones
     /// (SidebarTests.swift).
     #[test]
@@ -837,6 +835,8 @@ mod tests {
         assert_eq!(Wears::Gray.rgb().hex(), "8a8a8a");
     }
 
+    /// Real directories, read through git's own files, take the keys and
+    /// names accent-color.sh gave them, and the colors pinned above.
     #[test]
     fn real_directories_take_their_keys_names_and_colors() {
         let scratch = Scratch::new("color");
