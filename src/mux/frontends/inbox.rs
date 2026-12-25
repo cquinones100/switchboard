@@ -67,6 +67,7 @@ pub(super) fn tell(
             Some(last) => last.items.push(told),
             None => days.push(is::ItemGroup {
                 title,
+                heading: None,
                 items: vec![told],
             }),
         }

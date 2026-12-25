@@ -20,6 +20,7 @@ use switchboard_protocol::frontend::Run;
 use super::ConnectionId;
 use super::asks::YesOrNo;
 use super::limits::Audience;
+use super::views::value_text;
 use crate::autopilot::Act;
 use crate::mission::Ran;
 use crate::mission::choices::{self, Do};
@@ -62,7 +63,7 @@ const NAMES: [&str; 18] = [
 /// frontend on the computer while the macOS app draws the views: what they
 /// open is over its workspace, and what they ask is asked as an action's
 /// question where nothing opens (`in_place`).
-const NAMES_IN_THE_APP: [&str; 54] = [
+const NAMES_IN_THE_APP: [&str; 56] = [
     "reopen",
     "resume-session",
     "open-tab-here",
@@ -114,6 +115,8 @@ const NAMES_IN_THE_APP: [&str; 54] = [
     "toggle-landing",
     "play-media",
     "change-setting",
+    "choose-setting",
+    "type-setting",
     "remind-about-tab",
     "flag-or-unflag-tab",
     "end-tab",
@@ -268,8 +271,9 @@ fn name_in_the_app(act: &Do) -> Option<Named> {
         Do::StopWaiting { on, .. } => apart("stop-waiting-on-tab", "tab", on),
         Do::LandAlone(_) => named("toggle-landing"),
         Do::SlackPlay(_) => named("play-media"),
-        // A setting of Switchboard's own is set by `names::SET`.
-        Do::Change(item) if item.data.get("setting").is_none() => named("change-setting"),
+        Do::Change(_) => named("change-setting"),
+        Do::SetSetting { value, .. } => apart("choose-setting", "value", value_text(value)),
+        Do::TypeSetting(_) => named("type-setting"),
         Do::Remind(_) => named("remind-about-tab"),
         Do::Pin(_) => named("flag-or-unflag-tab"),
         Do::CloseTab(_) => named("end-tab"),
@@ -610,7 +614,7 @@ impl Server {
         // Those of its own that read no more of mission control's than
         // `own_mission` has.
         let own = mission_view::of(view.id).into_iter().flat_map(|own| {
-            let acts = own.view_acts(self, &self.own_mission(app));
+            let acts = own.view_acts(self, &self.own_mission(app, Some(view)));
             let acts = acts.into_iter().filter(|(_, act)| own.acts_in_the_app(act));
             acts.map(|(label, act)| {
                 let named = apart("act-on-view", "act", act);

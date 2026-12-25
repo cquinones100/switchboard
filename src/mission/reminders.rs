@@ -214,7 +214,7 @@ impl MissionView for RemindersView {
         match act {
             REMIND_ON => {
                 let drawn = s.mission_mut(client).map(|m| chosen_day(m));
-                let day = drawn.unwrap_or_else(|| chosen_day(&s.own_mission(client)));
+                let day = drawn.unwrap_or_else(|| chosen_day(&s.own_mission(client, None)));
                 remind_on_day(s, client, day);
             }
             TODAY => {

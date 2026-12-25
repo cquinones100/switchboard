@@ -518,6 +518,7 @@
             "groups": [
               {
                 "title": "Changes asked",
+                "heading": null,
                 "items": [
                   {
                     "id": "pr:acme/web#41",
@@ -534,6 +535,7 @@
                     "run": null,
                     "routine": null,
                     "news": null,
+                    "option": null,
                     "offers": [
                       {
                         "action": "open",
@@ -590,6 +592,7 @@
             "groups": [
               {
                 "title": "Slack",
+                "heading": null,
                 "items": [
                   {
                     "id": "slack\tD1\u001f1790000000000",
@@ -609,6 +612,7 @@
                     "run": null,
                     "routine": null,
                     "news": null,
+                    "option": null,
                     "offers": []
                   }
                 ]
@@ -732,6 +736,7 @@
             "groups": [
               {
                 "title": "Recurring",
+                "heading": null,
                 "items": [
                   {
                     "id": "routine:r1",
@@ -782,6 +787,7 @@
                       "output": "I need Bash to run the audit."
                     },
                     "news": null,
+                    "option": null,
                     "run": null,
                     "offers": []
                   }
@@ -820,6 +826,7 @@
             "groups": [
               {
                 "title": "Failing",
+                "heading": null,
                 "items": [
                   {
                     "id": "https://github.com/acme/web/pull/41",
@@ -868,12 +875,14 @@
                     },
                     "routine": null,
                     "news": null,
+                    "option": null,
                     "offers": []
                   }
                 ]
               },
               {
                 "title": "Running",
+                "heading": null,
                 "items": [
                   {
                     "id": "train:/home/sam/web:ci/train-3",
@@ -902,6 +911,7 @@
                     },
                     "routine": null,
                     "news": null,
+                    "option": null,
                     "offers": []
                   }
                 ]
@@ -924,6 +934,7 @@
             "groups": [
               {
                 "title": "Today",
+                "heading": null,
                 "items": [
                   {
                     "id": "n1",
@@ -953,6 +964,7 @@
                         ]
                       }
                     },
+                    "option": null,
                     "offers": []
                   }
                 ]
@@ -975,6 +987,7 @@
             "groups": [
               {
                 "title": "acme/web · lands by Switchboard's merge queue",
+                "heading": null,
                 "items": [
                   {
                     "id": "prqueue:/home/sam/web/.git:40",
@@ -988,10 +1001,11 @@
                     "search_text": "acme/web #40",
                     "part": null,
                     "notice": null,
-                    "offers": [],
                     "run": null,
                     "routine": null,
-                    "news": null
+                    "news": null,
+                    "option": null,
+                    "offers": []
                   },
                   {
                     "id": "prqueue:/home/sam/web/.git:39",
@@ -1005,10 +1019,11 @@
                     "search_text": "acme/web #39",
                     "part": null,
                     "notice": null,
-                    "offers": [],
                     "run": null,
                     "routine": null,
-                    "news": null
+                    "news": null,
+                    "option": null,
+                    "offers": []
                   }
                 ]
               }
@@ -1196,6 +1211,141 @@
               "type": "failed",
               "words": "Linear couldn't be reached.",
               "empty": null
+            },
+            "read_at": null,
+            "holds": null
+          },
+          {
+            "id": "settings",
+            "heading": "System",
+            "title": "Settings",
+            "line": "settings.json keeps only what differs from the defaults",
+            "needs_you": 0,
+            "state": "idle",
+            "groups": [
+              {
+                "title": "Tabs and header",
+                "heading": null,
+                "items": [
+                  {
+                    "id": "setting:tab_names",
+                    "title": "PRs and tickets in tab names",
+                    "detail": "Look up each tab's PR number on GitHub.",
+                    "time": null,
+                    "state": "working",
+                    "tab": null,
+                    "pr": null,
+                    "ticket": null,
+                    "search_text": "Tabs and header tab_names on",
+                    "part": null,
+                    "notice": null,
+                    "run": null,
+                    "routine": null,
+                    "option": {
+                      "control": {
+                        "type": "switch",
+                        "on": true
+                      },
+                      "value": "on",
+                      "changed": false,
+                      "file": null
+                    },
+                    "news": null,
+                    "offers": []
+                  },
+                  {
+                    "id": "setting:diff_beside_share",
+                    "title": "Diff's share in the side panel",
+                    "detail": "How much of the width the diff takes.",
+                    "time": null,
+                    "state": "working",
+                    "tab": null,
+                    "pr": null,
+                    "ticket": null,
+                    "search_text": "Tabs and header diff_beside_share 50%",
+                    "part": null,
+                    "notice": null,
+                    "run": null,
+                    "routine": null,
+                    "option": {
+                      "control": {
+                        "type": "menu"
+                      },
+                      "value": "50%",
+                      "changed": true,
+                      "file": null
+                    },
+                    "news": null,
+                    "offers": []
+                  }
+                ]
+              },
+              {
+                "title": "browser.json",
+                "heading": "Your files",
+                "items": [
+                  {
+                    "id": "own:browser.json:default",
+                    "title": "Default Chrome profile",
+                    "detail": "The profile links open in.",
+                    "time": null,
+                    "state": "idle",
+                    "tab": null,
+                    "pr": null,
+                    "ticket": null,
+                    "search_text": "Browser (browser.json) default",
+                    "part": null,
+                    "notice": null,
+                    "run": null,
+                    "routine": null,
+                    "option": {
+                      "control": {
+                        "type": "field"
+                      },
+                      "value": "not set",
+                      "changed": false,
+                      "file": "browser.json"
+                    },
+                    "news": null,
+                    "offers": []
+                  }
+                ]
+              },
+              {
+                "title": "keys.json",
+                "heading": "Your files",
+                "items": [
+                  {
+                    "id": "own:keys.json:",
+                    "title": "Key bindings",
+                    "detail": "Your own keys.",
+                    "time": null,
+                    "state": "idle",
+                    "tab": null,
+                    "pr": null,
+                    "ticket": null,
+                    "search_text": "Your files keys.json",
+                    "part": null,
+                    "notice": null,
+                    "run": null,
+                    "routine": null,
+                    "option": {
+                      "control": {
+                        "type": "file"
+                      },
+                      "value": "not there",
+                      "changed": false,
+                      "file": "keys.json"
+                    },
+                    "news": null,
+                    "offers": []
+                  }
+                ]
+              }
+            ],
+            "offers": [],
+            "standing": {
+              "type": "loaded"
             },
             "read_at": null,
             "holds": null

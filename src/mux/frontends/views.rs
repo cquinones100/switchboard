@@ -17,6 +17,7 @@ use crate::items::{Item, State, Target};
 use crate::mission::board_view::PRS;
 use crate::mission::history;
 use crate::mission::landing_view::{self, told};
+use crate::mission::settings_view;
 use crate::mission::views::{self as mission_views, View};
 use crate::mux::native::wire::Notice;
 use crate::mux::part::Ctx;
@@ -33,6 +34,19 @@ use crate::usage::serve::ViewKind;
 
 /// How often the views nobody may have open are read for a frontend.
 const MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// What your own files' settings are listed under.
+const YOUR_FILES: &str = "Your files";
+
+const SETTINGS_LINE: &str = "settings.json keeps only what differs from the defaults";
+
+/// A group of a view's items as a frontend lists it.
+struct Titled<'a> {
+    title: String,
+    heading: Option<String>,
+    stands: Option<PrStands>,
+    items: Vec<&'a Item>,
+}
 
 /// How many notifications told are kept.
 const TOLD: usize = 50;
@@ -356,6 +370,53 @@ fn routine_of(_view: mission_views::ViewId, _item: &Item) -> Option<is::Routine>
     None
 }
 
+/// The option an item of the Settings view is.
+fn option_of(view: mission_views::ViewId, item: &Item) -> Option<is::SettingOption> {
+    let control = settings_view::control_of(item).filter(|_| view == settings_view::ID)?;
+    let data = &item.data;
+    Some(is::SettingOption {
+        control,
+        value: data["value"].as_str().unwrap_or_default().to_string(),
+        changed: data["changed"] == true,
+        file: settings_view::file_of(Some(item)),
+    })
+}
+
+/// The Settings view's groups, each with what it is listed under: a
+/// category by its own name, and your files each by itself, whichever of the
+/// terminal's categories they share.
+fn settings_groups(view: &View) -> Vec<Titled<'_>> {
+    let all = settings::shown_settings();
+    let names = settings::categories(&all);
+    let mut out: Vec<Titled> = Vec::new();
+    for group in views::groups(view) {
+        let is_own = |item: &&Item| item.data.get("own").is_some();
+        if !group.items.iter().any(is_own) {
+            let named = settings::category_group(&group.title);
+            out.push(Titled {
+                title: named.map_or(group.title.as_str(), |(_, name)| name).into(),
+                heading: settings::group_of(&group.title, &names).map(str::to_string),
+                stands: None,
+                items: group.items,
+            });
+            continue;
+        }
+        for item in group.items {
+            let file = settings_view::file_of(Some(item)).unwrap_or_default();
+            match out.last_mut().filter(|g| g.title == file) {
+                Some(g) => g.items.push(item),
+                None => out.push(Titled {
+                    title: file,
+                    heading: Some(YOUR_FILES.into()),
+                    stands: None,
+                    items: vec![item],
+                }),
+            }
+        }
+    }
+    out
+}
+
 /// The Routines view's line, as mission control's header says it.
 #[cfg(feature = "routines")]
 fn routines_line(view: &View) -> Option<String> {
@@ -406,7 +467,7 @@ pub(crate) fn view_of(
         _ => routines_line(view).unwrap_or_else(|| views::line(view)),
     };
     let mut needing = Server::needing_you(view);
-    let groups: Vec<(String, Option<PrStands>, Vec<&Item>)> = if is_usage {
+    let groups: Vec<Titled> = if is_usage {
         Vec::new()
     } else if view.id == PRS && audience == Audience::Full {
         let groups = pr_groups(view);
@@ -417,11 +478,26 @@ pub(crate) fn view_of(
         needing = yours.flat_map(|(_, items)| items.clone()).collect();
         let titled = groups.into_iter();
         titled
-            .map(|(stands, items)| (stands.title().into(), Some(stands), items))
+            .map(|(stands, items)| Titled {
+                title: stands.title().into(),
+                heading: None,
+                stands: Some(stands),
+                items,
+            })
             .collect()
+    } else if view.id == settings_view::ID && audience == Audience::Full {
+        line = SETTINGS_LINE.into();
+        settings_groups(view)
     } else {
         let groups = views::groups(view).into_iter();
-        groups.map(|g| (g.title, None, g.items)).collect()
+        groups
+            .map(|g| Titled {
+                title: g.title,
+                heading: None,
+                stands: None,
+                items: g.items,
+            })
+            .collect()
     };
     let state_in = |stands: Option<PrStands>, item: &Item| {
         stands.map_or_else(|| state_of(view.id, item), PrStands::state)
@@ -441,8 +517,8 @@ pub(crate) fn view_of(
         .filter(|_| is_notifications)
         .or(needing.first())
         .copied();
-    let stands = groups.first().and_then(|(_, stands, _)| *stands);
-    let listed_first = groups.first().and_then(|(_, _, g)| g.first().copied());
+    let stands = groups.first().and_then(|g| g.stands);
+    let listed_first = groups.first().and_then(|g| g.items.first().copied());
     let first = first.or(listed_first.filter(|_| !is_notifications));
     let mut places = 0..;
     let standing = standing_of(view);
@@ -459,16 +535,17 @@ pub(crate) fn view_of(
         },
         groups: groups
             .into_iter()
-            .map(|(title, stands, items)| is::ItemGroup {
-                title,
-                items: parts_of(is_notifications && audience == Audience::Full, items)
+            .map(|group| is::ItemGroup {
+                title: group.title,
+                heading: group.heading,
+                items: parts_of(is_notifications && audience == Audience::Full, group.items)
                     .into_iter()
                     .map(|(part, item)| is::Item {
                         id: wire::ItemId(history::own_id(item)),
                         title: item.title.clone(),
                         detail: item.detail.clone(),
                         time: item.time,
-                        state: state_in(stands, item),
+                        state: state_in(group.stands, item),
                         tab: tab_about(item),
                         pr: pr_about(item),
                         ticket: ticket_about(item),
@@ -478,6 +555,7 @@ pub(crate) fn view_of(
                         run: super::ci::run_of(item),
                         routine: routine_of(view.id, item),
                         news: None,
+                        option: option_of(view.id, item),
                         offers: places
                             .next()
                             .map_or_else(Vec::new, |at| item_offers(at, item)),

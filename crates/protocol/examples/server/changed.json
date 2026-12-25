@@ -428,6 +428,7 @@
         "groups": [
           {
             "title": "Changes asked",
+            "heading": null,
             "items": [
               {
                 "id": "pr:acme/web#41",
@@ -444,6 +445,7 @@
                 "run": null,
                 "routine": null,
                 "news": null,
+                "option": null,
                 "offers": [
                   {
                     "action": "open",
