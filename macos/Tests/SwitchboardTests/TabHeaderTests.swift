@@ -15,19 +15,19 @@ final class TabHeaderTests: XCTestCase {
 
     private func drawn(
         _ name: String, leading: CGFloat = 0, isLinked: Bool = true, keys: [String] = keys, lit: String = "Claude",
-        width: Int = width
+        width: Int = width, color: Core.TabColor? = nil, theme: Theme = .dark
     ) throws -> NSBitmapImageRep {
         _ = NSApplication.shared
         let link = TabHeader.Link(words: "PR 12345", url: URL(string: "https://github.com/acme/web/pull/12345"))
         let titles = ["Claude", "Diff", "PR", "Ticket", "Note", "History", "Artifacts"]
         let header = TabHeader(
-            name: name, place: "web · fix-login", links: isLinked ? [link] : [],
+            name: name, place: "web · fix-login", color: color, links: isLinked ? [link] : [],
             segments: zip(titles, keys).map {
                 .init(title: $0, command: $0, isLit: $0 == lit, isOffered: true, key: $1)
             },
             listKey: "", paletteKey: "", leading: leading, stopped: [], run: { _ in }, openLink: { _ in },
             menu: { _ in }, toggleList: {}, openPalette: {})
-        let look = Look(theme: .dark)
+        let look = Look(theme: theme)
         let view = NSHostingView(rootView: header.background(look.desk).environment(\.look, look))
         view.frame = NSRect(x: 0, y: 0, width: CGFloat(width), height: TabHeader.height)
         view.layoutSubtreeIfNeeded()
@@ -40,7 +40,7 @@ final class TabHeaderTests: XCTestCase {
         view.cacheDisplay(in: view.bounds, to: image)
         if let folder = ProcessInfo.processInfo.environment["SWITCHBOARD_TEST_PICTURES"] {
             try image.representation(using: .png, properties: [:])?
-                .write(to: URL(filePath: folder).appending(path: "header-\(name.count)-\(Int(leading))-\(isLinked)-\(width)-\(keys[0])-\(lit).png"))
+                .write(to: URL(filePath: folder).appending(path: "header-\(name.count)-\(Int(leading))-\(isLinked)-\(width)-\(keys[0])-\(lit)-\(color == nil ? "plain" : "colored")-\(theme.isLight ? "light" : "dark").png"))
         }
         return image
     }
@@ -81,6 +81,27 @@ final class TabHeaderTests: XCTestCase {
     private func changed(_ one: NSBitmapImageRep, _ other: NSBitmapImageRep) -> [Int] {
         (0..<one.pixelsWide).filter { x in
             (Self.secondRow..<Int(TabHeader.height)).contains { one.colorAt(x: x, y: $0) != other.colorAt(x: x, y: $0) }
+        }
+    }
+
+    func testItWearsTheTabsColorUnderABandOfIt() throws {
+        let color = Core.TabColor.hue(315, step: .light, shade: .soft)
+        let parts = { (at: NSColor?) in
+            let its = try XCTUnwrap(at)
+            return [its.redComponent, its.greenComponent, its.blueComponent].map { Int(($0 * 255).rounded()) }
+        }
+        for theme in [Theme.dark, .light] {
+            let (plain, tinted) = (try drawn("a", theme: theme), try drawn("a", color: color, theme: theme))
+            // The band, and under it a corner with nothing else drawn in it.
+            let (band, under) = (try parts(tinted.colorAt(x: 5, y: 1)), try parts(tinted.colorAt(x: 5, y: 60)))
+            let (desk, whole) = (try parts(plain.colorAt(x: 5, y: 60)), color.rgb)
+            XCTAssertEqual(try parts(plain.colorAt(x: 5, y: 1)), desk, "none without a color")
+            for (at, part) in [whole.red, whole.green, whole.blue].map(Int.init).enumerated() {
+                XCTAssertEqual(Double(band[at]), Double(part), accuracy: 6)
+                let share = theme.isLight ? 0.4 : 0.2
+                XCTAssertEqual(
+                    Double(under[at]), Double(desk[at]) + Double(part - desk[at]) * share, accuracy: 6)
+            }
         }
     }
 

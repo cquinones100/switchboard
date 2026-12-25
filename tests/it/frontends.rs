@@ -19,7 +19,8 @@ use switchboard_protocol::frontend::{Frontend, FrontendMessage, Last, Looking, O
 use switchboard_protocol::input::{Held, Input, KeyCode};
 use switchboard_protocol::server::{Change, Reply, ServerMessage};
 use switchboard_protocol::state::{
-    Holds, Part, PartKind, RoutineOutcome, SettingControl, UsageSpan, View, ViewHolds,
+    ColorShade, ColorStep, Holds, Part, PartKind, RoutineOutcome, SettingControl, TabColor,
+    UsageSpan, View, ViewHolds,
 };
 use switchboard_protocol::{ItemId, PaneId, PrId, PromptId, RequestId, TabId, VERSION, ViewId};
 
@@ -168,6 +169,47 @@ fn tabs_and_prompts_come_whole_then_as_numbered_changes() {
     frontend.changed("the prompt gone", |c| {
         matches!(c, Change::PromptGone { prompt: gone } if *gone == prompt).then_some(())
     });
+}
+
+#[test]
+fn a_tab_comes_with_the_color_a_terminal_draws_and_again_as_the_setting_changes() {
+    let server = started();
+    let (id, _) = tabs_of(&server).remove(0);
+    let mut frontend = TestFrontend::connect(&server, Frontend::Mac, &[Part::Tabs]);
+    let first = frontend.state("the tab's color", |p| match p {
+        Holds::Tabs { tabs, .. } => Some(tabs[0].color),
+        _ => None,
+    });
+    let first = first.unwrap_or_else(|| {
+        frontend.changed("its color", |c| match c {
+            Change::Tab { tab } if tab.id == id => tab.color,
+            _ => None,
+        })
+    });
+    let shown = |option: &str| {
+        let shown = server.ok(&["show", "-t", &format!("@{}", id.0), option]);
+        shown.trim().to_string()
+    };
+    let TabColor::Hue { hue, step, shade } = first else {
+        panic!("{first:?}");
+    };
+    assert_eq!(hue.to_string(), shown("@tab_hue"));
+    let is_deep = shown("@tab_step") == "deep";
+    assert_eq!(step == ColorStep::Deep, is_deep);
+    assert_eq!(shade, ColorShade::Soft);
+
+    let vivid = TabColor::Hue {
+        hue,
+        step,
+        shade: ColorShade::Vivid,
+    };
+    for (choice, color) in [("vivid", vivid), ("gray", TabColor::Gray)] {
+        common::write_settings(&server.home, json!({"phone": true, "tab_colors": choice}));
+        frontend.changed(choice, |c| {
+            matches!(c, Change::Tab { tab } if tab.id == id && tab.color == Some(color))
+                .then_some(())
+        });
+    }
 }
 
 #[test]

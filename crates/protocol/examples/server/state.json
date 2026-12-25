@@ -27,6 +27,12 @@
             "claude": "waiting",
             "since": 1790000000000,
             "badge": "waiting",
+            "color": {
+              "type": "hue",
+              "hue": 315,
+              "step": "light",
+              "shade": "soft"
+            },
             "waits_on": "Permission to use Bash",
             "doing": null,
             "says": "Waiting on you",
@@ -63,6 +69,9 @@
             "claude": "working",
             "since": 1790000000000,
             "badge": "review",
+            "color": {
+              "type": "gray"
+            },
             "waits_on": null,
             "doing": {
               "tool": "Bash",

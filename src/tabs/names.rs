@@ -47,7 +47,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::color::{self, Rgb, TabColors, Tint};
+use super::color::{self, TabColors, Tint};
 use super::git::{self, GitPlace};
 use super::label;
 use crate::integrations::github::{self, Repo};
@@ -139,8 +139,6 @@ impl Switches {
 /// What the tab bar shows for one directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Facts {
-    /// Its accent color (the setting not applied).
-    pub color: Rgb,
     /// The tint its key hashes to, which a tab opening there starts from.
     pub tint: Tint,
     /// Its label when the tab has no name of its own.
@@ -382,7 +380,6 @@ impl Names {
     ) -> Facts {
         let name = color::dir_name(dir);
         let tint = color::tint_of(&color::color_key(&name, place));
-        let color = color::tab_color(tint, switches.colors.shade);
         let window = color::window_name(&name, place);
 
         // The issue the branch was started for (`wt --issue`'s
@@ -459,7 +456,6 @@ impl Names {
             _ => label::facts_label(&window, None),
         };
         Facts {
-            color,
             tint,
             label,
             pr,
@@ -878,10 +874,7 @@ mod tests {
         let (facts, asks) = names.facts(&dir, now);
         assert_eq!(facts.label, "app:eng-42-fix-login");
         assert_eq!(facts.pr, None);
-        assert_eq!(
-            facts.color,
-            color::accent_color("app | branch:eng-42-fix-login", color::Shade::Soft)
-        );
+        assert_eq!(facts.tint, color::tint_of("app | branch:eng-42-fix-login"));
         let repo_dir = dir.join(".git");
         assert_eq!(
             asks,

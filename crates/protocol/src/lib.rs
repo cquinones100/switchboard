@@ -9,7 +9,8 @@
 //! tab is in front, which panes are on its screen and where. Nothing here
 //! names a color, a place on the screen or a key, but for a pane's grid
 //! (`grid`) and what is typed to a pane's program (`input`), which are the
-//! program's. Everything else says what it means ("waiting on you"), and each
+//! program's, and the hue a tab is told by (`state::TabColor`), the same in
+//! every frontend. Everything else says what it means ("waiting on you"), and each
 //! frontend picks its look.
 //!
 //! How a connection goes:
@@ -66,7 +67,7 @@ pub use server::ServerMessage;
 /// The protocol's version. Both sides speak exactly the same one, so any
 /// change to a message bumps it and no field needs a default, but for what
 /// says the version itself (`Speaks`).
-pub const VERSION: u32 = 24;
+pub const VERSION: u32 = 25;
 
 /// The first byte of every message's frame.
 pub const TAG: u8 = 4;

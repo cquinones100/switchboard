@@ -51,6 +51,13 @@ extension Look {
     var lit: Color { (theme.isLight ? Color.black : .white).opacity(theme.isLight ? 0.09 : 0.13) }
     var edge: Color { (theme.isLight ? Color.black : .white).opacity(0.12) }
     var quiet: Color { (theme.isLight ? Color.black : .white).opacity(0.55) }
+    /// The button in front among a tab's views, over its color.
+    var segment: Color { shade(0x5B5B61, 0xFFFFFF) }
+
+    /// The header of a tab of that color, under its band.
+    func tint(_ color: Core.TabColor) -> Color {
+        Color(color.rgb).opacity(theme.isLight && !color.isVivid ? 0.4 : 0.2)
+    }
 }
 
 extension Color {

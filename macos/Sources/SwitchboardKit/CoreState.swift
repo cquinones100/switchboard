@@ -142,6 +142,7 @@ extension Core {
         public let claude: ClaudeState
         public let since: Millis?
         public let badge: Badge
+        public let color: TabColor?
         public let waitsOn: String?
         public let doing: Doing?
         public let says: String
@@ -155,6 +156,43 @@ extension Core {
         public let ticket: TicketId?
         public let note: NoteId?
         public let panes: [PaneId]
+    }
+
+    /// The color a tab wears, as the server keeps it.
+    public enum TabColor: Codable, Equatable {
+        case gray
+        case hue(Int, step: Step, shade: Shade)
+
+        public enum Step: String, Codable { case light, deep }
+        public enum Shade: String, Codable { case soft, vivid }
+
+        private enum Name: String, CodingKey { case type, hue, step, shade }
+
+        public init(from decoder: Decoder) throws {
+            let of = try decoder.container(keyedBy: Name.self)
+            switch try of.decode(String.self, forKey: .type) {
+            case "gray": self = .gray
+            case "hue":
+                self = .hue(
+                    try of.decode(Int.self, forKey: .hue), step: try of.decode(Step.self, forKey: .step),
+                    shade: try of.decode(Shade.self, forKey: .shade))
+            default:
+                throw DecodingError.dataCorruptedError(
+                    forKey: .type, in: of, debugDescription: "no such color")
+            }
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var of = encoder.container(keyedBy: Name.self)
+            switch self {
+            case .gray: try of.encode("gray", forKey: .type)
+            case .hue(let hue, let step, let shade):
+                try of.encode("hue", forKey: .type)
+                try of.encode(hue, forKey: .hue)
+                try of.encode(step, forKey: .step)
+                try of.encode(shade, forKey: .shade)
+            }
+        }
     }
 
     public enum ClaudeState: String, Codable { case waiting, done, working, background, idle }

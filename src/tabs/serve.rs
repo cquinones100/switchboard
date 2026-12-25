@@ -72,9 +72,9 @@ pub struct Shown {
     pub untitled: Option<String>,
     /// The ticket its branch is for (`names::Facts::ticket`).
     pub ticket: Option<crate::tickets::Ticket>,
-    /// The color it wears: its project's, or gray with `tab_colors`
-    /// `gray`.
-    pub color: Option<Rgb>,
+    /// The color it wears: its own or its project's, or gray with
+    /// `tab_colors` `gray`.
+    pub wears: Option<color::Wears>,
     /// The repository its directory is in, by its main clone's directory
     /// (`git::main_clone`), for the sidebar's repository filter.
     pub repo_dir: Option<PathBuf>,
@@ -176,10 +176,13 @@ impl Server {
             pr_yours: facts.pr_yours,
             untitled: facts.untitled,
             ticket: facts.ticket,
-            color: Some(match tint {
-                _ if !switches.colors.colored => color::GRAY,
-                Some(tint) => color::tab_color(tint, switches.colors.shade),
-                None => facts.color,
+            wears: Some(if switches.colors.colored {
+                color::Wears::Tint {
+                    tint: tint.unwrap_or(facts.tint),
+                    shade: switches.colors.shade,
+                }
+            } else {
+                color::Wears::Gray
             }),
             repo_dir: Some(
                 place
@@ -634,7 +637,13 @@ impl Server {
     /// The color the tab wears: its project's, or gray with
     /// `tab_colors` `gray`; `None` before its directory is known.
     pub fn tab_color(&self, tab: TabId) -> Option<Rgb> {
-        self.part::<TabNames>().shown.get(&tab)?.color
+        self.tab_wears(tab).map(color::Wears::rgb)
+    }
+
+    /// That color as its hue, step and shade, for a frontend that draws it
+    /// itself.
+    pub fn tab_wears(&self, tab: TabId) -> Option<color::Wears> {
+        self.part::<TabNames>().shown.get(&tab)?.wears
     }
 
     /// The directory the tab's name was worked out from (`@tab_path`).
