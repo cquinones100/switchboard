@@ -283,6 +283,7 @@ impl Sources {
             footer: Vec::new(),
             head: serde_json::Value::Null,
             at: None,
+            answered_at: None,
         };
         Some(self.views.get(name).unwrap_or(&EMPTY))
     }

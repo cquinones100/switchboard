@@ -149,4 +149,7 @@ pub struct ViewData {
     /// When it was last looked up, in milliseconds since the epoch.
     #[serde(default)]
     pub at: Option<i64>,
+    /// When a look last answered: `at`, but kept while looks fail.
+    #[serde(default)]
+    pub answered_at: Option<i64>,
 }

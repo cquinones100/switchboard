@@ -111,6 +111,13 @@ extension Core.Pr {
         return checks.passed > 0 ? ("Checks passed", .passed) : ("In review", .idle)
     }
 
+    /// How its checks stand, idle with none.
+    var checksState: Core.ItemState {
+        if checks.failed > 0 { return .failed }
+        if checks.running > 0 { return .working }
+        return checks.passed > 0 ? .passed : .idle
+    }
+
     /// The facts under its title where it is read whole.
     public var facts: String {
         let names: [Core.PrState: String] = [

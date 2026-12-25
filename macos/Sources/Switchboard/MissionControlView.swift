@@ -1,7 +1,7 @@
 import SwiftUI
 import SwitchboardKit
 
-/// Mission control (boards 249, 250, 254, 256, 258, 259, 265, 266, 268 and 270): the list of views, and the view in
+/// Mission control (boards 249, 250, 254, 255, 256, 258, 259, 265, 266, 268 and 270): the list of views, and the view in
 /// front, or several at once. It says what the mouse does; what is chosen and
 /// what has the keys are the model's.
 struct MissionControlView: View {
@@ -40,6 +40,8 @@ struct MissionControlView: View {
         case rows(Int)
         case views(Double)
         case list(Double)
+        /// The widest what is beside a list that takes the rest may be.
+        case mostBeside(Double)
         case open(URL)
         /// A day of Reminders' month, and a month on or back.
         case day(Date), month(Int)
@@ -141,11 +143,12 @@ struct MissionControlView: View {
                     MissionAutopilotView(control: control, listing: listing, act: act)
                     if let beside {
                         // Never more than the board keeps.
-                        let width = min(control.widths.beside(view), room.size.width / 2)
+                        let width = min(control.besideWidth, room.size.width / 2)
                         Edge(width: width, isAtRight: true) { act(.list($0)) }
                         self.beside(beside, in: listing).frame(width: width)
                     }
                 }
+                .onChange(of: room.size.width / 2, initial: true) { _, now in act(.mostBeside(now)) }
             }
         } else if view == MissionControl.prs {
             prs(listing)
@@ -157,6 +160,8 @@ struct MissionControlView: View {
             SlackView(
                 control: control, listing: listing, reply: control.reading.flatMap(model.read), pictures: model.pictures,
                 act: act)
+        } else if view == MissionControl.tickets {
+            tickets(listing)
         } else {
             GeometryReader { room in
                 // A narrow window leaves the pane beside its part.
@@ -178,7 +183,7 @@ struct MissionControlView: View {
         let control = model.control
         return GeometryReader { room in
             // The board keeps half of the room, however wide the PR was made.
-            let width = min(control.widths.beside(MissionControl.prs), room.size.width / 2)
+            let width = min(control.besideWidth, room.size.width / 2)
             HStack(spacing: 0) {
                 ViewItems(control: control, view: MissionControl.prs, listing: listing, act: act)
                 if case .whole(let reading) = control.isBeside(listing) {
@@ -191,6 +196,7 @@ struct MissionControlView: View {
                     .frame(width: width).id(reading)
                 }
             }
+            .onChange(of: room.size.width / 2, initial: true) { _, now in act(.mostBeside(now)) }
         }
     }
 
@@ -237,9 +243,33 @@ struct MissionControlView: View {
         } else if let inbox = listing.chosen?.inbox {
             InboxTicketPane(
                 inbox: inbox, reply: reply, scroll: control.beside, hasKeys: hasKeys, pictures: pictures, act: act)
+        } else if case .ticket = reading {
+            TicketPane(
+                reply: reply, scroll: control.beside, hasKeys: hasKeys, pictures: pictures, act: act)
         } else {
             ReadingPane(
                 reply: reply, scroll: control.beside, hasKeys: hasKeys, pictures: pictures, act: act)
+        }
+    }
+
+    private func tickets(_ listing: MissionControl.Listing) -> some View {
+        let control = model.control
+        return GeometryReader { room in
+            // The board keeps half of the room, however wide the ticket was made.
+            let most = room.size.width / 2
+            let width = min(control.besideWidth, most)
+            HStack(spacing: 0) {
+                ViewItems(control: control, view: MissionControl.tickets, listing: listing, act: act)
+                if case .whole(let reading) = control.isBeside(listing) {
+                    Edge(width: width, isAtRight: true) { act(.list($0)) }
+                    TicketPane(
+                        reply: model.read(of: reading), scroll: control.beside, hasKeys: control.focus == .beside,
+                        pictures: pictures, act: act
+                    )
+                    .frame(width: width).id(reading)
+                }
+            }
+            .onChange(of: most, initial: true) { _, now in act(.mostBeside(now)) }
         }
     }
 
@@ -313,6 +343,9 @@ struct MissionControlView: View {
                 case MissionControl.calendar where control.calendarDays != nil: ["Event j k", "Day h l"]
                 case MissionControl.slack where control.showsSlack:
                     ["Move j k", "Section, threads, thread h l"] + (control.slackReply == nil ? [] : ["Reply ⇥"])
+                case MissionControl.tickets where control.isAlone:
+                    ["Column h l", "Card j k"]
+                        + (control.reading == nil ? [] : ["Scroll the ticket J K", "Into the ticket ⌃W l"])
                 default: []
                 }
             }
@@ -464,7 +497,7 @@ private struct ViewBar: View {
                 }
             }
             if control.front == MissionControl.calendar, control.calendarDays != nil { DaySwitch(act: act) }
-            if control.canFilter(control.front) { filter }
+            filter
             Button { act(.viewMenu(control.front)) } label: {
                 HStack(spacing: 7) {
                     Image(systemName: "ellipsis")
@@ -515,11 +548,13 @@ private struct ViewItems: View {
     let view: Core.ViewId
     let listing: MissionControl.Listing
     let act: (MissionControlView.Act) -> Void
+    /// Given anew each time it is made, so that how long ago a card says goes on.
+    var now = Date.now
 
     var body: some View {
         let sections = listing.sections
-        let prs = control.prsBoard(of: view, listing)
-        let isBoard = control.isBoard(view) || prs != nil
+        let (prs, tickets) = (control.prsBoard(of: view, listing), control.ticketsBoard(of: view, listing, now: now))
+        let isBoard = control.isBoard(view) || prs != nil || tickets != nil
         GeometryReader { room in
             ScrollViewReader { scroll in
                 ScrollView(isBoard ? [.horizontal, .vertical] : .vertical) {
@@ -540,6 +575,9 @@ private struct ViewItems: View {
                         if let prs {
                             PrsBoardView(
                                 board: prs, chosen: listing.chosen?.id, room: room.size.width - 36, mouse: mouse)
+                        } else if let tickets {
+                            TicketsBoardView(
+                                board: tickets, chosen: listing.chosen?.id, room: room.size.width - 36, mouse: mouse)
                         } else if isBoard {
                             board(sections, in: room.size.width)
                         } else if let landing = control.landing(of: listing, in: view) {
@@ -737,7 +775,7 @@ private struct ItemRow: View {
     }
 }
 
-/// The chosen PR, ticket or plan note, whole.
+/// The chosen PR or plan note, whole.
 private struct ReadingPane: View {
     @Environment(\.look) private var look
     @Environment(\.openURL) private var openURL
@@ -750,7 +788,6 @@ private struct ReadingPane: View {
     private var shown: (title: String, facts: String, text: String?)? {
         switch reply {
         case .pr(let whole): (whole.pr.title, whole.pr.facts, whole.text)
-        case .ticket(let whole): (whole.ticket.title, "\(whole.ticket.id) · \(whole.ticket.line)", whole.text)
         case .note(let whole): (whole.note.title, "", whole.plan.isEmpty ? "Nothing in it yet." : whole.plan)
         default: nil
         }
@@ -794,12 +831,7 @@ private struct ReadingPane: View {
 
     /// Why there is no text yet.
     private var unread: String {
-        let read: Core.Read? =
-            switch reply {
-            case .pr(let whole): whole.pr.read
-            case .ticket(let whole): whole.ticket.read
-            default: nil
-            }
+        let read: Core.Read? = if case .pr(let whole) = reply { whole.pr.read } else { nil }
         if read?.reading == true { return "Reading its description…" }
         return read?.failed ?? "Its description hasn't been read yet."
     }

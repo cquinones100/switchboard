@@ -152,10 +152,100 @@ final class MissionControlTests: XCTestCase {
         press("esc", in: &control)
         XCTAssertNil(control.filter)
         XCTAssertEqual(press("esc", in: &control), .close)
-        XCTAssertFalse(control.canFilter("tickets"), "as in a terminal")
         control.show("tabs")
         press("/", "PR 41", in: &control)
         XCTAssertEqual(control.sections(of: "tabs").flatMap(\.rows).map(\.title), ["note ids"])
+    }
+
+    /// The Tickets view's, of tickets in every column but In review.
+    private func tickets() throws -> MissionControl {
+        let card = { (id: String, column: String, more: String) in
+            self.item(
+                id, "\(id) About \(id)",
+                more: #","ticket":"\#(id)","time":1790000000000,"stands":{"column":"\#(column)","status":"Duplicate"\#(more)}"#)
+        }
+        let board = view(
+            "tickets", under: "Code",
+            groups: [
+                ("Todo", [
+                    card("ABC-1", "todo", #","priority":"urgent","assignee":"Alex""#),
+                    card("ABC-2", "todo", #","pr":"acme/web#41""#),
+                ]),
+                ("In progress", [card("ABC-3", "in_progress", #","tab":1"#)]),
+                ("Done", [card("ABC-4", "done", #","tab":2"#)]),
+                ("Closed", [card("ABC-5", "closed", ""), card("ABC-6", "closed", "")]),
+            ], more: #","read_at":1790000000000"#)
+        var control = MissionControl()
+        control.hold(try parts([board], listed: ["tickets"]))
+        control.show("tickets")
+        return control
+    }
+
+    private func board(_ control: MissionControl) -> TicketsBoard? {
+        control.ticketsBoard(of: "tickets", control.listing(of: "tickets"))
+    }
+
+    func testTheTicketsAreABoardOfCardsByWhereEachStands() throws {
+        var control = try tickets()
+        let later = Date(timeIntervalSince1970: 1_790_000_000 + 3 * 60)
+        let board = try XCTUnwrap(control.ticketsBoard(of: "tickets", control.listing(of: "tickets"), now: later))
+        XCTAssertEqual(board.columns.map(\.place.title), ["Todo", "In Progress", "In Review", "Done"])
+        XCTAssertEqual(board.columns.map { $0.cards.map(\.ticket) }, [["ABC-1", "ABC-2"], ["ABC-3"], [], ["ABC-4"]])
+        let cards = board.columns.flatMap(\.cards)
+        XCTAssertEqual(cards[0].title, "About ABC-1")
+        XCTAssertEqual(cards[0].priority, .urgent)
+        XCTAssertEqual(cards[0].assignee, "Alex")
+        XCTAssertEqual(
+            cards.map(\.foot),
+            [
+                .none, .pr("PR 41", .passed), .tab(number: 1, words: "Working", state: .working),
+                .done("3 minutes"),
+            ])
+        XCTAssertEqual(board.closed.map(\.ticket), ["ABC-5", "ABC-6"])
+        XCTAssertEqual(board.closed[0].foot, .closed("Duplicate", "3 minutes"))
+        XCTAssertEqual(control.line(of: "tickets", now: later), "a line · read 3 minutes ago")
+        control.showSeveral(.init(views: ["tickets", "tabs"], layout: .side))
+        XCTAssertNil(self.board(control), "one of several is a list")
+    }
+
+    func testTheTicketsKeysGoBetweenTheColumnsAndAlongTheOnesClosed() throws {
+        var control = try tickets()
+        let ticket = { (control: MissionControl) in control.chosen(in: "tickets")?.id }
+        XCTAssertEqual(control.reading, .ticket("ABC-1"))
+        press("j", "j", in: &control)
+        XCTAssertEqual(ticket(control), "ABC-3", "past a column's end is the next one's first")
+        XCTAssertFalse(control.canSkipSections, "columns stand side by side")
+        press("k", "l", in: &control)
+        XCTAssertEqual(ticket(control), "ABC-3")
+        press("l", "l", in: &control)
+        XCTAssertEqual(ticket(control), "ABC-5", "past the last column are the ones closed")
+        press("l", in: &control)
+        XCTAssertEqual(ticket(control), "ABC-6")
+        press("h", "h", in: &control)
+        XCTAssertEqual(ticket(control), "ABC-4")
+        let width = control.widths.beside("tickets")
+        XCTAssertNil(control.press(Key(.function(5)), edges: [Key(.function(5)): 5]))
+        XCTAssertEqual(control.widths.beside("tickets"), width - 35, "its edge moves right, off the ticket's room")
+        control.mostBeside = 300
+        XCTAssertNil(control.press(Key(.function(5)), edges: [Key(.function(5)): 1]))
+        XCTAssertEqual(control.widths.beside("tickets"), 293, "from the width it is drawn at")
+        press("/", "abc-2", in: &control)
+        XCTAssertEqual(board(control)?.columns.map(\.cards.count), [1, 0, 0, 0])
+        control = try tickets()
+        press("/", "pr 41", in: &control)
+        XCTAssertEqual(board(control)?.columns.map(\.cards.count), [1, 0, 0, 0], "by the PR its card shows")
+    }
+
+    func testATicketIsItselfWhateverIsOpenOnIt() throws {
+        let itself = { (detail: String, on: String, updated: Int) in
+            let stands = #"{"column":"todo","status":"Todo","updated_at":\#(updated)\#(on)}"#
+            let json =
+                #"{"id":"ABC-1","title":"ABC-1 A","detail":"\#(detail)","state":"idle","search_text":"","ticket":"ABC-1","stands":\#(stands),"offers":[]}"#
+            return TicketItself(try Core.decoder.decode(Core.Item.self, from: Data(json.utf8)))
+        }
+        let bare = try itself("Todo", "", 1)
+        XCTAssertEqual(bare, try itself("Todo · tab 4", #","tab":4"#, 1))
+        XCTAssertNotEqual(bare, try itself("Todo", "", 2))
     }
 
     func testAPrIsReadBesideItsListAndItsPaneTakesTheKeys() throws {

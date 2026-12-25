@@ -26,7 +26,7 @@ struct KeysView: View {
                         table(front)
                         if let row = board.chosen, let key = row.key {
                             // Never more than the table keeps.
-                            let width = min(control.widths.beside(Self.view), Double(room.size.width - 172) / 2.0)
+                            let width = min(control.besideWidth, Double(room.size.width - 172) / 2.0)
                             Edge(width: width, isAtRight: true) { act(.list($0)) }
                             KeyPane(
                                 title: row.title, key: key, rank: board.rank, scroll: control.beside,
@@ -49,6 +49,7 @@ struct KeysView: View {
                     .background(RightClick { act(.viewMenu(Self.view)) })
                 }
             }
+            .onChange(of: Double(room.size.width - 172) / 2.0, initial: true) { _, now in act(.mostBeside(now)) }
         }
     }
 

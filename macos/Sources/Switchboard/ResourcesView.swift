@@ -23,7 +23,7 @@ struct ResourcesView: View {
                 }
                 if let row = listing.chosen, let detail = ResourceDetail(row, reply, in: control) {
                     // Never more than the table keeps.
-                    let width = min(control.widths.beside(MissionControl.resources), room.size.width / 2)
+                    let width = min(control.besideWidth, room.size.width / 2)
                     Edge(width: width, isAtRight: true) { act(.list($0)) }
                     ResourcePane(
                         detail: detail, scroll: control.beside, hasKeys: control.focus == .beside, act: act
@@ -31,6 +31,7 @@ struct ResourcesView: View {
                     .frame(width: width).id(row.id)
                 }
             }
+            .onChange(of: room.size.width / 2, initial: true) { _, now in act(.mostBeside(now)) }
         }
     }
 

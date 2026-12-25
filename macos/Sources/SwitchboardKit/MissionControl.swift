@@ -1,6 +1,6 @@
 import Foundation
 
-/// Mission control as the app draws it (boards 249, 250, 254, 256, 258, 260, 263, 265, 266, 268, 269 and 270), from the core
+/// Mission control as the app draws it (boards 249, 250, 254, 255, 256, 258, 260, 263, 265, 266, 268, 269 and 270), from the core
 /// protocol's views and tabs: what is listed, what is chosen in each view and
 /// what has the keys, and what each key of the guide's table does to them.
 /// What a key asks of the rest of the app comes back as an `Effect`.
@@ -8,16 +8,16 @@ public struct MissionControl: Equatable {
     /// The view the app makes itself, of the tabs.
     public static let tabs: Core.ViewId = "tabs"
     public static let prs: Core.ViewId = "prs"
+    public static let tickets: Core.ViewId = "tickets"
     public static let settings: Core.ViewId = "settings"
     static let notifications: Core.ViewId = "notifications"
     public static let autopilot: Core.ViewId = "autopilot"
     public static let reopen: Core.ViewId = "reopen"
     public static let landing: Core.ViewId = "landing"
     public static let reminders: Core.ViewId = "reminders"
-    private static let tickets: Core.ViewId = "tickets"
     public static let calendar: Core.ViewId = "calendar"
     /// Those whose list takes the room its pane beside leaves.
-    private static let tables: Set<Core.ViewId> = [autopilot, routines, calendar, usage, resources, keys, prs, workMap]
+    private static let tables: Set<Core.ViewId> = [autopilot, routines, tickets, calendar, usage, resources, keys, prs, workMap]
     /// The views whose chosen PR or ticket is read beside them; the CI view
     /// and the Inbox have rows of their own.
     private static let readBeside: Set<Core.ViewId> = [prs, tickets, landing]
@@ -26,7 +26,7 @@ public struct MissionControl: Equatable {
     private static let lists: [Core.ViewId: Double] = [ci: 432, landing: 570, reminders: 560]
     /// The same of the panes beside a table.
     private static let besides: [Core.ViewId: Double] = [
-        calendar: 420, resources: 300, usage: 336, keys: 240, prs: 340, workMap: 298,
+        calendar: 420, resources: 300, usage: 336, keys: 240, prs: 340, tickets: 404, workMap: 298,
     ]
 
     /// The views a terminal draws as columns, whose sections `h` and `l` go
@@ -128,6 +128,8 @@ public struct MissionControl: Equatable {
         public var part: String?
         /// A notification the sidebar no longer shows.
         public var isDimmed = false
+        /// Where a ticket stands.
+        var stands: Core.TicketStands?
         public internal(set) var time: Core.Millis?
         /// The routine it is, which is read beside the list.
         var routine: Core.Routine?
@@ -261,6 +263,10 @@ public struct MissionControl: Equatable {
     public private(set) var isChoosingPane = false
     /// How many rows, or lines, of the list its window shows.
     public var shownRows = 16
+    /// The widest there is room for what is beside a list that takes the rest.
+    public var mostBeside = Double.infinity
+    /// How wide that is drawn, of the width it was given.
+    public var besideWidth: Double { min(widths.beside(front), mostBeside) }
     /// Points: the list of views, and the list beside each pane.
     public private(set) var widths: Widths
     /// What the Resources view's table is sorted by, and its tabs opened to
@@ -356,14 +362,14 @@ public struct MissionControl: Equatable {
     /// The line under a view's title.
     public func line(of view: Core.ViewId, now: Date = .now, clock: DayClock = DayClock()) -> String {
         if view == Self.calendar, let shown = shownDay { return line(of: shown, now: now, clock: clock) }
-        if view == Self.ci || view == Self.prs, let shown = parts.views[view] {
-            let read = shown.readAt.map { "read \(WorkPage.ago($0, .now))" }
-            return [shown.line, read ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
-        }
         if view == Self.reminders, parts.views[view]?.standing.type == .loaded { return remindersLine }
         if view == Self.usage, let usageLine { return usageLine }
         if view == Self.slack, let shown = parts.views[view] { return slackLine(shown, now: .now) }
-        guard view == Self.tabs else { return parts.views[view]?.line ?? "" }
+        guard view == Self.tabs else {
+            guard let shown = parts.views[view] else { return "" }
+            let read = shown.readAt.map { "read \(WorkPage.ago($0, now))" }
+            return [shown.line, read ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        }
         let open = "\(parts.tabs.count) open"
         return switch parts.needy.count {
         case 0: open
@@ -434,9 +440,14 @@ public struct MissionControl: Equatable {
     public var isAlone: Bool { several == nil }
     /// Whether a view shows one of its sections at a time, as a table.
     public func isTable(_ view: Core.ViewId) -> Bool { view == Self.reopen && several == nil }
-    /// Not the tickets, as in a terminal.
-    public func canFilter(_ view: Core.ViewId) -> Bool { view != Self.tickets }
     public func isReadBeside(_ view: Core.ViewId) -> Bool { Self.readBeside.contains(view) }
+
+    /// A view's listing as the Tickets' board, none for another view, for one
+    /// of several and with no ticket to show.
+    public func ticketsBoard(of view: Core.ViewId, _ listing: Listing, now: Date = .now) -> TicketsBoard? {
+        guard view == Self.tickets, isAlone, !listing.sections.isEmpty else { return nil }
+        return TicketsBoard(listing.sections, parts, now: now)
+    }
 
     /// A view's rows under their headings, those the filter finds in the one
     /// in front.
@@ -569,8 +580,9 @@ public struct MissionControl: Equatable {
         }
     }
 
-    /// What the card of a PR says beyond its item's words.
+    /// What a PR's or a ticket's card says beyond its item's words.
     private func wordsOnCard(_ item: Core.Item) -> [String] {
+        if let stands = item.stands { return [stands.assignee, stands.pr?.numbered].compactMap { $0 } }
         guard let board = item.board, let pr = item.pr else { return [] }
         if board.column == .merged {
             return [pr.numbered] + (board.mergedBy.map { [$0.name, $0.you ? "you" : ""] } ?? [])
@@ -600,8 +612,8 @@ public struct MissionControl: Equatable {
             right: pr?.status.words ?? item.option?.value ?? stands.joined(separator: " · "), rightState: pr?.status.state,
             state: item.state, number: nil, target: own,
             beside: beside.map(Beside.whole), part: item.part,
-            isDimmed: item.notice.map { $0.sidebar != .shown } ?? false, time: item.time,
-            routine: item.routine, option: item.option, words: words, board: item.board,
+            isDimmed: item.notice.map { $0.sidebar != .shown } ?? false, stands: item.stands,
+            time: item.time, routine: item.routine, option: item.option, words: words, board: item.board,
             reopens: item.reopens, usual: item.offers.first { Self.reopening.contains($0.action) && $0.allowed })
     }
 
@@ -803,7 +815,7 @@ public struct MissionControl: Equatable {
         show(wanted.view)
         if calendarDay != nil { showDay(nil) }
         (filter, isFiltering) = (nil, false)
-        if let typed = wanted.filter, !typed.isEmpty, canFilter(front) { filter = TypedLine(typed) }
+        if let typed = wanted.filter, !typed.isEmpty { filter = TypedLine(typed) }
         // Whichever of several is in front.
         places[Self.notifications] = nil
         // Today, as each opening of a terminal's mission control has it.
@@ -831,7 +843,7 @@ public struct MissionControl: Equatable {
     /// Goes to a view with its filter typed, mission control staying as it is.
     public mutating func show(_ view: Core.ViewId, filteredBy typed: String) {
         show(view)
-        if canFilter(front) { (filter, isFiltering) = (TypedLine(typed), false) }
+        (filter, isFiltering) = (TypedLine(typed), false)
         settle()
     }
 
@@ -957,7 +969,6 @@ public struct MissionControl: Equatable {
     public mutating func startOver() { (reopenKind, showsMerged) = (nil, false) }
 
     public mutating func startFilter() {
-        guard canFilter(front) else { return }
         searched = column(by: 0)?.title ?? searched
         filter = filter ?? TypedLine()
         (isFiltering, focus, naming) = (true, .list, nil)
@@ -970,7 +981,9 @@ public struct MissionControl: Equatable {
     }
     public mutating func besideFits(last: Int, rows: Int) { beside.fits(last: last, rows: rows) }
     public mutating func resizeViews(to width: Double) { widths.resizeViews(to: width) }
-    public mutating func resizeList(to width: Double) { widths.resizeList(of: front, to: width) }
+    public mutating func resizeList(to width: Double) {
+        widths.resizeList(of: front, to: Self.tables.contains(front) ? min(width, mostBeside) : width)
+    }
 
     private func place(of row: String, in view: Core.ViewId) -> Place {
         let sections = sections(of: view)
@@ -992,7 +1005,7 @@ public struct MissionControl: Equatable {
     private var stops: [Focus] {
         Focus.allCases.filter {
             switch $0 {
-            case .filter: canFilter(front)
+            case .filter: true
             case .beside: hasBeside
             case .categories: showsCategories
             case .sections: showsSlack
@@ -1229,7 +1242,7 @@ public struct MissionControl: Equatable {
             return nil
         }
         if front == Self.calendar, focus != .views { return moveCalendar(by: by) }
-        if focus == .list, moveAlongMerged(by) { return nil }
+        if focus == .list, moveAlongDone(by) { return nil }
         if showsMap, focus == .list {
             crossNode(by)
             return nil
@@ -1254,10 +1267,11 @@ public struct MissionControl: Equatable {
         return nil
     }
 
-    /// The PRs merged this week stand in a row, which `h` and `l` go along,
-    /// `h` from its first to the columns.
-    private mutating func moveAlongMerged(_ by: Int) -> Bool {
-        guard front == Self.prs, isAlone, let now = chosen(in: front), now.board?.column == .merged,
+    /// The PRs merged and the tickets closed this week stand in a row, which
+    /// `h` and `l` go along, `h` from its first to the columns.
+    private mutating func moveAlongDone(_ by: Int) -> Bool {
+        guard [Self.prs, Self.tickets].contains(front), isAlone, let now = chosen(in: front),
+            now.board?.column == .merged || now.stands?.column == .closed,
             let rows = column(by: 0)?.rows, let at = rows.firstIndex(where: { $0.id == now.id }),
             rows.indices.contains(at + by)
         else { return false }
@@ -1355,7 +1369,7 @@ public struct MissionControl: Equatable {
 
     /// Whether the view in front stacks more than one section in its list.
     public var canSkipSections: Bool {
-        let isInColumns = isBoard(front) || (front == Self.prs && isAlone)
+        let isInColumns = isBoard(front) || ([Self.prs, Self.tickets].contains(front) && isAlone)
         return !isInColumns && sections(of: front).count > 1
     }
 
@@ -1393,7 +1407,7 @@ public struct MissionControl: Equatable {
             resizeViews(to: widths.views + by)
         } else if hasBeside {
             let isTable = Self.tables.contains(front)
-            resizeList(to: isTable ? widths.beside(front) - by : widths.list(front) + by)
+            resizeList(to: isTable ? besideWidth - by : widths.list(front) + by)
         }
     }
 }

@@ -27,7 +27,7 @@ struct CalendarView: View {
     var body: some View {
         if let day = control.shownDay {
             GeometryReader { room in
-                let width = min(control.widths.beside(MissionControl.calendar), room.size.width * 0.6)
+                let width = min(control.besideWidth, room.size.width * 0.6)
                 HStack(spacing: 0) {
                     DayView(control: control, day: day, listing: listing, act: act)
                     if let event = day.events.first(where: { $0.item == listing.chosen?.id }) {
@@ -39,6 +39,7 @@ struct CalendarView: View {
                             .frame(width: width).id("\(day.date) \(event.item)")
                     }
                 }
+                .onChange(of: room.size.width * 0.6, initial: true) { _, now in act(.mostBeside(now)) }
             }
         }
     }
