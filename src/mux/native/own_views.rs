@@ -382,6 +382,19 @@ impl Server {
             }
             Some(a @ (Action::TabBack | Action::TabForward | Action::LastTab)) => self.act(id, a),
             Some(a @ (Action::MissionControl | Action::Palette)) => self.act(id, a),
+            // The Reopen view says it reopens the last closed tab from
+            // anywhere; with none to go to, the view stays.
+            Some(a @ Action::ReopenLastTab) => {
+                let shown = |server: &Server| {
+                    let client = server.clients.get(&id);
+                    client.and_then(|c| server.front_tab(c))
+                };
+                let was = shown(self);
+                self.act(id, a);
+                if shown(self) != was && self.close_own_views(id) {
+                    self.leaves_own_view(id);
+                }
+            }
             Some(a) if a == Action::part(NOTIFICATIONS) => {
                 self.part_mut::<crate::usage::Usage>()
                     .count_key(&key.notation());
