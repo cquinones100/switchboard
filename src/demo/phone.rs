@@ -913,6 +913,7 @@ pub fn tabs_held(tabs: &[Tab], now_ms: i64) -> is::Holds {
         let tab = tabs.iter().find(|t| t.pane.0 == pane);
         Beside {
             is_wait_seen: true,
+            color: None,
             directory: tab.and_then(Tab::dir),
             branch: tab.and_then(|t| t.branch.clone()),
             pr: made_up_pr(pane).map(|(facts, _)| pr_id(&facts)),

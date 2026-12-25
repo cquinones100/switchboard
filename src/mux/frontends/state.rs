@@ -22,6 +22,7 @@ use crate::settings::{self, Key};
 use crate::sidebar::TabState;
 use crate::sidebar::model::{self, Rules, Stage, TabModel};
 use crate::sidebar::text::Badge;
+use crate::tabs::color::{Shade, Step, Wears};
 use crate::ui::palette;
 
 /// How often the apps in panes are asked for their commands.
@@ -124,6 +125,23 @@ fn badge_of(badge: Badge) -> is::Badge {
     }
 }
 
+fn color_of(wears: Wears) -> is::TabColor {
+    match wears {
+        Wears::Gray => is::TabColor::Gray,
+        Wears::Tint { tint, shade } => is::TabColor::Hue {
+            hue: u16::try_from(tint.hue).unwrap_or_default(),
+            step: match tint.step {
+                Step::Light => is::ColorStep::Light,
+                Step::Deep => is::ColorStep::Deep,
+            },
+            shade: match shade {
+                Shade::Soft => is::ColorShade::Soft,
+                Shade::Vivid => is::ColorShade::Vivid,
+            },
+        },
+    }
+}
+
 fn claude_of(state: TabState) -> is::ClaudeState {
     match state {
         TabState::Waiting => is::ClaudeState::Waiting,
@@ -185,6 +203,7 @@ fn prompt_of(pane: PaneId, found: &screen::Prompt, before_session: bool) -> is::
 pub(crate) struct Beside {
     /// Whether what its Claude waits on was seen.
     pub is_wait_seen: bool,
+    pub color: Option<is::TabColor>,
     pub directory: Option<String>,
     pub branch: Option<String>,
     pub pr: Option<wire::PrId>,
@@ -233,6 +252,7 @@ fn tab_of(stage: Stage, place: u32, tab: &TabModel, rules: &Rules, beside: Besid
         claude: claude_of(tab.state),
         since: tab.since.map(|s| s * 1000),
         badge: badge_of(model::badge_state(tab, rules)),
+        color: beside.color,
         waits_on: tab.wait.clone(),
         doing: tab.doing.as_ref().map(|d| is::Doing {
             tool: d.tool.clone(),
@@ -333,6 +353,7 @@ impl Server {
         let panes = self.panes_of_tab(audience, tab).into_iter();
         Beside {
             is_wait_seen: agent.is_none_or(|a| a.wait_seen),
+            color: self.tab_wears(tab.id).map(color_of),
             directory: directory.map(|d| d.to_string_lossy().into_owned()),
             branch: self.tab_branch(tab.id),
             pr: pr.map(|pr| wire::PrId(pr.key())),

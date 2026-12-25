@@ -110,6 +110,12 @@
         "claude": "waiting",
         "since": 1790000000000,
         "badge": "waiting",
+        "color": {
+          "type": "hue",
+          "hue": 129,
+          "step": "deep",
+          "shade": "vivid"
+        },
         "waits_on": "Permission to use Bash",
         "doing": null,
         "says": "Waiting on you",

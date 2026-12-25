@@ -5,11 +5,12 @@ import XCTest
 /// The sidebar's list and a tab's menu, from parts as the server sends them.
 final class SidebarTests: XCTestCase {
     private func tab(
-        _ id: Int, _ name: String, in group: String, at place: Int = 0, session: String = "main", panes: [Int]? = nil
+        _ id: Int, _ name: String, in group: String, at place: Int = 0, session: String = "main", panes: [Int]? = nil,
+        color: String = "null"
     ) -> String {
         """
         {"id":\(id),"number":\(id),"name":"\(name)","session":"\(session)","group":"\(group)","place":\(place),
-         "claude":"idle","badge":"idle","says":"","seen":true,"flagged":false,"panes":\(panes ?? [id * 10])}
+         "claude":"idle","badge":"idle","color":\(color),"says":"","seen":true,"flagged":false,"panes":\(panes ?? [id * 10])}
         """
     }
 
@@ -55,6 +56,30 @@ final class SidebarTests: XCTestCase {
         XCTAssertEqual(sidebar.rows.prefix(4), [.group("needs"), .tab(2), .pane(5, of: 2), .pane(6, of: 2)])
         sidebar.hold(try usual(), front: 4)
         XCTAssertEqual(sidebar.rows, [.group("idle"), .tab(4)])
+    }
+
+    func testATabHasTheColorATerminalDrawsItIn() throws {
+        let hue = { (hue: Int, step: String, shade: String) in
+            #"{"type":"hue","hue":\#(hue),"step":"\#(step)","shade":"\#(shade)"}"#
+        }
+        // As src/tabs/color.rs has them in a test of its own.
+        let drawn: [(String, Int, isDark: Bool)] = [
+            (hue(315, "light", "soft"), 0xEBA2C6, false),
+            (hue(129, "deep", "soft"), 0x5FDD84, false),
+            (hue(243, "light", "vivid"), 0x5B48FF, true),
+            (hue(199, "deep", "vivid"), 0x187CB8, true),
+            (hue(64, "light", "vivid"), 0x3EEF23, false),
+            (#"{"type":"gray"}"#, 0x8A8A8A, true),
+        ]
+        var sidebar = Sidebar()
+        for (color, hex, isDark) in drawn {
+            sidebar.hold(try parts([tab(1, "planning", in: "idle", color: color)]), front: 1)
+            let its = try XCTUnwrap(sidebar.sections.first?.tabs.first?.color)
+            XCTAssertEqual(its.rgb, RGB(hex), color)
+            XCTAssertEqual(its.takesDarkWords, !isDark, color)
+        }
+        sidebar.hold(try usual(), front: 1)
+        XCTAssertNil(sidebar.sections.first?.tabs.first?.color)
     }
 
     func testItsKeysMoveGoAndOpenMenus() throws {

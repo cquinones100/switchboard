@@ -1149,7 +1149,7 @@ mod tests {
         let wire = json!({
             "id": id, "number": id, "name": "", "session": "main", "repository": "",
             "group": "idle", "place": 0, "claude": "idle", "since": null,
-            "badge": "idle", "waits_on": null, "doing": null, "says": "",
+            "badge": "idle", "color": null, "waits_on": null, "doing": null, "says": "",
             "last_turn": null, "seen": true, "flagged": false, "reminder": null,
             "directory": "", "branch": null, "pr": null, "ticket": null,
             "note": null, "panes": [id],

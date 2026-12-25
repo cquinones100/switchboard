@@ -23,13 +23,15 @@ struct WindowDrag: NSViewRepresentable {
 }
 
 /// The tab in front, over its panes (board 242): its name, where its work
-/// stands, the views of it, and what can be done to it.
+/// stands, the views of it, and what can be done to it, tinted with its color
+/// under a band of it (board 271).
 struct TabHeader: View {
     static let height = 84.0
     /// The middle of its first row, which the buttons over the sidebar line up
     /// with.
     static let firstRowMiddle = 26.0
     private static let firstRow = 36.0
+    private static let band = 4.0
 
     struct Segment: Identifiable, Equatable {
         let title: String
@@ -53,6 +55,7 @@ struct TabHeader: View {
     @Environment(\.look) private var look
     let name: String
     let place: String
+    let color: Core.TabColor?
     let links: [Link]
     let segments: [Segment]
     let listKey: String
@@ -90,6 +93,11 @@ struct TabHeader: View {
         .padding(.top, Self.firstRowMiddle - Self.firstRow / 2).padding(.leading, 18).padding(.trailing, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(WindowDrag())
+        .background {
+            if let color {
+                look.tint(color).overlay(alignment: .top) { Color(color.rgb).frame(height: Self.band) }
+            }
+        }
         .overlay(alignment: .bottom) { Rectangle().fill(look.edge).frame(height: 1) }
     }
 
@@ -98,15 +106,15 @@ struct TabHeader: View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(name).font(.system(size: 14, weight: .semibold)).foregroundStyle(look.text).help(name)
             HStack(spacing: 4) {
-                Text(place).foregroundStyle(look.quiet).help(place)
+                Text(place).foregroundStyle(look.text.opacity(0.72)).help(place)
                 HStack(spacing: 4) {
                     ForEach(links) { link in
-                        if !(place.isEmpty && link == links.first) { Text("·").foregroundStyle(look.quiet) }
+                        if !(place.isEmpty && link == links.first) { Text("·").foregroundStyle(look.text.opacity(0.72)) }
                         if let url = link.url {
                             Button { openLink(url) } label: { Text(link.words).foregroundStyle(look.ring) }
                                 .buttonStyle(Bare()).focusable(false).help(url.absoluteString)
                         } else {
-                            Text(link.words).foregroundStyle(look.quiet)
+                            Text(link.words).foregroundStyle(look.text.opacity(0.72))
                         }
                     }
                 }
@@ -153,9 +161,13 @@ private struct SegmentRow: View {
                 }
             }
             .lineLimit(1).fixedSize()
-            .foregroundStyle(its.isLit ? look.text : look.quiet)
+            .foregroundStyle(look.text)
             .padding(.horizontal, fit == .roomy ? 8 : fit == .tight ? 3.5 : 2).frame(height: 24)
-            .background(its.isLit ? look.lit : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .background {
+                if its.isLit {
+                    RoundedRectangle(cornerRadius: 6).fill(look.segment).shadow(color: .black.opacity(0.22), radius: 1, y: 1)
+                }
+            }
         }
         .buttonStyle(Bare()).focusable(false).lit().disabled(!its.isOffered)
         .opacity(its.isOffered ? 1 : 0.45)

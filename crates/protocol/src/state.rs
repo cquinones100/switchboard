@@ -143,6 +143,8 @@ pub struct Tab {
     pub claude: ClaudeState,
     pub since: Option<Millis>,
     pub badge: Badge,
+    /// None until its directory is known.
+    pub color: Option<TabColor>,
     /// What it waits on.
     pub waits_on: Option<String>,
     /// The tool call it is on.
@@ -162,6 +164,39 @@ pub struct Tab {
     /// None too where the connection may not see it.
     pub note: Option<NoteId>,
     pub panes: Vec<PaneId>,
+}
+
+/// The color a tab wears, by what the server keeps of it, so it is the same
+/// one in every frontend: soft, a hue's chroma and the floor its channels
+/// start from are 73 and 162 (deep: 126 and 95); vivid, 204 and 35 (deep: 160
+/// and 22), lifted to a luminance of 100.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TabColor {
+    /// Settings give tabs no color.
+    Gray,
+    Hue {
+        /// In degrees, under 360.
+        hue: u16,
+        step: ColorStep,
+        shade: ColorShade,
+    },
+}
+
+/// Deep is darker, for a tab whose hue is close to another's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorStep {
+    Light,
+    Deep,
+}
+
+/// How Settings' `tab_colors` has every hue drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorShade {
+    Soft,
+    Vivid,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

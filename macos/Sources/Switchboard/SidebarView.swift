@@ -39,7 +39,31 @@ extension Core.Badge {
     }
 }
 
-/// The sidebar at the window's left (boards 242 to 245): the session's tabs in
+/// A tab's number filled with the tab's color (board 271), which reads over
+/// any row.
+private struct NumberPill: View {
+    let number: String
+    let color: Core.TabColor
+    let isLit: Bool
+
+    var body: some View {
+        Text(number).font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(color.takesDarkWords ? .black.opacity(0.86) : .white)
+            .padding(.horizontal, 6).frame(minWidth: 30).frame(height: 18)
+            .background(Color(color.rgb), in: Capsule())
+            .overlay {
+                if isLit {
+                    Capsule().inset(by: -1.5).strokeBorder(.white.opacity(0.85), lineWidth: 1.5)
+                } else {
+                    Capsule().strokeBorder(.black.opacity(0.28), lineWidth: 0.5)
+                }
+            }
+            .fixedSize()
+    }
+}
+
+/// The sidebar at the window's left (boards 242 to 245, and 271 for the tabs'
+/// colors): the session's tabs in
 /// their groups, each with its state and the key that goes to it, the panes of
 /// the one in front, the notifications, which stay in view as the tabs scroll,
 /// and the buttons over and under them.
@@ -247,7 +271,12 @@ struct SidebarView: View {
                     if !under.isEmpty { Text(under).font(.system(size: 11)).foregroundStyle(quiet) }
                 }
                 Spacer(minLength: 0)
-                Text(keys.tabs[tab.number] ?? "\(tab.number)").font(.system(size: 11)).foregroundStyle(quiet)
+                let number = keys.tabs[tab.number] ?? "\(tab.number)"
+                if let color = tab.color {
+                    NumberPill(number: number, color: color, isLit: isLit)
+                } else {
+                    Text(number).font(.system(size: 11)).foregroundStyle(quiet)
+                }
             }
             .lineLimit(1).padding(.horizontal, 10).frame(height: 44)
             .background(

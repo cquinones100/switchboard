@@ -910,6 +910,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         return TabHeader(
             name: tab?.name ?? "",
             place: [tab?.repository, tab?.branch].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "),
+            color: tab?.color,
             links: links,
             segments: segments(of: tab),
             listKey: heldKey("toggle-sidebar"),

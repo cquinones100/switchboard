@@ -386,6 +386,22 @@ pub fn tab_color(tint: Tint, shade: Shade) -> Rgb {
     Rgb::new(channel(r + boost), channel(g + boost), channel(b + boost))
 }
 
+/// What a tab wears: its tint as `tab_colors` has it drawn, or the one gray.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wears {
+    Gray,
+    Tint { tint: Tint, shade: Shade },
+}
+
+impl Wears {
+    pub fn rgb(self) -> Rgb {
+        match self {
+            Wears::Gray => GRAY,
+            Wears::Tint { tint, shade } => tab_color(tint, shade),
+        }
+    }
+}
+
 /// The color a key hashes to, as the Claude statusline draws it.
 pub fn statusline_color(key: &str, shade: Shade) -> Rgb {
     line_color(tint_of(key), shade)
@@ -800,6 +816,24 @@ mod tests {
         ("c", "4bef23"),
         ("f", "6eef23"),
     ];
+
+    /// The macOS app draws them itself, and holds itself to the same ones
+    /// (SidebarTests.swift).
+    #[test]
+    fn a_tabs_color_is_the_one_the_macos_app_draws() {
+        for (hue, step, shade, hex) in [
+            (315, Step::Light, Shade::Soft, "eba2c6"),
+            (129, Step::Deep, Shade::Soft, "5fdd84"),
+            (243, Step::Light, Shade::Vivid, "5b48ff"),
+            (199, Step::Deep, Shade::Vivid, "187cb8"),
+            (64, Step::Light, Shade::Vivid, "3eef23"),
+        ] {
+            let tint = Tint::new(hue, step);
+            assert_eq!(tint.step, step, "{hue}° is drawn in that step");
+            assert_eq!(Wears::Tint { tint, shade }.rgb().hex(), hex, "{hue}°");
+        }
+        assert_eq!(Wears::Gray.rgb().hex(), "8a8a8a");
+    }
 
     /// Real directories, read through git's own files, take the keys and
     /// names accent-color.sh gave them, and the colors pinned above.
