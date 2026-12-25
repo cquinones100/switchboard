@@ -582,7 +582,8 @@
                         "choices": {}
                       }
                     ],
-                    "slack": null
+                    "slack": null,
+                    "stands": null
                   }
                 ]
               }
@@ -677,7 +678,8 @@
                       },
                       "mark_failed": "Slack refused it",
                       "thread_at": 1790000000000
-                    }
+                    },
+                    "stands": null
                   }
                 ]
               }
@@ -1008,7 +1010,8 @@
                     },
                     "reopens": null,
                     "offers": [],
-                    "slack": null
+                    "slack": null,
+                    "stands": null
                   }
                 ]
               },
@@ -1059,7 +1062,8 @@
                     },
                     "reopens": null,
                     "offers": [],
-                    "slack": null
+                    "slack": null,
+                    "stands": null
                   }
                 ]
               }
@@ -1170,7 +1174,8 @@
                     "reopens": null,
                     "mapped": null,
                     "offers": [],
-                    "slack": null
+                    "slack": null,
+                    "stands": null
                   }
                 ]
               }
@@ -1234,7 +1239,8 @@
                     "work": null,
                     "reopens": null,
                     "offers": [],
-                    "slack": null
+                    "slack": null,
+                    "stands": null
                   }
                 ]
               },
@@ -1276,7 +1282,8 @@
                     "work": null,
                     "reopens": null,
                     "offers": [],
-                    "slack": null
+                    "slack": null,
+                    "stands": null
                   }
                 ]
               }
@@ -1378,7 +1385,8 @@
                     "reopens": null,
                     "mapped": null,
                     "offers": [],
-                    "slack": null
+                    "slack": null,
+                    "stands": null
                   }
                 ]
               },
@@ -1422,7 +1430,8 @@
                     "reopens": null,
                     "mapped": null,
                     "offers": [],
-                    "slack": null
+                    "slack": null,
+                    "stands": null
                   }
                 ]
               }
@@ -1484,7 +1493,8 @@
                     "reopens": null,
                     "mapped": null,
                     "offers": [],
-                    "slack": null
+                    "slack": null,
+                    "stands": null
                   }
                 ]
               }
@@ -1551,7 +1561,8 @@
                       "merged": false
                     },
                     "offers": [],
-                    "slack": null
+                    "slack": null,
+                    "stands": null
                   }
                 ]
               },
@@ -1594,7 +1605,8 @@
                       "merged": false
                     },
                     "offers": [],
-                    "slack": null
+                    "slack": null,
+                    "stands": null
                   }
                 ]
               }
@@ -1659,7 +1671,8 @@
                     "reopens": null,
                     "mapped": null,
                     "offers": [],
-                    "slack": null
+                    "slack": null,
+                    "stands": null
                   },
                   {
                     "id": "prqueue:/home/sam/web/.git:39",
@@ -1685,7 +1698,8 @@
                     "reopens": null,
                     "mapped": null,
                     "offers": [],
-                    "slack": null
+                    "slack": null,
+                    "stands": null
                   }
                 ]
               }
@@ -1867,17 +1881,100 @@
             "id": "tickets",
             "heading": "System",
             "title": "Tickets",
-            "line": "",
+            "line": "Linear · 1 open",
             "needs_you": 0,
             "state": "idle",
-            "groups": [],
+            "groups": [
+              {
+                "title": "In review",
+                "heading": null,
+                "items": [
+                  {
+                    "id": "ABC-121",
+                    "title": "ABC-121 Webhooks give up after one try",
+                    "detail": "In Review · Urgent · tab 3",
+                    "time": 1790000000000,
+                    "state": "needs_you",
+                    "tab": null,
+                    "pr": null,
+                    "ticket": "ABC-121",
+                    "search_text": "",
+                    "part": null,
+                    "notice": null,
+                    "run": null,
+                    "routine": null,
+                    "stands": {
+                      "column": "in_review",
+                      "status": "In Review",
+                      "priority": "urgent",
+                      "assignee": "Ada",
+                      "tab": 12,
+                      "pr": null,
+                      "updated_at": 1790000000000
+                    },
+                    "offers": [],
+                    "news": null,
+                    "option": null,
+                    "resources": null,
+                    "slot": null,
+                    "work": null,
+                    "key": null,
+                    "board": null,
+                    "reopens": null,
+                    "mapped": null,
+                    "slack": null
+                  }
+                ]
+              },
+              {
+                "title": "Closed",
+                "heading": null,
+                "items": [
+                  {
+                    "id": "ABC-118",
+                    "title": "ABC-118 Log each retry",
+                    "detail": "Duplicate",
+                    "time": 1790000000000,
+                    "state": "idle",
+                    "tab": null,
+                    "pr": null,
+                    "ticket": "ABC-118",
+                    "search_text": "",
+                    "part": null,
+                    "notice": null,
+                    "run": null,
+                    "routine": null,
+                    "stands": {
+                      "column": "closed",
+                      "status": "Duplicate",
+                      "priority": null,
+                      "assignee": null,
+                      "tab": null,
+                      "pr": "acme/web#41",
+                      "updated_at": null
+                    },
+                    "offers": [],
+                    "news": null,
+                    "option": null,
+                    "resources": null,
+                    "slot": null,
+                    "work": null,
+                    "key": null,
+                    "board": null,
+                    "reopens": null,
+                    "mapped": null,
+                    "slack": null
+                  }
+                ]
+              }
+            ],
             "offers": [],
             "standing": {
               "type": "failed",
               "words": "Linear couldn't be reached.",
               "empty": null
             },
-            "read_at": null,
+            "read_at": 1790000000000,
             "holds": null,
             "note": null
           },
@@ -1925,7 +2022,8 @@
                     "work": null,
                     "reopens": null,
                     "offers": [],
-                    "slack": null
+                    "slack": null,
+                    "stands": null
                   },
                   {
                     "id": "setting:diff_beside_share",
@@ -1958,7 +2056,8 @@
                     "work": null,
                     "reopens": null,
                     "offers": [],
-                    "slack": null
+                    "slack": null,
+                    "stands": null
                   }
                 ]
               },
@@ -1997,7 +2096,8 @@
                     "work": null,
                     "reopens": null,
                     "offers": [],
-                    "slack": null
+                    "slack": null,
+                    "stands": null
                   }
                 ]
               },
@@ -2036,7 +2136,8 @@
                     "work": null,
                     "reopens": null,
                     "offers": [],
-                    "slack": null
+                    "slack": null,
+                    "stands": null
                   }
                 ]
               }
@@ -2090,7 +2191,8 @@
                     "work": null,
                     "reopens": null,
                     "offers": [],
-                    "slack": null
+                    "slack": null,
+                    "stands": null
                   }
                 ]
               },
@@ -2167,7 +2269,8 @@
                         }
                       }
                     ],
-                    "slack": null
+                    "slack": null,
+                    "stands": null
                   }
                 ]
               }
@@ -2258,7 +2361,8 @@
                       "has_screen": true
                     },
                     "offers": [],
-                    "slack": null
+                    "slack": null,
+                    "stands": null
                   }
                 ]
               }

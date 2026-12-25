@@ -565,8 +565,9 @@ pub struct View {
     /// What can be done to the view.
     pub offers: Vec<Offer>,
     pub standing: Standing,
-    /// When what it lists was last looked up, for the CI, PRs and Slack views
-    /// while their last look answered. The phone isn't sent it.
+    /// When what it lists was last looked up: for the CI, PRs and Slack views
+    /// while their last look answered, and for the Tickets view when one last
+    /// did. The phone isn't sent it.
     pub read_at: Option<Millis>,
     /// What a view that is more than its items holds.
     pub holds: Option<ViewHolds>,
@@ -650,6 +651,8 @@ pub struct Item {
     pub mapped: Option<MapWork>,
     /// The Slack thread, message or reminder it is, in the Slack view.
     pub slack: Option<SlackRow>,
+    /// Where one of the Tickets view's stands.
+    pub stands: Option<TicketStands>,
     /// What can be done to it. None for one past the first of a long list
     /// (the notifications), whose offers are asked for (`Wanted::Offers`).
     pub offers: Vec<Offer>,
@@ -950,6 +953,44 @@ pub enum Reopened {
     MergedWorktree,
     /// The line over them, which acts on them all.
     MergedWorktrees,
+}
+
+/// Where a ticket of yours stands, and who and what is on it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TicketStands {
+    pub column: TicketColumn,
+    /// Its state in its own service's words ("In Review").
+    pub status: String,
+    /// None for one with no priority.
+    pub priority: Option<TicketPriority>,
+    pub assignee: Option<String>,
+    /// The tab working on it.
+    pub tab: Option<TabId>,
+    /// With no tab on it, the PR whose branch names it.
+    pub pr: Option<PrId>,
+    /// When anything of it last changed in its service.
+    pub updated_at: Option<Millis>,
+}
+
+/// The Tickets view's columns, in order; `Closed` holds the ones canceled
+/// this week.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TicketColumn {
+    Todo,
+    InProgress,
+    InReview,
+    Done,
+    Closed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TicketPriority {
+    Urgent,
+    High,
+    Medium,
+    Low,
 }
 
 /// Whether the sidebar still shows a notification, or why not.

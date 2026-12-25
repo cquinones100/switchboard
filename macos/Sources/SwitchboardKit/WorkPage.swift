@@ -376,7 +376,10 @@ extension WorkPage {
             fields.append(Self.row(id, .name(name), words, url: url))
         }
         if let about {
-            field("priority", "Priority", about.priority, nil)
+            if let priority = about.priority, !priority.isEmpty {
+                fields.append(
+                    Self.row("priority", .name("Priority"), priority, tone: priority == "Urgent" ? .bad : .plain))
+            }
             let assignees = about.assignees
             field("assignee", assignees.count > 1 ? "Assignees" : "Assignee", assignees.joined(separator: ", "), nil)
             field("project", "Project", about.project, nil)

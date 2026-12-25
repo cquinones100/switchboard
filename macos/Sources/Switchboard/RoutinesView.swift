@@ -17,7 +17,7 @@ struct RoutinesView: View {
                 list
                 if let row = listing.chosen, let detail = RoutineDetail(row) {
                     // Never more than the list keeps.
-                    let width = min(control.widths.beside(MissionControl.routines), room.size.width / 2)
+                    let width = min(control.besideWidth, room.size.width / 2)
                     Edge(width: width, isAtRight: true) { act(.list($0)) }
                     RoutinePane(
                         detail: detail, offer: control.offer(["allow-needed", "run-now"], of: row.id),
@@ -29,6 +29,7 @@ struct RoutinesView: View {
                     .frame(width: width).id(row.id)
                 }
             }
+            .onChange(of: room.size.width / 2, initial: true) { _, now in act(.mostBeside(now)) }
         }
     }
 

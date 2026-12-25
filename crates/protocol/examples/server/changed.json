@@ -492,7 +492,8 @@
                     "choices": {}
                   }
                 ],
-                "slack": null
+                "slack": null,
+                "stands": null
               }
             ]
           }

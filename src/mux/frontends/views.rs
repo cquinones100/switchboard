@@ -19,7 +19,7 @@ use super::usage::{line_of, usage_of};
 use super::{Frontends, FrontendsEvent};
 use crate::autopilot::{issues, view as pilot_view};
 use crate::items::{Item, State, Target};
-use crate::mission::board_view::PRS;
+use crate::mission::board_view::{PRS, TICKETS};
 use crate::mission::history;
 use crate::mission::landing_view::{self, told};
 use crate::mission::settings_view;
@@ -34,6 +34,7 @@ use crate::settings::{self, Setting};
 use crate::sidebar::history::Sidebar;
 use crate::sidebar::serve::Notices;
 use crate::sources::prboard;
+use crate::sources::{self, tickets as linear};
 use crate::tabs::prs::TabPr;
 use crate::tickets::{self, Ticket};
 use crate::usage::resources::told as resources;
@@ -274,6 +275,65 @@ fn work_about(audience: Audience, item: &Item) -> Option<is::Work> {
     })
 }
 
+/// Where a ticket of the board's stands, its PR left for `prs_on`.
+fn stands_of(item: &Item) -> Option<is::TicketStands> {
+    let column = match item.group.as_deref()? {
+        "Todo" => is::TicketColumn::Todo,
+        "In progress" => is::TicketColumn::InProgress,
+        "In review" => is::TicketColumn::InReview,
+        "Done" => is::TicketColumn::Done,
+        "Closed" => is::TicketColumn::Closed,
+        _ => return None,
+    };
+    let data = &item.data;
+    let tab = data["tab_id"].as_u64().and_then(|t| u32::try_from(t).ok());
+    Some(is::TicketStands {
+        column,
+        status: data["state"].as_str().unwrap_or_default().into(),
+        priority: match data["priority"].as_u64() {
+            Some(1) => Some(is::TicketPriority::Urgent),
+            Some(2) => Some(is::TicketPriority::High),
+            Some(3) => Some(is::TicketPriority::Medium),
+            Some(4) => Some(is::TicketPriority::Low),
+            _ => None,
+        },
+        assignee: data["assignee"].as_str().map(str::to_string),
+        tab: tab.map(|t| tab_id(TabId(t))),
+        pr: None,
+        updated_at: data["updated_at"].as_i64(),
+    })
+}
+
+/// Gives each ticket no tab is on the PR whose branch names it, one still
+/// open before one merged.
+fn prs_on(view: &mut is::View, prs: &[Item]) {
+    let is_open = |pr: &&&Item| pr.group.as_deref() != Some("Merged");
+    for item in view.groups.iter_mut().flat_map(|g| &mut g.items) {
+        let (Some(stands), Some(ticket)) = (&mut item.stands, &item.ticket) else {
+            continue;
+        };
+        if stands.tab.is_some() {
+            continue;
+        }
+        let its: Vec<&Item> = prs
+            .iter()
+            .filter(|pr| {
+                let branch = pr.data["pr"]["branch"].as_str();
+                branch.is_some_and(|b| linear::names(b, &ticket.0))
+            })
+            .collect();
+        let pr = its.iter().find(is_open).or(its.first());
+        stands.pr = pr.and_then(|pr| pr_about(pr));
+    }
+}
+
+/// The Tickets view's line: the service they are in, and how many are open.
+fn tickets_line(view: &View) -> String {
+    let is_past = |i: &&Item| matches!(i.group.as_deref(), Some("Done" | "Closed"));
+    let past = view.data.items.iter().filter(is_past).count();
+    format!("Linear · {} open", view.data.items.len() - past)
+}
+
 fn standing_of(view: &View) -> is::Standing {
     let words = |text: &Option<String>| text.clone().filter(|t| !t.is_empty());
     if let Some(words) = words(&view.data.setup) {
@@ -290,10 +350,14 @@ fn standing_of(view: &View) -> is::Standing {
     empty.map_or(is::Standing::Loaded, |words| is::Standing::Empty { words })
 }
 
-/// When the CI, the PRs or the Slack view was last read. No other view shows
-/// it, and each look would send one that says it again; a look that failed says
-/// when it failed, not how old what the view kept is.
+/// When the CI, the PRs or the Slack view was last read, or the Tickets view
+/// last answered. No other view shows it, and each look would send one that
+/// says it again; a look of the others' that failed says when it failed, not
+/// how old what the view kept is.
 fn read_at(view: &View, standing: &is::Standing, audience: Audience) -> Option<i64> {
+    if view.id == TICKETS {
+        return view.data.answered_at.filter(|_| audience == Audience::Full);
+    }
     let shows_it = [crate::sources::CI, crate::sources::PRS].contains(&view.key().as_str())
         || view.id == crate::day::slack_view::ID;
     let is_said = shows_it && *standing == is::Standing::Loaded && audience == Audience::Full;
@@ -525,6 +589,7 @@ pub(crate) fn view_of(
         }
         Some(is::ViewHolds::Resources { .. }) if view.loaded => resources::LINE.into(),
         _ if is_usage && !view.loaded => "Loading…".into(),
+        _ if view.id == TICKETS && !view.data.items.is_empty() => tickets_line(view),
         _ => routines_line(view).unwrap_or_else(|| views::line(view)),
     };
     let is_pr_board = view.id == PRS && audience == Audience::Full;
@@ -659,6 +724,7 @@ pub(crate) fn view_of(
                         reopens: reopens::about(item),
                         mapped: None,
                         slack: None,
+                        stands: stands_of(item).filter(|_| view.id == TICKETS),
                         offers: places
                             .next()
                             .map_or_else(Vec::new, |at| item_offers(at, item)),
@@ -804,6 +870,11 @@ impl Server {
         }
         if audience == Audience::Full && view.id == crate::day::slack_view::ID {
             self.slack_rows(view, &mut seen);
+        }
+        if view.id == TICKETS
+            && let Some(board) = self.part::<sources::Sources>().view(sources::PRS)
+        {
+            prs_on(&mut seen, &board.items);
         }
         seen
     }
@@ -1192,6 +1263,72 @@ mod tests {
         };
         let sent = view_of(Audience::Full, &view, None, Vec::new(), &|_, _| Vec::new());
         assert_eq!(sent.groups[0].items[0].work, None);
+    }
+
+    #[test]
+    fn a_ticket_says_where_it_stands_and_who_and_what_is_on_it() {
+        let issue = |id: &str, name: &str, kind: &str| {
+            serde_json::json!({
+                "identifier": id, "title": "A menu", "url": "", "priority": 2,
+                "priorityLabel": "High", "updatedAt": "2026-10-01T00:00:00Z",
+                "state": { "name": name, "type": kind }, "assignee": { "name": "Alex" },
+            })
+        };
+        let tab = sources::TabInfo {
+            id: TabId(7),
+            index: 2,
+            ticket_name: "ABC-1: A menu".into(),
+            ..Default::default()
+        };
+        let issues = [
+            issue("ABC-1", "Todo", "unstarted"),
+            issue("ABC-2", "Ready for Review", "started"),
+            issue("ABC-3", "Duplicate", "canceled"),
+        ];
+        let view = View {
+            id: TICKETS,
+            title: "Tickets".into(),
+            data: crate::items::ViewData {
+                items: linear::board_from(&issues, &[tab]),
+                error: Some("Linear can't be reached".into()),
+                answered_at: Some(5),
+                ..Default::default()
+            },
+            loaded: true,
+        };
+        let mut sent = view_of(Audience::Full, &view, None, Vec::new(), &|_, _| Vec::new());
+        assert_eq!(sent.read_at, Some(5), "kept while a look fails");
+        assert_eq!(sent.line, "Linear · 2 open");
+        let with_branch = |number, column, branch: &str| {
+            let mut pr = board_pr(number, column, "", "");
+            pr.data["pr"]["branch"] = branch.into();
+            pr
+        };
+        let prs = [
+            with_branch(41, "Merged", "alex/abc-2-first"),
+            with_branch(42, "In review", "alex/abc-2-a-menu"),
+            with_branch(43, "In review", "abc-1-a-menu"),
+        ];
+        prs_on(&mut sent, &prs);
+        let items = sent.groups.into_iter().flat_map(|g| g.items);
+        let stands: Vec<_> = items.map(|i| i.stands.unwrap()).collect();
+        assert_eq!(
+            stands[0],
+            is::TicketStands {
+                column: is::TicketColumn::Todo,
+                status: "Todo".into(),
+                priority: Some(is::TicketPriority::High),
+                assignee: Some("Alex".into()),
+                tab: Some(wire::TabId(7)),
+                pr: None,
+                updated_at: stands[0].updated_at,
+            }
+        );
+        assert!(stands[0].updated_at.is_some());
+        assert_eq!(stands[1].column, is::TicketColumn::InReview);
+        assert_eq!(stands[1].pr, Some(wire::PrId("acme/web#42".into())));
+        assert_eq!(stands[2].column, is::TicketColumn::Closed);
+        assert_eq!(stands[2].status, "Duplicate");
     }
 
     #[test]

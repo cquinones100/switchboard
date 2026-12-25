@@ -13,7 +13,7 @@ struct UsageView: View {
     var body: some View {
         GeometryReader { room in
             // Never more than the charts keep.
-            let width = min(control.widths.beside(MissionControl.usage), room.size.width / 2)
+            let width = min(control.besideWidth, room.size.width / 2)
             HStack(spacing: 0) {
                 ScrollViewReader { scroll in
                     ScrollView {
@@ -43,6 +43,7 @@ struct UsageView: View {
                     .frame(width: width)
                     .background(RightClick { act(.viewMenu(MissionControl.usage)) })
             }
+            .onChange(of: room.size.width / 2, initial: true) { _, now in act(.mostBeside(now)) }
         }
     }
 

@@ -24,6 +24,7 @@ pub fn answered(view: &mut ViewData) {
     view.setup = None;
     view.error = None;
     view.at = Some(util::now_ms());
+    view.answered_at = view.at;
 }
 
 /// A view with nothing to look at until the tabs are in a GitHub repository.
@@ -79,7 +80,10 @@ mod tests {
             "Couldn't reach GitHub: connection refused",
         )
         .into();
+        answered(&mut view);
+        view.answered_at = Some(5);
         failed(&mut view, &down, "your pull requests");
+        assert_eq!(view.answered_at, Some(5), "what it kept was read then");
         assert_eq!(view.items.len(), 1, "the items are kept");
         assert_eq!(
             view.error.as_deref(),
@@ -91,7 +95,7 @@ mod tests {
             ServiceError::new(ErrorKind::NoCredentials, "Linear", "No Linear API key").into();
         failed(&mut view, &none, "your tickets");
         assert_eq!(view.setup.as_deref(), Some(LINEAR));
-        assert_eq!(view.error, None);
+        assert_eq!((view.error.as_deref(), view.answered_at), (None, Some(5)));
         answered(&mut view);
         assert_eq!((view.setup.as_deref(), view.error.as_deref()), (None, None));
         no_repos(&mut view);

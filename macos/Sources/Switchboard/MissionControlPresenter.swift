@@ -41,8 +41,20 @@ final class MissionControlModel: ObservableObject {
     func read(of target: Core.Wanted) -> Core.Reply? { whole?.of == target ? whole?.reply : nil }
 }
 
+extension Core.Reply {
+    /// Whether what was asked for may not be what it now is: its read failed,
+    /// hadn't ended, or came too soon after the last, which leaves it no time.
+    /// So may one read before the comment its notification is about.
+    fileprivate func isOwed(_ notification: MissionControl.InboxRow?) -> Bool {
+        if case .refused = self { return true }
+        guard case .ticket(let whole) = self else { return false }
+        let read = whole.ticket.read
+        return read.reading || read.at == nil || whole.isBehind(notification)
+    }
+}
+
 /// Mission control over the whole of the workspace's window, drawn from the
-/// core protocol's views (boards 249, 250 and 254): the server says which view to
+/// core protocol's views (boards 249, 250, 254 and 255): the server says which view to
 /// open it on, and is told the one in front, a place of the workspace's to
 /// come back to. Its keys are its own (`MissionControl.press`), but for the
 /// workspace's `M-` ones, which go to the server, as every key does while one
@@ -90,6 +102,9 @@ final class MissionControlPresenter {
         let new: String?
         let pr: Core.Pr?
         let ticket: Core.Ticket?
+        /// How the Tickets view has it, without what is open on it here.
+        let itself: TicketItself?
+        /// A failed check's.
         let view: Core.View?
         let slack: Core.SlackRow?
         /// What a Slack thread's own work is found in: each tab's ticket, and
@@ -109,8 +124,8 @@ final class MissionControlPresenter {
     private var linked: Core.Wanted?
     private var menuPlace: NSPoint?
     private var watch: Any?
-    /// Asks again for a ticket whose last read failed, or was from before the
-    /// comment that is new.
+    /// Asks again for a ticket whose last read failed or hadn't ended, or was
+    /// from before the comment that is new.
     private var askingAgain: DispatchWorkItem?
     /// The server reads a ticket again once a minute at most.
     private static let again: TimeInterval = 61
@@ -285,16 +300,24 @@ final class MissionControlPresenter {
         // A routine or a tab's use is in its item, with nothing more to ask for.
         if case .offers = target { return asked = nil }
         let (parts, notification) = (model.control.parts, model.control.notification)
-        var (pr, ticket, view): (Core.Pr?, Core.Ticket?, Core.View?)
+        var (pr, ticket, itself, view): (Core.Pr?, Core.Ticket?, TicketItself?, Core.View?)
         if case .pr(let id) = target { pr = parts.prs[id] }
-        if case .ticket(let id) = target { (ticket, view) = (parts.tickets[id], parts.views[model.control.front]) }
+        if case .ticket(let id) = target {
+            (ticket, view) = (parts.tickets[id], parts.views[model.control.front])
+            // The Tickets view says when each last changed, so another's
+            // change is no reason to read it again.
+            if model.control.front == MissionControl.tickets {
+                let item = view?.groups.flatMap(\.items).first { $0.ticket == id }
+                (itself, view) = (item.map(TicketItself.init), nil)
+            }
+        }
         switch target {
         case .checkLog, .process, .note: view = parts.views[model.control.front]
         default: break
         }
         let isSlack = if case .slackThread = target { true } else { false }
         let now = Asked(
-            target: target, new: notification?.news.comment, pr: pr, ticket: ticket, view: view,
+            target: target, new: notification?.news.comment, pr: pr, ticket: ticket, itself: itself, view: view,
             slack: isSlack ? model.control.chosen(in: MissionControl.slack)?.slack : nil,
             tabs: isSlack ? parts.tabs.mapValues { "\($0.ticket.map { "\($0)" } ?? "") \($0.name)" } : [:],
             work: isSlack ? ["tickets", "calendar"].compactMap { parts.views[$0] } : [], connection: outside.actions.connections)
@@ -306,7 +329,7 @@ final class MissionControlPresenter {
             model.whole = MissionControlModel.Whole(of: target, reply: reply)
             askPictures()
             addLinks()
-            if case .ticket(let whole) = reply, whole.isBehind(notification) { askAgain() }
+            if case .ticket = target, reply.isOwed(notification) { askAgain() }
         }
     }
 
@@ -575,6 +598,7 @@ final class MissionControlPresenter {
         case .rows(let count): change { $0.shownRows = count }
         case .views(let width): change { $0.resizeViews(to: width) }
         case .list(let width): change { $0.resizeList(to: width) }
+        case .mostBeside(let width): change { $0.mostBeside = width }
         case .open(let url): outside.openLink(url)
         case .blocker(let row, let at):
             change { $0.press(row, in: MissionControl.autopilot) }

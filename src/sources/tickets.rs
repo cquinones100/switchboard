@@ -29,10 +29,10 @@ pub const DONE_DAYS: i64 = 7;
 const QUERY: &str = "query($since: DateTimeOrDuration!) {
   viewer {
     assignedIssues(first: 100, orderBy: updatedAt, filter: { or: [{ state: { type: { in: [\"unstarted\", \"started\"] } } }, { completedAt: { gte: $since } }] }) {
-      nodes { identifier title description url priority priorityLabel estimate updatedAt completedAt canceledAt state { name type } project { name } }
+      nodes { identifier title description url priority priorityLabel estimate updatedAt completedAt canceledAt state { name type } project { name } assignee { name } }
     }
     canceled: assignedIssues(first: 50, orderBy: updatedAt, filter: { canceledAt: { gte: $since } }) {
-      nodes { identifier title description url priority priorityLabel estimate updatedAt completedAt canceledAt state { name type } project { name } }
+      nodes { identifier title description url priority priorityLabel estimate updatedAt completedAt canceledAt state { name type } project { name } assignee { name } }
     }
   }
 }";
@@ -48,11 +48,16 @@ fn column_of(issue: &Value) -> &'static str {
     }
 }
 
-// Whether a tab's name has the ticket, as tab-label.sh gives it, and not
-// one whose number only starts the same (AB-3 isn't AB-30).
-fn names(tab_name: &str, identifier: &str) -> bool {
-    let pattern = format!("(?i)(^|[^a-z0-9]){}([^0-9]|$)", regex::escape(identifier));
-    Regex::new(&pattern).is_ok_and(|re| re.is_match(tab_name))
+/// Whether a tab's name or a branch has the ticket, and not one whose number
+/// only starts the same (AB-3 isn't AB-30).
+pub fn names(name: &str, identifier: &str) -> bool {
+    let (name, identifier) = (name.to_ascii_lowercase(), identifier.to_ascii_lowercase());
+    name.match_indices(&identifier).any(|(at, _)| {
+        let before = name[..at].chars().next_back();
+        let after = name[at + identifier.len()..].chars().next();
+        !before.is_some_and(|c| c.is_ascii_alphanumeric())
+            && !after.is_some_and(|c| c.is_ascii_digit())
+    })
 }
 
 /// A board card: the ticket and its title, then its state, priority and
@@ -75,6 +80,7 @@ pub fn item_of(issue: &Value, tabs: &[TabInfo]) -> Option<Item> {
     .into_iter()
     .filter(|m| !m.is_empty())
     .collect();
+    let assignee = issue.pointer("/assignee/name");
     let kind = text(issue, "/state/type");
     let done = kind == "completed" || kind == "canceled";
     let url = text(issue, "/url");
@@ -102,7 +108,10 @@ pub fn item_of(issue: &Value, tabs: &[TabInfo]) -> Option<Item> {
         "project": text(issue, "/project/name"),
         "estimate": issue.get("estimate").and_then(Value::as_f64),
         "description": text(issue, "/description"),
+        "assignee": assignee,
         "tab": tab.map(|t| t.index),
+        "tab_id": tab.map(|t| t.id.0),
+        "updated_at": ms_of(issue.get("updatedAt").and_then(Value::as_str)),
     }));
     item.time = ms_of(
         issue
@@ -209,6 +218,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_name_has_a_ticket_only_whole() {
+        assert!(names("alex/ab-3-fix-login", "AB-3"));
+        assert!(names("AB-3: Fix it", "AB-3"));
+        assert!(names("ab-30 then ab-3", "AB-3"));
+        assert!(!names("ab-30-fix", "AB-3"));
+        assert!(!names("cab-3-fix", "AB-3"));
+    }
+
+    #[test]
     fn canceled_tickets_come_apart_from_the_open_ones() {
         let data = json!({ "viewer": {
             "assignedIssues": { "nodes": [{ "identifier": "AB-1" }] },
@@ -300,6 +318,7 @@ mod tests {
         );
         assert_eq!(items[0].state, State::Attention, "urgent needs you");
         assert_eq!(items[2].detail, "In Progress · tab 4");
+        assert_eq!(items[2].data["tab_id"], 4);
         assert_eq!(items[1].detail, "Todo · Medium");
         assert_eq!(items[4].state, State::Idle);
     }
@@ -311,6 +330,7 @@ mod tests {
         let mut todo = issue("AB-1", 2, "Todo", "unstarted", "2026-10-01T00:00:00Z");
         todo["description"] = json!("## Steps\nOpen the menu.");
         todo["estimate"] = json!(2);
+        todo["assignee"] = json!({ "name": "Alex" });
         let issues = [canceled, todo];
         let items = board_from(&issues, &[]);
         let groups: Vec<_> = items.iter().map(|i| i.group.clone().unwrap()).collect();
@@ -318,6 +338,8 @@ mod tests {
         assert_eq!(items[0].data["description"], "## Steps\nOpen the menu.");
         assert_eq!(items[0].data["estimate"], 2.0);
         assert_eq!(items[0].data["title"], "Work on AB-1");
+        assert_eq!(items[0].data["assignee"], "Alex");
+        assert_eq!(items[1].data["assignee"], Value::Null);
         assert_eq!(items[1].state, State::Idle);
         assert_eq!(items[1].time, ms_of(Some("2026-10-05T00:00:00Z")));
     }

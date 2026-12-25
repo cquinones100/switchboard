@@ -82,7 +82,6 @@ final class InboxRowsTests: XCTestCase {
         XCTAssertEqual(control.beside.top, 1)
         XCTAssertEqual(press("Enter", &control), .itemMenu)
         XCTAssertEqual(press("m", &control), .viewMenu)
-        XCTAssertTrue(control.canFilter("inbox"))
         _ = press("/", &control)
         for letter in ["p", "r", "i"] { _ = press(letter, &control) }
         XCTAssertTrue(control.isFiltering)

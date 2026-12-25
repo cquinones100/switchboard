@@ -488,6 +488,8 @@ extension Core {
         public let mapped: MapWork?
         /// The thread, message or reminder it is, in the Slack view.
         public let slack: SlackRow?
+        /// Where one of the Tickets view's stands.
+        public let stands: TicketStands?
         public let offers: [Offer]
     }
 
@@ -890,6 +892,29 @@ extension Core {
     }
 
     public enum RoutineOutcome: String, Codable { case ran, late, skipped, failed }
+
+    /// Where a ticket of yours stands, and who and what is on it.
+    public struct TicketStands: Codable, Equatable {
+        public let column: TicketColumn
+        /// Its state in its own service's words ("In Review").
+        public let status: String
+        public let priority: TicketPriority?
+        public let assignee: String?
+        /// The tab working on it.
+        public let tab: TabId?
+        /// With no tab on it, the PR whose branch names it.
+        public let pr: PrId?
+        /// When anything of it last changed in its service.
+        public let updatedAt: Millis?
+    }
+
+    public enum TicketColumn: String, Codable {
+        case todo, done, closed
+        case inProgress = "in_progress"
+        case inReview = "in_review"
+    }
+
+    public enum TicketPriority: String, Codable { case urgent, high, medium, low }
 
     public struct Notice: Codable, Equatable {
         public enum InSidebar: String, Codable { case shown, dismissed, read, older }

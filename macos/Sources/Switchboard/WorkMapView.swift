@@ -17,7 +17,7 @@ struct WorkMapView: View {
                     camera: control.camera, isFiltered: control.filter != nil, act: act)
                 if let row = listing.chosen, let facts = control.facts(of: row) {
                     // Never more than the map keeps.
-                    let width = min(control.widths.beside(MissionControl.workMap), room.size.width / 2)
+                    let width = min(control.besideWidth, room.size.width / 2)
                     Edge(width: width, isAtRight: true) { act(.list($0)) }
                     WorkPane(
                         facts: facts, scroll: control.beside, hasKeys: control.focus == .beside, act: act
@@ -25,6 +25,7 @@ struct WorkMapView: View {
                     .frame(width: width).id(row.id)
                 }
             }
+            .onChange(of: room.size.width / 2, initial: true) { _, now in act(.mostBeside(now)) }
         }
     }
 

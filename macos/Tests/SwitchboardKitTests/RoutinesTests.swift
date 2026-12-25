@@ -118,7 +118,6 @@ final class RoutinesTests: XCTestCase {
         var control = try control()
         control.choose("check", in: "routines")
         XCTAssertEqual(control.reading, .offers(on: .item(view: "routines", item: "check")))
-        XCTAssertTrue(control.canFilter("routines"))
         let row = try XCTUnwrap(control.chosen(in: "routines"))
         let detail = try XCTUnwrap(RoutineDetail(row, now: now, in: calendar))
         XCTAssertEqual(detail.about, "Mondays at 10:00 · ~/code/web")
