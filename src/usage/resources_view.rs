@@ -1092,6 +1092,7 @@ mod tests {
                 pid: 700,
                 ppid: 1,
                 name: "zsh".into(),
+                command: String::new(),
                 cpu: 0.0,
                 memory: 1 << 20,
             },
@@ -1099,6 +1100,7 @@ mod tests {
                 pid: 300,
                 ppid: 1,
                 name: "zsh".into(),
+                command: String::new(),
                 cpu: 0.0,
                 memory: 1 << 20,
             },
@@ -1196,6 +1198,7 @@ mod tests {
             pid,
             ppid,
             name: name.into(),
+            command: String::new(),
             cpu,
             memory,
         };
@@ -1224,7 +1227,11 @@ mod tests {
         ];
         let mut history = History::default();
         let now = std::time::Instant::now();
-        history.add(now, &resources::tab_usage(&tabs, &list), Some(38.0));
+        history.add(
+            now,
+            &resources::tab_usage(&tabs, &list),
+            Some((38.0, 21 << 30)),
+        );
         let top = Top {
             cpu: Some(38.0),
             cores: 10,

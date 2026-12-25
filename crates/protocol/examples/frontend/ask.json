@@ -80,5 +80,13 @@
       "item": "https://github.com/acme/web/pull/41",
       "check": "test (ubuntu)\thttps://github.com/acme/web/actions/runs/5/job/77"
     }
+  },
+  {
+    "type": "ask",
+    "request": 11,
+    "wanted": {
+      "type": "process",
+      "pid": 48213
+    }
   }
 ]

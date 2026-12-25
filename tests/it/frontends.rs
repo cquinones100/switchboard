@@ -1086,6 +1086,60 @@ fn a_landing_pr_of_no_tab_is_among_the_apps_prs_and_its_view_holds_its_train() {
 }
 
 #[test]
+fn the_apps_resources_have_a_tabs_processes_and_more_of_one_asked_for() {
+    let server = started();
+    server.ok(&["send-keys", "sleep 4321", "Enter"]);
+    wait_until(&server, "the process", || {
+        let shell = server.list()["sessions"][0]["tabs"][0]["panes"][0]["pid"].as_u64();
+        let started = shell.map(|pid| switchboard::mux::procinfo::children_of(pid as u32));
+        started.is_some_and(|pids| !pids.is_empty())
+    });
+    let mut frontend = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
+    let of_views = |views: &[View]| {
+        let view = views.iter().find(|v| v.id.0 == "resources")?;
+        let mut told = view.groups.iter().flat_map(|g| &g.items);
+        let uses = told.find_map(|item| item.resources.clone())?;
+        let has_computer = matches!(
+            &view.holds,
+            Some(ViewHolds::Resources { computer: Some(c), .. }) if c.cores > 0
+        );
+        let mut processes = uses.processes.into_iter();
+        let its = processes.find(|p| p.command == "sleep 4321")?;
+        has_computer.then_some(its)
+    };
+    let process = frontend.wait("the tab's process", |m| match m {
+        ServerMessage::State { parts, .. } => parts.iter().find_map(|part| match part {
+            Holds::Views { views } => of_views(views),
+            _ => None,
+        }),
+        ServerMessage::Changed { to, .. } => match &**to {
+            Change::Whole {
+                part: Holds::Views { views },
+            } => of_views(views),
+            Change::View { view } => of_views(std::slice::from_ref(view)),
+            _ => None,
+        },
+        _ => None,
+    });
+    let Reply::Process { process: more } = frontend.ask(Wanted::Process { pid: process.pid })
+    else {
+        panic!("more of the process");
+    };
+    assert!(more.started.is_some() && more.directory.is_some());
+    assert!(more.parent.is_some());
+    assert!(!more.history.cpu.is_empty());
+
+    // One under no tab isn't told, nor any to the phone.
+    let own = frontend.ask(Wanted::Process {
+        pid: std::process::id(),
+    });
+    assert!(matches!(own, Reply::Refused { .. }), "{own:?}");
+    let mut phone = TestFrontend::connect(&server, Frontend::Phone, &[]);
+    let told = phone.ask(Wanted::Process { pid: process.pid });
+    assert!(matches!(told, Reply::Refused { .. }), "{told:?}");
+}
+
+#[test]
 fn a_setting_takes_no_folder_that_isnt_there() {
     let server = started();
     let mut frontend = TestFrontend::connect(&server, Frontend::Mac, &[]);

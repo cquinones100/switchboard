@@ -30,6 +30,7 @@ use crate::sidebar::history::Sidebar;
 use crate::sidebar::serve::Notices;
 use crate::tabs::prs::TabPr;
 use crate::tickets::Ticket;
+use crate::usage::resources::told as resources;
 use crate::usage::serve::ViewKind;
 
 /// How often the views nobody may have open are read for a frontend.
@@ -413,11 +414,13 @@ pub(crate) fn view_of(
     item_offers: &dyn Fn(usize, &Item) -> Vec<Offer>,
 ) -> is::View {
     let is_usage = view.id == crate::usage::usage_view::ID;
+    let is_resources = view.id == crate::usage::resources_view::ID;
     let mut line = match &holds {
         Some(is::ViewHolds::Usage(usage)) => line_of(usage),
         Some(is::ViewHolds::Landing { repositories }) if audience == Audience::Full => {
             told::line(repositories).unwrap_or_else(|| views::line(view))
         }
+        Some(is::ViewHolds::Resources { .. }) if view.loaded => resources::LINE.into(),
         _ if is_usage && !view.loaded => "Loading…".into(),
         _ => routines_line(view).unwrap_or_else(|| views::line(view)),
     };
@@ -511,6 +514,8 @@ pub(crate) fn view_of(
                         routine: routine_of(view.id, item),
                         news: None,
                         option: option_of(view.id, item),
+                        resources: is_resources.then(|| resources::tab(item)).flatten(),
+                        slot: is_resources.then(|| resources::slot(item)).flatten(),
                         offers: places
                             .next()
                             .map_or_else(Vec::new, |at| item_offers(at, item)),
@@ -583,6 +588,8 @@ impl Server {
             Some(is::ViewHolds::Landing {
                 repositories: told::repositories(&view.data.items, now),
             })
+        } else if view.id == crate::usage::resources_view::ID {
+            Some(resources::holds(&view.data.head))
         } else {
             None
         };

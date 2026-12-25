@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use crate::action::{Action, Job, Offer, Outcome, Question};
 use crate::grid::{GridChange, Row};
 use crate::state::{
-    CheckLog, Group, Holds, Note, Notification, Pane, PartKind, Pr, Prompt, Said, Setting, Tab,
-    Ticket, View, WholeNote, WholePr, WholeTicket,
+    CheckLog, Group, Holds, Note, Notification, Pane, PartKind, Pr, ProcessDetail, Prompt, Said,
+    Setting, Tab, Ticket, View, WholeNote, WholePr, WholeTicket,
 };
 use crate::{
     JobId, NoteId, NotificationId, PaneId, PictureId, PrId, PromptId, QuestionId, RequestId, TabId,
@@ -164,7 +164,7 @@ pub enum Change {
 }
 
 /// What was asked for.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Reply {
     History {
@@ -200,6 +200,9 @@ pub enum Reply {
     },
     CheckLog {
         log: CheckLog,
+    },
+    Process {
+        process: ProcessDetail,
     },
     Offers {
         offers: Vec<Offer>,

@@ -536,6 +536,8 @@
                     "routine": null,
                     "news": null,
                     "option": null,
+                    "resources": null,
+                    "slot": null,
                     "offers": [
                       {
                         "action": "open",
@@ -613,6 +615,8 @@
                     "routine": null,
                     "news": null,
                     "option": null,
+                    "resources": null,
+                    "slot": null,
                     "offers": []
                   }
                 ]
@@ -874,6 +878,8 @@
                     },
                     "news": null,
                     "option": null,
+                    "resources": null,
+                    "slot": null,
                     "run": null,
                     "offers": []
                   }
@@ -962,6 +968,8 @@
                     "routine": null,
                     "news": null,
                     "option": null,
+                    "resources": null,
+                    "slot": null,
                     "offers": []
                   }
                 ]
@@ -998,6 +1006,8 @@
                     "routine": null,
                     "news": null,
                     "option": null,
+                    "resources": null,
+                    "slot": null,
                     "offers": []
                   }
                 ]
@@ -1051,6 +1061,8 @@
                       }
                     },
                     "option": null,
+                    "resources": null,
+                    "slot": null,
                     "offers": []
                   }
                 ]
@@ -1091,6 +1103,8 @@
                     "routine": null,
                     "news": null,
                     "option": null,
+                    "resources": null,
+                    "slot": null,
                     "offers": []
                   },
                   {
@@ -1109,6 +1123,8 @@
                     "routine": null,
                     "news": null,
                     "option": null,
+                    "resources": null,
+                    "slot": null,
                     "offers": []
                   }
                 ]
@@ -1337,6 +1353,8 @@
                       "file": null
                     },
                     "news": null,
+                    "resources": null,
+                    "slot": null,
                     "offers": []
                   },
                   {
@@ -1362,6 +1380,8 @@
                       "file": null
                     },
                     "news": null,
+                    "resources": null,
+                    "slot": null,
                     "offers": []
                   }
                 ]
@@ -1393,6 +1413,8 @@
                       "file": "browser.json"
                     },
                     "news": null,
+                    "resources": null,
+                    "slot": null,
                     "offers": []
                   }
                 ]
@@ -1424,6 +1446,8 @@
                       "file": "keys.json"
                     },
                     "news": null,
+                    "resources": null,
+                    "slot": null,
                     "offers": []
                   }
                 ]
@@ -1435,6 +1459,156 @@
             },
             "read_at": null,
             "holds": null
+          },
+          {
+            "id": "resources",
+            "heading": "System",
+            "title": "Resources",
+            "line": "Read every 3 seconds while in front",
+            "needs_you": 1,
+            "state": "idle",
+            "groups": [
+              {
+                "title": "Builds",
+                "heading": null,
+                "items": [
+                  {
+                    "id": "slot:48300",
+                    "title": "5 benchmark harness",
+                    "detail": "cargo bench",
+                    "time": null,
+                    "state": "idle",
+                    "tab": 5,
+                    "pr": null,
+                    "ticket": null,
+                    "search_text": "",
+                    "part": null,
+                    "notice": null,
+                    "run": null,
+                    "routine": null,
+                    "news": null,
+                    "option": null,
+                    "resources": null,
+                    "slot": {
+                      "tab": 5,
+                      "command": "cargo bench",
+                      "place": null,
+                      "since": 1790000000000
+                    },
+                    "offers": []
+                  }
+                ]
+              },
+              {
+                "title": "",
+                "heading": null,
+                "items": [
+                  {
+                    "id": "3",
+                    "title": "3 M-d uncommitted",
+                    "detail": "node 1.8 GB, claude 610 MB",
+                    "time": null,
+                    "state": "needs_you",
+                    "tab": 3,
+                    "pr": null,
+                    "ticket": null,
+                    "search_text": "",
+                    "part": null,
+                    "notice": null,
+                    "run": null,
+                    "routine": null,
+                    "news": null,
+                    "option": null,
+                    "resources": {
+                      "tab": 3,
+                      "cpu": 142.5,
+                      "memory": 3328599654,
+                      "cpu_heavy": true,
+                      "memory_heavy": false,
+                      "processes": [
+                        {
+                          "pid": 48213,
+                          "name": "node",
+                          "command": "node --test test/diff",
+                          "cpu": 96.5,
+                          "memory": 1932735283,
+                          "cpu_heavy": true,
+                          "memory_heavy": false
+                        }
+                      ],
+                      "history": {
+                        "cpu": [
+                          20.5,
+                          142.5
+                        ],
+                        "memory": [
+                          2147483648,
+                          3328599654
+                        ]
+                      }
+                    },
+                    "slot": null,
+                    "offers": [
+                      {
+                        "action": "end-process",
+                        "words": "End node (96%)",
+                        "allowed": true,
+                        "why_not": null,
+                        "asks": true,
+                        "choices": {
+                          "process": [
+                            {
+                              "value": "48213",
+                              "words": "End node (96%)",
+                              "detail": "",
+                              "group": null
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "offers": [],
+            "standing": {
+              "type": "loaded"
+            },
+            "read_at": null,
+            "holds": {
+              "type": "resources",
+              "computer": {
+                "cpu": 38.5,
+                "cores": 10,
+                "memory_used": 22978179072,
+                "memory_total": 34359738368,
+                "history": {
+                  "cpu": [
+                    30.5,
+                    38.5
+                  ],
+                  "memory": [
+                    22548578304,
+                    22978179072
+                  ]
+                },
+                "own_cpu": 2.5,
+                "own_memory": 88080384
+              },
+              "slots": [
+                {
+                  "name": "Builds",
+                  "cap": 2,
+                  "held": 1
+                },
+                {
+                  "name": "Test runs",
+                  "cap": 2,
+                  "held": 0
+                }
+              ]
+            }
           }
         ]
       },

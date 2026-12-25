@@ -20,6 +20,8 @@
 //! (`History`), and the check that a process the menu ends is still the one
 //! it offered (`still_under`).
 
+pub(crate) mod told;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -46,6 +48,9 @@ pub struct Proc {
     pub pid: u32,
     pub ppid: u32,
     pub name: String,
+    /// What it was started as (`node --test test/diff`), for one under a
+    /// pane (`name_commands`); empty for any other.
+    pub command: String,
     /// Percent of one core.
     pub cpu: f64,
     /// Resident bytes.
@@ -71,11 +76,68 @@ pub fn between(before: &[ProcUsage], after: &[ProcUsage], elapsed: Duration) -> 
                 pid: p.pid,
                 ppid: p.ppid,
                 name: p.name.clone(),
+                command: String::new(),
                 cpu: used as f64 / wall * 100.0,
                 memory: p.memory,
             }
         })
         .collect()
+}
+
+/// The most of a command that is kept.
+const COMMAND: usize = 200;
+
+/// A process's command on one line, its program without its path. One that
+/// set a title of its own (npm's `npm exec @scope/name`) has it whole in
+/// place of the program: its words start before any path does.
+fn command_words(args: &[String]) -> Option<String> {
+    let (program, rest) = args.split_first()?;
+    let program = program.trim_start_matches('-');
+    let is_title = program
+        .find(char::is_whitespace)
+        .is_some_and(|space| program.find('/').is_none_or(|slash| space < slash));
+    let program = match program.rsplit('/').next() {
+        Some(name) if !is_title => name,
+        _ => program,
+    };
+    let program = Some(program.trim()).filter(|p| !p.is_empty())?;
+    let words = std::iter::once(program).chain(rest.iter().flat_map(|a| a.split_whitespace()));
+    let line = words.collect::<Vec<_>>().join(" ");
+    Some(line.chars().take(COMMAND).collect())
+}
+
+/// Gives each process under `panes` (their own pids) its command, `read`
+/// from the kernel only for one `before` didn't have. One that can't be read
+/// is left with none, and read again at the next reading.
+pub fn name_commands(
+    procs: &mut [Proc],
+    before: &[Proc],
+    panes: &[u32],
+    read: impl Fn(u32) -> Option<Vec<String>>,
+) {
+    let all = TabPanes {
+        tab: TabId(0),
+        index: 0,
+        name: String::new(),
+        pids: panes.to_vec(),
+    };
+    let under: HashSet<u32> = tab_usage(&[all], procs)
+        .iter()
+        .flat_map(|u| u.tree.iter().map(|(_, p)| p.pid))
+        .collect();
+    let known: HashMap<u32, &Proc> = before
+        .iter()
+        .filter(|p| !p.command.is_empty())
+        .map(|p| (p.pid, p))
+        .collect();
+    for p in procs.iter_mut().filter(|p| under.contains(&p.pid)) {
+        p.command = match known.get(&p.pid) {
+            Some(was) if was.name == p.name && was.ppid == p.ppid => was.command.clone(),
+            _ => read(p.pid)
+                .and_then(|args| command_words(&args))
+                .unwrap_or_default(),
+        };
+    }
 }
 
 /// A tab as the view needs it: its number and name, and its panes' own
@@ -133,42 +195,52 @@ impl TabUsage {
 pub const HISTORY: usize = 40;
 
 /// The last two minutes of readings, for the board's sparklines: each tab's
-/// CPU and memory, and the whole computer's CPU (percent of all its
-/// cores). A gap longer than `WANT_FOR` (the view put away) starts it over,
+/// CPU and memory, each of its processes', and the whole computer's (its CPU
+/// in percent of all its cores). A gap longer than `WANT_FOR` (the view put away) starts it over,
 /// since it would draw as a flat line.
 #[derive(Clone, Debug, Default)]
 pub struct History {
     pub tabs: HashMap<TabId, VecDeque<(f64, u64)>>,
-    pub system: VecDeque<f64>,
+    /// By pid, each with its name, since a pid is used again.
+    pub procs: HashMap<u32, (String, VecDeque<(f64, u64)>)>,
+    pub system: VecDeque<(f64, u64)>,
     last: Option<Instant>,
 }
 
 impl History {
     /// A reading's figures added; a tab no longer in it is dropped.
-    pub fn add(&mut self, at: Instant, usage: &[TabUsage], system: Option<f64>) {
+    pub fn add(&mut self, at: Instant, usage: &[TabUsage], system: Option<(f64, u64)>) {
         if self
             .last
             .is_some_and(|last| at.saturating_duration_since(last) > super::WANT_FOR)
         {
             self.tabs.clear();
+            self.procs.clear();
             self.system.clear();
         }
         self.last = Some(at);
         let open: HashSet<TabId> = usage.iter().map(|u| u.tab).collect();
         self.tabs.retain(|tab, _| open.contains(tab));
+        let mut was = std::mem::take(&mut self.procs);
         for u in usage {
-            let kept = self.tabs.entry(u.tab).or_default();
-            kept.push_back((u.cpu, u.memory));
-            while kept.len() > HISTORY {
-                kept.pop_front();
+            keep(self.tabs.entry(u.tab).or_default(), (u.cpu, u.memory));
+            for (_, p) in &u.tree {
+                let kept = was.remove(&p.pid).filter(|(name, _)| *name == p.name);
+                let (_, mut kept) = kept.unwrap_or_default();
+                keep(&mut kept, (p.cpu, p.memory));
+                self.procs.insert(p.pid, (p.name.clone(), kept));
             }
         }
-        if let Some(cpu) = system {
-            self.system.push_back(cpu);
-            while self.system.len() > HISTORY {
-                self.system.pop_front();
-            }
+        if let Some(system) = system {
+            keep(&mut self.system, system);
         }
+    }
+}
+
+fn keep(kept: &mut VecDeque<(f64, u64)>, reading: (f64, u64)) {
+    kept.push_back(reading);
+    while kept.len() > HISTORY {
+        kept.pop_front();
     }
 }
 
@@ -301,6 +373,7 @@ pub fn still_under(list: &[ProcUsage], panes: &[u32], pid: u32, name: &str) -> b
             pid: p.pid,
             ppid: p.ppid,
             name: p.name.clone(),
+            command: String::new(),
             cpu: 0.0,
             memory: p.memory,
         })
@@ -406,6 +479,7 @@ pub fn items(tabs: &[TabPanes], list: Option<&[Proc]>, history: &History) -> Vec
                         "pid": p.pid,
                         "depth": depth,
                         "name": p.name,
+                        "command": p.command,
                         "cpu": p.cpu,
                         "memory": p.memory,
                     })
@@ -470,7 +544,8 @@ pub fn view(
             "memoryTotal": t.memory_total,
             "ownCpu": t.own_cpu,
             "ownMemory": t.own_memory,
-            "cpuHistory": history.system,
+            "cpuHistory": history.system.iter().map(|(c, _)| *c).collect::<Vec<_>>(),
+            "memoryHistory": history.system.iter().map(|(_, m)| *m).collect::<Vec<_>>(),
         }),
         None => serde_json::Value::Null,
     };
@@ -684,6 +759,7 @@ mod tests {
                     .next()
                     .unwrap()
                     .to_string(),
+                command: String::new(),
                 cpu,
                 memory: rss * 1024,
             })
@@ -783,6 +859,49 @@ mod tests {
     }
 
     #[test]
+    fn a_process_under_a_pane_is_named_by_its_command_read_once() {
+        let mut list = ps(&[
+            (100, 1, 1, 0.0, "zsh"),
+            (101, 100, 1, 0.0, "node"),
+            (102, 100, 1, 0.0, "gone"),
+            (300, 1, 1, 0.0, "Other"),
+        ]);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let args = |pid| {
+            asked.borrow_mut().push(pid);
+            let args: &[&str] = match pid {
+                100 => &["-zsh"],
+                101 => &["/usr/local/bin/node", "--test", "a\n  b"],
+                _ => return None,
+            };
+            Some(args.iter().map(|a| a.to_string()).collect())
+        };
+        name_commands(&mut list, &[], &[100], args);
+        let commands: Vec<&str> = list.iter().map(|p| p.command.as_str()).collect();
+        assert_eq!(commands, ["zsh", "node --test a b", "", ""]);
+        assert_eq!(asked.take(), [100, 101, 102]);
+        // Read again only for a pid used by another process, or one that
+        // couldn't be read.
+        let mut next = list.clone();
+        next[1].name = "vim".into();
+        name_commands(&mut next, &list, &[100], args);
+        assert_eq!(asked.take(), [101, 102]);
+    }
+
+    #[test]
+    fn a_command_has_no_path_but_a_title_a_program_set_is_whole() {
+        let words = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            command_words(&args)
+        };
+        let titled = words(&["npm exec @scope/server-name", "", ""]);
+        assert_eq!(titled.as_deref(), Some("npm exec @scope/server-name"));
+        let spaced = words(&["/Applications/An App.app/Contents/MacOS/An App", "--on"]);
+        assert_eq!(spaced.as_deref(), Some("An App --on"));
+        assert_eq!(words(&[""]), None);
+    }
+
+    #[test]
     fn bytes_read_as_megabytes_or_gigabytes() {
         assert_eq!(bytes(1024 * 1024), "1 MB");
         assert_eq!(bytes(3 * 1024 * 1024 * 1024), "3.0 GB");
@@ -819,19 +938,21 @@ mod tests {
         let start = Instant::now();
         let step = Duration::from_millis(RESOURCES_MS);
         for n in 0..50u32 {
-            h.add(start + step * n, &both, Some(f64::from(n)));
+            h.add(start + step * n, &both, Some((f64::from(n), 7)));
         }
         assert_eq!(h.tabs[&TabId(1)].len(), HISTORY);
         assert_eq!(h.system.len(), HISTORY);
-        assert_eq!(h.system.back(), Some(&49.0));
+        assert_eq!(h.system.back(), Some(&(49.0, 7)));
+        assert_eq!(h.procs[&200].1.len(), HISTORY);
         // Tab 2 closes.
-        h.add(start + step * 50, &both[..1], Some(1.0));
+        h.add(start + step * 50, &both[..1], Some((1.0, 7)));
         assert!(!h.tabs.contains_key(&TabId(2)));
+        assert!(!h.procs.contains_key(&200), "its processes with it");
         // The view was away: the next reading starts over.
         h.add(
             start + step * 50 + super::super::WANT_FOR * 2,
             &both,
-            Some(2.0),
+            Some((2.0, 7)),
         );
         assert_eq!(h.tabs[&TabId(1)].len(), 1);
         assert_eq!(h.system.len(), 1);

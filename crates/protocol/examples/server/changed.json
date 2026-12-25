@@ -446,6 +446,8 @@
                 "routine": null,
                 "news": null,
                 "option": null,
+                "resources": null,
+                "slot": null,
                 "offers": [
                   {
                     "action": "open",

@@ -455,6 +455,11 @@ extension Core {
         public let news: News?
         /// The option it is, in the Settings view.
         public let option: SettingOption?
+        /// What the tab it is uses, in the Resources view.
+        public let resources: TabResources?
+        /// The command it is, at a slot of the queue for heavy work or
+        /// waiting for one, whose kind is its group's title.
+        public let slot: SlotUse?
         public let offers: [Offer]
     }
 
@@ -477,6 +482,59 @@ extension Core {
         public let subject: String
         public let at: Millis
         public let files: [String]
+    }
+
+    /// CPU is in percent of one core, and memory in bytes.
+    public struct TabResources: Codable, Equatable {
+        public let tab: TabId
+        public let cpu: Double
+        public let memory: Int
+        /// Whether it uses so much that it needs you.
+        public let cpuHeavy: Bool
+        public let memoryHeavy: Bool
+        /// The heaviest first.
+        public let processes: [Process]
+        public let history: UsageHistory
+    }
+
+    public struct Process: Codable, Equatable {
+        public let pid: Int
+        public let name: String
+        /// What it was started as.
+        public let command: String
+        public let cpu: Double
+        public let memory: Int
+        public let cpuHeavy: Bool
+        public let memoryHeavy: Bool
+    }
+
+    /// The last two minutes, the oldest first.
+    public struct UsageHistory: Codable, Equatable {
+        /// How many readings two minutes are.
+        public static let most = 40
+        public let cpu: [Double]
+        public let memory: [Int]
+    }
+
+    public struct ProcessDetail: Codable, Equatable {
+        public let pid: Int
+        public let started: Millis?
+        public let directory: String?
+        public let parent: ParentProcess?
+        public let history: UsageHistory
+    }
+
+    public struct ParentProcess: Codable, Equatable {
+        public let pid: Int
+        public let name: String
+    }
+
+    public struct SlotUse: Codable, Equatable {
+        public let tab: TabId
+        public let command: String
+        /// Its place among those waiting, none for one holding a slot.
+        public let place: Int?
+        public let since: Millis
     }
 
     /// The checks of a PR, or of a merge queue's train.
@@ -626,8 +684,11 @@ extension Core {
         case usage(Usage)
         case autopilot(AutopilotRun?)
         case landing([LandingRepository])
+        /// The whole computer, none until it has been read, and the queue for
+        /// heavy work's slots.
+        case resources(Computer?, slots: [Slots])
 
-        private enum Name: String, CodingKey { case type, run, repositories }
+        private enum Name: String, CodingKey { case type, run, repositories, computer, slots }
 
         public init(from decoder: Decoder) throws {
             let of = try decoder.container(keyedBy: Name.self)
@@ -637,6 +698,10 @@ extension Core {
                 self = .autopilot(try of.decodeIfPresent(AutopilotRun.self, forKey: .run))
             case "landing":
                 self = .landing(try of.decode([LandingRepository].self, forKey: .repositories))
+            case "resources":
+                self = .resources(
+                    try of.decodeIfPresent(Computer.self, forKey: .computer),
+                    slots: try of.decode([Slots].self, forKey: .slots))
             default:
                 throw DecodingError.dataCorruptedError(
                     forKey: .type, in: of, debugDescription: "holds no such thing")
@@ -654,8 +719,31 @@ extension Core {
             case .landing(let repositories):
                 try of.encode("landing", forKey: .type)
                 try of.encode(repositories, forKey: .repositories)
+            case .resources(let computer, let slots):
+                try of.encode("resources", forKey: .type)
+                try of.encodeIfPresent(computer, forKey: .computer)
+                try of.encode(slots, forKey: .slots)
             }
         }
+    }
+
+    public struct Computer: Codable, Equatable {
+        /// In percent of all its cores, as in its history.
+        public let cpu: Double?
+        public let cores: Int
+        public let memoryUsed: Int
+        public let memoryTotal: Int
+        public let history: UsageHistory
+        /// Switchboard's own, in percent of one core.
+        public let ownCpu: Double
+        public let ownMemory: Int
+    }
+
+    /// One kind of slot for heavy work.
+    public struct Slots: Codable, Equatable {
+        public let name: String
+        public let cap: Int
+        public let held: Int
     }
 
     /// What lands in a repository one way.

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Mission control as the app draws it (boards 249, 250, 256, 258, 263 and 265), from the core
+/// Mission control as the app draws it (boards 249, 250, 256, 258, 263, 265 and 266), from the core
 /// protocol's views and tabs: what is listed, what is chosen in each view and
 /// what has the keys, and what each key of the guide's table does to them.
 /// What a key asks of the rest of the app comes back as an `Effect`.
@@ -15,12 +15,14 @@ public struct MissionControl: Equatable {
     /// rows of their own.
     private static let boards: Set<Core.ViewId> = ["prs", "tickets"]
     /// Those whose list takes the room its pane beside leaves.
-    private static let tables: Set<Core.ViewId> = [routines, usage]
+    private static let tables: Set<Core.ViewId> = [routines, usage, resources]
     /// The views whose chosen PR or ticket is read beside them.
     private static let readBeside = boards.union([landing])
 
     /// The lists that start wider than the others, in points.
     private static let lists: [Core.ViewId: Double] = [ci: 432, landing: 570, reminders: 560]
+    /// The same of the panes beside a table.
+    private static let besides: [Core.ViewId: Double] = [resources: 300, usage: 336]
 
     /// The views a terminal draws as columns, whose sections `h` and `l` go
     /// between as they do there.
@@ -112,6 +114,11 @@ public struct MissionControl: Equatable {
         public var ci: CiRow?
         /// What it is in the Inbox.
         public var inbox: InboxRow?
+        /// What it is in the Resources view.
+        var resource: ResourceRow?
+
+        /// The item it is of, which the server knows it by.
+        var item: Core.ItemId { ci?.item ?? resource?.item ?? id }
     }
 
     /// The rows under one sub-heading, or under none.
@@ -127,8 +134,9 @@ public struct MissionControl: Equatable {
         /// What it is listed under with others.
         public var heading: String?
 
-        /// How many it lists, a run with its failed checks being one.
-        public var count: Int { rows.filter { $0.ci?.check == nil }.count }
+        /// How many it lists, a run with its failed checks being one, and a
+        /// tab with its processes.
+        public var count: Int { rows.filter { $0.ci?.check == nil && $0.resource?.item == nil }.count }
 
         /// Its rows by the sub-headings they stand under.
         public var parts: [Part] {
@@ -206,6 +214,10 @@ public struct MissionControl: Equatable {
     public var shownRows = 16
     /// Points: the list of views, and the list beside each pane.
     public private(set) var widths: Widths
+    /// What the Resources view's table is sorted by, and its tabs opened to
+    /// their processes or closed.
+    public var sort = ResourceSort()
+    var folds: [Core.ItemId: Bool] = [:]
     private var places: [Core.ViewId: Place] = [:]
     private var read: Beside?
     /// The comment of it that is new, two notifications being of one ticket.
@@ -236,7 +248,7 @@ public struct MissionControl: Equatable {
         public init() {}
         public func list(_ view: Core.ViewId) -> Double { lists[view] ?? MissionControl.lists[view] ?? 372 }
         /// The pane beside a list that takes the rest, kept as the lists are.
-        public func beside(_ view: Core.ViewId) -> Double { lists[view] ?? (view == MissionControl.usage ? 336 : 362) }
+        public func beside(_ view: Core.ViewId) -> Double { lists[view] ?? MissionControl.besides[view] ?? 362 }
 
         mutating func resizeViews(to width: Double) { views = min(max(width, 150), 360) }
         mutating func resizeList(of view: Core.ViewId, to width: Double) {
@@ -358,6 +370,7 @@ public struct MissionControl: Equatable {
         return switch view {
         case Self.ci: ciSections()
         case Self.inbox: inboxSections()
+        case Self.resources: resourceSections(keeping: places[view]?.id)
         default: grouped(view)
         }
     }
@@ -407,9 +420,10 @@ public struct MissionControl: Equatable {
             return view == Self.notifications ? Self.newest(of: rows) : rows.first
         }
         // One that has gone leaves its place to what came there, a check that
-        // fails no longer to its run.
+        // fails no longer to its run, and a process that has ended to its tab.
         let run = { (row: Row) in row.ci != nil && place.id.hasPrefix(row.id + Self.checkMark) }
-        return rows.first { $0.id == place.id } ?? rows.first(where: run)
+        let tab = { (row: Row) in row.resource != nil && place.id.hasPrefix(row.id + Self.processMark) }
+        return rows.first { $0.id == place.id } ?? rows.first(where: run) ?? rows.first(where: tab)
             ?? (rows.isEmpty ? nil : rows[min(place.at, rows.count - 1)])
     }
 
@@ -463,7 +477,7 @@ public struct MissionControl: Equatable {
         let typed = filter?.text ?? ""
         let row = chosen(in: front)
         return Viewing(
-            view: front, item: row?.ci?.item ?? row?.id, filter: typed.isEmpty ? nil : typed,
+            view: front, item: row?.item, filter: typed.isEmpty ? nil : typed,
             others: several?.views.filter { $0 != front } ?? [],
             day: showsMonth ? day.map(dayId) : nil)
     }
@@ -487,6 +501,7 @@ public struct MissionControl: Equatable {
         let chosenThere = hasReminder ? chosen(in: Self.reminders).flatMap { isOnChosenDay($0) ? $0.id : nil } : nil
         let reminder = hadView ? chosenThere : places[Self.reminders]?.id
         parts = now
+        openHeavyTabs()
         // A reminder on the chosen day set to another takes the day with it.
         if let reminder, let row = row(reminder, in: Self.reminders) { choose(row.id, in: Self.reminders) }
         settle()
@@ -505,8 +520,9 @@ public struct MissionControl: Equatable {
         // Today, as each opening of a terminal's mission control has it.
         (day, places[Self.reminders]) = (nil, nil)
         if isUsageOfWeek { showUsage(ofWeek: false) }
-        // The server knows a run, not the check of it that was chosen.
-        let chosen = chosen(in: front)?.ci?.item
+        // The server knows a run or a tab, not the check or the process of it
+        // that was chosen.
+        let chosen = chosen(in: front)?.item
         if let item = wanted.item, item != chosen { choose(item, in: front) }
         settle()
     }
@@ -842,6 +858,7 @@ public struct MissionControl: Equatable {
     private mutating func sideways(_ by: Int) {
         if showsMonth, focus != .views { return moveDay(.day, by) }
         if front == Self.settings, focus == .list || focus == .categories { return stepCategory(by) }
+        if focus == .list, front == Self.resources { return openChosenTab(by > 0) }
         guard focus == .list, Self.columned.contains(front), let now = chosen(in: front),
             let at = column(by: 0)?.rows.firstIndex(where: { $0.id == now.id }), let next = column(by: by)
         else { return }

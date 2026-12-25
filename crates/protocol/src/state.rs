@@ -624,6 +624,11 @@ pub struct Item {
     pub news: Option<News>,
     /// The option it is, in the Settings view.
     pub option: Option<SettingOption>,
+    /// What the tab it is uses of the computer, in the Resources view.
+    pub resources: Option<TabResources>,
+    /// The command it is, at a slot of the queue for heavy work or waiting
+    /// for one, in the Resources view: its group is the kind of slot.
+    pub slot: Option<SlotUse>,
     /// What can be done to it. None for one past the first of a long list
     /// (the notifications), whose offers are asked for (`Wanted::Offers`).
     pub offers: Vec<Offer>,
@@ -660,6 +665,67 @@ pub struct LandedCommit {
     pub at: Millis,
     /// The files it touches.
     pub files: Vec<String>,
+}
+
+/// What a tab's processes use, all of those under its panes together. CPU is
+/// in percent of one core, and memory in bytes resident, so what two processes
+/// share counts in both.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TabResources {
+    pub tab: TabId,
+    pub cpu: f64,
+    pub memory: u64,
+    /// Whether it uses so much that it needs you.
+    pub cpu_heavy: bool,
+    pub memory_heavy: bool,
+    /// The heaviest first.
+    pub processes: Vec<Process>,
+    pub history: UsageHistory,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Process {
+    pub pid: u32,
+    pub name: String,
+    /// What it was started as, on one line, cut where it is long.
+    pub command: String,
+    pub cpu: f64,
+    pub memory: u64,
+    pub cpu_heavy: bool,
+    pub memory_heavy: bool,
+}
+
+/// The last two minutes, a reading every three seconds while someone looks,
+/// the oldest first.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UsageHistory {
+    pub cpu: Vec<f64>,
+    pub memory: Vec<u64>,
+}
+
+/// More of one process of the Resources view.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProcessDetail {
+    pub pid: u32,
+    pub started: Option<Millis>,
+    pub directory: Option<String>,
+    pub parent: Option<ParentProcess>,
+    pub history: UsageHistory,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ParentProcess {
+    pub pid: u32,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlotUse {
+    pub tab: TabId,
+    pub command: String,
+    /// Its place among those waiting, from 1; none for one holding a slot.
+    pub place: Option<u32>,
+    pub since: Millis,
 }
 
 /// The checks of a PR, or of a merge queue's train.
@@ -845,6 +911,36 @@ pub enum ViewHolds {
     Landing {
         repositories: Vec<LandingRepository>,
     },
+    /// What the tabs and the queue for heavy work share.
+    Resources {
+        /// None until it has been read.
+        computer: Option<Computer>,
+        /// None with the queue off.
+        slots: Vec<Slots>,
+    },
+}
+
+/// The whole computer, and Switchboard's own server in it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Computer {
+    /// In percent of all its cores, as in its history.
+    pub cpu: Option<f64>,
+    pub cores: u32,
+    pub memory_used: u64,
+    pub memory_total: u64,
+    pub history: UsageHistory,
+    /// In percent of one core.
+    pub own_cpu: f64,
+    pub own_memory: u64,
+}
+
+/// One kind of slot for heavy work.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Slots {
+    /// "Builds", the group its commands are under.
+    pub name: String,
+    pub cap: u32,
+    pub held: u32,
 }
 
 /// What lands in a repository one way.

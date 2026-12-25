@@ -15,6 +15,9 @@ public struct OptionsMenu: Equatable {
             case link(URL)
             /// Shows Usage's week, or its today.
             case usage(ofWeek: Bool)
+            /// Sorts the Resources view's table by a column, or turns its
+            /// order round.
+            case sort(ResourceSort)
             /// Answers what a Claude asks, by an option's number.
             case answer(Core.PromptId, Int)
         }

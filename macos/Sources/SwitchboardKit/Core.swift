@@ -9,7 +9,7 @@ import Foundation
 /// there may be left out here, which the crate reads as the same.
 public enum Core {
     /// The version the app speaks (`switchboard_protocol::VERSION`).
-    public static let version = 15
+    public static let version = 16
     /// The first byte of every message's frame.
     static let tag: UInt8 = 4
 
@@ -183,6 +183,8 @@ extension Core {
         /// The part of a failed check's log that says why: the item it is in,
         /// and its `FailedCheck.id`.
         case checkLog(item: ItemId, check: String)
+        /// More of a process the Resources view lists, by its pid.
+        case process(Int)
         /// What can be done to a thing now.
         case offers(on: Target)
 
@@ -197,6 +199,7 @@ extension Core {
             case "note": self = .note(try of("note"))
             case "picture": self = .picture(try of("picture"))
             case "check_log": self = .checkLog(item: try of("item"), check: try of("check"))
+            case "process": self = .process(try of("pid"))
             case "offers": self = .offers(on: try of("on"))
             default: throw of.unknown
             }
@@ -214,6 +217,7 @@ extension Core {
             case .picture(let picture): try encoder.put("picture", ("picture", picture))
             case .checkLog(let item, let check):
                 try encoder.put("check_log", ("item", item), ("check", check))
+            case .process(let pid): try encoder.put("process", ("pid", pid))
             case .offers(let on): try encoder.put("offers", ("on", on))
             }
         }
@@ -418,6 +422,7 @@ extension Core {
         case note(WholeNote)
         case picture(PictureId, media: String, data: String)
         case checkLog(CheckLog)
+        case process(ProcessDetail)
         case offers([Offer])
         case kept(PictureId)
         case refused(why: String)
@@ -437,6 +442,7 @@ extension Core {
             case "picture":
                 self = .picture(try of("picture"), media: try of("media"), data: try of("data"))
             case "check_log": self = .checkLog(try of("log"))
+            case "process": self = .process(try of("process"))
             case "offers": self = .offers(try of("offers"))
             case "kept": self = .kept(try of("picture"))
             case "refused": self = .refused(why: try of("why"))
@@ -458,6 +464,7 @@ extension Core {
             case .picture(let picture, let media, let data):
                 try encoder.put("picture", ("picture", picture), ("media", media), ("data", data))
             case .checkLog(let log): try encoder.put("check_log", ("log", log))
+            case .process(let process): try encoder.put("process", ("process", process))
             case .offers(let offers): try encoder.put("offers", ("offers", offers))
             case .kept(let picture): try encoder.put("kept", ("picture", picture))
             case .refused(let why): try encoder.put("refused", ("why", why))
