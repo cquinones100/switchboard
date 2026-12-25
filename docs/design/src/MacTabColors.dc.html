@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Each tab's color in the Mac app's sidebar and header</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.desk{--sel:rgba(255,255,255,.13);--win:#1e1e21;--side:rgba(44,44,50,.86);--pane:#16161a;--line:rgba(255,255,255,.09);--t:rgba(255,255,255,.88);--d:rgba(255,255,255,.55);--f:rgba(255,255,255,.32);--fill:rgba(255,255,255,.08);--card:#2a2a2e;--seg:#5b5b61;--blue:#0a84ff;--orange:#ff9f0a;--green:#30d158;--purple:#bf5af2;--red:#ff453a;--code:#dcdce0;
+width:640px;height:760px;position:relative;overflow:hidden;background:radial-gradient(120% 90% at 20% 0%,#45507a 0%,#2b2f4b 45%,#17182a 100%);font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',Inter,system-ui,sans-serif;font-size:13px;line-height:18px;color:var(--t);-webkit-font-smoothing:antialiased}
+.desk.light{--sel:rgba(0,0,0,.1);--win:#fff;--side:rgba(238,238,243,.9);--pane:#fbfbfc;--line:rgba(0,0,0,.1);--t:rgba(0,0,0,.86);--d:rgba(0,0,0,.54);--f:rgba(0,0,0,.34);--fill:rgba(0,0,0,.055);--card:#fff;--seg:#fff;--blue:#007aff;--orange:#c86a00;--green:#1f9d42;--purple:#8e3fc7;--red:#d70015;--code:#2b2b30;background:radial-gradient(120% 90% at 20% 0%,#cfdcf5 0%,#b8c3e4 45%,#98a3c8 100%)}
+.desk *{box-sizing:border-box}
+.index{position:absolute;z-index:1;top:13px;right:18px;font:11px/16px -apple-system,BlinkMacSystemFont,Inter,sans-serif;color:rgba(255,255,255,.55);text-decoration:none}
+.board{width:1280px;height:1520px;position:relative;display:flex;flex-wrap:wrap}
+.says{position:absolute;left:20px;top:12px;font-size:12px;line-height:18px;font-weight:600}
+.says span{font-weight:400;color:var(--d);margin-left:8px}
+.window{position:absolute;left:16px;top:40px;width:608px;height:704px;border-radius:12px;background:var(--win);box-shadow:0 0 0 .5px rgba(0,0,0,.5),inset 0 0 0 .5px var(--line),0 24px 60px rgba(0,0,0,.42);display:flex;overflow:hidden}
+.side{width:246px;flex:none;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column}
+.lights{height:52px;flex:none;display:flex;align-items:center;gap:8px;padding:0 14px 0 20px}
+.lights i{width:12px;height:12px;border-radius:50%}
+.lights .new{margin-left:auto}
+.icon{width:28px;height:28px;border-radius:7px;display:flex;align-items:center;justify-content:center;color:var(--d)}
+.icon svg,.st svg{display:block;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.find{margin:0 12px 6px;height:28px;border-radius:7px;background:var(--fill);display:flex;align-items:center;gap:7px;padding:0 9px;color:var(--d)}
+.find kbd{margin-left:auto}
+kbd{font:500 11px/16px -apple-system,BlinkMacSystemFont,'SF Pro Text',Inter,sans-serif;color:var(--f);white-space:nowrap}
+.list{padding:0 10px;flex:1;overflow:hidden}
+.group{display:flex;align-items:center;height:26px;margin-top:8px;padding:0 10px;font-size:11px;font-weight:600;color:var(--d)}
+.group span{margin-left:auto;font-weight:500}
+.row{display:flex;gap:9px;height:44px;align-items:center;padding:0 10px;border-radius:8px}
+.row .st{width:16px;flex:none;display:flex;justify-content:center}
+.row .w{min-width:0;flex:1}
+.row b{display:block;font-weight:500;line-height:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row small{display:block;font-size:11px;line-height:15px;color:var(--d);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row{position:relative}
+.row.on{background:var(--sel)}
+.row.over{background:var(--fill)}
+.row.chosen{background:var(--blue);color:#fff}.row.chosen small{color:rgba(255,255,255,.8)}
+.pill{flex:none;min-width:30px;height:18px;padding:0 6px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;line-height:18px;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.28)}
+.row.chosen .pill{box-shadow:0 0 0 1.5px rgba(255,255,255,.85)}
+.mouse{position:absolute;left:170px;top:22px}
+.foot{height:40px;flex:none;border-top:1px solid var(--line);display:flex;align-items:center;gap:8px;padding:0 20px;font-size:11px;color:var(--d)}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.bar{height:88px;flex:none;position:relative;padding:12px 12px 0 16px;border-bottom:1px solid var(--line)}
+.band{position:absolute;left:0;right:0;top:0;height:4px}
+.first{display:flex;align-items:center;height:32px}
+.title{flex:1;min-width:0}
+.title b{display:block;font-size:14px;font-weight:600;line-height:18px}
+.title small{display:block;font-size:11px;line-height:14px;color:var(--t);opacity:.72;white-space:nowrap}
+.segs{display:flex;padding:2px;border-radius:8px;background:var(--fill);margin-top:6px;width:max-content}
+.segs span{height:24px;padding:0 8px;border-radius:6px;display:flex;align-items:center;font-size:12px;font-weight:500;color:var(--t)}
+.segs .on{background:var(--seg);color:var(--t);box-shadow:0 1px 2px rgba(0,0,0,.22)}
+.tools{display:flex;gap:2px}
+.panes{flex:1;display:flex;gap:10px;padding:10px;min-height:0}
+.pane{border-radius:10px;background:var(--pane);box-shadow:0 0 0 1px var(--line);display:flex;flex-direction:column;overflow:hidden;min-width:0}
+.cap{height:30px;flex:none;display:flex;align-items:center;gap:7px;padding:0 12px;font-size:11px;font-weight:500;color:var(--d);border-bottom:1px solid var(--line)}
+.cap kbd{margin-left:auto}
+.grid{flex:1;min-height:0;overflow:hidden;padding:12px 14px;font:12.5px/18px 'SF Mono','JetBrains Mono',ui-monospace,monospace;white-space:pre;color:var(--code)}
+.grid s{text-decoration:none;color:var(--d)}.grid .g{color:var(--green)}.grid .r{color:var(--red)}.grid .o{color:var(--orange)}.grid b{font-weight:700}
+</style>
+</helmet>
+<div class="board">
+<sc-for list="{{looks}}" as="k" hint-placeholder-count="4"><div class="desk {{k.mode}}">
+<div class="says">{{k.says}}<span>{{k.about}}</span></div>
+<div class="window">
+<div class="side">
+<div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i>
+<div class="icon new"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 2.500a3.700 3.700 0 0 0-3.700 3.700c0 3.300-1.300 4.300-1.300 4.300h10s-1.300-1-1.300-4.300A3.700 3.700 0 0 0 8 2.500M6.800 13h2.400"></path></svg></div><div class="icon"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"></path></svg></div></div>
+<div class="find"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="5" cy="5" r="3.6"></circle><path d="M8 8l3 3"></path></svg>Find a tab<kbd>⌥J</kbd></div>
+<div class="list">
+<sc-for list="{{k.groups}}" as="g" hint-placeholder-count="4"><div class="group" style="{{g.style}}">{{g.name}}<span>{{g.count}}</span></div><sc-for list="{{g.tabs}}" as="t" hint-placeholder-count="3"><div class="{{t.cls}}"><div class="st" style="{{t.tone}}"><svg width="14" height="14" viewBox="0 0 14 14"><path d="{{t.mark}}"></path></svg></div><div class="w"><b>{{t.name}}</b><small>{{t.sub}}</small></div><div class="pill" style="{{t.color}}">{{t.key}}</div><svg class="mouse" style="{{t.mouse}}" width="14" height="20" viewBox="0 0 14 20"><path d="M1 1v15l3.600-3.300L7 18.500l2.600-1.100-2.400-5.600h5z" fill="#000" stroke="#fff" stroke-width="1.200"></path></svg></div></sc-for></sc-for>
+</div>
+<div class="foot">Mission Control<kbd>⌥Space</kbd></div>
+</div>
+<div class="main">
+<div class="bar" style="{{k.tint}}"><div class="band" style="{{k.band}}"></div>
+<div class="first"><div class="title"><b>stable note IDs</b><small>notes · stable-note-ids · PR 212</small></div>
+<div class="tools">
+<div class="icon"><svg width="16" height="16" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"></rect><path d="M9.5 3v10"></path></svg></div>
+<div class="icon"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M5.5 5.5h5v5h-5zM5.5 5.5H4A1.7 1.7 0 1 1 5.5 4zM10.500 5.500V4A1.700 1.700 0 1 1 12 5.500zM10.500 10.500H12a1.700 1.700 0 1 1-1.500 1.500zM5.500 10.500V12A1.700 1.700 0 1 1 4 10.500z"></path></svg></div>
+</div>
+</div>
+<div class="segs"><span class="on">Claude</span><span>Diff</span><span>PR</span><span>Ticket</span><span>Note</span><span>History</span></div>
+</div>
+<div class="panes">
+<div class="pane" style="flex:1">
+<div class="cap">Claude<kbd>auto mode</kbd></div>
+<div class="grid"><s>&gt;</s> keep a note's ID when its
+  title changes
+
+● Each note takes an ID as it is
+  first saved, and links use it.
+
+● <b>Update</b>(src/notes/id.rs)
+<s>  ⎿  Added 14, removed 3
+  21 </s><span class="r">- slug(&amp;title);
+</span><s>  21 </s><span class="g">+ note.id.unwrap_or_default();</span>
+
+● <b>Bash</b>(cargo test notes::)
+<s>  ⎿  </s><span class="g">ok. 42 passed; 0 failed</span>
+
+● <b>Bash</b>(git push)
+<s>  ⎿  </s><span class="o">Waiting for your answer</span></div>
+</div>
+</div>
+</div>
+</div>
+</div></sc-for>
+<a class="index" href="Index.dc.html">index</a>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1520}}'>
+class Component extends DCLogic {
+renderVals() {
+// EACH TAB'S COLOR: its number in a pill of the color, filled so it reads over any row, and the header of the tab in front
+// tinted with the same color under a band of it whole. The colors are the terminal's own (src/tabs/color.rs: a hue, light or deep).
+const MARK = { ask: 'M7 1.500a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11M7 4.200v3.300M7 9.700v.1', work: 'M7 1.500A5.500 5.500 0 1 1 1.500 7', land: 'M7 12V2.500M3 6.500l4-4 4 4', idle: 'M7 3.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7' };
+const TINTS = { 1: [140], 2: [315], 3: [93], 4: [243], 5: [64], 6: [199], 7: [264], 8: [15], 9: [129, 'deep'] };
+const LEVELS = { soft: [73, 162], softdeep: [126, 95], vivid: [204, 35], vividdeep: [160, 22] };
+const luminance = ([r, g, b]) => Math.floor((299 * r + 587 * g + 114 * b) / 1000);
+const colorOf = (n, shade) => {
+  const [hue, step = ''] = TINTS[n];
+  const [c, m] = LEVELS[shade + step];
+  const frac = Math.floor((hue % 60) * 255 / 60);
+  const x = Math.floor(c * (255 - Math.abs(frac * 2 - 255)) / 255);
+  const rgb = [[c, x, 0], [x, c, 0], [0, c, x], [0, x, c], [x, 0, c], [c, 0, x]][Math.floor(hue / 60)].map((v) => v + m);
+  const lift = Math.max(0, 100 - luminance(rgb));
+  return rgb.map((v) => Math.min(255, v + lift));
+};
+const css = (rgb, alpha) => 'rgba(' + rgb.join(',') + ',' + alpha + ')';
+const FRONT = 2, CHOSEN = 6, OVER = 3;
+const look = (mode, shade) => {
+  const tab = (kind, tone, n, name, sub) => {
+    const color = colorOf(n, shade);
+    return { cls: 'row' + (n === FRONT ? ' on' : n === CHOSEN ? ' chosen' : n === OVER ? ' over' : ''), mark: MARK[kind], tone: n === CHOSEN ? 'color:#fff' : 'color:var(--' + tone + ')', name, sub, key: '⌥' + n,
+      color: 'background:' + css(color, 1) + ';color:' + (luminance(color) > 140 ? 'rgba(0,0,0,.86)' : '#fff'), mouse: n === OVER ? '' : 'display:none' };
+  };
+  const group = (name, tone, tabs) => ({ name, count: tabs.length, style: 'color:var(--' + tone + ')', tabs });
+  const front = colorOf(FRONT, shade);
+  return { mode, says: (mode === 'dark' ? 'Dark, ' : 'Light, ') + shade, about: 'stable note IDs in front, review PR 41 chosen, the mouse over M-d uncommitted',
+    tint: 'background:' + css(front, mode === 'dark' ? .2 : shade === 'soft' ? .4 : .2), band: 'background:' + css(front, 1),
+    groups: [
+      group('Needs You', 'orange', [tab('ask', 'orange', 2, 'stable note IDs', 'Asks to run git push'), tab('ask', 'orange', 6, 'review PR 41', 'Asks: which fixture?'), tab('ask', 'orange', 4, 'full titles', '2 of 401 tests failed')]),
+      group('Working', 'd', [tab('work', 'd', 1, 'planning', 'Watching fork parity'), tab('work', 'd', 3, 'M-d uncommitted', 'Editing diffview.lua'), tab('work', 'd', 7, 'Rust port notes', 'Reading upgrade.rs')]),
+      group('Landing', 'd', [tab('land', 'purple', 5, 'benchmark harness', '2nd in the queue')]),
+      group('Idle', 'd', [tab('idle', 'f', 8, 'handoff', '58 minutes'), tab('idle', 'f', 9, 'oncall watch', '14 minutes')]),
+    ] };
+};
+return { looks: [look('dark', 'soft'), look('dark', 'vivid'), look('light', 'soft'), look('light', 'vivid')] };
+}
+}
+</script>
+</body>
+</html>
