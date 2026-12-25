@@ -28,7 +28,7 @@ width:1280px;position:relative;overflow:hidden;background:#17182a;font-family:-a
 .lights .new{margin-left:auto}
 .icon{width:var(--button);height:var(--button);flex:none;border-radius:var(--round);display:flex;align-items:center;justify-content:center;color:var(--d)}
 .icon svg,.st svg{display:block;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
-.find{height:var(--field);flex:none;border-radius:var(--round);background:var(--fill);display:flex;align-items:center;gap:6px;padding:0 var(--pad);color:var(--d);font-size:var(--plain)}
+.find{height:var(--field);flex:none;border-radius:var(--round);background:var(--fill);display:flex;align-items:center;gap:var(--space,7px);padding:0 var(--inner,9px);color:var(--d);font-size:var(--plain)}
 .find kbd{margin-left:auto}
 kbd{font:500 var(--small)/var(--smallline) -apple-system,BlinkMacSystemFont,'SF Pro Text',Inter,sans-serif;color:var(--f);white-space:nowrap}
 .main{flex:1;min-width:0;display:flex;flex-direction:column}
@@ -36,43 +36,43 @@ b{font-weight:600}
 .cut{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .orange{color:var(--orange)}.blue{color:var(--blue)}.green{color:var(--green)}.purple{color:var(--purple)}.red{color:var(--red)}.dim{color:var(--d)}.faint{color:var(--f)}
 .side{width:268px}
-.side .find{margin:0 var(--wide) var(--fieldgap)}
+.side .find{margin:0 var(--apart,14px) var(--fieldgap)}
 .list{padding:0 var(--pad);flex:1;overflow:hidden}
 .group{display:flex;align-items:center;height:var(--head);margin-top:var(--headgap);padding:0 var(--pad);font-size:var(--small);line-height:var(--smallline);font-weight:600;color:var(--d)}
 .group span{margin-left:auto;font-weight:400}
 .tab{display:flex;gap:var(--pad);height:var(--tab);align-items:center;padding:0 var(--pad);border-radius:var(--round)}
 .tab.on{background:var(--sel)}
-.st{width:14px;flex:none;display:flex;justify-content:center}
+.st{width:16px;flex:none;display:flex;justify-content:center}
 .w{min-width:0;flex:1}
 .w b{display:block;font-weight:500;line-height:var(--textline);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .w small{display:block;font-size:var(--small);line-height:var(--smallline);color:var(--d);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pill{flex:none;min-width:26px;height:var(--pill);padding:0 5px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:var(--small);font-weight:600;line-height:var(--smallline);box-shadow:inset 0 0 0 .5px rgba(0,0,0,.28)}
-.line .w{display:flex;gap:6px;align-items:baseline}
+.pill{flex:none;min-width:26px;height:var(--pill);padding:0 var(--space);border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:var(--small);font-weight:600;line-height:var(--smallline);box-shadow:inset 0 0 0 .5px rgba(0,0,0,.28)}
+.line .w{display:flex;gap:var(--space);align-items:baseline}
 .line .w b{flex:0 0 auto;max-width:132px}.line .w small{flex:1;text-align:right}
 .line .pill{order:-1}.line .st{order:-2}
-.held{display:flex;align-items:center;gap:8px;height:var(--held);padding:0 var(--pad) 0 34px;font-size:var(--plain);color:var(--d)}
+.held{display:flex;align-items:center;gap:var(--space,8px);height:var(--held);padding:0 var(--inner,6px) 0 calc(16px + 2 * var(--pad));font-size:var(--plain);color:var(--d)}
 .held i{width:9px;height:7px;border-radius:1.500px;background:currentColor}
 .held.on{color:var(--t)}
-.notices{border-top:1px solid var(--line);padding:0 var(--pad) var(--pad);flex:none}
-.notice{display:flex;align-items:center;gap:6px;height:var(--row);padding:0 var(--pad);white-space:nowrap}
+.notices{border-top:1px solid var(--line);padding:0 var(--pad) var(--inner,8px);flex:none}
+.notice{display:flex;align-items:center;gap:var(--space,6px);height:var(--row);padding:0 var(--pad);white-space:nowrap}
 .notice b{font-weight:500;font-size:var(--plain)}.notice span{font-size:var(--small)}
 .foot{height:var(--foot);flex:none;border-top:1px solid var(--line);display:flex;align-items:center;padding:0 var(--wide);font-size:var(--small);color:var(--d)}
 .foot kbd{margin-left:auto}
-.bar{height:var(--header);flex:none;position:relative;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;align-items:center;align-content:center;gap:2px 0;padding:3px var(--wide) 0}
+.bar{height:var(--header);flex:none;position:relative;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;align-items:center;align-content:center;gap:var(--lead) 0;padding:3px var(--wide) 0}
 .band{position:absolute;left:0;right:0;top:0;height:3px}
-.title{flex:1;min-width:0;display:flex;align-items:baseline;gap:10px;white-space:nowrap}
+.title{flex:1;min-width:0;display:flex;align-items:baseline;gap:var(--space,10px);white-space:nowrap}
 .title b{font-size:var(--title);line-height:var(--titleline)}.title small{font-size:var(--small);color:var(--t);opacity:.72}.title small i{font-style:normal;color:#6cb6ff}
 .tools{display:flex;gap:var(--gap)}
 .segs{display:flex;padding:2px;border-radius:var(--round);background:var(--fill)}
-.segs span{height:var(--segment);padding:0 7px;border-radius:var(--round);display:flex;align-items:center;gap:5px;font-size:var(--plain);font-weight:500;color:var(--d)}
-.segs em{font:600 var(--small)/var(--smallline) -apple-system,BlinkMacSystemFont,Inter,sans-serif;padding:0 4px;border-radius:4px;background:var(--sel)}
+.segs span{height:var(--segment);padding:0 var(--space,8px);border-radius:var(--round);display:flex;align-items:center;gap:var(--space,5px);font-size:var(--plain);font-weight:500;color:var(--d)}
+.segs em{font:600 var(--small)/var(--smallline) -apple-system,BlinkMacSystemFont,Inter,sans-serif;padding:0 var(--space,4px);border-radius:4px;background:var(--sel)}
 .segs .on{background:var(--seg);color:var(--t)}.segs .on em{background:var(--blue);color:#fff}
 .two .segs{order:3}.two .title{flex:1 0 60%}
-.one .segs{order:2;padding:0;margin-right:8px}.one .tools{order:3}
+.one .segs{order:2;padding:0;margin-right:var(--apart)}.one .tools{order:3}
 .panes{flex:1;display:flex;gap:var(--gap);padding:var(--gap);min-height:0}
 .pane{border-radius:var(--corner);background:var(--pane);box-shadow:0 0 0 1px var(--line);display:flex;flex-direction:column;overflow:hidden;min-width:0}
 .pane.keys{box-shadow:0 0 0 2.500px var(--blue)}
-.cap{height:var(--cap);flex:none;display:flex;align-items:center;gap:8px;padding:0 var(--pad);font-size:var(--small);line-height:var(--smallline);font-weight:500;color:var(--d);border-bottom:1px solid var(--line);white-space:nowrap}
+.cap{height:var(--cap);flex:none;display:flex;align-items:center;gap:var(--space,8px);padding:0 var(--inner,14px);font-size:var(--small);line-height:var(--smallline);font-weight:500;color:var(--d);border-bottom:1px solid var(--line);white-space:nowrap}
 .cap b{font-weight:500;color:var(--t)}
 .cap .icon{width:var(--capbutton);height:var(--capbutton)}.cap .push{margin-left:auto}
 .grid{margin:var(--insettop) var(--inset) 0;overflow:hidden;font:13px/18px 'JetBrains Mono','SF Mono',ui-monospace,monospace;font-variant-ligatures:none;white-space:pre;color:var(--code)}
@@ -109,13 +109,15 @@ class Component extends DCLogic {
 renderVals() {
 // THREE DENSITIES OF ONE WINDOW: each look is one scale, in points, that every part of the app takes its sizes from. Today's are
 // the numbers the views hold now (macos/Sources/Switchboard); A and B are the proposals. What fits is counted from the scale.
+// Where today's views each set a padding or a gap of their own, the styles hold it as the default, var(--space, 6px), and A and B
+// set the variable: space within a row, inner inside a box, apart between parts.
 const LOOKS = [
   { name: 'Today', about: 'text of 13 and 11 pt · a tab 44 pt on two lines · rows of 24 to 36 pt · paddings of 6 to 20 pt',
     text: 13, textline: 17, small: 11, smallline: 14, title: 14, titleline: 18, top: 52, button: 22, field: 28, fieldgap: 6, head: 26, headgap: 6, tab: 44, held: 24, row: 26, lead: 3, view: 30, foot: 38, header: 84, cap: 30, capbutton: 18, segment: 24, plain: 12, gap: 10, pad: 10, wide: 18, round: 7, corner: 10, pill: 18, inset: 14, insettop: 12, option: 30, choice: 36 },
   { name: 'A · near the terminal', about: 'text of 11 pt, 10 at the smallest · 12 for titles · a tab 20 pt on one line · rows of 20 pt · paddings of 4 to 8 pt',
-    text: 11, textline: 13, small: 10, smallline: 12, title: 12, titleline: 14, top: 28, button: 20, field: 20, fieldgap: 4, head: 20, headgap: 2, tab: 20, held: 20, row: 20, lead: 1, view: 20, foot: 20, header: 30, cap: 20, capbutton: 20, segment: 20, plain: 11, gap: 4, pad: 6, wide: 8, round: 4, corner: 6, pill: 14, inset: 6, insettop: 4, option: 20, choice: 20 },
+    text: 11, textline: 13, small: 10, smallline: 12, title: 12, titleline: 14, top: 28, button: 20, field: 20, fieldgap: 4, head: 20, headgap: 2, tab: 20, held: 20, row: 20, lead: 1, view: 20, foot: 20, header: 30, cap: 20, capbutton: 20, segment: 20, plain: 11, gap: 4, pad: 6, wide: 8, round: 4, corner: 6, pill: 14, inset: 6, insettop: 4, option: 20, choice: 20, space: 4, inner: 6, apart: 8 },
   { name: 'B · in between', about: 'text of 12 pt, 11 at the smallest · 13 for titles · a tab 30 pt on two lines · rows of 24 pt · paddings of 6 to 10 pt',
-    text: 12, textline: 15, small: 11, smallline: 13, title: 13, titleline: 16, top: 36, button: 22, field: 24, fieldgap: 4, head: 24, headgap: 2, tab: 30, held: 24, row: 24, lead: 2, view: 24, foot: 24, header: 60, cap: 24, capbutton: 20, segment: 22, plain: 12, gap: 6, pad: 8, wide: 10, round: 5, corner: 8, pill: 16, inset: 10, insettop: 8, option: 24, choice: 24 },
+    text: 12, textline: 15, small: 11, smallline: 13, title: 13, titleline: 16, top: 36, button: 22, field: 24, fieldgap: 4, head: 24, headgap: 2, tab: 30, held: 24, row: 24, lead: 2, view: 24, foot: 24, header: 60, cap: 24, capbutton: 20, segment: 22, plain: 12, gap: 6, pad: 8, wide: 10, round: 5, corner: 8, pill: 16, inset: 10, insettop: 8, option: 24, choice: 24, space: 6, inner: 8, apart: 10 },
 ];
 const [TODAY, A, B] = LOOKS;
 const vars = (look) => Object.entries(look).filter(([, size]) => typeof size === 'number').map(([name, size]) => '--' + name + ':' + size + 'px').join(';');
