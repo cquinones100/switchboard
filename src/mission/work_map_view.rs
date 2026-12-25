@@ -3,7 +3,9 @@
 //! (`views::work_map`), found too by what the tabs' panes show
 //! (`pane_search`, searched off the task as the filter is typed); each
 //! row's menu its tab, its diff and lazygit; and the reads of the
-//! repositories' worktrees and of `wt-revive` it and Reopen list from.
+//! repositories' worktrees and of `wt-revive` it and Reopen list from. A
+//! frontend on the computer has it as a view of mission control's too, which
+//! the macOS app draws (board 269); a terminal has the picker alone.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -68,17 +70,26 @@ impl MissionView for WorkMapView {
         (Group::Work, 4)
     }
 
-    /// M-j's picker alone, with no command of its own in M-p.
+    /// A terminal has it in M-j's picker alone, and M-p's commands are the
+    /// same for every client, so it has none there.
     fn in_palette(&self) -> bool {
         false
     }
 
-    /// Listed only in M-j's picker.
+    /// Listed in M-j's picker, and where it is asked for by name, as the
+    /// core protocol's frontends do; there it is loading until the worktrees
+    /// were read, without which each tab would be in no repository.
     fn data(&self, s: &mut Server, asking: &Asking<'_>) -> Option<ViewData> {
-        asking.picker.then(|| ViewData {
+        if !asking.picker && !asking.keeps(ID) {
+            return None;
+        }
+        let state = s.part::<MissionState>();
+        let has_read =
+            !state.worktrees.is_empty() || (state.worktrees_at.is_some() && !state.worktrees_busy);
+        Some(ViewData {
             items: asking.work_map.get_or_init(|| s.work_map_rows()).clone(),
             empty: Some(views::work_map_empty()),
-            at: Some(1),
+            at: (asking.picker || has_read).then_some(1),
             ..ViewData::default()
         })
     }
@@ -238,7 +249,31 @@ impl Server {
         views::work_map(&tabs, &trees, &state.revived, &pr_of, &facts)
     }
 
+    /// Counts the branch of the work chosen in the Work map a client draws
+    /// itself, as Reopen counts its chosen worktree's, then again each
+    /// branch counted before that has moved since, as its node goes on
+    /// saying what is left to push.
+    pub(crate) fn work_map_count(&mut self, item: Option<&str>) {
+        let rows = self.work_map_rows();
+        let trees = |i: &Item| i.data["tree"].as_str().map(PathBuf::from);
+        let chosen = rows.iter().find(|i| Some(i.id.as_str()) == item);
+        let counts = &self.part::<MissionState>().counts;
+        let counted = rows.iter().filter_map(trees);
+        let counted: Vec<PathBuf> = counted.filter(|t| counts.contains_key(t)).collect();
+        for tree in chosen.and_then(trees).into_iter().chain(counted) {
+            self.count_worktree(tree);
+        }
+    }
+
     // ── The Work map's sources ──────────────────────────────────────────────
+
+    /// Has the worktrees read once for a frontend that lists the Work map,
+    /// which says how many tabs there need you before it is ever in front.
+    pub(crate) fn worktrees_known(&mut self) {
+        if self.part::<MissionState>().worktrees_at.is_none() {
+            self.mission_worktrees(false);
+        }
+    }
 
     /// Reads the worktrees of the tabs' repositories again, in the
     /// background, unless a read is under way or one was made within

@@ -129,6 +129,10 @@ final class MissionControlPresenter {
         content.boxes = workspace.boxes
         content.isLent = { [weak model] in model?.page?.hasKeys == true }
         content.isPages = { [weak model] in model?.page?.hasGiven($0) == true }
+        content.zoom = { [weak self] step in
+            if step == .usual { self?.act(.fitMap) } else { self?.act(.zoom(step)) }
+        }
+        content.zooms = { [weak self] in self?.model.control.showsMap == true }
         content.fills()
         content.show(
             MissionControlView(model: model, pictures: pictures) { [weak self] in self?.act($0) },
@@ -532,6 +536,22 @@ final class MissionControlPresenter {
         case .change(let option):
             change { $0.press(option, in: MissionControl.settings) }
             openItemMenu(at: NSEvent.mouseLocation)
+        case .node(let id):
+            let isChosen = model.control.chosenNode?.id == id
+            change { $0.press(node: id) }
+            if isChosen { openItemMenu(at: NSEvent.mouseLocation) }
+        case .nodeMenu(let id):
+            change { $0.press(node: id) }
+            openItemMenu(at: NSEvent.mouseLocation)
+        case .offered(let offer):
+            guard let row = model.control.chosen(in: model.control.front) else { return }
+            perform(.take(offer, on: row.target))
+        case .merged(let repository): change { $0.toggleMerged(of: repository) }
+        case .zoom(let step): change { $0.zoomMap(step) }
+        case .pinch(let by, let point): change { $0.pinchMap(by, at: point) }
+        case .pan(let by): change { $0.panMap(by) }
+        case .fitMap: change { $0.fitMap() }
+        case .mapWindow(let size): change { $0.mapWindow(is: size) }
         case .remindOnDay: takeOffer("act-on-view", on: .view(MissionControl.reminders))
         case .calendarDay(let by): moveCalendar(by: by)
         case .calendarToday: change { $0.showToday() }
@@ -609,6 +629,9 @@ final class MissionControlPresenter {
         if let why = row.notHere { return outside.actions.say(why, isWrong: false) }
         var first: [OptionsMenu.Option] = []
         var targets = [row.target]
+        if let repository = row.work?.repository, row.work?.item == nil, let words = control.mergedWords(of: repository) {
+            first = [OptionsMenu.Option(words, .merged(repository.key))]
+        }
         if case .tab(let id) = row.target, let tab = control.parts.tabs[id] {
             first = [OptionsMenu.Option("Go to the tab", .goTo(id))]
             let asked = control.parts.prompts.values.filter { tab.panes.contains($0.pane) }
@@ -644,11 +667,15 @@ final class MissionControlPresenter {
         let (view, title) = (control.front, control.title(of: control.front))
         let isTabs = view == MissionControl.tabs
         var last = [OptionsMenu.Option("Several views at once…", .several)]
-        if view != "settings", control.parts.views["settings"] != nil {
+        // The Work map has none.
+        if view != MissionControl.settings, view != MissionControl.workMap, control.parts.views["settings"] != nil {
             last.append(OptionsMenu.Option("This view's settings", .settings))
         }
         if control.showsMonth { last.insert(OptionsMenu.Option("Go to today", .today), at: 0) }
-        if isTabs { last.insert(OptionsMenu.Option("Go to the next tab that needs you", .nextNeedy), at: 0) }
+        let isOfTabs = isTabs || view == MissionControl.workMap
+        if isOfTabs {
+            last.insert(OptionsMenu.Option("Go to the next tab that needs you", .nextNeedy), at: 0)
+        }
         var first =
             view == MissionControl.resources
             ? control.sort.options : view == MissionControl.reopen ? control.reopenOptions : []
@@ -663,7 +690,10 @@ final class MissionControlPresenter {
             ]
         }
         open(OptionsMenu(title), at: place, first, on: [isTabs ? .nothing : .view(view)], then: last) { option in
-            guard isTabs, case .action(let offer, _) = option.does else { return true }
+            guard case .action(let offer, _) = option.does else { return true }
+            // The server's own way to the next tab that needs you.
+            if isOfTabs, offer.action == "press-key" { return false }
+            guard isTabs else { return true }
             return offer.action == "close-merged-tabs"
         }
     }
@@ -735,6 +765,7 @@ final class MissionControlPresenter {
         case .several: openPicker()
         case .today: change { $0.showsMonth ? $0.chooseToday() : $0.showToday() }
         case .calendarDay(let by): moveCalendar(by: by)
+        case .merged(let repository): change { $0.toggleMerged(of: repository) }
         case .link(let url): outside.openLink(url)
         case .usage(let isWeek): change { $0.showUsage(ofWeek: isWeek) }
         case .sort(let sort): change { $0.sort = sort }

@@ -402,6 +402,7 @@ impl Server {
         let look = NoticeLook::every(usize::MAX);
         let mut kept = self.own_views_staying();
         kept.push(crate::autopilot::mission_view::ID);
+        kept.push(crate::mission::work_map_view::ID);
         self.mission_views(false, &kept, &look)
     }
 

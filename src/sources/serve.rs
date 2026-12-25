@@ -949,11 +949,7 @@ impl Server {
                 .cloned();
             let landing = pr
                 .as_ref()
-                .and_then(|p| merging(p, &self.part::<Sources>().queues))
-                .or_else(|| {
-                    pr.as_ref()
-                        .and_then(|p| our_queue(p, &self.part::<Sources>().landing))
-                })
+                .and_then(|p| self.part::<Sources>().landing_of(p))
                 .filter(|_| landing_queue);
             if pr.is_some() || landing.is_some() {
                 facts.insert(tab.id, TabFacts { pr, landing });
@@ -1312,6 +1308,14 @@ fn merging(pr: &PrFacts, queues: &queues::Queues) -> Option<Landing> {
         holding: line == 1,
         line,
     })
+}
+
+impl Sources {
+    /// A PR's place in the merge queue that holds it, GitHub's or
+    /// Switchboard's.
+    pub(crate) fn landing_of(&self, pr: &PrFacts) -> Option<Landing> {
+        merging(pr, &self.queues).or_else(|| our_queue(pr, &self.landing))
+    }
 }
 
 /// A PR's place in Switchboard's merge queue (src/merge_queue), as landing

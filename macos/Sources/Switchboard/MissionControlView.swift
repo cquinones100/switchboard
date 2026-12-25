@@ -54,6 +54,13 @@ struct MissionControlView: View {
         case option(String, String)
         /// Answers the chosen event's invitation.
         case reply(Core.EventReply)
+        /// A node of the Work map pressed, or its menu opened.
+        case node(String), nodeMenu(String)
+        /// Something offered of the chosen item, by its own button.
+        case offered(Core.Offer)
+        case merged(of: String)
+        case zoom(SiteZooms.Step), pinch(Double, at: CGPoint), pan(CGSize), fitMap
+        case mapWindow(CGSize)
     }
 
     @ObservedObject var model: MissionControlModel
@@ -96,6 +103,8 @@ struct MissionControlView: View {
             CalendarView(control: control, listing: listing, answering: model.answering, act: act)
         } else if view == MissionControl.routines, control.says(view) == nil {
             RoutinesView(control: control, listing: listing, act: act)
+        } else if control.showsMap, control.says(view) == nil {
+            WorkMapView(control: control, listing: listing, act: act)
         } else if control.showsCategories {
             SettingsView(control: control, form: control.settingsForm(of: listing), chosen: listing.chosen?.id, act: act)
         } else if view == MissionControl.keys, control.says(view) == nil {
@@ -271,6 +280,8 @@ struct MissionControlView: View {
                     ["Move j k", "Open or close a tab h l"] + (control.isAlone ? ["Section ⇥"] : [])
                 case MissionControl.keys where control.isAlone:
                     ["Group h l", "Key j k", "Filter keys, words, tags /"]
+                case MissionControl.workMap where control.showsMap:
+                    ["Node h j k l", "Zoom ⌘+ ⌘−", "Fit the window ⌘0", "Pan drag or scroll"]
                 case MissionControl.landing:
                     ["Move j k"] + (control.isAlone ? ["Repository ⇥"] : [])
                         + (control.reading == nil ? [] : ["Into the checks ⌃W l"])
@@ -398,7 +409,7 @@ private struct ViewBar: View {
     var body: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(control.title(of: control.front)).font(.system(size: 14, weight: .semibold))
+                Text(control.barTitle).font(.system(size: 14, weight: .semibold))
                 if !line.isEmpty, line != control.says(control.front) {
                     Text(line).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).help(line)
                 }
@@ -800,7 +811,7 @@ private struct HoldsView: View {
             switch holds {
             case .usage(let usage): show(usage)
             case .autopilot(let run?): show(run)
-            case .autopilot(nil), .landing, .resources, .calendar, .keys: EmptyView()
+            case .autopilot(nil), .landing, .resources, .calendar, .keys, .workMap: EmptyView()
             }
         }
         .padding(10).frame(maxWidth: 620, alignment: .leading)

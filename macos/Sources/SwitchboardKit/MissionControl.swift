@@ -1,6 +1,6 @@
 import Foundation
 
-/// Mission control as the app draws it (boards 249, 250, 254, 256, 258, 260, 263, 265, 266, 268 and 270), from the core
+/// Mission control as the app draws it (boards 249, 250, 254, 256, 258, 260, 263, 265, 266, 268, 269 and 270), from the core
 /// protocol's views and tabs: what is listed, what is chosen in each view and
 /// what has the keys, and what each key of the guide's table does to them.
 /// What a key asks of the rest of the app comes back as an `Effect`.
@@ -17,7 +17,7 @@ public struct MissionControl: Equatable {
     private static let tickets: Core.ViewId = "tickets"
     public static let calendar: Core.ViewId = "calendar"
     /// Those whose list takes the room its pane beside leaves.
-    private static let tables: Set<Core.ViewId> = [autopilot, routines, calendar, usage, resources, keys, prs]
+    private static let tables: Set<Core.ViewId> = [autopilot, routines, calendar, usage, resources, keys, prs, workMap]
     /// The views whose chosen PR or ticket is read beside them; the CI view
     /// and the Inbox have rows of their own.
     private static let readBeside: Set<Core.ViewId> = [prs, tickets, landing]
@@ -25,7 +25,9 @@ public struct MissionControl: Equatable {
     /// The lists that start wider than the others, in points.
     private static let lists: [Core.ViewId: Double] = [ci: 432, landing: 570, reminders: 560]
     /// The same of the panes beside a table.
-    private static let besides: [Core.ViewId: Double] = [calendar: 420, resources: 300, usage: 336, keys: 240, prs: 340]
+    private static let besides: [Core.ViewId: Double] = [
+        calendar: 420, resources: 300, usage: 336, keys: 240, prs: 340, workMap: 298,
+    ]
 
     /// The views a terminal draws as columns, whose sections `h` and `l` go
     /// between as they do there.
@@ -148,6 +150,8 @@ public struct MissionControl: Equatable {
         public internal(set) var reopens: Core.Reopens?
         /// What is done with it first, by its button.
         public internal(set) var usual: Core.Offer?
+        /// What it is in the Work map.
+        public var work: WorkRow?
     }
 
     /// The rows under one sub-heading, or under none.
@@ -292,6 +296,12 @@ public struct MissionControl: Equatable {
     private var day: DateComponents?
     /// The Mac's, as its time zone changes too.
     var calendar = Calendar.autoupdatingCurrent
+    /// The Work map's column that `j` and `k` go down.
+    var mapColumn = WorkMap.Column.tab
+    /// The repositories whose merged worktrees the Work map shows.
+    var showsMergedOf: Set<String> = []
+    /// What the Work map's window shows of it.
+    public internal(set) var camera = MapCamera()
     /// The time it is, for a test.
     var clock: Date?
     var now: Date { clock ?? .now }
@@ -424,8 +434,9 @@ public struct MissionControl: Equatable {
     /// A view's rows under their headings, those the filter finds in the one
     /// in front.
     public func sections(of view: Core.ViewId) -> [Section] {
-        let all = view == Self.tabs ? tabSections : itemSections(of: view)
         let terms = view == front ? (filter?.text ?? "").lowercased().split(whereSeparator: \.isWhitespace) : []
+        if view == Self.workMap { return workSections(matching: terms.map(String.init)) }
+        let all = view == Self.tabs ? tabSections : itemSections(of: view)
         if terms.isEmpty { return all }
         return all.compactMap { section in
             let found = section.rows.filter { row in terms.allSatisfy { row.words.contains($0) } }
@@ -561,7 +572,7 @@ public struct MissionControl: Equatable {
         return words + board.asked + board.approvedBy
     }
 
-    private func row(of item: Core.Item, in view: Core.ViewId) -> Row {
+    func row(of item: Core.Item, in view: Core.ViewId) -> Row {
         let pr = view == Self.prs ? item.pr.flatMap { parts.prs[$0] } : nil
         let words = ([item.title, item.detail, item.searchText] + wordsOnCard(item))
             .joined(separator: " ").lowercased()
@@ -615,6 +626,8 @@ public struct MissionControl: Equatable {
             return onDay.first { $0.id == places[view]?.id } ?? onDay.first
         }
         guard let place = places[view] else {
+            // A repository leads its worktrees on the map, none of them itself.
+            if view == Self.workMap { return rows.first { $0.work?.item != nil } ?? rows.first }
             // A split source lists its parts first, which may hold older ones.
             return view == Self.notifications ? Self.newest(of: rows) : rows.first
         }
@@ -732,6 +745,7 @@ public struct MissionControl: Equatable {
             chosen(in: view).map { place($0.id, in: view) }
         }
         // One asked for before the view had come is chosen as it does.
+        let isNodeShown = isChosenNodeShown
         let hadView = parts.views[Self.reminders] != nil
         let chosenThere = hasReminder ? chosen(in: Self.reminders).flatMap { isOnChosenDay($0) ? $0.id : nil } : nil
         let reminder = hadView ? chosenThere : places[Self.reminders]?.id
@@ -752,6 +766,7 @@ public struct MissionControl: Equatable {
         if let left, !left.isEmpty, !lists(left, in: front) { awaited = Awaited(view: front, item: left) }
         if let awaited, lists(awaited.item, in: awaited.view) { choose(awaited.item, in: awaited.view) }
         settle()
+        if isNodeShown { showChosenNode() } else { measureMap() }
     }
 
     /// The keys are pressed another way (`KeyTable.current`).
@@ -793,6 +808,7 @@ public struct MissionControl: Equatable {
         if let item, lists(item, in: front) { choose(item, in: front) }
         leavesMissing()
         settle()
+        showChosenNode()
     }
 
     /// Goes to a view with its filter typed, mission control staying as it is.
@@ -804,6 +820,7 @@ public struct MissionControl: Equatable {
 
     /// Brings a view to the front, alone unless it is one of several shown.
     public mutating func show(_ view: Core.ViewId) {
+        let didShowMap = showsMap
         startsAfresh([view])
         if several?.views.contains(view) == false { several = nil }
         let isOther = view != front
@@ -812,6 +829,7 @@ public struct MissionControl: Equatable {
         if isOther { leavesMissing() }
         if focus != .views { focus = .list }
         settle()
+        if !didShowMap { showChosenNode() }
     }
 
     /// Notifications starts on its newest each time it comes to be shown, where
@@ -832,7 +850,7 @@ public struct MissionControl: Equatable {
         settle()
     }
 
-    private mutating func place(_ row: String, in view: Core.ViewId) {
+    mutating func place(_ row: String, in view: Core.ViewId) {
         places[view] = place(of: row, in: view)
     }
 
@@ -968,7 +986,12 @@ public struct MissionControl: Equatable {
     /// `edges` are the pane resize keys, as `KeyTable` has them.
     public mutating func press(_ pressed: Key, edges: [Key: Int] = [:]) -> Effect? {
         let key = pressed.normalized
-        defer { settle() }
+        let (node, typed) = (chosenNode, filter?.text)
+        defer {
+            settle()
+            // A filter lays the map out again, its nodes in other places.
+            if chosenNode != node || filter?.text != typed { showChosenNode() }
+        }
         if naming != nil { return pressNaming(key) }
         if isFiltering, let done = pressFilter(key) { return done.effect }
         if isChoosingPane {
@@ -1149,6 +1172,7 @@ public struct MissionControl: Equatable {
     /// within its section and one of Keys within its group unless it
     /// `crossesGroups`.
     private mutating func stepRow(_ by: Int, crossesGroups: Bool = false) {
+        if showsMap { return stepNode(by) }
         if takesPlace() { return }
         let staysInSection = isBoard(front) || isTable(front) || front == Self.keys && isAlone && !crossesGroups
         let rows = staysInSection ? column(by: 0)?.rows : sections(of: front).flatMap(\.rows)
@@ -1182,6 +1206,10 @@ public struct MissionControl: Equatable {
         }
         if front == Self.calendar, focus != .views { return moveCalendar(by: by) }
         if focus == .list, moveAlongMerged(by) { return nil }
+        if showsMap, focus == .list {
+            crossNode(by)
+            return nil
+        }
         if front == Self.settings, focus == .list || focus == .categories {
             stepCategory(by)
             return nil
@@ -1214,6 +1242,7 @@ public struct MissionControl: Equatable {
         case .views: listed.last.map { show(way > 0 ? $0.id : Self.tabs) }
         case .beside: beside.move(by: way > 0 ? beside.last : -beside.top)
         case .categories, .filter, .list, .menu:
+            if showsMap { return endNode(way) }
             let all = sections(of: front).flatMap(\.rows)
             let rows = isTable(front) ? column(by: 0)?.rows ?? [] : all
             if let row = way > 0 ? rows.last : rows.first { choose(row.id, in: front) }

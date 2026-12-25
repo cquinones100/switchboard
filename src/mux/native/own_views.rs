@@ -22,6 +22,7 @@ use crate::mission::grid::TABS;
 use crate::mission::mission_view::{self, MissionView};
 use crate::mission::slack_board;
 use crate::mission::views::{self, View};
+use crate::mission::work_map_view;
 use crate::mission::{Mission, NoticeLook, Opening, ViewId, history};
 use crate::mux::input::{Input, Key, Parsed};
 use crate::mux::keys::Action;
@@ -220,6 +221,17 @@ impl Server {
         let ids: Vec<ClientId> = self.clients.keys().copied().collect();
         for id in ids {
             self.slack_shown(id);
+            self.work_map_shown(id);
+        }
+    }
+
+    /// Has the branch of the work chosen in the Work map counted, and those
+    /// counted before kept up to date.
+    fn work_map_shown(&mut self, id: ClientId) {
+        let now = self.own_views(id).and_then(|own| own.viewing.as_ref());
+        let map = now.filter(|now| now.view == work_map_view::ID.key());
+        if let Some(item) = map.map(|now| now.item.clone()) {
+            self.work_map_count(item.as_deref());
         }
         self.own_calendar_notes();
     }
@@ -353,6 +365,7 @@ impl Server {
         }
         self.slack_shown(id);
         self.own_calendar_notes();
+        self.work_map_shown(id);
         let place = now.map(|now| {
             let (item, occurrence) = now.item.as_deref().map(history::item_of).unzip();
             let left = Left {

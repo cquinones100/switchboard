@@ -53,6 +53,7 @@ pub mod input;
 pub mod server;
 pub mod state;
 pub mod whole;
+pub mod work_map;
 
 use serde::{Deserialize, Serialize};
 
@@ -62,7 +63,7 @@ pub use server::ServerMessage;
 /// The protocol's version. Both sides speak exactly the same one, so any
 /// change to a message bumps it and no field needs a default, but for what
 /// says the version itself (`Speaks`).
-pub const VERSION: u32 = 21;
+pub const VERSION: u32 = 22;
 
 /// The first byte of every message's frame.
 pub const TAG: u8 = 4;
