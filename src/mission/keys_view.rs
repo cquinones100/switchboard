@@ -27,10 +27,11 @@ use super::keymap::{self, APPS, THROUGH, WORKSPACE};
 use super::mission_view::{Asking, Canvas, Hints, MissionView};
 use super::render::{Image, Shape};
 use super::views::{Group as ViewGroup, View, ViewId, is_header};
-use super::{Focus, HitBox, Mission, Spot};
+use super::{Focus, HitBox, Mission, Opening, Spot};
 use crate::items::{Item, ViewData};
 use crate::mux::input::Key;
 use crate::mux::server::{ClientId, Server};
+use crate::mux::trail::Left;
 use crate::settings;
 use crate::sidebar::render::Line;
 use crate::sidebar::text::{cut, width, wrap};
@@ -157,6 +158,10 @@ impl MissionView for KeysView {
         vec![("Find a key by pressing it".into(), FIND_KEY)]
     }
 
+    fn acts_in_the_app(&self, act: &str) -> bool {
+        act == FIND_KEY
+    }
+
     fn view_act(&self, s: &mut Server, client: ClientId, act: &str) {
         if act == FIND_KEY {
             find_key(s, client);
@@ -209,8 +214,10 @@ pub fn board_shown(m: &Mission, v: &View, cols: usize) -> bool {
 /// at its row in the list, its filter cleared.
 fn find_key(s: &mut Server, client: ClientId) {
     let counts = s.part::<crate::usage::Usage>().keys_week();
+    let rows = keymap::items(&s.bindings, shown(), &counts);
+    let ids: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
     let lookup = super::find_key::Lookup {
-        rows: keymap::items(&s.bindings, shown(), &counts),
+        rows,
         bindings: s.bindings.clone(),
         counts: settings::is_on(settings::Key::HABITS).then_some(counts),
     };
@@ -225,6 +232,13 @@ fn find_key(s: &mut Server, client: ClientId) {
             let Outcome::Chose(row) = outcome else {
                 return;
             };
+            let found = Left {
+                item: ids.get(row).cloned(),
+                ..Left::default()
+            };
+            if server.opens_own_view(client, &Opening::View(ID.slug()), &found) {
+                return;
+            }
             if let Some(m) = server.mission_mut(client) {
                 m.filter = None;
                 m.cursor = row as isize;
@@ -376,7 +390,7 @@ pub fn row_step(items: &[Item], cursor: isize, step: isize) -> Option<usize> {
 }
 
 /// The letters of the Alt keys a row is bound to.
-fn letters(item: &Item) -> impl Iterator<Item = char> + '_ {
+pub fn letters(item: &Item) -> impl Iterator<Item = char> + '_ {
     item.data["keys"]
         .as_array()
         .into_iter()

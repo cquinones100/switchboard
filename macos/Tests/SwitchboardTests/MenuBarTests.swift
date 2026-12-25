@@ -1,8 +1,8 @@
 import AppKit
-import SwitchboardKit
 import XCTest
 
 @testable import Switchboard
+@testable import SwitchboardKit
 
 final class MenuBarTests: XCTestCase {
     private func commands(_ tag: String, _ count: Int, hidden: Bool = false) throws -> [Command] {
@@ -52,6 +52,20 @@ final class MenuBarTests: XCTestCase {
             return item.keyEquivalent.isEmpty
                 ? item.title : "\(item.title) | \(marks)\(item.keyEquivalent)"
         }
+    }
+
+    func testTheKeysViewListsEveryKeyOfTheAppsMenus() throws {
+        let bar = MenuBar()
+        bar.isWorkspaceInFront = true
+        bar.show(try everyMacs(), keys: try keys("option"))
+        let its = [(NSEvent.ModifierFlags.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
+        let items = bar.menu.items.flatMap { $0.submenu?.items ?? [] }
+        let written = items.filter { !$0.keyEquivalent.isEmpty && $0.keyEquivalentModifierMask.contains(.command) }
+            .map { item in
+                its.filter { item.keyEquivalentModifierMask.contains($0.0) }.map(\.1).joined()
+                    + item.keyEquivalent.uppercased()
+            }
+        XCTAssertEqual(Set(written), Set(KeyRow.ofTheApp(nil).map(\.row.written)))
     }
 
     func testTheMacsKeysAreTheCommandsWithTheirOwnWrittenBeside() throws {

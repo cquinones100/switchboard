@@ -1,7 +1,7 @@
 //! What Switchboard knows of how it is used, on this computer alone: the
-//! keys and commands you use (`habits`, and the `report` of them), what each
-//! tab costs the computer (`resources`, and mission control's view of it,
-//! `resources_view`), each Claude session's context and the day's spend
+//! keys and commands you use (`habits`, the `report` of them and the Keys
+//! view's `week_keys`), what each tab costs the computer (`resources`, and
+//! mission control's view of it, `resources_view`), each Claude session's context and the day's spend
 //! and requests (`sessions`, and what UX 2.0's Usage board draws,
 //! `charts`), the tabs that closed (`closed`, with their last
 //! screens, `shots`) and the Reopen view of them and the past Claude
@@ -32,6 +32,7 @@ pub mod serve;
 pub mod sessions;
 pub mod shots;
 pub mod usage_view;
+mod week_keys;
 
 use std::collections::HashMap;
 use std::time::{Instant, SystemTime};

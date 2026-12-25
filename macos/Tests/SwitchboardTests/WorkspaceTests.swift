@@ -699,6 +699,23 @@ final class WorkspaceTests: XCTestCase {
         try picture("settings-search")
     }
 
+    func testTheKeysViewListsTheWorkspacesKeysAndReturnOpensOnesActions() throws {
+        let server = try startServer()
+        try open(server)
+        mission.open(Viewing(view: "keys"))
+        let chosen = { self.mission.model.control.chosen(in: MissionControl.keys) }
+        try wait("the keys") { chosen()?.key != nil }
+        let sections = mission.model.control.sections(of: MissionControl.keys)
+        XCTAssertEqual(sections.filter { $0.title == "Diff" || $0.title == "Notes" }.count, 3, "Notes' tag and app")
+        XCTAssertTrue(sections.contains { $0.title == "Mac App" })
+        try picture("keys")
+        mission.open(Viewing(view: "keys", filter: "search and jump"))
+        try wait("the one found") { chosen()?.key?.written == "⌥J" }
+        try typed(Key(.named("Enter")))
+        try wait("its actions") { self.mission.menu?.model.menu.options?.first?.words == "Press it here" }
+        try picture("keys-menu", of: mission.menu?.panel.contentView)
+    }
+
     func testMissionControlOpensOverTheTabAndGivesTheKeysBack() throws {
         let server = try startServer()
         try open(server)

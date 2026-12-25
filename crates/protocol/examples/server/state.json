@@ -539,6 +539,7 @@
                     "resources": null,
                     "slot": null,
                     "work": null,
+                    "key": null,
                     "offers": [
                       {
                         "action": "open",
@@ -619,6 +620,7 @@
                     "resources": null,
                     "slot": null,
                     "work": null,
+                    "key": null,
                     "offers": []
                   }
                 ]
@@ -802,6 +804,7 @@
                     "notice": null,
                     "run": null,
                     "routine": null,
+                    "key": null,
                     "news": null,
                     "work": {
                       "title": "Count the retries",
@@ -851,6 +854,7 @@
                     "notice": null,
                     "run": null,
                     "routine": null,
+                    "key": null,
                     "news": null,
                     "work": {
                       "title": "Retry a failed webhook",
@@ -979,6 +983,7 @@
                     "resources": null,
                     "slot": null,
                     "work": null,
+                    "key": null,
                     "run": null,
                     "offers": []
                   }
@@ -991,6 +996,108 @@
             },
             "read_at": null,
             "holds": null
+          },
+          {
+            "id": "keys",
+            "heading": "System",
+            "title": "Keys",
+            "line": "Every key and what it does · 1 of yours in keys.json",
+            "needs_you": 0,
+            "state": "idle",
+            "groups": [
+              {
+                "title": "tabs",
+                "heading": null,
+                "items": [
+                  {
+                    "id": "key:4",
+                    "title": "Search and jump to a tab",
+                    "detail": "#tabs #find",
+                    "time": null,
+                    "state": "idle",
+                    "tab": null,
+                    "pr": null,
+                    "ticket": null,
+                    "search_text": "M-j tabs",
+                    "part": null,
+                    "notice": null,
+                    "run": null,
+                    "routine": null,
+                    "option": null,
+                    "resources": null,
+                    "slot": null,
+                    "work": null,
+                    "news": null,
+                    "key": {
+                      "keys": "M-j",
+                      "about": "The open tabs alone.",
+                      "tags": [
+                        "tabs",
+                        "find"
+                      ],
+                      "part": "tabs",
+                      "section": "workspace",
+                      "letters": [
+                        "J"
+                      ],
+                      "yours": true,
+                      "pressed": 212,
+                      "only": null
+                    },
+                    "offers": []
+                  }
+                ]
+              },
+              {
+                "title": "Diff",
+                "heading": null,
+                "items": [
+                  {
+                    "id": "M-d: copying:0",
+                    "title": "copy the line",
+                    "detail": "",
+                    "time": null,
+                    "state": "idle",
+                    "tab": null,
+                    "pr": null,
+                    "ticket": null,
+                    "search_text": "y M-d: copying",
+                    "part": "Copying",
+                    "notice": null,
+                    "run": null,
+                    "routine": null,
+                    "option": null,
+                    "resources": null,
+                    "slot": null,
+                    "work": null,
+                    "news": null,
+                    "key": {
+                      "keys": "y",
+                      "about": "",
+                      "tags": [],
+                      "part": "Diff",
+                      "section": "apps",
+                      "letters": [],
+                      "yours": false,
+                      "pressed": null,
+                      "only": "the diff"
+                    },
+                    "offers": []
+                  }
+                ]
+              }
+            ],
+            "offers": [],
+            "standing": {
+              "type": "loaded"
+            },
+            "read_at": null,
+            "holds": {
+              "type": "keys",
+              "week": {
+                "J": 212
+              }
+            }
           },
           {
             "id": "tickets",
@@ -1070,6 +1177,7 @@
                     "resources": null,
                     "slot": null,
                     "work": null,
+                    "key": null,
                     "offers": []
                   }
                 ]
@@ -1109,6 +1217,7 @@
                     "resources": null,
                     "slot": null,
                     "work": null,
+                    "key": null,
                     "offers": []
                   }
                 ]
@@ -1165,6 +1274,7 @@
                     "option": null,
                     "resources": null,
                     "slot": null,
+                    "key": null,
                     "offers": []
                   }
                 ]
@@ -1208,6 +1318,7 @@
                     "resources": null,
                     "slot": null,
                     "work": null,
+                    "key": null,
                     "offers": []
                   },
                   {
@@ -1229,6 +1340,7 @@
                     "resources": null,
                     "slot": null,
                     "work": null,
+                    "key": null,
                     "offers": []
                   }
                 ]
@@ -1456,6 +1568,7 @@
                       "changed": false,
                       "file": null
                     },
+                    "key": null,
                     "news": null,
                     "resources": null,
                     "slot": null,
@@ -1484,6 +1597,7 @@
                       "changed": true,
                       "file": null
                     },
+                    "key": null,
                     "news": null,
                     "resources": null,
                     "slot": null,
@@ -1518,6 +1632,7 @@
                       "changed": false,
                       "file": "browser.json"
                     },
+                    "key": null,
                     "news": null,
                     "resources": null,
                     "slot": null,
@@ -1552,6 +1667,7 @@
                       "changed": false,
                       "file": "keys.json"
                     },
+                    "key": null,
                     "news": null,
                     "resources": null,
                     "slot": null,
@@ -1594,6 +1710,7 @@
                     "notice": null,
                     "run": null,
                     "routine": null,
+                    "key": null,
                     "news": null,
                     "option": null,
                     "resources": null,
@@ -1626,6 +1743,7 @@
                     "notice": null,
                     "run": null,
                     "routine": null,
+                    "key": null,
                     "news": null,
                     "option": null,
                     "resources": {

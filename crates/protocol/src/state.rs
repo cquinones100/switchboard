@@ -1,6 +1,8 @@
 //! The parts of the server's state, each one a frontend can follow alone, so
 //! a phone is never sent every pane's screen.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::action::{Action, Choice, Job, Offer, Progress};
@@ -631,9 +633,46 @@ pub struct Item {
     pub slot: Option<SlotUse>,
     /// How autopilot's work on it goes, for one of its items.
     pub work: Option<Work>,
+    /// The key it is, in the Keys view.
+    pub key: Option<BoundKey>,
     /// What can be done to it. None for one past the first of a long list
     /// (the notifications), whose offers are asked for (`Wanted::Offers`).
     pub offers: Vec<Offer>,
+}
+
+/// A key and what it is bound to, which its item's title says.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoundKey {
+    /// As a terminal's view writes it: "M-j", "M-b d", "M-1 to M-9", "J K".
+    /// The palette's for a command with none of its own.
+    pub keys: String,
+    /// More on what it does, empty with no more to say.
+    pub about: String,
+    pub tags: Vec<String>,
+    /// What of Switchboard it belongs to: a command's first tag ("tabs"), or
+    /// the app whose own key it is ("Sidebar").
+    pub part: String,
+    pub section: KeySection,
+    /// The letters and digits it is pressed as with Alt, in capitals.
+    pub letters: Vec<char>,
+    /// Whether `keys.json` binds it.
+    pub yours: bool,
+    /// How often it was pressed this week, none while that isn't counted.
+    pub pressed: Option<u32>,
+    /// What alone takes it, as a sentence says it ("the sidebar"): it can't
+    /// be pressed from here.
+    pub only: Option<String>,
+}
+
+/// Which keys of the Keys view a group holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeySection {
+    Workspace,
+    /// An app's own, which work only in it.
+    Apps,
+    /// Commands with no key, which the palette runs.
+    Palette,
 }
 
 /// What someone did on a ticket that you haven't read of yet.
@@ -961,6 +1000,11 @@ pub enum ViewHolds {
         computer: Option<Computer>,
         /// None with the queue off.
         slots: Vec<Slots>,
+    },
+    /// How often each letter and digit was pressed with Alt this week, none
+    /// while that isn't counted.
+    Keys {
+        week: Option<BTreeMap<char, u32>>,
     },
 }
 

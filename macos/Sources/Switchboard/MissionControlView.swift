@@ -1,13 +1,15 @@
 import SwiftUI
 import SwitchboardKit
 
-/// Mission control (boards 249, 250, 254, 256, 258, 259, 265 and 266): the list of views, and the view in
+/// Mission control (boards 249, 250, 254, 256, 258, 259, 265, 266 and 268): the list of views, and the view in
 /// front, or several at once. It says what the mouse does; what is chosen and
 /// what has the keys are the model's.
 struct MissionControlView: View {
     enum Act {
         case show(Core.ViewId)
         case press(row: String, in: Core.ViewId)
+        /// The same, opening no menu when it is chosen already.
+        case choose(row: String, in: Core.ViewId)
         case rowMenu(row: String, in: Core.ViewId)
         case itemMenu
         /// The first of these a routine's menu offers, by what it does.
@@ -83,6 +85,8 @@ struct MissionControlView: View {
             RoutinesView(control: control, listing: listing, act: act)
         } else if control.showsCategories {
             SettingsView(control: control, form: control.settingsForm(of: listing), chosen: listing.chosen?.id, act: act)
+        } else if view == MissionControl.keys, control.says(view) == nil {
+            KeysView(control: control, listing: listing, act: act)
         } else if control.showsMonth {
             GeometryReader { room in
                 let width = min(control.widths.list(view), max(240, room.size.width - 300))
@@ -210,6 +214,8 @@ struct MissionControlView: View {
                 case MissionControl.routines: ["New routine n", "Pause or resume p", "Run now r"]
                 case MissionControl.resources:
                     ["Move j k", "Open or close a tab h l"] + (control.isAlone ? ["Section ⇥"] : [])
+                case MissionControl.keys where control.isAlone:
+                    ["Group h l", "Key j k", "Filter keys, words, tags /"]
                 case MissionControl.landing:
                     ["Move j k"] + (control.isAlone ? ["Repository ⇥"] : [])
                         + (control.reading == nil ? [] : ["Into the checks ⌃W l"])
@@ -365,11 +371,17 @@ private struct ViewBar: View {
         .padding(.leading, 18).padding(.trailing, 12).frame(height: 52)
     }
 
+    private var filterWords: String {
+        switch control.front {
+        case MissionControl.settings: "Search every category"
+        case MissionControl.keys: "Filter keys, words, tags"
+        default: "Filter"
+        }
+    }
+
     private var filter: some View {
         HStack {
-            TypedText(
-                typed: control.filter?.typed,
-                placeholder: control.front == MissionControl.settings ? "Search every category" : "Filter", hasKeys: control.isFiltering)
+            TypedText(typed: control.filter?.typed, placeholder: filterWords, hasKeys: control.isFiltering)
             if control.filter == nil {
                 Text("/").font(.system(size: 11, weight: .medium)).foregroundStyle(.tertiary)
             }
@@ -415,7 +427,7 @@ private struct ViewItems: View {
                                 .frame(maxWidth: 520, alignment: .leading).padding(10)
                         }
                         if let holds = control.parts.views[view]?.holds,
-                            ![MissionControl.landing, MissionControl.resources].contains(view)
+                            ![MissionControl.landing, MissionControl.resources, MissionControl.keys].contains(view)
                         {
                             HoldsView(holds: holds, tabs: control.parts.tabs)
                         }
@@ -716,7 +728,7 @@ private struct HoldsView: View {
             switch holds {
             case .usage(let usage): show(usage)
             case .autopilot(let run?): show(run)
-            case .autopilot(nil), .landing, .resources: EmptyView()
+            case .autopilot(nil), .landing, .resources, .keys: EmptyView()
             }
         }
         .padding(10).frame(maxWidth: 620, alignment: .leading)
