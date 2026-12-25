@@ -4,10 +4,10 @@ import XCTest
 
 @testable import Switchboard
 
-/// The cursor over what the app draws with SwiftUI, asked of a window that is
-/// never on the screen.
+/// The cursor over what the app draws with SwiftUI, and its right clicks, asked
+/// of a window that is never on the screen.
 final class PointerTests: XCTestCase {
-    private final class Stage: NSWindow {
+    private final class Stage: ClickedWindow {
         override var isKeyWindow: Bool { true }
     }
 
@@ -37,6 +37,15 @@ final class PointerTests: XCTestCase {
         Pointer.under(in: window, at: NSPoint(x: x, y: 400 - (Double(row) + 0.5) * Self.row))
     }
 
+    private func click(
+        _ window: NSWindow, row: Int, _ type: NSEvent.EventType = .rightMouseDown, _ held: NSEvent.ModifierFlags = []
+    ) throws {
+        let event = NSEvent.mouseEvent(
+            with: type, location: NSPoint(x: 150, y: 400 - (Double(row) + 0.5) * Self.row), modifierFlags: held,
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+        window.sendEvent(try XCTUnwrap(event))
+    }
+
     func testTheHandIsOverWhatAClickActsOnAlone() {
         let window = window {
             Button {} label: { Color.red }.buttonStyle(Bare())
@@ -63,6 +72,43 @@ final class PointerTests: XCTestCase {
         }
         XCTAssertEqual(under(window, row: 0), .pointed(.pointingHand))
         XCTAssertEqual(under(window, row: 1), .other(.arrow))
+    }
+
+    func testARightClickOpensTheMenuOfTheRowScrolledUnderIt() throws {
+        final class Model: ObservableObject { @Published var top = 0 }
+        struct Rows: View {
+            @ObservedObject var model: Model
+            let menu: (String) -> Void
+            var body: some View {
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(0..<100) { at in
+                                Color.red.frame(height: 40).onClick {}.onRightClick { menu("row \(at)") }.id(at)
+                            }
+                        }
+                    }
+                    .onChange(of: model.top) { _, now in scroll.scrollTo(now, anchor: .top) }
+                }
+            }
+        }
+        var opened: [String] = []
+        let model = Model()
+        let window = window {
+            Rows(model: model) { opened.append($0) }
+            Color.clear.background(RightClick { opened.append("view") })
+            Color.blue
+        }
+        try click(window, row: 0)
+        model.top = 60
+        settle(window)
+        try click(window, row: 0)
+        try click(window, row: 1)
+        try click(window, row: 2)
+        XCTAssertEqual(opened, ["row 0", "row 60", "view"])
+        try click(window, row: 0, .leftMouseDown, .control)
+        XCTAssertEqual(opened.last, "row 60")
+        XCTAssertEqual(opened.count, 4)
     }
 
     func testTheHandGoesAsAButtonIsDisabledOrGoes() {

@@ -199,26 +199,32 @@ private struct Lit: ViewModifier {
     }
 }
 
-/// Takes the right button's presses alone, which SwiftUI gives no gesture.
-struct RightClick: NSViewRepresentable {
+/// Takes the right button's presses alone, which SwiftUI gives no gesture: a
+/// `ClickedWindow` finds the one under the mouse.
+struct RightClick: View {
     let act: () -> Void
 
-    final class Catcher: NSView {
-        var act: () -> Void = {}
+    var body: some View { MouseMark(says: .rightClick(act)) }
 
-        override func hitTest(_ point: NSPoint) -> NSView? {
-            if PointerMark.isAsked { return nil }
-            let event = NSApp.currentEvent
-            let isRight =
-                event?.type == .rightMouseDown
-                || event?.type == .leftMouseDown && event?.modifierFlags.contains(.control) == true
-            return isRight ? super.hitTest(point) : nil
-        }
-
-        override func rightMouseDown(with event: NSEvent) { act() }
-        override func mouseDown(with event: NSEvent) { act() }
+    /// Answers a right click, or a click with control held, by the one under it.
+    fileprivate static func takes(_ event: NSEvent, in window: NSWindow) -> Bool {
+        // As any click, one with control held only brings a window behind forward.
+        let isRight =
+            event.type == .rightMouseDown
+            || event.type == .leftMouseDown && event.modifierFlags.contains(.control) && window.isKeyWindow
+        guard isRight, window.attachedSheet == nil, let content = window.contentView,
+            case .rightClick(let act) = MouseMark.at(event.locationInWindow, in: content, .rightClick).says
+        else { return false }
+        act()
+        return true
     }
+}
 
-    func makeNSView(context: Context) -> Catcher { Catcher() }
-    func updateNSView(_ view: Catcher, context: Context) { view.act = act }
+/// A window whose views take right clicks by `onRightClick` and `RightClick`.
+/// It has them here, after every monitor of the app's events, which run in no
+/// order of their own.
+class ClickedWindow: NSWindow {
+    override func sendEvent(_ event: NSEvent) {
+        if !RightClick.takes(event, in: self) { super.sendEvent(event) }
+    }
 }

@@ -8,7 +8,7 @@ import SwitchboardKit
 /// that is open (`missionControl`; `mission` is a window of the server's, for
 /// M-j's and M-o's pickers). Closing it quits the app and leaves the server running.
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    private let window = NSWindow(
+    private let window = ClickedWindow(
         contentRect: NSRect(x: 0, y: 0, width: 1232, height: 826),
         styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
         backing: .buffered, defer: false)
