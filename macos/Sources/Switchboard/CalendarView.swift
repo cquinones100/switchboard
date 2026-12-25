@@ -418,7 +418,7 @@ private struct ReplySwitch: View {
                         .foregroundStyle(isGiven ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
                         .background(isGiven ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 6))
                 }
-                .buttonStyle(Bare()).focusable(false).lit()
+                .buttonStyle(Bare()).focusable(false).lit().pointed(isGiven ? .arrow : .pointingHand)
                 .accessibilityAddTraits(isGiven ? .isSelected : [])
             }
         }
