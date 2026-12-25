@@ -1,6 +1,6 @@
 import Foundation
 
-/// Mission control as the app draws it (boards 249, 250, 256, 258 and 263), from the core
+/// Mission control as the app draws it (boards 249, 250, 256, 258, 263 and 265), from the core
 /// protocol's views and tabs: what is listed, what is chosen in each view and
 /// what has the keys, and what each key of the guide's table does to them.
 /// What a key asks of the rest of the app comes back as an `Effect`.
@@ -15,7 +15,7 @@ public struct MissionControl: Equatable {
     /// rows of their own.
     private static let boards: Set<Core.ViewId> = ["prs", "tickets"]
     /// Those whose list takes the room its pane beside leaves.
-    private static let tables: Set<Core.ViewId> = [routines]
+    private static let tables: Set<Core.ViewId> = [routines, usage]
     /// The views whose chosen PR or ticket is read beside them.
     private static let readBeside = boards.union([landing])
 
@@ -198,6 +198,8 @@ public struct MissionControl: Equatable {
     /// What is typed to go to a view by its name.
     public private(set) var naming: TypedLine?
     public private(set) var beside = Scroll()
+    /// Whether Usage shows the week, rather than today.
+    public private(set) var isUsageOfWeek = false
     /// `C-w` waits for a direction.
     public private(set) var isChoosingPane = false
     /// How many rows, or lines, of the list its window shows.
@@ -213,6 +215,8 @@ public struct MissionControl: Equatable {
     private enum Beside: Equatable {
         case page(Core.Wanted)
         case reminder(Core.Target?)
+        /// A row of Usage, by its ID.
+        case usage(String)
     }
 
     /// The day chosen in Reminders' month, as its year, month and day, so it is
@@ -232,7 +236,7 @@ public struct MissionControl: Equatable {
         public init() {}
         public func list(_ view: Core.ViewId) -> Double { lists[view] ?? MissionControl.lists[view] ?? 372 }
         /// The pane beside a list that takes the rest, kept as the lists are.
-        public func beside(_ view: Core.ViewId) -> Double { lists[view] ?? 362 }
+        public func beside(_ view: Core.ViewId) -> Double { lists[view] ?? (view == MissionControl.usage ? 336 : 362) }
 
         mutating func resizeViews(to width: Double) { views = min(max(width, 150), 360) }
         mutating func resizeList(of view: Core.ViewId, to width: Double) {
@@ -273,6 +277,7 @@ public struct MissionControl: Equatable {
             return [shown.line, read ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         }
         if view == Self.reminders, parts.views[view]?.standing.type == .loaded { return remindersLine }
+        if view == Self.usage, let usageLine { return usageLine }
         guard view == Self.tabs else { return parts.views[view]?.line ?? "" }
         let open = "\(parts.tabs.count) open"
         return switch parts.needy.count {
@@ -345,10 +350,7 @@ public struct MissionControl: Equatable {
     }
 
     func itemSections(of view: Core.ViewId) -> [Section] {
-        if case .usage(let usage) = parts.views[view]?.holds {
-            let rows = usage.tabs.enumerated().map { at, one in row(of: one, at: at) }
-            return rows.isEmpty ? [] : [Section(title: "Today, by tab", state: .idle, rows: rows)]
-        }
+        if view == Self.usage { return usageSections() }
         if view == Self.reminders {
             let items = parts.views[view]?.groups.flatMap(\.items) ?? []
             return Self.reminderSections(items, tabs: parts.tabs, now: now, in: calendar)
@@ -358,15 +360,6 @@ public struct MissionControl: Equatable {
         case Self.inbox: inboxSections()
         default: grouped(view)
         }
-    }
-
-    private func row(of spender: Core.Spender, at place: Int) -> Row {
-        let open = spender.tab.flatMap { parts.tabs[$0] }
-        return Row(
-            id: spender.tab.map { "\($0)" } ?? "closed \(place)", title: spender.name, under: [],
-            right: Core.dollars(spender.spent), rightState: nil, state: .idle, number: spender.number,
-            target: open.map { .tab($0.id) } ?? .nothing, whole: nil,
-            words: "\(spender.number.map(String.init) ?? "") \(spender.name)".lowercased())
     }
 
     private func grouped(_ view: Core.ViewId) -> [Section] {
@@ -453,7 +446,7 @@ public struct MissionControl: Equatable {
     }
 
     /// Whether a pane stands beside the list.
-    private var hasBeside: Bool { showsMonth || reading != nil }
+    private var hasBeside: Bool { showsMonth || hasDetails || reading != nil }
 
     /// The chosen notification of the Inbox.
     public var notification: InboxRow? { chosen(in: front)?.inbox }
@@ -511,6 +504,7 @@ public struct MissionControl: Equatable {
         places[Self.notifications] = nil
         // Today, as each opening of a terminal's mission control has it.
         (day, places[Self.reminders]) = (nil, nil)
+        if isUsageOfWeek { showUsage(ofWeek: false) }
         // The server knows a run, not the check of it that was chosen.
         let chosen = chosen(in: front)?.ci?.item
         if let item = wanted.item, item != chosen { choose(item, in: front) }
@@ -588,6 +582,20 @@ public struct MissionControl: Equatable {
         if let to = calendar.date(byAdding: unit, value: by, to: chosenDay) { choose(day: to) }
     }
 
+    /// The section charted stays, though its chosen row has nothing in the
+    /// other span.
+    public mutating func showUsage(ofWeek isWeek: Bool) {
+        let its = chosen(in: Self.usage)?.id
+        let was = sections(of: Self.usage).first { $0.rows.contains { $0.id == its } }
+        isUsageOfWeek = isWeek
+        let rows = sections(of: Self.usage).first { $0.title == was?.title }?.rows ?? []
+        if let its, let was, !rows.isEmpty {
+            let at = was.rows.firstIndex { $0.id == its } ?? 0
+            choose(rows.contains { $0.id == its } ? its : rows[min(at, rows.count - 1)].id, in: Self.usage)
+        }
+        settle()
+    }
+
     /// A row pressed with the mouse: its view has the keys, and it is chosen.
     public mutating func press(_ row: String, in view: Core.ViewId) {
         if view != front { show(view) }
@@ -618,7 +626,8 @@ public struct MissionControl: Equatable {
     }
 
     private mutating func settle() {
-        let now = showsMonth ? Beside.reminder(chosen(in: front)?.target) : reading.map(Beside.page)
+        let details = hasDetails ? chosen(in: front).map { Beside.usage($0.id) } : nil
+        let now = showsMonth ? Beside.reminder(chosen(in: front)?.target) : details ?? reading.map(Beside.page)
         let new = notification?.news.comment
         if now != read || new != readNew { (read, readNew, beside) = (now, new, Scroll()) }
         if !stops.contains(focus) { focus = .list }
@@ -749,7 +758,7 @@ public struct MissionControl: Equatable {
         case .named("BackTab"): tab(-1)
         case .named("Enter"), .char(" "): return enter()
         case .function(10) where key.mods.shift:
-            return chosen(in: front) == nil ? .viewMenu : .itemMenu
+            return effectOfChosen ?? .viewMenu
         case .named("Esc"):
             if filter != nil {
                 filter = nil
@@ -769,10 +778,16 @@ public struct MissionControl: Equatable {
         case .filter: startFilter()
         case .menu: return .viewMenu
         case .list, .beside:
-            if chosen(in: front) != nil { return .itemMenu }
+            if let effectOfChosen { return effectOfChosen }
             return showsMonth ? .say("No reminder on \(chosenDayWords). m sets one.") : nil
         }
         return nil
+    }
+
+    /// What Return, or a click on it, does to the chosen row.
+    public var effectOfChosen: Effect? {
+        guard let row = chosen(in: front) else { return nil }
+        return front == Self.usage ? usageEffect(on: row) : .itemMenu
     }
 
     private mutating func move(_ by: Int) {
@@ -905,6 +920,10 @@ public struct MissionControl: Equatable {
         let at = headings.firstIndex { $0.views.contains { $0.id == front } } ?? 0
         show(headings[(at + by + headings.count) % headings.count].views[0].id)
     }
+
+    /// Whether the chosen row's details are beside it, from what the view
+    /// itself holds.
+    private var hasDetails: Bool { isAlone && front == Self.usage && chosen(in: front) != nil }
 
     /// Whether a resize key has an edge to move: the list of views keeps the
     /// keys it moves by, whatever is bound to them.

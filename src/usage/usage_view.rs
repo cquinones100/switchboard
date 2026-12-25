@@ -1474,6 +1474,7 @@ mod tests {
             bin_ms: 900_000,
             bins: vec![vec![1.0]; 73],
             tabs: vec![TabSpend::default()],
+            sessions: Vec::new(),
         };
         // At 100 columns the chart has 54.
         let fitted = fitted(&span, 100);

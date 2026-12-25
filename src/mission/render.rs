@@ -2244,6 +2244,7 @@ pub(crate) mod tests {
             prompt: String::new(),
             turns: 41,
             resume: String::new(),
+            gone: false,
         }];
         let items = crate::usage::reopen::items(
             &[("s1".into(), closing)],
@@ -3004,6 +3005,7 @@ pub(crate) mod tests {
             total: 4.0,
             start_ms: start,
             bin_ms: charts::QUARTER_MS,
+            sessions: Vec::new(),
             bins: vec![vec![1.0, 0.0], vec![0.0, 1.0], vec![2.0, 0.0]],
             tabs: vec![
                 tab("tab:7", 7, "api", 3.0, 0.75),

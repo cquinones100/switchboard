@@ -681,7 +681,93 @@
                   "name": "Release checklist",
                   "spent": 1.25
                 }
-              ]
+              ],
+              "charts": {
+                "today": {
+                  "spent": 12.75,
+                  "steps": [
+                    1790000000000,
+                    1790000900000
+                  ],
+                  "tabs": [
+                    {
+                      "id": "tab:tab:12",
+                      "tab": 12,
+                      "number": 3,
+                      "name": "Webhook retries",
+                      "spent": 4.5,
+                      "since": 1790000000000,
+                      "rate": 9.5
+                    }
+                  ],
+                  "sessions": [
+                    {
+                      "id": "session:s-1",
+                      "title": "Retry the webhook",
+                      "ran_in": "tab:tab:12",
+                      "tab": 12,
+                      "tab_name": "Webhook retries",
+                      "spent": 4.5,
+                      "since": 1790000000000,
+                      "rate": 9.5,
+                      "turns": 7,
+                      "models": [
+                        {
+                          "name": "Opus 5.5",
+                          "spent": 4.5
+                        }
+                      ],
+                      "context": 40.5,
+                      "steps": [
+                        {
+                          "step": 1,
+                          "spent": 4.5
+                        }
+                      ]
+                    }
+                  ],
+                  "requests": {
+                    "steps": [
+                      1790000000000
+                    ],
+                    "services": [
+                      {
+                        "id": "requests:GitHub",
+                        "name": "GitHub",
+                        "count": 3,
+                        "protocols": [
+                          {
+                            "name": "GraphQL",
+                            "count": 2
+                          },
+                          {
+                            "name": "REST",
+                            "count": 1
+                          }
+                        ],
+                        "sources": [
+                          {
+                            "name": "PR board",
+                            "count": 3
+                          }
+                        ],
+                        "steps": [
+                          3
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "week": {
+                  "spent": 61.25,
+                  "steps": [
+                    1790000000000
+                  ],
+                  "tabs": [],
+                  "sessions": [],
+                  "requests": null
+                }
+              }
             }
           },
           {

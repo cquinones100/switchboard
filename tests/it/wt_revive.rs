@@ -238,7 +238,7 @@ fn sessions_lists_each_conversation_with_its_prompt_and_turns_but_an_untrusted_o
     )
     .unwrap();
     // One whose project's folder is gone, which claude --resume can't
-    // find, left out too.
+    // find, listed as gone.
     let gone = home.join(".claude/projects/-gone-folder");
     fs::create_dir_all(&gone).unwrap();
     fs::write(
@@ -259,8 +259,14 @@ fn sessions_lists_each_conversation_with_its_prompt_and_turns_but_an_untrusted_o
     let (code, out, err) = run(&repo, &home, &state, &["--sessions", "--json"]);
     assert_eq!(code, 0, "{err}");
     let found = rows(&out);
-    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found.len(), 2, "{found:?}");
+    let gone = found.iter().find(|r| r["id"] == "c").unwrap();
+    assert_eq!(gone["gone"], true);
+    assert_eq!(gone["prompt"], "work in a folder since removed");
+    let found = found.iter().filter(|r| r["id"] != "c");
+    let found: Vec<_> = found.cloned().collect();
     assert_eq!(found[0]["id"], "a");
+    assert!(found[0].get("gone").is_none());
     assert_eq!(found[0]["dir"], one.join("src").to_str().unwrap());
     assert_eq!(
         found[0]["prompt"],
@@ -269,7 +275,9 @@ fn sessions_lists_each_conversation_with_its_prompt_and_turns_but_an_untrusted_o
     assert_eq!(found[0]["turns"], 2, "both prompts you gave it");
     // Read back from the cache the same.
     let (_, again, _) = run(&repo, &home, &state, &["--sessions", "--json"]);
-    assert_eq!(rows(&again), found);
+    assert!(rows(&again).contains(&found[0]));
+    let (_, listed, _) = run(&repo, &home, &state, &["--sessions"]);
+    assert_eq!(listed.lines().count(), 1, "only what resumes: {listed}");
 }
 
 #[test]
@@ -339,4 +347,7 @@ fn a_session_that_started_in_someone_else_s_pr_is_left_out_wherever_it_ended() {
         !rows(&out).iter().any(|r| r["id"] == "theirs"),
         "resuming it would start Claude in their worktree: {out}"
     );
+    fs::remove_dir_all(&review).unwrap();
+    let (_, out, _) = run(&repo, &home, &state, &["--sessions", "--json"]);
+    assert!(!out.contains("theirs"), "nor once theirs is gone: {out}");
 }

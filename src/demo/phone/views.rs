@@ -493,7 +493,7 @@ fn usage(now_ms: i64) -> is::View {
         },
         loaded: true,
     };
-    let holds = making::usage_of(&view).map(is::ViewHolds::Usage);
+    let holds = making::usage_of(making::Audience::Phone, &view).map(is::ViewHolds::Usage);
     making::view_of(
         making::Audience::Phone,
         &view,

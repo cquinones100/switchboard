@@ -69,7 +69,7 @@ pub fn items(
     rows.extend(
         sessions
             .iter()
-            .filter(|s| !open.contains(&s.id) && !listed.contains(s.id.as_str()))
+            .filter(|s| !s.gone && !open.contains(&s.id) && !listed.contains(s.id.as_str()))
             .filter(|s| {
                 !removed
                     .get(&s.id)
@@ -515,11 +515,23 @@ mod tests {
             prompt: format!("prompt of {id}"),
             turns,
             resume: String::new(),
+            gone: false,
         }
     }
 
     fn titles(items: &[Item]) -> Vec<String> {
         items.iter().map(|i| i.title.clone()).collect()
+    }
+
+    #[test]
+    fn a_session_with_no_folder_left_is_not_listed() {
+        let gone = SessionRow {
+            gone: true,
+            ..session("s1", "/w/gone", 1_000, 2)
+        };
+        let day_of = |_: i64| "2026-12-01".to_string();
+        let none = (HashSet::new(), HashMap::new());
+        assert!(items(&[], &[gone], &none.0, &none.1, 2_000, &day_of).is_empty());
     }
 
     #[test]

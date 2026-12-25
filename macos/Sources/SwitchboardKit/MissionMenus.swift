@@ -13,6 +13,8 @@ public struct OptionsMenu: Equatable {
             case today
             /// Opens one of the links of what is read beside the list.
             case link(URL)
+            /// Shows Usage's week, or its today.
+            case usage(ofWeek: Bool)
             /// Answers what a Claude asks, by an option's number.
             case answer(Core.PromptId, Int)
         }

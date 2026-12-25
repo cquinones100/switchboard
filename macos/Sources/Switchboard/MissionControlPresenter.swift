@@ -286,14 +286,15 @@ final class MissionControlPresenter {
         case .press(let row, let view):
             let isChosen = model.control.front == view && model.control.chosen(in: view)?.id == row
             change { $0.press(row, in: view) }
-            if isChosen { openItemMenu(at: NSEvent.mouseLocation) }
+            if isChosen { openMenu(ofChosenAt: NSEvent.mouseLocation) }
         case .rowMenu(let row, let view):
             change { $0.press(row, in: view) }
-            openItemMenu(at: NSEvent.mouseLocation)
+            openMenu(ofChosenAt: NSEvent.mouseLocation)
         case .itemMenu: openItemMenu(at: NSEvent.mouseLocation)
         case .take(let acts, let row):
             change { $0.press(row, in: MissionControl.routines) }
             perform(model.control.take(acts, of: row))
+        case .usage(let isWeek): change { $0.showUsage(ofWeek: isWeek) }
         case .newRoutine: perform(MissionControl.newRoutine)
         case .viewMenu(let view):
             change { $0.show(view) }
@@ -339,6 +340,14 @@ final class MissionControlPresenter {
 
     // MARK: Its menus
 
+    /// What Return does to the chosen row, its menu beside the click.
+    private func openMenu(ofChosenAt place: NSPoint) {
+        switch model.control.effectOfChosen {
+        case .itemMenu: openItemMenu(at: place)
+        case let effect: perform(effect)
+        }
+    }
+
     private func openItemMenu(at place: NSPoint?) {
         let control = model.control
         guard let row = control.chosen(in: control.front) else { return }
@@ -381,7 +390,12 @@ final class MissionControlPresenter {
         }
         if control.showsMonth { last.insert(OptionsMenu.Option("Go to today", .today), at: 0) }
         if isTabs { last.insert(OptionsMenu.Option("Go to the next tab that needs you", .nextNeedy), at: 0) }
-        open(OptionsMenu(title), at: place, [], on: [isTabs ? .nothing : .view(view)], then: last) { option in
+        var first: [OptionsMenu.Option] = []
+        if view == MissionControl.usage {
+            let isWeek = control.isUsageOfWeek
+            first = [OptionsMenu.Option(isWeek ? "Show today" : "Show this week", .usage(ofWeek: !isWeek))]
+        }
+        open(OptionsMenu(title), at: place, first, on: [isTabs ? .nothing : .view(view)], then: last) { option in
             guard isTabs, case .action(let offer, _) = option.does else { return true }
             return offer.action == "close-merged-tabs"
         }
@@ -454,6 +468,7 @@ final class MissionControlPresenter {
         case .several: openPicker()
         case .today: change { $0.chooseToday() }
         case .link(let url): outside.openLink(url)
+        case .usage(let isWeek): change { $0.showUsage(ofWeek: isWeek) }
         // Only a tab's menu in the sidebar answers.
         case .answer: break
         case .settings:
