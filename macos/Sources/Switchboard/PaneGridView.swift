@@ -21,7 +21,7 @@ protocol PaneHost: AnyObject {
 /// A pane's screen, drawn from its cells: the pictures in it, the cursor, and
 /// what the app does itself with a program that leaves it the mouse, which is
 /// to scroll its history a pixel at a time and to select and copy its text.
-final class PaneGridView: NSView {
+final class PaneGridView: NSView, Pointed {
     let pane: Core.PaneId
     private unowned let host: PaneHost
     private(set) var text: PaneText?
@@ -444,9 +444,9 @@ final class PaneGridView: NSView {
 
     // MARK: The mouse
 
-    /// The cell of the screen under an event.
-    private func cell(_ event: NSEvent) -> (col: Int, row: Int) {
-        let point = convert(event.locationInWindow, from: nil)
+    /// The cell of the screen under a point of the window.
+    private func cell(_ point: NSPoint) -> (col: Int, row: Int) {
+        let point = convert(point, from: nil)
         let place = { (at: CGFloat, size: CGFloat, count: Int) in
             min(max(Int((at / size).rounded(.down)), 0), max(count - 1, 0))
         }
@@ -457,22 +457,35 @@ final class PaneGridView: NSView {
     }
 
     /// The row and the column under it wherever the pane is scrolled to.
-    private func place(_ event: NSEvent) -> Selection.Place {
-        let y = convert(event.locationInWindow, from: nil).y
+    private func place(_ event: NSEvent) -> Selection.Place { place(event.locationInWindow) }
+
+    private func place(_ point: NSPoint) -> Selection.Place {
+        let y = convert(point, from: nil).y
         let row = ((text?.position ?? 0) + y / metrics.height).rounded(.down)
         let last = max((text?.total ?? 1) - 1, 0)
-        return Selection.Place(row: min(max(Int(row), 0), last), col: cell(event).col)
+        return Selection.Place(row: min(max(Int(row), 0), last), col: cell(point).col)
     }
 
     /// Whether the program has the mouse: with Shift, or scrolled back, it is
     /// the app's.
-    private func isPrograms(_ event: NSEvent) -> Bool {
+    private func isPrograms(_ held: NSEvent.ModifierFlags) -> Bool {
         guard let text, text.isLive, copyMode == nil else { return false }
-        return text.grid.takesMouse && !event.modifierFlags.contains(.shift)
+        return text.grid.takesMouse && !held.contains(.shift)
+    }
+
+    /// Whether a click with Control held is the right button's.
+    private func isRightClick(_ held: NSEvent.ModifierFlags) -> Bool {
+        held.contains(.control) && !isPrograms(held)
+    }
+
+    /// The link a click there opens.
+    private func link(at point: NSPoint, _ held: NSEvent.ModifierFlags) -> URL? {
+        guard held.contains(.command), !isRightClick(held) else { return nil }
+        return text?.link(at: place(point)).flatMap(WebLink.url)
     }
 
     private func give(_ kind: Mouse.Kind, _ button: Mouse.Button, _ event: NSEvent) {
-        let at = cell(event)
+        let at = cell(event.locationInWindow)
         let mouse = Mouse(
             kind, button, col: at.col, row: at.row, mods: KeyMap.mods(of: event.modifierFlags))
         let isPlaceAlone = kind == .move || kind == .drag
@@ -483,12 +496,10 @@ final class PaneGridView: NSView {
 
     private func press(_ button: Mouse.Button, _ event: NSEvent) {
         host.pressed(pane)
-        if event.modifierFlags.contains(.command), button == .left,
-            let url = text?.link(at: place(event)).flatMap(WebLink.url)
-        {
+        if button == .left, let url = link(at: event.locationInWindow, event.modifierFlags) {
             return host.openLink(url, from: pane)
         }
-        if isPrograms(event) {
+        if isPrograms(event.modifierFlags) {
             held.insert(button)
             return give(.press, button, event)
         }
@@ -551,8 +562,7 @@ final class PaneGridView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        event.modifierFlags.contains(.control) && !isPrograms(event)
-            ? press(.right, event) : press(.left, event)
+        isRightClick(event.modifierFlags) ? press(.right, event) : press(.left, event)
     }
     override func mouseUp(with event: NSEvent) {
         began = nil
@@ -570,10 +580,15 @@ final class PaneGridView: NSView {
         if held.contains(.middle) { give(.drag, .middle, event) }
     }
     override func mouseMoved(with event: NSEvent) {
-        if isPrograms(event) { give(.move, .none, event) }
+        if isPrograms(event.modifierFlags) { give(.move, .none, event) }
     }
     override func cursorUpdate(with event: NSEvent) {
-        (text?.grid.takesMouse == true ? NSCursor.arrow : .iBeam).set()
+        cursor(at: event.locationInWindow, event.modifierFlags)?.set()
+    }
+
+    func cursor(at point: NSPoint, _ held: NSEvent.ModifierFlags) -> NSCursor? {
+        if link(at: point, held) != nil { return .pointingHand }
+        return text?.grid.takesMouse == true ? .arrow : .iBeam
     }
 
     /// The rows a notch of a mouse's wheel scrolls.
@@ -584,7 +599,7 @@ final class PaneGridView: NSView {
         if event.phase.contains(.began) { wheel = .zero }
         let isSmooth = event.hasPreciseScrollingDeltas
         let isArrows = text.isLive && copyMode == nil && text.grid.wheelAsArrows
-        if !isPrograms(event), !isArrows {
+        if !isPrograms(event.modifierFlags), !isArrows {
             let rows = isSmooth ? event.scrollingDeltaY / metrics.height
                 : event.scrollingDeltaY.rounded(.awayFromZero) * Self.notch
             if rows != 0 { scrollByHand { $0.move(back: rows) } }

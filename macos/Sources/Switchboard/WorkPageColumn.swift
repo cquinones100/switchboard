@@ -38,7 +38,7 @@ struct WorkPageColumn: View {
             Text(AttributedString(page.title).marking(sought, in: look)).font(.system(size: isWide ? 20 : 17, weight: .bold))
                 .textSelection(.enabled).id(WorkPage.top)
             HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text((try? AttributedString(markdown: page.line)) ?? AttributedString(page.line))
+                LinkedText((try? AttributedString(markdown: page.line)) ?? AttributedString(page.line))
                     .foregroundStyle(look.dim)
                 if let lines = page.lines {
                     Text("·").foregroundStyle(look.dim)

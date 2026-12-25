@@ -153,7 +153,7 @@ struct MenuButton: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSButton {
         let image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: says) ?? NSImage()
-        let button = NSButton(
+        let button = PointedButton(
             image: image, target: context.coordinator, action: #selector(Presses.press))
         button.isBordered = false
         button.refusesFirstResponder = true

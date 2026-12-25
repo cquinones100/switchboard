@@ -167,7 +167,7 @@ struct PanelButton: View {
                     .strokeBorder(Color.accentColor.opacity(hasKeys ? 0.9 : 0), lineWidth: 2))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plain).pointed()
         .accessibilityLabel(words)
     }
 

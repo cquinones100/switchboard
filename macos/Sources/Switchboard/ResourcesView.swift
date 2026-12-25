@@ -85,7 +85,7 @@ struct ResourcesView: View {
                 }
             }
             .foregroundStyle(isSorted ? .primary : .secondary)
-            .contentShape(Rectangle()).lit().onTapGesture { act(.sort(column)) }
+            .contentShape(Rectangle()).lit().onClick { act(.sort(column)) }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(isSorted ? [.isButton, .isSelected] : .isButton)
         }
@@ -123,7 +123,7 @@ struct ResourcesView: View {
                 Image(systemName: isOpen ? "chevron.down" : "chevron.right")
                     .font(.system(size: 8, weight: .bold)).foregroundStyle(quiet)
                     .frame(width: 14, height: Self.row, alignment: .leading)
-                    .contentShape(Rectangle()).onTapGesture { act(.fold(one.id)) }
+                    .onClick { act(.fold(one.id)) }
                     .accessibilityLabel(isOpen ? "Close" : "Open").accessibilityAddTraits(.isButton)
                 Text(one.name)
             }

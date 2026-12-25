@@ -132,7 +132,7 @@ private struct AutopilotCard: View {
                 ForEach(Array(card.says.enumerated()), id: \.offset) { _, line in Text(line).lineLimit(3) }
                 ForEach(Array(card.after.enumerated()), id: \.offset) { at, on in
                     Text("After \(on.title)").lineLimit(2).contentShape(Rectangle()).lit()
-                        .onTapGesture { follow(at) }.accessibilityAddTraits(.isLink)
+                        .onClick { follow(at) }.accessibilityAddTraits(.isLink)
                 }
                 if card.more > 0 { Text("and \(card.more) more") }
                 if let progress = card.progress { bar(progress, color(card.state)) }

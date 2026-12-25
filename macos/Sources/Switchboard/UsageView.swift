@@ -217,6 +217,7 @@ private struct UseChart: View {
                             let bar = bar(at.x - frame.minX, proxy).flatMap { id in chart.bars.first { $0.id == id } }
                             if let row = bar?.most { press(row) }
                         }
+                        .pointed(when: chart.bars.first { $0.id == pointed }?.most != nil)
                     if let bar = chart.bars.first(where: { $0.id == pointed }), let x = proxy.position(forX: bar.end) {
                         let isRight = x < frame.width / 2
                         BarBox(bar: bar, chart: chart)

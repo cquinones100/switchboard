@@ -387,6 +387,29 @@ final class WorkspaceTests: XCTestCase {
                 charactersIgnoringModifiers: typed, isARepeat: false, keyCode: code))
     }
 
+    func testTheHandShowsWhereAClickOpensALinkInAPane() throws {
+        try open(try startServer())
+        let pane = try XCTUnwrap(panes().first)
+        let under = { (col: Int, held: NSEvent.ModifierFlags) -> Pointer.Under in
+            Pointer.under(in: self.window, at: try! self.mouse(.mouseMoved, pane, col: col, row: 0).locationInWindow, held)
+        }
+        type("clear; echo see https://exam''ple.com now")
+        try wait("the link") { self.words(pane).first?.hasPrefix("see https://example.com now") == true }
+        XCTAssertEqual(under(6, .command), .pointed(.pointingHand))
+        XCTAssertEqual(under(6, []), .pointed(.iBeam), "with no key held")
+        XCTAssertEqual(under(6, [.command, .control]), .pointed(.iBeam), "the right button's click")
+        XCTAssertEqual(under(1, .command), .pointed(.iBeam), "over text")
+        XCTAssertEqual(under(25, .command), .pointed(.iBeam), "past the link")
+
+        type("clear; printf '\\033[?1000hsee https://exam''ple.com now\\n'")
+        try wait("a program with the mouse") {
+            pane.grid.text?.grid.takesMouse == true && self.words(pane).first?.hasPrefix("see https://example.com") == true
+        }
+        XCTAssertEqual(under(6, .command), .pointed(.pointingHand))
+        XCTAssertEqual(under(6, []), .pointed(.arrow))
+        XCTAssertEqual(under(1, .command), .pointed(.arrow))
+    }
+
     func testTheKeysThatMoveBetweenPanesDoFromAPage() throws {
         let server = try startServer()
         try open(server)

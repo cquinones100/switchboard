@@ -234,7 +234,7 @@ private struct MissionBar: View {
                             .stroke(mission.keys == .filter ? look.accent : .clear)
                     }
                 }
-                .buttonStyle(Bare()).focusable(false)
+                .buttonStyle(Bare()).focusable(false).pointed(.iBeam)
             }
             if let front = mission.views.first(where: \.front) {
                 Button { act(.viewMenu(front.place)) } label: {
@@ -267,7 +267,7 @@ private struct OneView: View {
                         .foregroundStyle(view.front ? look.accent : look.dim)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 14).padding(.top, 10)
-                        .contentShape(Rectangle()).onTapGesture { act(.cell(view.cell)) }
+                        .onClick { act(.cell(view.cell)) }
                 }
                 ForEach(Array(view.says.enumerated()), id: \.offset) { _, said in
                     WordsView(words: [said], lines: nil).font(.system(size: 13))
@@ -350,7 +350,7 @@ private struct Item: ViewModifier {
     func body(content: Content) -> some View {
         let isChosen = at == view.chosen && view.front
         content.contentShape(Rectangle()).lit()
-            .onTapGesture { press(at) }
+            .onClick { press(at) }
             .onRightClick { menu(at) }
             .background {
                 if isChosen {

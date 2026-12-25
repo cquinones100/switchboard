@@ -164,7 +164,7 @@ struct SidebarView: View {
         .overlay {
             if sidebar.filter != nil { RoundedRectangle(cornerRadius: 7).strokeBorder(look.ring, lineWidth: 2) }
         }
-        .contentShape(Rectangle()).onTapGesture { act(.find) }
+        .contentShape(Rectangle()).onTapGesture { act(.find) }.pointed(.iBeam)
         .padding(.horizontal, 14).padding(.bottom, 6)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
     }

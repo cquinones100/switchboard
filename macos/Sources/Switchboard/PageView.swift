@@ -48,7 +48,7 @@ final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
     private lazy var back = button("chevron.left", "Back", #selector(goBack))
     private lazy var forward = button("chevron.right", "Forward", #selector(goForward))
     private lazy var again = button("arrow.clockwise", "Read the page again (⌃R)", #selector(reload))
-    private lazy var zoom = NSButton(title: "", target: self, action: #selector(makeTextUsualSize))
+    private lazy var zoom = PointedButton(title: "", target: self, action: #selector(makeTextUsualSize))
     private lazy var more = button("ellipsis", "More (⌃O)", #selector(showMenu))
     private lazy var shut = button("xmark", "Close", #selector(closePage))
     private var watching: [NSKeyValueObservation] = []
@@ -725,7 +725,7 @@ final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
 
     private func button(_ symbol: String, _ says: String, _ action: Selector) -> NSButton {
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: says) ?? NSImage()
-        let button = NSButton(image: image, target: self, action: action)
+        let button = PointedButton(image: image, target: self, action: action)
         button.isBordered = false
         button.toolTip = says
         button.contentTintColor = .secondaryLabelColor

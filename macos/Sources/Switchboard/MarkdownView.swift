@@ -28,12 +28,12 @@ struct MarkdownView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func inline(_ text: String) -> Text {
+    private func inline(_ text: String) -> LinkedText {
         let how = AttributedString.MarkdownParsingOptions(
             interpretedSyntax: .inlineOnlyPreservingWhitespace,
             failurePolicy: .returnPartiallyParsedIfPossible)
         let said = try? AttributedString(markdown: text, options: how)
-        return Text(marked(said ?? AttributedString(text)))
+        return LinkedText(marked(said ?? AttributedString(text)))
     }
 
     static func linked(_ words: String, to link: String) -> AttributedString {
@@ -91,7 +91,7 @@ struct MarkdownView: View {
                     .frame(maxWidth: CGFloat(image.width) / 2)
                     .accessibilityLabel("Picture")
             } else {
-                Text(marked(Self.linked(words, to: link))).fixedSize(horizontal: false, vertical: true)
+                LinkedText(marked(Self.linked(words, to: link))).fixedSize(horizontal: false, vertical: true)
             }
         case .rule: Divider()
         }

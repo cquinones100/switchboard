@@ -171,7 +171,7 @@ extension String {
 /// A button drawn as its label alone, the keys staying the server's.
 struct Bare: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.opacity(configuration.isPressed ? 0.7 : 1).contentShape(Rectangle())
+        configuration.label.opacity(configuration.isPressed ? 0.7 : 1).contentShape(Rectangle()).pointed()
     }
 }
 
@@ -200,6 +200,7 @@ struct RightClick: NSViewRepresentable {
         var act: () -> Void = {}
 
         override func hitTest(_ point: NSPoint) -> NSView? {
+            if PointerMark.isAsked { return nil }
             let event = NSApp.currentEvent
             let isRight =
                 event?.type == .rightMouseDown
