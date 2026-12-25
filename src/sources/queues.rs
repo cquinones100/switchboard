@@ -201,12 +201,20 @@ pub async fn fetch(repos: &[String]) -> anyhow::Result<(Value, HashSet<String>)>
         "sidebar: merge queues",
     )
     .await?;
-    let failed = errors
-        .iter()
-        .filter_map(|e| e.pointer("/path/0").and_then(Value::as_str))
+    Ok((data, unanswered(&errors)))
+}
+
+/// The repositories (`r0`) the errors leave without a queue: one about an
+/// entry's checks alone, as for a token that can't read them, leaves only
+/// its counts out.
+fn unanswered(errors: &[Value]) -> HashSet<String> {
+    let is_of_checks = |path: &&Vec<Value>| path.iter().any(|p| p == "headCommit");
+    let paths = errors.iter().filter_map(|e| e["path"].as_array());
+    paths
+        .filter(|path| !is_of_checks(path))
+        .filter_map(|path| path.first().and_then(Value::as_str))
         .map(str::to_string)
-        .collect();
-    Ok((data, failed))
+        .collect()
 }
 
 #[cfg(test)]
@@ -300,6 +308,25 @@ mod tests {
             ["acme/queued"],
             "with nothing from before, it is said as unanswered"
         );
+    }
+
+    #[test]
+    fn an_error_on_a_queued_pr_s_checks_leaves_its_queue_answered() {
+        let checks = json!([
+            "r0",
+            "mergeQueue",
+            "entries",
+            "nodes",
+            0,
+            "headCommit",
+            "statusCheckRollup"
+        ]);
+        let errors = [
+            json!({ "path": checks }),
+            json!({ "path": ["r1", "mergeQueue"] }),
+            json!({ "message": "no path" }),
+        ];
+        assert_eq!(unanswered(&errors), ["r1".to_string()].into());
     }
 
     #[test]

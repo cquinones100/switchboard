@@ -57,7 +57,7 @@ pub const CHECKS_QUERY: &str = "query($owner: String!, $name: String!, $number: 
     checkRunCountsByState { state count } statusContextCountsByState { state count } \
     pageInfo { hasNextPage endCursor } \
     nodes { __typename \
-      ... on CheckRun { name status conclusion detailsUrl title isRequired(pullRequestNumber: $number) } \
+      ... on CheckRun { name status conclusion detailsUrl title startedAt completedAt isRequired(pullRequestNumber: $number) } \
       ... on StatusContext { context state targetUrl description isRequired(pullRequestNumber: $number) } \
     } } } } } } } } }";
 

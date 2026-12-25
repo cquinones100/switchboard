@@ -5,6 +5,7 @@
 
 use crate::common;
 
+use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
 use crate::mission::{inbox_of_two, slack_with_a_message};
@@ -17,7 +18,7 @@ use switchboard_protocol::action::{Answer, Asked, Go, Offer, Outcome, Target, na
 use switchboard_protocol::frontend::{Frontend, FrontendMessage, Last, Looking, OnScreen, Wanted};
 use switchboard_protocol::input::{Held, Input, KeyCode};
 use switchboard_protocol::server::{Change, Reply, ServerMessage};
-use switchboard_protocol::state::{Holds, Part, PartKind, RoutineOutcome, View};
+use switchboard_protocol::state::{Holds, Part, PartKind, RoutineOutcome, View, ViewHolds};
 use switchboard_protocol::{ItemId, PaneId, PrId, PromptId, RequestId, TabId, VERSION, ViewId};
 
 fn wait_until(server: &TestServer, what: &str, done: impl Fn() -> bool) {
@@ -1025,6 +1026,61 @@ fn taking_a_pr_out_of_the_merge_queue_asks_first() {
     let done = frontend.outcome();
     assert!(matches!(done, Outcome::Done(_)), "{done:?}");
     assert_eq!(queued(), [42]);
+}
+
+#[test]
+fn a_landing_pr_of_no_tab_is_among_the_apps_prs_and_its_view_holds_its_train() {
+    let server = started();
+    let repo = server.dir.path().join("widgets");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    let origin = "https://github.com/acme/widgets.git";
+    git(&repo, &["remote", "add", "origin", origin]);
+    // Nothing a fetch of it runs leaves the test.
+    git(
+        &repo,
+        &["config", "url./nowhere/.insteadOf", "https://github.com/"],
+    );
+    let checks = json!({ "passed": 1, "failed": 0, "running": 2 });
+    let train = json!({ "branch": "ci/train-3", "prs": [{ "number": 41, "head": "h" }], "since": 5, "checks": checks });
+    let queue = json!({ "prs": [{ "number": 41, "path": "/elsewhere" }], "train": train });
+    std::fs::write(repo.join(".git/pr.queue"), queue.to_string()).unwrap();
+    server.ok(&["new-tab", "-d", "-c", &repo.to_string_lossy()]);
+
+    let mut frontend = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views, Part::Prs]);
+    let (listed, held) = (Cell::new(false), RefCell::new(None));
+    let of_views = |views: &[View]| {
+        let landing = views.iter().find(|v| v.id.0 == "landing");
+        if let Some(ViewHolds::Landing { repositories }) = landing.and_then(|v| v.holds.as_ref()) {
+            let train = repositories.first().and_then(|r| r.trains.first());
+            held.replace(train.cloned());
+        }
+    };
+    let is_it = |id: &PrId| id.0 == "acme/widgets#41";
+    let of_part = |part: &Holds| match part {
+        Holds::Prs { prs } => listed.set(prs.iter().any(|p| is_it(&p.id))),
+        Holds::Views { views } => of_views(views),
+        _ => {}
+    };
+    let train = frontend.wait("the PR landing, with its train", |m| {
+        match m {
+            ServerMessage::State { parts, .. } => parts.iter().for_each(of_part),
+            ServerMessage::Changed { to, .. } => match &**to {
+                Change::Whole { part } => of_part(part),
+                Change::Pr { pr } if is_it(&pr.id) => listed.set(true),
+                Change::View { view } => of_views(std::slice::from_ref(view)),
+                _ => {}
+            },
+            _ => {}
+        }
+        held.borrow().clone().filter(|_| listed.get())
+    });
+    let counted = train.checks.unwrap();
+    assert_eq!(
+        (train.name.as_str(), counted.passed, counted.running),
+        ("Train 3", 1, 2)
+    );
+    assert_eq!(train.items[0].waits_on, "Its train's CI");
 }
 
 #[test]

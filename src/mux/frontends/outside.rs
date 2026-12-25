@@ -417,6 +417,7 @@ impl Server {
         }
         if audience == Audience::Full && settings::is_on(Key::GITHUB) {
             self.boards_prs(&mut prs);
+            self.landings_prs(&mut prs);
         }
         prs
     }
@@ -440,6 +441,20 @@ impl Server {
                 ..self.read_now(&id).unwrap_or(NOT_READ)
             };
             prs.push(pr_of(id, &read, true, when));
+        }
+    }
+
+    /// The Landing view's in neither, anyone's in a queue among them, so
+    /// one read beside the view says when its read has answered.
+    fn landings_prs(&mut self, prs: &mut Vec<is::Pr>) {
+        let landing = self.landing_view(true).into_iter();
+        for item in landing.flat_map(|view| view.items) {
+            let id = super::views::pr_about(&item).map(|id| id.0);
+            let Some(id) = id.filter(|id| prs.iter().all(|p| p.id.0 != *id)) else {
+                continue;
+            };
+            let when = self.read_now(&id).unwrap_or(NOT_READ);
+            prs.push(pr_of(id, &tab_views::read_pr(None, None), false, when));
         }
     }
 
@@ -580,7 +595,7 @@ impl Server {
         }
         let listed = self.prs_part(audience, &mut Now::default());
         let is_listed = listed.iter().any(|p| p.id == *id)
-            || audience == Audience::Full && (self.is_in_an_app_view(&id.0) || self.is_landing(id));
+            || audience == Audience::Full && self.is_in_an_app_view(&id.0);
         let pr = TabPr::parse(&id.0).filter(|_| is_listed);
         let pr = pr.ok_or("That PR isn't one of yours or a tab's.")?;
         let repo = pr.repo.clone();
@@ -589,13 +604,6 @@ impl Server {
             facts: None,
             pr,
         })
-    }
-
-    /// Whether a PR is in the Landing view, anyone's in a queue among them.
-    fn is_landing(&mut self, id: &wire::PrId) -> bool {
-        let landing = self.landing_view(true).into_iter();
-        let mut items = landing.flat_map(|view| view.items);
-        items.any(|item| super::views::pr_about(&item).as_ref() == Some(id))
     }
 
     fn ticket_seen(&mut self, audience: Audience, id: &wire::TicketId) -> Result<Ticket, String> {
