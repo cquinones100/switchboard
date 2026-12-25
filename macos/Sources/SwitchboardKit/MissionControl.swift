@@ -200,6 +200,9 @@ public struct MissionControl: Equatable {
         /// What was beside it, which stays while an update leaves it out.
         var beside: Beside?
         let at: Int
+        /// The section it is in, and where in it: a table shows that one.
+        let section: String?
+        let within: Int
 
         func holds(_ row: Row) -> Bool { row.id == id || lasting != nil && row.lasting == lasting }
     }
@@ -525,12 +528,13 @@ public struct MissionControl: Equatable {
     /// What drawing a view takes, its rows built once.
     public func listing(of view: Core.ViewId) -> Listing {
         let sections = sections(of: view)
-        return Listing(sections: sections, chosen: chosen(of: sections.flatMap(\.rows), in: view))
+        return Listing(sections: sections, chosen: chosen(of: sections, in: view))
     }
 
     public func chosen(in view: Core.ViewId) -> Row? { listing(of: view).chosen }
 
-    private func chosen(of rows: [Row], in view: Core.ViewId) -> Row? {
+    private func chosen(of sections: [Section], in view: Core.ViewId) -> Row? {
+        let rows = sections.flatMap(\.rows)
         if view == Self.reminders, showsMonth {
             let onDay = rows.filter { isOnChosenDay($0) }
             return onDay.first { $0.id == places[view]?.id } ?? onDay.first
@@ -539,12 +543,16 @@ public struct MissionControl: Equatable {
             // A split source lists its parts first, which may hold older ones.
             return view == Self.notifications ? Self.newest(of: rows) : rows.first
         }
-        // One that has gone leaves its place to what came there, a check that
-        // fails no longer to its run, and a process that has ended to its tab.
         let run = { (row: Row) in row.ci != nil && place.id.hasPrefix(row.id + Self.checkMark) }
         let tab = { (row: Row) in row.resource != nil && place.id.hasPrefix(row.id + Self.processMark) }
-        return rows.first { $0.id == place.id } ?? rows.first(where: place.holds) ?? rows.first(where: run) ?? rows.first(where: tab)
-            ?? (rows.isEmpty || place.lasting != nil ? nil : rows[min(place.at, rows.count - 1)])
+        let itself = rows.first { $0.id == place.id } ?? rows.first(where: place.holds)
+        if let row = itself ?? rows.first(where: run) ?? rows.first(where: tab) { return row }
+        if place.lasting != nil { return nil }
+        // One that has gone leaves its place to what came there, a check that
+        // fails no longer to its run, and a process that has ended to its tab.
+        let section = isTable(view) ? sections.first { $0.title == place.section } : nil
+        if let left = section?.rows, !left.isEmpty { return left[min(place.within, left.count - 1)] }
+        return rows.isEmpty ? nil : rows[min(place.at, rows.count - 1)]
     }
 
     /// The newest row, the first listed of equal ones.
@@ -725,8 +733,7 @@ public struct MissionControl: Equatable {
     }
 
     private mutating func place(_ row: String, in view: Core.ViewId) {
-        let its = self.row(row, in: view)
-        places[view] = Place(id: row, lasting: its?.lasting, beside: its?.beside, at: place(of: row, in: view))
+        places[view] = place(of: row, in: view)
     }
 
     public mutating func choose(_ row: String, in view: Core.ViewId) {
@@ -819,8 +826,14 @@ public struct MissionControl: Equatable {
     public mutating func resizeViews(to width: Double) { widths.resizeViews(to: width) }
     public mutating func resizeList(to width: Double) { widths.resizeList(of: front, to: width) }
 
-    private func place(of row: String, in view: Core.ViewId? = nil) -> Int {
-        sections(of: view ?? front).flatMap(\.rows).firstIndex { $0.id == row } ?? 0
+    private func place(of row: String, in view: Core.ViewId) -> Place {
+        let sections = sections(of: view)
+        let section = sections.first { $0.rows.contains { $0.id == row } }
+        let its = section?.rows.first { $0.id == row }
+        return Place(
+            id: row, lasting: its?.lasting, beside: its?.beside,
+            at: sections.flatMap(\.rows).firstIndex { $0.id == row } ?? 0, section: section?.title,
+            within: section?.rows.firstIndex { $0.id == row } ?? 0)
     }
 
     private mutating func settle() {
@@ -899,8 +912,10 @@ public struct MissionControl: Equatable {
             // What is found is chosen from its top.
             if filter?.text != before {
                 places[front] = nil
-                let section = isTable(front) ? sections(of: front).first { $0.title == searched } : nil
-                if let row = section?.rows.first { choose(row.id, in: front) }
+                if isTable(front) {
+                    places[front] = Place(id: "", at: 0, section: searched, within: 0)
+                    if let row = chosen(in: front) { choose(row.id, in: front) }
+                }
                 if showsMonth, let found = sections(of: front).first?.rows.first { choose(found.id, in: front) }
             }
         }
