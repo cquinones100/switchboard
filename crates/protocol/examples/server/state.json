@@ -533,6 +533,7 @@
                     "notice": null,
                     "run": null,
                     "routine": null,
+                    "news": null,
                     "offers": [
                       {
                         "action": "open",
@@ -607,6 +608,7 @@
                     },
                     "run": null,
                     "routine": null,
+                    "news": null,
                     "offers": []
                   }
                 ]
@@ -779,6 +781,7 @@
                       ],
                       "output": "I need Bash to run the audit."
                     },
+                    "news": null,
                     "run": null,
                     "offers": []
                   }
@@ -864,6 +867,7 @@
                       ]
                     },
                     "routine": null,
+                    "news": null,
                     "offers": []
                   }
                 ]
@@ -897,6 +901,7 @@
                       "failed": []
                     },
                     "routine": null,
+                    "news": null,
                     "offers": []
                   }
                 ]
@@ -907,6 +912,57 @@
               "type": "loaded"
             },
             "read_at": 1790000000000,
+            "holds": null
+          },
+          {
+            "id": "inbox",
+            "heading": "Day",
+            "title": "Inbox",
+            "line": "Linear · 1 unread",
+            "needs_you": 0,
+            "state": "working",
+            "groups": [
+              {
+                "title": "Today",
+                "items": [
+                  {
+                    "id": "n1",
+                    "title": "ABC-121 Webhooks give up after one try",
+                    "detail": "Sam commented: How often?",
+                    "time": 1790000000000,
+                    "state": "working",
+                    "tab": null,
+                    "pr": null,
+                    "ticket": "ABC-121",
+                    "search_text": "",
+                    "part": null,
+                    "notice": null,
+                    "run": null,
+                    "routine": null,
+                    "news": {
+                      "by": "Sam",
+                      "did": "commented",
+                      "said": "How often?",
+                      "comment": "c1",
+                      "landed": {
+                        "hash": "3f2a91c",
+                        "subject": "Retry a webhook once (ABC-121)",
+                        "at": 1789990000000,
+                        "files": [
+                          "src/webhooks.rs"
+                        ]
+                      }
+                    },
+                    "offers": []
+                  }
+                ]
+              }
+            ],
+            "offers": [],
+            "standing": {
+              "type": "loaded"
+            },
+            "read_at": null,
             "holds": null
           },
           {
@@ -934,7 +990,8 @@
                     "notice": null,
                     "offers": [],
                     "run": null,
-                    "routine": null
+                    "routine": null,
+                    "news": null
                   },
                   {
                     "id": "prqueue:/home/sam/web/.git:39",
@@ -950,7 +1007,8 @@
                     "notice": null,
                     "offers": [],
                     "run": null,
-                    "routine": null
+                    "routine": null,
+                    "news": null
                   }
                 ]
               }

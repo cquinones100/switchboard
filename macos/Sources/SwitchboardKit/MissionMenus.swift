@@ -11,6 +11,8 @@ public struct OptionsMenu: Equatable {
             case nextNeedy, several, settings
             /// Chooses today in Reminders' month.
             case today
+            /// Opens one of the links of what is read beside the list.
+            case link(URL)
             /// Answers what a Claude asks, by an option's number.
             case answer(Core.PromptId, Int)
         }
@@ -82,6 +84,13 @@ public struct OptionsMenu: Equatable {
 
     /// The rest of them, after those.
     public mutating func add(_ options: [Option]) { self.options = (self.options ?? []) + options }
+
+    /// What is read beside the list has these links, in place of the ones it
+    /// had, once there are options for them to follow.
+    public mutating func link(_ links: [Option]) {
+        guard let options else { return }
+        self.options = options.filter { if case .link = $0.does { false } else { true } } + links
+    }
 
     public mutating func light(_ at: Int) { self.at = at }
 

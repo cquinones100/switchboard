@@ -61,6 +61,8 @@ extension Core {
     }
 
     public struct CommentReply: Codable, Equatable {
+        /// None for one of a PR's.
+        public let id: String?
         public let by: Person
         public let at: Millis?
         public let text: String

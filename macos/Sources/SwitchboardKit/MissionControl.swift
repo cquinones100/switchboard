@@ -1,6 +1,6 @@
 import Foundation
 
-/// Mission control as the app draws it (boards 249, 250 and 256), from the core
+/// Mission control as the app draws it (boards 249, 250, 256, 258 and 263), from the core
 /// protocol's views and tabs: what is listed, what is chosen in each view and
 /// what has the keys, and what each key of the guide's table does to them.
 /// What a key asks of the rest of the app comes back as an `Effect`.
@@ -11,7 +11,8 @@ public struct MissionControl: Equatable {
     static let notifications: Core.ViewId = "notifications"
     public static let landing: Core.ViewId = "landing"
     public static let reminders: Core.ViewId = "reminders"
-    /// The boards whose items no filter hides.
+    /// The boards whose items no filter hides; the CI view and the Inbox have
+    /// rows of their own.
     private static let boards: Set<Core.ViewId> = ["prs", "tickets"]
     /// Those whose list takes the room its pane beside leaves.
     private static let tables: Set<Core.ViewId> = [routines]
@@ -104,6 +105,8 @@ public struct MissionControl: Equatable {
         let words: String
         /// What it is in the CI view.
         public var ci: CiRow?
+        /// What it is in the Inbox.
+        public var inbox: InboxRow?
     }
 
     /// The rows under one sub-heading, or under none.
@@ -196,6 +199,8 @@ public struct MissionControl: Equatable {
     public private(set) var widths: Widths
     private var places: [Core.ViewId: Place] = [:]
     private var read: Beside?
+    /// The comment of it that is new, two notifications being of one ticket.
+    private var readNew: String?
 
     /// What stands beside the list, whose scrolling starts over with another.
     private enum Beside: Equatable {
@@ -340,7 +345,11 @@ public struct MissionControl: Equatable {
             let items = parts.views[view]?.groups.flatMap(\.items) ?? []
             return Self.reminderSections(items, tabs: parts.tabs, now: now, in: calendar)
         }
-        return view == Self.ci ? ciSections() : grouped(view)
+        return switch view {
+        case Self.ci: ciSections()
+        case Self.inbox: inboxSections()
+        default: grouped(view)
+        }
     }
 
     private func row(of spender: Core.Spender, at place: Int) -> Row {
@@ -447,6 +456,9 @@ public struct MissionControl: Equatable {
 
     /// Whether a pane stands beside the list.
     private var hasBeside: Bool { showsMonth || reading != nil }
+
+    /// The chosen notification of the Inbox.
+    public var notification: InboxRow? { chosen(in: front)?.inbox }
 
     /// The view that what is typed goes to.
     public var named: Core.ViewId? {
@@ -609,7 +621,8 @@ public struct MissionControl: Equatable {
 
     private mutating func settle() {
         let now = showsMonth ? Beside.reminder(chosen(in: front)?.target) : reading.map(Beside.page)
-        if now != read { (read, beside) = (now, Scroll()) }
+        let new = notification?.news.comment
+        if now != read || new != readNew { (read, readNew, beside) = (now, new, Scroll()) }
         if !stops.contains(focus) { focus = .list }
     }
 

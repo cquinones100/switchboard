@@ -52,6 +52,7 @@ final class MissionControlPresenter {
 
     private struct Asked: Equatable {
         let target: Core.Wanted
+        let new: String?
         let pr: Core.Pr?
         let ticket: Core.Ticket?
         let view: Core.View?
@@ -64,7 +65,15 @@ final class MissionControlPresenter {
     private(set) var keyList: KeyPanel?
     /// What closing the menu with nothing picked does.
     private var closing: OptionsMenu.Option?
+    /// What the open menu lists the links of, and where it was opened.
+    private var linked: Core.Wanted?
+    private var menuPlace: NSPoint?
     private var watch: Any?
+    /// Asks again for a ticket whose last read failed, or was from before the
+    /// comment that is new.
+    private var askingAgain: DispatchWorkItem?
+    /// The server reads a ticket again once a minute at most.
+    private static let again: TimeInterval = 61
 
     /// When an option was last taken: a box that opens then is its.
     private(set) var lastTaken = Date.distantPast
@@ -181,19 +190,45 @@ final class MissionControlPresenter {
         guard let target = model.control.reading else { return asked = nil }
         // A routine is in its item, and there is nothing more to ask for.
         if case .offers = target { return asked = nil }
-        let parts = model.control.parts
+        let (parts, notification) = (model.control.parts, model.control.notification)
         var (pr, ticket, view): (Core.Pr?, Core.Ticket?, Core.View?)
         if case .pr(let id) = target { pr = parts.prs[id] }
         if case .ticket(let id) = target { (ticket, view) = (parts.tickets[id], parts.views[model.control.front]) }
         if case .checkLog = target { view = parts.views[model.control.front] }
         let now = Asked(
-            target: target, pr: pr, ticket: ticket, view: view, connection: outside.actions.connections)
+            target: target, new: notification?.news.comment, pr: pr, ticket: ticket, view: view, connection: outside.actions.connections)
         if now == asked { return }
         asked = now
+        askingAgain?.cancel()
         outside.actions.whole(target) { [weak self] reply in
             guard let self, isOpen, model.control.reading == target else { return }
             model.whole = MissionControlModel.Whole(of: target, reply: reply)
+            addLinks()
+            if case .ticket(let whole) = reply, whole.isBehind(notification) { askAgain() }
         }
+    }
+
+    /// Whether the screen is locked, or nothing was typed or clicked for as
+    /// long as the server takes for being away (`AWAY_MS`).
+    private static var isAway: Bool {
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        if session?["CGSSessionScreenIsLocked"] as? Bool == true { return true }
+        guard let any = CGEventType(rawValue: ~0) else { return false }
+        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any) >= 10 * 60
+    }
+
+    private func askAgain() {
+        askingAgain?.cancel()
+        let again = DispatchWorkItem { [weak self] in
+            guard let self, isOpen else { return }
+            // As the server's lookups pause.
+            let pauses = model.control.parts.settings["pause_when_away"] != .on(false)
+            if pauses, Self.isAway { return askAgain() }
+            asked = nil
+            ask()
+        }
+        askingAgain = again
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.again, execute: again)
     }
 
     private func take(_ sent: ToServer) {
@@ -315,6 +350,19 @@ final class MissionControlPresenter {
             guard case .action(_, on: .pane) = option.does else { return true }
             return OptionsMenu.isTold(option)
         }
+        linked = control.reading
+        addLinks()
+    }
+
+    /// Gives the chosen ticket's menu the links of the ticket, which may be
+    /// read only once the menu is open.
+    private func addLinks() {
+        guard let (panel, options) = menu, let linked, case .ticket(let whole)? = model.read(of: linked) else { return }
+        let links = WorkPage(whole, now: .now).rows.compactMap { row in
+            row.url.flatMap(WebLink.url).map { OptionsMenu.Option("Open \(row.words)", .link($0)) }
+        }
+        options.menu.link(links)
+        put(panel, at: menuPlace)
     }
 
     private func openViewMenu(at place: NSPoint?) {
@@ -345,6 +393,7 @@ final class MissionControlPresenter {
             .floating, OptionsView(model: options) { [weak self] in self?.take($0) })
         panel.press = { [weak self] in self?.pressMenu($0) ?? false }
         self.menu = (panel, options)
+        menuPlace = place
         put(up: panel, at: place)
         outside.actions.offers(on: targets) { [weak self] offered in
             guard let self else { return }
@@ -362,6 +411,7 @@ final class MissionControlPresenter {
             }
             closing = whenClosed
             let outcome = options.menu.hold(first + offered.filter(keep) + last)
+            addLinks()
             // As large as what it now holds, from its top.
             self.put(panel, at: place)
             outcome.map(self.take)
@@ -378,7 +428,11 @@ final class MissionControlPresenter {
     }
 
     private func take(_ outcome: OptionsMenu.Outcome) {
-        if case .take = outcome { closing = nil }
+        // The server does what closing the menu does as it takes an option of
+        // its own, but knows nothing of a link.
+        if case .take(let option) = outcome {
+            if case .link = option.does {} else { closing = nil }
+        }
         closePanels()
         guard case .take(let option) = outcome else { return }
         switch option.does {
@@ -393,6 +447,7 @@ final class MissionControlPresenter {
             outside.send(.run("next-needs-you", on: outside.on()))
         case .several: openPicker()
         case .today: change { $0.chooseToday() }
+        case .link(let url): outside.openLink(url)
         // Only a tab's menu in the sidebar answers.
         case .answer: break
         case .settings:
@@ -476,7 +531,7 @@ final class MissionControlPresenter {
         watch.map(NotificationCenter.default.removeObserver)
         watch = nil
         let up = [menu?.panel, picker?.panel, keyList].compactMap { $0 }
-        (menu, picker, keyList, closing) = (nil, nil, nil, nil)
+        (menu, picker, keyList, closing, linked) = (nil, nil, nil, nil, nil)
         for panel in up {
             let hadKeys = panel.isKeyWindow
             panel.parent?.removeChildWindow(panel)

@@ -1991,6 +1991,50 @@ fn picking_from_an_inbox_menu_in_the_app_marks_it_read_but_dismissing_doesnt() {
     assert!(!told("n1"), "a dismissed one stays unread in Linear");
 }
 
+/// Neither ticket is in a tab, nor assigned to you.
+#[test]
+fn an_inbox_ticket_is_read_whole_with_the_comment_that_is_new() {
+    use switchboard_protocol::state::Did;
+    let (server, _linear) = inbox_of_two();
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views, Part::Tickets]);
+    let news = |views: &[switchboard_protocol::state::View]| {
+        let inbox = views.iter().find(|v| v.id.0 == "inbox")?;
+        let mut items = inbox.groups.iter().flat_map(|day| &day.items);
+        items.find_map(|item| item.news.clone().filter(|news| news.by == "Ben"))
+    };
+    let inbox = app.wait("Ben's news", |m| match m {
+        ServerMessage::State { parts, .. } => parts.iter().find_map(|p| match p {
+            Holds::Views { views } => news(views),
+            _ => None,
+        }),
+        ServerMessage::Changed { to, .. } => match &**to {
+            Change::View { view } => news(std::slice::from_ref(view)),
+            _ => None,
+        },
+        _ => None,
+    });
+    assert_eq!(inbox.did, Did::Commented);
+    assert_eq!(inbox.said.as_deref(), Some("the new one"));
+    let until = common::deadline(Duration::from_secs(10));
+    let ticket = switchboard_protocol::TicketId("ABC-7".into());
+    loop {
+        let read = app.ask(Wanted::Ticket {
+            ticket: ticket.clone(),
+        });
+        if let Reply::Ticket { ticket } = &read
+            && ticket
+                .about
+                .iter()
+                .flat_map(|about| &about.comments)
+                .any(|c| Some(&c.id) == inbox.comment.as_ref())
+        {
+            break;
+        }
+        assert!(Instant::now() < until, "{read:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 #[test]
 fn a_setting_of_your_own_files_is_changed_from_the_apps_menu() {
     let server = started();

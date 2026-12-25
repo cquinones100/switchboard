@@ -47,6 +47,7 @@ mod echo;
 mod grid;
 mod handing;
 mod held;
+mod inbox;
 mod limits;
 mod looking;
 mod options;

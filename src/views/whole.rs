@@ -125,6 +125,7 @@ pub fn pr_about(copy: &Value) -> PrAbout {
             }),
             replies: last
                 .map(|r| CommentReply {
+                    id: None,
                     by: author(r, "/author"),
                     at: at(r, "/createdAt"),
                     text: str_at(r, "/body").into(),
@@ -332,6 +333,7 @@ fn linear_about(copy: &Value) -> TicketAbout {
             .iter()
             .filter(is_answer)
             .map(|r| CommentReply {
+                id: some(r, "/id"),
                 by: who(r),
                 at: at(r, "/createdAt"),
                 text: tidy(str_at(r, "/body")),
