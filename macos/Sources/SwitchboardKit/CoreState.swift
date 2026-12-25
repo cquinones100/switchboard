@@ -482,6 +482,8 @@ extension Core {
         public let board: BoardPr?
         /// What a row of the Reopen view brings back.
         public let reopens: Reopens?
+        /// The work it is, in the Work map.
+        public let mapped: MapWork?
         public let offers: [Offer]
     }
 
@@ -530,6 +532,44 @@ extension Core {
         public let name: String
         /// Whether that is you.
         public let you: Bool
+    }
+
+    /// A worktree and the tab in it, a second tab in one, or a tab in none.
+    public struct MapWork: Codable, Equatable {
+        /// Its repository's key.
+        public let repository: String
+        public let worktree: String?
+        /// Its branch, or its directory's name.
+        public let branch: String
+        public let place: String
+        /// None until it was the chosen item.
+        public let counts: BranchCounts?
+        public let pr: WorkPr?
+        public let ticket: String?
+        public let prompt: String
+        public let usedAt: Millis?
+        /// Whether its PR has merged and no tab is in it.
+        public let merged: Bool
+    }
+
+    public struct BranchCounts: Codable, Equatable {
+        public let ahead: Int?
+        /// None with no upstream.
+        public let toPush: Int?
+    }
+
+    public struct WorkPr: Codable, Equatable {
+        public let number: Int
+        public let words: String
+        public let state: ItemState
+    }
+
+    public struct WorkRepository: Codable, Equatable {
+        public let key: String
+        public let name: String
+        /// None for the tabs in no repository.
+        public let place: String?
+        public let lands: String?
     }
 
     /// What someone did on a ticket that you haven't read of yet.
@@ -822,6 +862,7 @@ extension Core {
         /// none while that isn't counted.
         case keys(week: [String: Int]?)
         case calendar(CalendarDays)
+        case workMap([WorkRepository])
 
         private enum Name: String, CodingKey { case type, run, repositories, computer, slots, week }
 
@@ -839,6 +880,8 @@ extension Core {
                     slots: try of.decode([Slots].self, forKey: .slots))
             case "keys": self = .keys(week: try of.decodeIfPresent([String: Int].self, forKey: .week))
             case "calendar": self = .calendar(try CalendarDays(from: decoder))
+            case "work_map":
+                self = .workMap(try of.decode([WorkRepository].self, forKey: .repositories))
             default:
                 throw DecodingError.dataCorruptedError(
                     forKey: .type, in: of, debugDescription: "holds no such thing")
@@ -865,6 +908,9 @@ extension Core {
                 try of.encode("keys", forKey: .type)
                 try of.encodeIfPresent(week, forKey: .week)
             case .calendar: try of.encode("calendar", forKey: .type)
+            case .workMap(let repositories):
+                try of.encode("work_map", forKey: .type)
+                try of.encode(repositories, forKey: .repositories)
             }
         }
     }

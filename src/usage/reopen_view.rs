@@ -300,11 +300,6 @@ impl Server {
     /// a row counted starts nothing), one count at a time, so the cursor
     /// running down the rows counts the one it settles on.
     pub(crate) fn reopen_count(&mut self, client: ClientId) {
-        if self.part::<MissionState>().counting.is_some()
-            || tokio::runtime::Handle::try_current().is_err()
-        {
-            return;
-        }
         let Some(m) = self
             .clients
             .get(&client)
@@ -323,6 +318,17 @@ impl Server {
         else {
             return;
         };
+        self.count_worktree(tree);
+    }
+
+    /// Counts a worktree's branch, unless it was at the commit it is at now
+    /// or another is being counted.
+    pub(crate) fn count_worktree(&mut self, tree: PathBuf) {
+        if self.part::<MissionState>().counting.is_some()
+            || tokio::runtime::Handle::try_current().is_err()
+        {
+            return;
+        }
         let Some(head) = crate::tabs::git::head_commit(&tree) else {
             return;
         };

@@ -2604,3 +2604,86 @@ fn a_frame_held_back_comes_whole_after_a_key() {
         assert!(frame.contains(&first) && frame.contains(&last), "{frame}");
     }
 }
+
+#[test]
+fn the_work_map_is_the_apps_view_of_the_worktrees_and_counts_the_chosen_ones_branch() {
+    use switchboard_protocol::state::Item;
+    use switchboard_protocol::work_map::BranchCounts;
+    let server = started();
+    let repo = server.dir.path().join("repo");
+    let tree = server.dir.path().join("wt-map");
+    git(server.dir.path(), &["init", "-q", "-b", "main", "repo"]);
+    git(&repo, &["config", "user.name", "Sam"]);
+    git(&repo, &["config", "user.email", "sam@example.com"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "start"]);
+    let path = tree.to_str().unwrap();
+    git(&repo, &["worktree", "add", "-q", "-b", "feat-map", path]);
+    git(&tree, &["commit", "-q", "--allow-empty", "-m", "one more"]);
+    server.ok(&["new-tab", "-d", "-c", repo.to_str().unwrap()]);
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    let on = |item: Option<ItemId>| {
+        FromNative::Viewing(Some(Viewing {
+            view: "work-map".into(),
+            item: item.map(|item| item.0),
+            filter: None,
+            others: Vec::new(),
+            day: None,
+        }))
+    };
+    // The worktrees are read though it isn't in front yet.
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
+    fn chosen(view: &View) -> Option<&Item> {
+        let mut items = view.groups.iter().flat_map(|g| &g.items);
+        items.find(|i| i.mapped.as_ref().is_some_and(|w| w.branch == "feat-map"))
+    }
+    let listed = |views: &[View]| {
+        let map = views.iter().find(|v| v.id.0 == "work-map")?;
+        chosen(map).map(|item| (map.clone(), item.clone()))
+    };
+    let (map, item) = app.wait("the worktree on the map", |m| match m {
+        ServerMessage::State { parts, .. } => parts.iter().find_map(|p| match p {
+            Holds::Views { views } => listed(views),
+            _ => None,
+        }),
+        ServerMessage::Changed { to, .. } => match &**to {
+            Change::View { view } => listed(std::slice::from_ref(view)),
+            _ => None,
+        },
+        _ => None,
+    });
+    assert_eq!((map.heading.as_str(), map.title.as_str()), ("Work", "Map"));
+    // The app has that one of its own.
+    let words = map.offers.iter().map(|o| o.words.as_str());
+    assert!(!words.clone().any(|w| w.contains("needs you")), "{words:?}");
+    let Some(ViewHolds::WorkMap { repositories }) = &map.holds else {
+        panic!("{:?}", map.holds);
+    };
+    let work = item.mapped.unwrap();
+    assert!(repositories.iter().any(|r| r.key == work.repository));
+    assert_eq!((work.counts, item.tab), (None, None));
+    assert!(item.offers.iter().any(|o| o.allowed), "{:?}", item.offers);
+    native.send(on(Some(item.id)));
+    let counts = app.changed("its branch counted", |c| match c {
+        Change::View { view } if view.id.0 == "work-map" => chosen(view)?.mapped.clone()?.counts,
+        _ => None,
+    });
+    let one_ahead = BranchCounts {
+        ahead: Some(1),
+        to_push: None,
+    };
+    assert_eq!(counts, one_ahead);
+    // It is kept true once another is chosen.
+    git(
+        &tree,
+        &["commit", "-q", "--allow-empty", "-m", "and another"],
+    );
+    native.send(on(None));
+    app.changed("its branch counted again", |c| match c {
+        Change::View { view } if view.id.0 == "work-map" => {
+            let counts = chosen(view)?.mapped.clone()?.counts?;
+            (counts.ahead == Some(2)).then_some(())
+        }
+        _ => None,
+    });
+}

@@ -555,6 +555,7 @@
                     "slot": null,
                     "work": null,
                     "reopens": null,
+                    "mapped": null,
                     "offers": [
                       {
                         "action": "open",
@@ -638,6 +639,7 @@
                     "slot": null,
                     "work": null,
                     "reopens": null,
+                    "mapped": null,
                     "offers": []
                   }
                 ]
@@ -930,6 +932,7 @@
                     "pr": null,
                     "ticket": null,
                     "search_text": "",
+                    "mapped": null,
                     "part": null,
                     "notice": null,
                     "run": null,
@@ -982,6 +985,7 @@
                     "pr": null,
                     "ticket": "acme/web#7",
                     "search_text": "",
+                    "mapped": null,
                     "part": null,
                     "notice": null,
                     "run": null,
@@ -1121,6 +1125,7 @@
                     "slot": null,
                     "work": null,
                     "reopens": null,
+                    "mapped": null,
                     "offers": []
                   }
                 ]
@@ -1155,6 +1160,7 @@
                     "pr": null,
                     "ticket": null,
                     "search_text": "M-j tabs",
+                    "mapped": null,
                     "part": null,
                     "notice": null,
                     "run": null,
@@ -1200,6 +1206,7 @@
                     "pr": null,
                     "ticket": null,
                     "search_text": "y M-d: copying",
+                    "mapped": null,
                     "part": "Copying",
                     "notice": null,
                     "run": null,
@@ -1320,6 +1327,7 @@
                     "slot": null,
                     "work": null,
                     "reopens": null,
+                    "mapped": null,
                     "offers": []
                   }
                 ]
@@ -1362,6 +1370,7 @@
                     "slot": null,
                     "work": null,
                     "reopens": null,
+                    "mapped": null,
                     "offers": []
                   }
                 ]
@@ -1421,6 +1430,7 @@
                     "slot": null,
                     "work": null,
                     "reopens": null,
+                    "mapped": null,
                     "offers": []
                   }
                 ]
@@ -1432,6 +1442,129 @@
             },
             "read_at": null,
             "holds": null
+          },
+          {
+            "id": "work-map",
+            "heading": "Work",
+            "title": "Map",
+            "line": "1 repository · 1 worktree · 2 tabs",
+            "needs_you": 0,
+            "state": "idle",
+            "groups": [
+              {
+                "title": "web",
+                "heading": null,
+                "items": [
+                  {
+                    "id": "/home/sam/web/.claude/worktrees/tab-colors",
+                    "title": "tab-colors",
+                    "detail": "#39",
+                    "time": 1790000000000,
+                    "state": "idle",
+                    "tab": 12,
+                    "pr": "acme/web#39",
+                    "ticket": null,
+                    "search_text": "tab-colors",
+                    "reopens": null,
+                    "part": null,
+                    "notice": null,
+                    "run": null,
+                    "routine": null,
+                    "news": null,
+                    "option": null,
+                    "resources": null,
+                    "slot": null,
+                    "work": null,
+                    "key": null,
+                    "board": null,
+                    "mapped": {
+                      "repository": "/home/sam/web",
+                      "worktree": "/home/sam/web/.claude/worktrees/tab-colors",
+                      "branch": "tab-colors",
+                      "place": "~/web/.claude/worktrees/tab-colors",
+                      "counts": {
+                        "ahead": 3,
+                        "to_push": null
+                      },
+                      "pr": {
+                        "number": 39,
+                        "words": "3 of 5 checks",
+                        "state": "working"
+                      },
+                      "ticket": "ABC-39",
+                      "prompt": "Give each tab a color.",
+                      "used_at": 1790000000000,
+                      "merged": false
+                    },
+                    "offers": []
+                  }
+                ]
+              },
+              {
+                "title": "Other tabs",
+                "heading": null,
+                "items": [
+                  {
+                    "id": "tab:13",
+                    "title": "notes",
+                    "detail": "~/Notes",
+                    "time": 1790000000000,
+                    "state": "idle",
+                    "tab": 13,
+                    "pr": null,
+                    "ticket": null,
+                    "search_text": "notes",
+                    "reopens": null,
+                    "part": null,
+                    "notice": null,
+                    "run": null,
+                    "routine": null,
+                    "news": null,
+                    "option": null,
+                    "resources": null,
+                    "slot": null,
+                    "work": null,
+                    "key": null,
+                    "board": null,
+                    "mapped": {
+                      "repository": "other",
+                      "worktree": null,
+                      "branch": "Notes",
+                      "place": "~/Notes",
+                      "counts": null,
+                      "pr": null,
+                      "ticket": null,
+                      "prompt": "",
+                      "used_at": null,
+                      "merged": false
+                    },
+                    "offers": []
+                  }
+                ]
+              }
+            ],
+            "offers": [],
+            "standing": {
+              "type": "loaded"
+            },
+            "read_at": null,
+            "holds": {
+              "type": "work_map",
+              "repositories": [
+                {
+                  "key": "/home/sam/web",
+                  "name": "web",
+                  "place": "~/web",
+                  "lands": "lands by Switchboard's merge queue"
+                },
+                {
+                  "key": "other",
+                  "name": "Other tabs",
+                  "place": null,
+                  "lands": null
+                }
+              ]
+            }
           },
           {
             "id": "landing",
@@ -1467,6 +1600,7 @@
                     "slot": null,
                     "work": null,
                     "reopens": null,
+                    "mapped": null,
                     "offers": []
                   },
                   {
@@ -1491,6 +1625,7 @@
                     "slot": null,
                     "work": null,
                     "reopens": null,
+                    "mapped": null,
                     "offers": []
                   }
                 ]
@@ -1721,6 +1856,7 @@
                       "changed": false,
                       "file": null
                     },
+                    "mapped": null,
                     "resources": null,
                     "slot": null,
                     "work": null,
@@ -1752,6 +1888,7 @@
                       "changed": true,
                       "file": null
                     },
+                    "mapped": null,
                     "resources": null,
                     "slot": null,
                     "work": null,
@@ -1789,6 +1926,7 @@
                       "changed": false,
                       "file": "browser.json"
                     },
+                    "mapped": null,
                     "resources": null,
                     "slot": null,
                     "work": null,
@@ -1826,6 +1964,7 @@
                       "changed": false,
                       "file": "keys.json"
                     },
+                    "mapped": null,
                     "resources": null,
                     "slot": null,
                     "work": null,
@@ -1864,6 +2003,7 @@
                     "pr": null,
                     "ticket": null,
                     "search_text": "",
+                    "mapped": null,
                     "part": null,
                     "notice": null,
                     "run": null,
@@ -1899,6 +2039,7 @@
                     "pr": null,
                     "ticket": null,
                     "search_text": "",
+                    "mapped": null,
                     "part": null,
                     "notice": null,
                     "run": null,
@@ -2022,6 +2163,7 @@
                     "pr": null,
                     "ticket": null,
                     "search_text": "Put the plan's price in the page's title",
+                    "mapped": null,
                     "part": null,
                     "notice": null,
                     "run": null,

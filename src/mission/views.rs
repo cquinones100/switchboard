@@ -147,8 +147,8 @@ pub fn slug_title(slug: &str) -> String {
 
 /// What M-p says of each view: its "Mission control: <view>" command
 /// (`extras::manifest`'s `mission-<view>`) lists every view here while it shows, so a
-/// view added to `mission_view::all` is one pick away. The Work map is
-/// M-j's picker alone, so it is in none.
+/// view added to `mission_view::all` is one pick away. A
+/// terminal has the Work map in M-j's picker alone, so it is in none.
 impl ViewId {
     /// Every view but the plugins' and those only a picker shows
     /// (`MissionView::in_palette`), in the order `mission_view::all` lists
@@ -963,7 +963,7 @@ fn pinned_mark(tab: &TabModel) -> &'static str {
     }
 }
 
-fn stand_in(pr: Option<&PrFacts>) -> TabModel {
+pub(crate) fn stand_in(pr: Option<&PrFacts>) -> TabModel {
     let mut t = TabModel::new(crate::mux::TabId(0), 0, "");
     if let Some(p) = pr {
         t.pr = Some(p.number);

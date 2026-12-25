@@ -9,6 +9,7 @@ use crate::action::{Action, Choice, Job, Offer, Progress};
 use crate::calendar::Calendar;
 use crate::grid::Grid;
 use crate::whole::{PrAbout, TicketAbout};
+use crate::work_map::{MapWork, WorkRepository};
 use crate::{
     ItemId, Millis, NoteId, NotificationId, PaneId, PictureId, PrId, PromptId, TabId, TicketId,
     ViewId,
@@ -640,6 +641,8 @@ pub struct Item {
     pub board: Option<BoardPr>,
     /// What a row of the Reopen view brings back.
     pub reopens: Option<Reopens>,
+    /// The work it is, in the Work map.
+    pub mapped: Option<MapWork>,
     /// What can be done to it. None for one past the first of a long list
     /// (the notifications), whose offers are asked for (`Wanted::Offers`).
     pub offers: Vec<Offer>,
@@ -1081,6 +1084,10 @@ pub enum ViewHolds {
         week: Option<BTreeMap<char, u32>>,
     },
     Calendar(Calendar),
+    /// The repositories its items are in, in the order of its groups.
+    WorkMap {
+        repositories: Vec<WorkRepository>,
+    },
 }
 
 /// The whole computer, and Switchboard's own server in it.

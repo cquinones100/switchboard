@@ -63,6 +63,7 @@ mod state;
 mod usage;
 mod views;
 mod wire;
+mod work_map;
 
 /// How the parts are made from what the server holds, for the phone app's
 /// preview to give its made-up workspace the same way (src/demo/phone.rs).

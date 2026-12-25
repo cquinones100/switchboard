@@ -11,6 +11,8 @@ public struct OptionsMenu: Equatable {
             case nextNeedy, several, settings
             /// Chooses today in Reminders' month or the Calendar.
             case today
+            /// Shows or hides a repository's merged worktrees in the Work map.
+            case merged(String)
             /// Opens one of the links of what is read beside the list.
             case link(URL)
             /// Shows Usage's week, or its today.

@@ -657,6 +657,7 @@ pub(crate) fn view_of(
                         key: None,
                         board: board_pr_of(item).filter(|_| view.id == PRS),
                         reopens: reopens::about(item),
+                        mapped: None,
                         offers: places
                             .next()
                             .map_or_else(Vec::new, |at| item_offers(at, item)),
@@ -706,6 +707,7 @@ impl Server {
         });
         if audience == Audience::Full {
             self.own_views_kept();
+            self.worktrees_known();
         }
         let shown = self.views_for(audience);
         let goes_to = self.goes_to(audience);
@@ -788,6 +790,9 @@ impl Server {
             let counts = self.part::<crate::usage::Usage>().keys_read();
             let counts = settings::is_on(settings::Key::HABITS).then_some(counts);
             super::keys::tell(&mut seen, view, counts);
+        }
+        if view.id == crate::mission::work_map_view::ID {
+            self.tell_work_map(&mut seen, view);
         }
         seen
     }

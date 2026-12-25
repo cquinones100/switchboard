@@ -79,6 +79,21 @@ final class KeyView: TypingView, ComposingBox {
     override var acceptsFirstResponder: Bool { takesKeys }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    /// What the View menu's zoom does to what it shows, while `zooms` says
+    /// that it has something to zoom.
+    var zoom: (SiteZooms.Step) -> Void = { _ in }
+    var zooms: () -> Bool = { false }
+
+    @objc func makeTextLarger(_ sender: Any?) { zoom(.larger) }
+    @objc func makeTextSmaller(_ sender: Any?) { zoom(.smaller) }
+    @objc func makeTextUsualSize(_ sender: Any?) { zoom(.usual) }
+
+    override func responds(to selector: Selector!) -> Bool {
+        let isZoom = [#selector(makeTextLarger), #selector(makeTextSmaller), #selector(makeTextUsualSize)]
+            .contains(selector)
+        return isZoom ? zooms() : super.responds(to: selector)
+    }
+
     override var takesEquivalents: Bool { takesKeys && !isLent() }
 
     /// Whether a web page it shows has the keys.

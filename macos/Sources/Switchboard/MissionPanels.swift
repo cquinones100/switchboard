@@ -195,6 +195,8 @@ struct MissionKeysView: View {
         ("⌃N ⌃P", "In Reminders: the next or the previous reminder"),
         ("h l, j k", "In Settings: a category, an option"),
         ("h l", "The day before or after, in Calendar"),
+        ("h l, j k", "In the Map: along the links, up and down a column"),
+        ("⌘+ ⌘− ⌘0", "In the Map: zoom in or out, fit the window"),
         ("g G", "The first or the last"),
         ("⌃D ⌃U", "Half a page down or up"),
         ("J K", "Scroll the pane or the page beside a line"),
