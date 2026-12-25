@@ -35,6 +35,7 @@ kbd{font:500 var(--small)/var(--smallline) -apple-system,BlinkMacSystemFont,'SF 
 b{font-weight:600}
 .cut{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .orange{color:var(--orange)}.blue{color:var(--blue)}.green{color:var(--green)}.purple{color:var(--purple)}.red{color:var(--red)}.dim{color:var(--d)}.faint{color:var(--f)}
+.title small i{display:inline-block;height:var(--link,auto);line-height:var(--link,inherit)}
 .side{width:268px}
 .side .find{margin:0 var(--apart,14px) var(--fieldgap)}
 .list{padding:0 var(--pad);flex:1;overflow:hidden}
@@ -112,13 +113,13 @@ const LOOKS = [
   { name: 'Today', about: 'text of 13 and 11 pt · a tab 44 pt on two lines · rows of 24 to 36 pt · a tab’s card 88 pt · paddings of 6 to 20 pt',
     text: 13, textline: 17, small: 11, smallline: 14, title: 14, titleline: 18, top: 52, button: 22, field: 28, fieldgap: 6, head: 26, headgap: 6, tab: 44, held: 24, row: 26, lead: 3, view: 30, foot: 38, header: 84, cap: 30, capbutton: 18, segment: 24, plain: 12, gap: 10, pad: 10, wide: 18, round: 7, corner: 10, pill: 18, pillwide: 30, band: 4, inset: 14, insettop: 12, option: 30, choice: 36 },
   { name: 'A · the terminal’s density', about: 'text of 12 pt, 11 at the smallest · 13 for titles · a tab 32 pt on two lines · rows of 18 pt · a tab’s card 60 pt · paddings of 4 to 6 pt',
-    text: 12, textline: 15, small: 11, smallline: 13, title: 13, titleline: 16, top: 28, button: 18, field: 20, fieldgap: 4, head: 18, headgap: 2, tab: 32, held: 18, row: 18, lead: 2, view: 18, foot: 20, header: 30, cap: 20, capbutton: 18, segment: 18, plain: 12, cardheight: 60, cardpad: 4, gap: 4, pad: 6, wide: 6, round: 4, corner: 6, pill: 16, pillwide: 28, band: 3, inset: 6, insettop: 4, option: 18, choice: 18, space: 4, inner: 6, apart: 6, bend: 4 },
+    text: 12, textline: 15, small: 11, smallline: 13, title: 13, titleline: 16, top: 28, button: 18, field: 20, fieldgap: 4, head: 18, headgap: 2, tab: 32, held: 18, row: 18, lead: 2, view: 18, foot: 20, header: 30, cap: 20, capbutton: 18, segment: 18, plain: 12, cardheight: 60, cardpad: 4, gap: 4, pad: 6, wide: 6, round: 4, corner: 6, pill: 16, pillwide: 28, band: 3, inset: 6, insettop: 4, option: 18, choice: 18, space: 4, inner: 6, apart: 6, bend: 4, link: 18 },
   { name: 'B · in between', about: 'text of 12.5 pt, 11 at the smallest · 13 for titles · a tab 38 pt on two lines · rows of 22 pt · a tab’s card 72 pt · paddings of 6 to 10 pt',
-    text: 12.5, textline: 16, small: 11, smallline: 14, title: 13, titleline: 17, top: 36, button: 20, field: 24, fieldgap: 4, head: 22, headgap: 2, tab: 38, held: 22, row: 22, lead: 3, view: 22, foot: 24, header: 58, cap: 24, capbutton: 20, segment: 20, plain: 12, cardheight: 72, cardpad: 6, gap: 6, pad: 8, wide: 10, round: 5, corner: 8, pill: 16, pillwide: 28, band: 3, inset: 10, insettop: 8, option: 22, choice: 22, space: 6, inner: 8, apart: 10, bend: 5 },
+    text: 12.5, textline: 16, small: 11, smallline: 14, title: 13, titleline: 17, top: 36, button: 20, field: 24, fieldgap: 4, head: 22, headgap: 2, tab: 38, held: 22, row: 22, lead: 3, view: 22, foot: 24, header: 58, cap: 24, capbutton: 20, segment: 20, plain: 12, cardheight: 72, cardpad: 6, gap: 6, pad: 8, wide: 10, round: 5, corner: 8, pill: 16, pillwide: 28, band: 3, inset: 10, insettop: 8, option: 22, choice: 22, space: 6, inner: 8, apart: 10, bend: 5, link: 20 },
 ];
 const [TODAY, A, B] = LOOKS;
 const vars = (look) => Object.entries(look).filter(([, size]) => typeof size === 'number').map(([name, size]) => '--' + name + ':' + size + 'px').join(';');
-// "26 tabs, against today's 10", which each proposal says under its window.
+// What fits in a look's window, which A and B say against today's.
 const against = (look, count, things) => look === TODAY ? count(TODAY) + ' ' + things : count(look) + ' ' + things + ', against today’s ' + count(TODAY);
 const MARK = { ask: 'M7 1.500a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11M7 4.200v3.300M7 9.700v.1', work: 'M7 1.500A5.500 5.500 0 1 1 1.500 7', land: 'M7 12V2.500M3 6.500l4-4 4 4', idle: 'M7 3.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7' };
 // Each tab's color as the app draws it (board 271, src/tabs/color.rs, soft): a hue, and tab 9's the deep step.
