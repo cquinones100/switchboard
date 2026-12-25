@@ -39,7 +39,7 @@ pub const LANDING: &str = "Landing";
 pub const MERGED_DAYS: i64 = 7;
 pub const MERGED_EVERY: Duration = Duration::from_secs(10 * 60);
 
-const FIELDS: &str = "... on PullRequest { number title url headRefName isCrossRepository headRepositoryOwner { login } isDraft state reviewDecision mergedAt mergedBy { login } body additions deletions author { login } repository { nameWithOwner } mergeQueueEntry { position } commitCount: commits { totalCount } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } reviewRequests(first: 10) { nodes { requestedReviewer { ... on User { login } ... on Team { name } } } } latestReviews(first: 10) { nodes { author { login } } } }";
+const FIELDS: &str = "... on PullRequest { number title url headRefName isCrossRepository headRepositoryOwner { login } isDraft state reviewDecision mergedAt mergedBy { login } body additions deletions author { login } repository { nameWithOwner } mergeQueueEntry { position } commitCount: commits { totalCount } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } reviewRequests(first: 10) { nodes { requestedReviewer { ... on User { login } ... on Team { name } } } } latestReviews(first: 10) { nodes { author { login } } } latestOpinionatedReviews(first: 10) { nodes { state author { login } } } }";
 
 fn column_of(pr: &Value) -> &'static str {
     if text(pr, "/state") == "MERGED" {
@@ -115,6 +115,18 @@ pub fn item_of(pr: &Value) -> Option<Item> {
     };
     let mut reviewers = logins("/reviewRequests/nodes", "/requestedReviewer/login");
     reviewers.extend(logins("/reviewRequests/nodes", "/requestedReviewer/name"));
+    let asked = reviewers.clone();
+    // The latest review of each may be a comment left after they approved.
+    let reviews = pr
+        .pointer("/latestOpinionatedReviews/nodes")
+        .and_then(Value::as_array);
+    let approved_by: Vec<&str> = reviews
+        .into_iter()
+        .flatten()
+        .filter(|r| text(r, "/state") == "APPROVED")
+        .map(|r| text(r, "/author/login"))
+        .filter(|login| !login.is_empty())
+        .collect();
     for login in logins("/latestReviews/nodes", "/author/login") {
         if !reviewers.contains(&login) {
             reviewers.push(login);
@@ -143,6 +155,8 @@ pub fn item_of(pr: &Value) -> Option<Item> {
             "review": text(pr, "/reviewDecision"),
             "meta": meta,
             "reviewers": reviewers.join(", "),
+            "asked": asked,
+            "approvedBy": approved_by,
             "author": text(pr, "/author/login"),
             "mergedBy": text(pr, "/mergedBy/login"),
             "commits": pr.pointer("/commitCount/totalCount").and_then(Value::as_u64),
@@ -151,6 +165,8 @@ pub fn item_of(pr: &Value) -> Option<Item> {
             "body": text(pr, "/body"),
             // Its place in GitHub's merge queue, as its card says it.
             "landing": position.map(|p| format!("GitHub's · {}", crate::sidebar::text::ordinal(p as u32))),
+            // The same, shorter, for a card that says its tab beside it.
+            "place": position.map(|p| format!("GitHub's, {}", crate::sidebar::text::ordinal(p as u32))),
             "way": position.map(|_| crate::repos::Way::GithubQueue.key()),
         }));
     item.time = ms_of(pr.get("mergedAt").and_then(Value::as_str));
@@ -413,6 +429,7 @@ mod tests {
             ("w · ✓ checks · changes requested", State::Attention)
         );
         assert_eq!(items[4].detail, "w · ✓ checks · queue 2");
+        assert_eq!(items[4].data["place"], "GitHub's, 2nd");
         assert_eq!(
             (
                 items[4].data["checks"].as_str(),
@@ -436,7 +453,8 @@ mod tests {
                     "author": { "login": "ana" }, "additions": 214, "deletions": 88,
                     "commitCount": { "totalCount": 3 }, "body": "Lay it out.",
                     "reviewRequests": { "nodes": [{ "requestedReviewer": { "login": "sam" } }, { "requestedReviewer": { "name": "core" } }] },
-                    "latestReviews": { "nodes": [{ "author": { "login": "ben" } }, { "author": { "login": "sam" } }] }
+                    "latestReviews": { "nodes": [{ "author": { "login": "ben" } }, { "author": { "login": "sam" } }] },
+                    "latestOpinionatedReviews": { "nodes": [{ "state": "APPROVED", "author": { "login": "ben" } }] }
                 }),
             ),
             pr(3, json!({ "reviewDecision": "APPROVED" })),
@@ -445,6 +463,8 @@ mod tests {
         assert_eq!(groups, ["In review", "Changes asked", "Approved"]);
         let d = &items[1].data;
         assert_eq!(d["reviewers"], "sam, core, ben");
+        assert_eq!(d["asked"], json!(["sam", "core"]));
+        assert_eq!(d["approvedBy"], json!(["ben"]));
         assert_eq!(
             (
                 &d["author"],

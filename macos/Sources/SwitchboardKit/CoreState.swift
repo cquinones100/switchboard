@@ -419,8 +419,8 @@ extension Core {
         public let groups: [ItemGroup]
         public let offers: [Offer]
         public let standing: Standing
-        /// When what it lists was last looked up, for the CI view while its
-        /// last look answered.
+        /// When what it lists was last looked up, for the CI and the PRs view
+        /// while its last look answered.
         public let readAt: Millis?
         public let holds: ViewHolds?
     }
@@ -478,6 +478,8 @@ extension Core {
         public let work: Work?
         /// The key it is, in the Keys view.
         public let key: BoundKey?
+        /// Where one of the PRs view's stands on its board.
+        public let board: BoardPr?
         public let offers: [Offer]
     }
 
@@ -503,6 +505,30 @@ extension Core {
     }
 
     public enum KeySection: String, Codable { case workspace, apps, palette }
+
+    /// One of your PRs on the PRs view's board.
+    public struct BoardPr: Codable, Equatable {
+        public let column: PrColumn
+        /// Those asked to review it who are still to.
+        public let asked: [String]
+        public let approvedBy: [String]
+        /// Where it is in its merge queue ("train 1a2b", "GitHub's, 3rd").
+        public let landing: String?
+        public let mergedBy: MergedBy?
+    }
+
+    /// The PRs view's columns, in order; `merged` holds those of this week.
+    public enum PrColumn: String, Codable {
+        case draft, approved, landing, merged
+        case inReview = "in_review"
+        case changesAsked = "changes_asked"
+    }
+
+    public struct MergedBy: Codable, Equatable {
+        public let name: String
+        /// Whether that is you.
+        public let you: Bool
+    }
 
     /// What someone did on a ticket that you haven't read of yet.
     public struct News: Codable, Equatable {

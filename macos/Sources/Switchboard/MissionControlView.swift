@@ -1,7 +1,7 @@
 import SwiftUI
 import SwitchboardKit
 
-/// Mission control (boards 249, 250, 254, 256, 258, 259, 265, 266 and 268): the list of views, and the view in
+/// Mission control (boards 249, 250, 254, 256, 258, 259, 265, 266, 268 and 270): the list of views, and the view in
 /// front, or several at once. It says what the mouse does; what is chosen and
 /// what has the keys are the model's.
 struct MissionControlView: View {
@@ -112,6 +112,8 @@ struct MissionControlView: View {
                     }
                 }
             }
+        } else if view == MissionControl.prs {
+            prs(listing)
         } else {
             GeometryReader { room in
                 // A narrow window leaves the pane beside its part.
@@ -126,6 +128,35 @@ struct MissionControlView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func prs(_ listing: MissionControl.Listing) -> some View {
+        let control = model.control
+        return GeometryReader { room in
+            // The board keeps half of the room, however wide the PR was made.
+            let width = min(control.widths.beside(MissionControl.prs), room.size.width / 2)
+            HStack(spacing: 0) {
+                ViewItems(control: control, view: MissionControl.prs, listing: listing, act: act)
+                if case .whole(let reading) = control.isBeside(listing) {
+                    Edge(width: width, isAtRight: true) { act(.list($0)) }
+                    let (page, words) = prPage(model.read(of: reading), in: listing)
+                    PrPane(
+                        page: page, words: words, scroll: control.beside, hasKeys: control.focus == .beside,
+                        pictures: pictures, act: act
+                    )
+                    .frame(width: width).id(reading)
+                }
+            }
+        }
+    }
+
+    /// The chosen PR's page, or what is said in its place.
+    private func prPage(_ reply: Core.Reply?, in listing: MissionControl.Listing) -> (WorkPage?, String) {
+        switch reply {
+        case .pr(let whole): (model.control.prPage(whole, chosenIn: listing), "")
+        case .refused(let why): (nil, why)
+        default: (nil, "Loading…")
         }
     }
 
@@ -220,6 +251,8 @@ struct MissionControlView: View {
                 case MissionControl.landing:
                     ["Move j k"] + (control.isAlone ? ["Repository ⇥"] : [])
                         + (control.reading == nil ? [] : ["Into the checks ⌃W l"])
+                case MissionControl.prs where control.isAlone:
+                    ["Column h l", "Card j k", "Scroll the PR J K", "Into the PR ⌃W l"]
                 default: []
                 }
             }
@@ -230,8 +263,9 @@ struct MissionControlView: View {
             default: "Actions ↩"
             }
         let keys = [actions] + own + ["The view's menu m", "Keys ?"]
+        let panes = ["⌃W, then h l w: panes"] + (control.canSkipSections ? ["j k: sections"] : [])
         return Text(
-            (control.isChoosingPane ? ["⌃W, then h l w: panes · j k: sections"] : keys)
+            (control.isChoosingPane ? panes : keys)
                 .joined(separator: " · ").replacingOccurrences(of: "M-1", with: "M-1".withMacKeys)
         )
         .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -417,7 +451,8 @@ private struct ViewItems: View {
 
     var body: some View {
         let sections = listing.sections
-        let isBoard = control.isBoard(view)
+        let prs = control.prsBoard(of: view, listing)
+        let isBoard = control.isBoard(view) || prs != nil
         GeometryReader { room in
             ScrollViewReader { scroll in
                 ScrollView(isBoard ? [.horizontal, .vertical] : .vertical) {
@@ -435,7 +470,10 @@ private struct ViewItems: View {
                         if sections.isEmpty, view == control.front, control.filter != nil {
                             Text("Nothing matches").foregroundStyle(.secondary).padding(10)
                         }
-                        if isBoard {
+                        if let prs {
+                            PrsBoardView(
+                                board: prs, chosen: listing.chosen?.id, room: room.size.width - 36, mouse: mouse)
+                        } else if isBoard {
                             board(sections, in: room.size.width)
                         } else if let landing = control.landing(of: listing, in: view) {
                             LandingList(
@@ -527,10 +565,12 @@ private struct ViewItems: View {
         view == control.front && listing.chosen?.id == row.id
     }
 
-    private func item(_ row: MissionControl.Row) -> ItemMouse {
+    private func item(_ row: MissionControl.Row) -> ItemMouse { mouse(row.id) }
+
+    private func mouse(_ id: String) -> ItemMouse {
         ItemMouse(
-            id: row.id, isChosen: isChosen(row), press: { act(.press(row: row.id, in: view)) },
-            menu: { act(.rowMenu(row: row.id, in: view)) })
+            id: id, isChosen: view == control.front && listing.chosen?.id == id,
+            press: { act(.press(row: id, in: view)) }, menu: { act(.rowMenu(row: id, in: view)) })
     }
 }
 

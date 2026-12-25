@@ -26,6 +26,9 @@ struct WorkPageColumn: View {
         VStack(alignment: .leading, spacing: 12) {
             head
             if let missing = page.missing { Text(missing).foregroundStyle(look.dim) }
+            if let text = page.text {
+                MarkdownView(text: text, diagrams: diagrams, pictures: pictures, place: WorkPage.description)
+            }
             ForEach(page.cards) { card($0).id($0.id) }
             if let left = page.left { Text(left).foregroundStyle(look.dim) }
             ForEach(page.under) { WorkPagePart(part: $0, chosen: chosen, isPaired: false, open: open) }

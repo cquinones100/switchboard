@@ -1010,6 +1010,12 @@ impl Server {
     /// and how long its CI has run, the train it is next in, or its place
     /// in line; `None` while the queue doesn't hold it.
     pub fn our_queue_words(&self, repo: &str, number: u64) -> Option<String> {
+        self.our_queue_place(repo, number).map(|(words, _)| words)
+    }
+
+    /// The same, then its train or its place in line alone, for a card with
+    /// no room for the rest.
+    fn our_queue_place(&self, repo: &str, number: u64) -> Option<(String, String)> {
         let r = self.part::<Sources>().landing.repos.iter().find(|r| {
             r.repo
                 .as_deref()
@@ -1019,18 +1025,21 @@ impl Server {
         let q = &r.prs;
         if let Some(t) = q.train.as_ref().filter(|_| q.in_train(number)) {
             let ago = when::ago(Some(t.since / 1000), util::now_ms() / 1000, Said::Short);
-            return Some(match ago.as_str() {
-                "" => landing::train_name(&t.branch),
-                ago => format!("{} · CI {ago}", landing::train_name(&t.branch)),
-            });
+            let name = landing::train_name(&t.branch);
+            let words = match ago.as_str() {
+                "" => name.clone(),
+                ago => format!("{name} · CI {ago}"),
+            };
+            return Some((words, name));
         }
         if let Some(t) = q.ahead.as_ref().filter(|_| q.in_ahead(number)) {
-            return Some(format!("next, {}", landing::train_name(&t.branch)));
+            let name = landing::train_name(&t.branch);
+            return Some((format!("next, {name}"), name));
         }
-        let line = q.line(number)?;
-        Some(format!(
-            "{} in Switchboard's queue",
-            crate::sidebar::text::ordinal(line)
+        let line = crate::sidebar::text::ordinal(q.line(number)?);
+        Some((
+            format!("{line} in Switchboard's queue"),
+            format!("Switchboard's, {line}"),
         ))
     }
 
@@ -1047,10 +1056,11 @@ impl Server {
                     .as_u64()
                     .zip(pr["repo"].as_str())
                     .filter(|_| open)
-                    .and_then(|(n, repo)| self.our_queue_words(repo, n));
-                if let Some(words) = words {
+                    .and_then(|(n, repo)| self.our_queue_place(repo, n));
+                if let Some((words, place)) = words {
                     item.group = Some(prboard::LANDING.into());
                     item.data["landing"] = Value::from(words);
+                    item.data["place"] = Value::from(place);
                     item.data["way"] = Value::from(crate::repos::Way::SwitchboardQueue.key());
                 }
                 item

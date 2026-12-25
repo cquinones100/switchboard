@@ -79,6 +79,17 @@ extension Core {
         /// The key of the group of tabs waiting on you.
         static let needs = "needs"
 
+        /// How a group of tabs stands.
+        static func state(of group: String) -> ItemState {
+            switch group {
+            case needs: .needsYou
+            case "landing", "queue": .landing
+            case "failing": .failed
+            case "working": .working
+            default: .idle
+            }
+        }
+
         /// What a tab's Claude asks, as its screen has it.
         func asks(_ tab: Tab) -> String? {
             prompt(of: tab)?.question
