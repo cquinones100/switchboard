@@ -491,7 +491,8 @@
                     "asks": false,
                     "choices": {}
                   }
-                ]
+                ],
+                "slack": null
               }
             ]
           }
@@ -510,7 +511,8 @@
           "type": "loaded"
         },
         "read_at": null,
-        "holds": null
+        "holds": null,
+        "note": null
       }
     }
   },

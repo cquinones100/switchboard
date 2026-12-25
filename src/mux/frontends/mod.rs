@@ -59,6 +59,7 @@ mod outside;
 mod reopens;
 mod resources;
 mod restart;
+mod slack;
 mod state;
 mod usage;
 mod views;
@@ -527,6 +528,7 @@ impl Server {
             Wanted::CheckLog { item, check } => self.check_log(audience, &item, &check),
             Wanted::Process { pid } => self.process_detail(audience, pid),
             Wanted::LastScreen { item } => self.last_screen(id, audience, request.clone(), item),
+            Wanted::SlackThread { item } => self.slack_thread(audience, &item),
             Wanted::Offers { on } => self.offers_asked(id, audience, request.clone(), &on),
         };
         match reply {

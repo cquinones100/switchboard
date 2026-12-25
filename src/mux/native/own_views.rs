@@ -21,6 +21,7 @@ use crate::items::Item;
 use crate::mission::grid::TABS;
 use crate::mission::mission_view::{self, MissionView};
 use crate::mission::slack_board;
+use crate::mission::slack_told;
 use crate::mission::views::{self, View};
 use crate::mission::work_map_view;
 use crate::mission::{Mission, NoticeLook, Opening, ViewId, history};
@@ -28,6 +29,7 @@ use crate::mux::input::{Input, Key, Parsed};
 use crate::mux::keys::Action;
 use crate::mux::server::{Client, ClientId, Server};
 use crate::mux::trail::Left;
+use crate::settings;
 use crate::ui::Handed;
 use crate::ui::picture::Picture;
 use crate::ui::pictures::Pictures;
@@ -206,6 +208,40 @@ impl Server {
         views::shown(view, self.filter_on(id, view), None, &Default::default())
     }
 
+    /// Whether a client shows one section of the Slack view at a time, that of
+    /// its chosen row: with the view alone in front.
+    pub(in crate::mux) fn shows_a_section(&self, id: ClientId, view: &View) -> bool {
+        let native = self.clients.get(&id).and_then(|c| c.native.as_ref());
+        let now = native.and_then(|n| n.own_views.viewing.as_ref());
+        view.id == slack_view::ID && now.is_some_and(Viewing::is_slack_alone)
+    }
+
+    /// A view as a client that draws its own shows it: filtered, and of
+    /// Slack's sections the one `item` is in, or the chosen row without one,
+    /// once the client has said which that is.
+    pub(in crate::mux) fn as_shown(&self, id: ClientId, view: &View, item: Option<&Item>) -> View {
+        let shown = self.as_filtered(id, view);
+        if !self.shows_a_section(id, view) {
+            return shown;
+        }
+        let native = self.clients.get(&id).and_then(|c| c.native.as_ref());
+        let now = native.and_then(|n| n.own_views.viewing.as_ref());
+        let chosen = now.and_then(|now| now.item.as_deref());
+        if item.is_none() && chosen.is_none() {
+            return shown;
+        }
+        let rows = &shown.data.items;
+        let chosen = rows.iter().find(|i| Some(i.id.as_str()) == chosen);
+        match item.or(chosen) {
+            Some(item) => slack_told::section_of(&shown, item),
+            None => {
+                let mut none = shown.clone();
+                none.data.items.clear();
+                none
+            }
+        }
+    }
+
     /// Keeps up to date what the clients that draw their own views show, as
     /// drawing a view does.
     pub(in crate::mux) fn own_views_kept(&mut self) {
@@ -267,10 +303,24 @@ impl Server {
             let seen = own.map(|own| std::mem::take(&mut own.slack));
             let seen = seen.unwrap_or_default();
             // Those a filter hid, or that came since, are still new.
-            let all = self.slack_messages("");
+            let all = self.view_now(slack).map(|v| messages_of(&v));
+            let all = all.unwrap_or_default();
             let has_seen_all = !all.is_empty() && all.iter().all(|m| seen.contains_key(&m.id));
             let only = (!has_seen_all).then(|| seen.into_values().collect());
             self.with(|p: &mut crate::day::Day, ctx| p.slack_left(ctx, only));
+        }
+        // Its thread is no longer beside the list.
+        if was.is_slack_alone() && !now.is_some_and(Viewing::is_slack_alone) {
+            self.part_mut::<crate::day::Day>().slack_pane_shows(None);
+        }
+    }
+
+    /// A client that went away shows no thread any more.
+    pub(in crate::mux) fn own_views_gone(&mut self, client: &Client) {
+        let own = client.native.as_ref().map(|n| &n.own_views);
+        let was = own.and_then(|own| own.viewing.as_ref());
+        if was.is_some_and(Viewing::is_slack_alone) {
+            self.part_mut::<crate::day::Day>().slack_pane_shows(None);
         }
     }
 
@@ -285,23 +335,34 @@ impl Server {
         if !now.views().any(|view| view == slack) {
             return;
         }
-        // The filter is the view in front's alone.
-        let filter = now.filter.filter(|_| now.view == slack);
-        let shown = self.slack_messages(&filter.unwrap_or_default());
+        // Which section it opened on is still to be said, or its filter leaves
+        // nothing: no thread shows either way.
+        if now.is_slack_alone() && now.item.is_none() {
+            self.part_mut::<crate::day::Day>().slack_pane_shows(None);
+            return;
+        }
+        let Some(view) = self.view_now(slack) else {
+            return;
+        };
+        let shown = messages_of(&self.as_shown(id, &view, None));
         if let Some(own) = self.own_views(id) {
             own.slack
                 .extend(shown.into_iter().map(|m| (m.id.clone(), m)));
         }
-    }
-
-    /// The messages of the Slack view's rows that a filter leaves.
-    fn slack_messages(&mut self, filter: &str) -> Vec<Item> {
-        let Some(slack) = self.view_now(slack_view::ID.key()) else {
-            return Vec::new();
-        };
-        let shown = views::shown(&slack, filter, None, &Default::default());
-        let rows = shown.data.items.iter().filter(|i| !views::is_header(i));
-        rows.flat_map(slack_board::members).collect()
+        if !now.is_slack_alone() {
+            return;
+        }
+        self.slack_faces(&slack_board::people(&view, None));
+        if !settings::is_on(settings::Key::SLACK_THREADS) {
+            return;
+        }
+        // Its thread beside the list, kept read as a terminal's is.
+        let mut rows = view.data.items.iter();
+        let chosen = rows.find(|i| Some(&i.id) == now.item.as_ref());
+        self.with(|p: &mut crate::day::Day, ctx| {
+            p.slack_pane_shows(chosen);
+            p.slack_extras(ctx, chosen, false);
+        });
     }
 
     /// A client an upgrade handed over is still on the view it had in
@@ -497,7 +558,7 @@ impl Server {
     /// One view, when it is on; one that stays while shown too, which opens
     /// with nothing in it. No other view is read, since a part may close or
     /// open mission control as it runs, when its own view can't be.
-    fn view_now(&mut self, key: &str) -> Option<View> {
+    pub(in crate::mux) fn view_now(&mut self, key: &str) -> Option<View> {
         let Some(own) = own_of(key) else {
             return self.plugins_view(|v| v.key() == key);
         };
@@ -509,7 +570,11 @@ impl Server {
             landing: Default::default(),
             work_map: Default::default(),
         };
-        let data = own.data(self, &asking)?;
+        let mut data = own.data(self, &asking)?;
+        if own.id() == slack_view::ID {
+            let threads = settings::is_on(settings::Key::SLACK_THREADS);
+            slack_board::in_order(&mut data.items, threads);
+        }
         Some(View {
             id: own.id(),
             title: own.title().to_string(),
@@ -560,7 +625,17 @@ impl Server {
     }
 }
 
+/// The messages a Slack view's rows stand for.
+fn messages_of(view: &View) -> Vec<Item> {
+    let rows = view.data.items.iter().filter(|i| !views::is_header(i));
+    rows.flat_map(slack_board::members).collect()
+}
+
 impl Viewing {
+    fn is_slack_alone(&self) -> bool {
+        self.view == slack_view::ID.key() && self.others.is_empty()
+    }
+
     /// The views shown, the one in front first.
     fn views(&self) -> impl Iterator<Item = &str> {
         let others = self.others.iter().map(String::as_str);

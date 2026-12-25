@@ -8,9 +8,10 @@ use std::time::Instant;
 
 use switchboard_protocol::Millis;
 use switchboard_protocol::action::Progress;
-use switchboard_protocol::state::{
-    Part as Followed, Restart, RestartStage, RestartState, RestartStep, RestartStepState,
+use switchboard_protocol::restart::{
+    Restart, RestartStage, RestartState, RestartStep, RestartStepState,
 };
+use switchboard_protocol::state::Part as Followed;
 
 use super::limits::Audience;
 use super::{Frontends, state};

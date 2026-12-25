@@ -23,6 +23,7 @@ use super::limits::Audience;
 use super::views::value_text;
 use crate::autopilot::Act;
 use crate::day::calendar_view;
+use crate::day::slack_view;
 use crate::mission::Ran;
 use crate::mission::choices::{self, Do};
 use crate::mission::mission_view::{self, MissionView};
@@ -114,7 +115,7 @@ const NAMES_IN_THE_APP: [&str; 56] = [
     "wait-on-tab",
     "stop-waiting-on-tab",
     "toggle-landing",
-    "play-media",
+    PLAY,
     "change-setting",
     "choose-setting",
     "type-setting",
@@ -125,6 +126,12 @@ const NAMES_IN_THE_APP: [&str; 56] = [
 
 /// The worktrees a question listed, as they are held with it.
 const LISTED: &str = "worktrees";
+
+const PLAY: &str = "play-media";
+
+/// The picture or video of a Slack thread to show, where one was clicked,
+/// which needs no option for it in the row's menu.
+const FILE: &str = "file";
 
 const GO_TO_TAB: &str = "go-to-tab";
 const OPEN_LINK: &str = "open-link";
@@ -271,7 +278,7 @@ fn name_in_the_app(act: &Do) -> Option<Named> {
         Do::WaitOn(_) => named("wait-on-tab"),
         Do::StopWaiting { on, .. } => apart("stop-waiting-on-tab", "tab", on),
         Do::LandAlone(_) => named("toggle-landing"),
-        Do::SlackPlay(_) => named("play-media"),
+        Do::SlackPlay(_) => named(PLAY),
         Do::Change(_) => named("change-setting"),
         Do::SetSetting { value, .. } => apart("choose-setting", "value", value_text(value)),
         Do::TypeSetting(_) => named("type-setting"),
@@ -403,7 +410,13 @@ impl Server {
         let mut kept = self.own_views_staying();
         kept.push(crate::autopilot::mission_view::ID);
         kept.push(crate::mission::work_map_view::ID);
-        self.mission_views(false, &kept, &look)
+        let mut views = self.mission_views(false, &kept, &look);
+        // A row a thread, by section, as mission control has them.
+        for view in views.iter_mut().filter(|v| v.id == slack_view::ID) {
+            let threads = settings::is_on(Key::SLACK_THREADS);
+            slack_board::in_order(&mut view.data.items, threads);
+        }
+        views
     }
 
     /// The pane going to a tab goes to: for the phone its Claude's, the one
@@ -426,13 +439,26 @@ impl Server {
     /// A view as its items' menus are over it: what acts on every one shown
     /// is over what the app's filter leaves. The notifications' is over the
     /// sidebar's, as in a terminal, whatever the view lists. Taken once for
-    /// all of a view's items, since it may be a copy of them.
-    pub(super) fn view_acted_on<'a>(&self, audience: Audience, view: &'a View) -> Cow<'a, View> {
+    /// all of a view's items, since it may be a copy of them. With the item
+    /// a menu is of, over what the app shows with it chosen: of Slack's rows,
+    /// its section's.
+    pub(super) fn view_acted_on<'a>(
+        &self,
+        audience: Audience,
+        view: &'a View,
+        item: Option<&crate::items::Item>,
+    ) -> Cow<'a, View> {
         let app = self.draws_own_views();
-        let app = app.filter(|app| audience == Audience::Full && self.is_filtered(*app, view));
-        app.map_or(Cow::Borrowed(view), |app| {
-            Cow::Owned(self.as_filtered(app, view))
-        })
+        let Some(app) = app.filter(|_| audience == Audience::Full) else {
+            return Cow::Borrowed(view);
+        };
+        if item.is_some() && self.shows_a_section(app, view) {
+            return Cow::Owned(self.as_shown(app, view, item));
+        }
+        if self.is_filtered(app, view) {
+            return Cow::Owned(self.as_filtered(app, view));
+        }
+        Cow::Borrowed(view)
     }
 
     pub(super) fn item_offers(
@@ -591,7 +617,7 @@ impl Server {
                 .collect();
         };
         let items = &view.data.items;
-        let shown = self.as_filtered(app, view).data.items;
+        let shown = self.as_shown(app, view, None).data.items;
         let whole = view_acts::of(Some(&view.id), items, &shown, &self.view_facts(app));
         let whole = whole.into_iter().filter_map(|(label, act)| {
             let starts = matches!(&act, Whole::Do(act) if runs_there(act));
@@ -671,7 +697,7 @@ impl Server {
                 if let Some(own) = mission_view::of(view.id).filter(|_| is_app) {
                     own.item_opened(self, &item);
                 }
-                let view = self.view_acted_on(audience, &view);
+                let view = self.view_acted_on(audience, &view, Some(&item));
                 self.item_offers(audience, &view, &item, &goes_to)
             }
             None => {
@@ -722,9 +748,15 @@ impl Server {
         answered: bool,
     ) -> Result<Option<Outcome>, String> {
         let (view, item) = self.menu_of(audience, &run.on)?;
+        if audience == Audience::Full
+            && run.action == PLAY
+            && let Some(file) = run.given.get(FILE).and_then(|ids| ids.first())
+        {
+            return self.slack_file_shown(&view, item, file);
+        }
         let mut options = match &item {
             Some(item) => {
-                let view = self.view_acted_on(audience, &view);
+                let view = self.view_acted_on(audience, &view, Some(item));
                 self.item_options_named(audience, &view, item, &self.goes_to(audience))
             }
             None => self.view_options_named(audience, &view),

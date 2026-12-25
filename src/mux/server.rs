@@ -1388,6 +1388,7 @@ impl Server {
             Event::Gone(id) => {
                 self.frames.forget_client(id);
                 if let Some(c) = self.clients.remove(&id) {
+                    self.own_views_gone(&c);
                     self.client_left(&c.session);
                 }
             }
@@ -3896,6 +3897,7 @@ impl Server {
             Action::Detach => {
                 if let Some(c) = self.clients.remove(&id) {
                     c.exit(format!("[detached (from session {session})]"));
+                    self.own_views_gone(&c);
                     self.client_left(&c.session);
                 }
             }

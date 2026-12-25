@@ -209,7 +209,7 @@ impl MissionView for SlackView {
 
     /// A picture in the chosen message's thread: shown.
     fn picture_clicked(&self, s: &mut Server, client: ClientId) {
-        s.slack_play_now(client, None);
+        s.slack_play_now(client, None, None);
     }
 
     /// The board opens on its first section before the cursor reaches the
@@ -693,7 +693,8 @@ impl Server {
             && (slack_board::beside(m.laid().0 as usize) || m.alone.contains(&ID));
         self.part_mut::<crate::day::Day>()
             .slack_pane_shows(m.chosen_item().filter(|_| pane_shown));
-        let extras = self.with(|p: &mut crate::day::Day, ctx| p.slack_extras(ctx, m.chosen_item()));
+        let extras =
+            self.with(|p: &mut crate::day::Day, ctx| p.slack_extras(ctx, m.chosen_item(), true));
         let (thread, pictures) = (extras.thread, extras.pictures);
         m.snap.slack_thread_failed = extras.failed;
         m.snap.slack_files_failed = extras.unread;
@@ -827,8 +828,15 @@ impl Server {
     /// Runs `slack_play` once mission control is back in its overlay (a
     /// pick from a message's menu, `item`, or a click on a picture of the
     /// chosen one); from the Notifications window, with no mission control,
-    /// on a mission of its own, what it did said in a box.
-    pub(crate) fn slack_play_now(&mut self, client: ClientId, item: Option<Item>) {
+    /// on a mission of its own, what it did said in a box. `clicked` is
+    /// the one of its thread's files to show, by its place among them, else
+    /// the next of them.
+    pub(crate) fn slack_play_now(
+        &mut self,
+        client: ClientId,
+        item: Option<Item>,
+        clicked: Option<usize>,
+    ) {
         let (mut m, open) = match self.take_mission(client) {
             Some(m) => (m, true),
             None => {
@@ -841,6 +849,9 @@ impl Server {
                 (m, false)
             }
         };
+        if clicked.is_some() {
+            m.picture_clicked = clicked;
+        }
         self.slack_play(client, &mut m, item);
         if open {
             self.put_mission(client, m);

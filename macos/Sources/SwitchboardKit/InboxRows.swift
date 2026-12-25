@@ -60,7 +60,7 @@ extension MissionControl {
 
 extension Core {
     /// How long ago something was, as short as it is said ("5m", "3h", "1d").
-    static func age(_ at: Millis, now: Date = .now) -> String {
+    public static func age(_ at: Millis, now: Date = .now) -> String {
         let minutes = max(0, Int(now.timeIntervalSince1970 - Double(at) / 1000) / 60)
         if minutes < 1 { return "now" }
         if minutes < 60 { return "\(minutes)m" }

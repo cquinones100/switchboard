@@ -814,6 +814,19 @@ impl Server {
             });
             return Ok(None);
         }
+        if audience == Audience::Full
+            && let Some(read) = self.slack_picture(&id.0)
+        {
+            self.frontend_reads(to, request, move || {
+                let (media, bytes) = read().ok_or("That picture is gone.")?;
+                Ok(Reply::Picture {
+                    media,
+                    data: util::base64(&bytes),
+                    picture: id,
+                })
+            });
+            return Ok(None);
+        }
         // Beside those, a phone reads only the pictures sent to a Claude.
         let may_be_shown = audience == Audience::Full || self.is_sent_shown(audience, &id.0);
         self.frontend_reads(to, request, move || {

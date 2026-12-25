@@ -9,6 +9,8 @@ final class MissionControlModel: ObservableObject {
     @Published fileprivate(set) var whole: Whole?
     /// The web page beside Autopilot's board.
     @Published fileprivate(set) var page: PageView?
+    /// The faces and pictures of the Slack view that have come.
+    @Published fileprivate(set) var pictures: [Core.PictureId: CGImage] = [:]
 
     /// The chosen closed tab's last screen, or why there is none, once it has come.
     @Published fileprivate(set) var screen: Screen?
@@ -70,6 +72,9 @@ final class MissionControlPresenter {
     private var told: Viewing?
     /// What was asked for whole, as the list had it then.
     private var asked: Asked?
+    /// The pictures asked for, and of which connection.
+    private var askedPictures: (of: Set<Core.PictureId>, connection: Int) = ([], 0)
+    private static let mostPictures = 200
 
     private var askedScreen: AskedScreen?
 
@@ -86,6 +91,11 @@ final class MissionControlPresenter {
         let pr: Core.Pr?
         let ticket: Core.Ticket?
         let view: Core.View?
+        let slack: Core.SlackRow?
+        /// What a Slack thread's own work is found in: each tab's ticket, and
+        /// the tickets and the calendar.
+        let tabs: [Core.TabId: String]
+        let work: [Core.View]
         /// Which connection was asked: one lost took the answer with it.
         let connection: Int
     }
@@ -250,6 +260,7 @@ final class MissionControlPresenter {
     }
 
     private func ask() {
+        askPictures()
         askWhole()
         askScreen()
     }
@@ -281,16 +292,50 @@ final class MissionControlPresenter {
         case .checkLog, .process, .note: view = parts.views[model.control.front]
         default: break
         }
+        let isSlack = if case .slackThread = target { true } else { false }
         let now = Asked(
-            target: target, new: notification?.news.comment, pr: pr, ticket: ticket, view: view, connection: outside.actions.connections)
+            target: target, new: notification?.news.comment, pr: pr, ticket: ticket, view: view,
+            slack: isSlack ? model.control.chosen(in: MissionControl.slack)?.slack : nil,
+            tabs: isSlack ? parts.tabs.mapValues { "\($0.ticket.map { "\($0)" } ?? "") \($0.name)" } : [:],
+            work: isSlack ? ["tickets", "calendar"].compactMap { parts.views[$0] } : [], connection: outside.actions.connections)
         if now == asked { return }
         asked = now
         askingAgain?.cancel()
         outside.actions.whole(target) { [weak self] reply in
             guard let self, isOpen, model.control.reading == target else { return }
             model.whole = MissionControlModel.Whole(of: target, reply: reply)
+            askPictures()
             addLinks()
             if case .ticket(let whole) = reply, whole.isBehind(notification) { askAgain() }
+        }
+    }
+
+    /// Asks once for each face and picture the Slack view shows that hasn't
+    /// come, letting go of those it no longer does once there are many.
+    private func askPictures() {
+        guard model.control.showsSlack else { return }
+        let rows = model.control.sections(of: MissionControl.slack).flatMap(\.rows).compactMap(\.slack)
+        var shown = Set(rows.flatMap { [$0.section.person?.photo, $0.by.photo] + $0.people.map(\.photo) }.compactMap { $0 })
+        if case .slackThread(let thread)? = model.whole?.reply {
+            shown.formUnion(thread.messages.flatMap { [$0.by.photo] + $0.files.map(\.picture) }.compactMap { $0 })
+        }
+        let connection = outside.actions.connections
+        if askedPictures.connection != connection { askedPictures = ([], connection) }
+        if model.pictures.count > Self.mostPictures {
+            model.pictures = model.pictures.filter { shown.contains($0.key) }
+            askedPictures.of.formIntersection(shown)
+        }
+        for id in shown where model.pictures[id] == nil && askedPictures.of.insert(id).inserted {
+            outside.actions.whole(.picture(id)) { [weak self] reply in
+                guard case .picture(_, _, let data) = reply else {
+                    self?.askedPictures.of.remove(id)
+                    return
+                }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    guard let picture = Pictures.thumbnail(ofBase64: data) else { return }
+                    DispatchQueue.main.async { self?.model.pictures[id] = picture }
+                }
+            }
         }
     }
 
@@ -509,6 +554,16 @@ final class MissionControlPresenter {
         case .newRoutine: perform(MissionControl.newRoutine)
         case .section(let title): change { $0.press(section: title) }
         case .usual: doUsual()
+        case .slackSection(let id): change { $0.press(slackSection: id) }
+        case .sectionMenu(let id):
+            change { $0.press(slackSection: id) }
+            openViewMenu(at: NSEvent.mouseLocation)
+        case .slackReply:
+            change { $0.give(keysTo: .reply) }
+            perform(model.control.takeReply())
+        case .play(let file):
+            change { $0.give(keysTo: .beside) }
+            perform(model.control.play(file: file))
         case .viewMenu(let view):
             change { $0.show(view) }
             openViewMenu(at: NSEvent.mouseLocation)

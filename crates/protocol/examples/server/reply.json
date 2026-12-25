@@ -475,5 +475,82 @@
         "  ⎿  test result: ok. 48 passed; 0 failed"
       ]
     }
+  },
+  {
+    "type": "reply",
+    "request": 13,
+    "reply": {
+      "type": "slack_thread",
+      "thread": {
+        "item": "slack-thread:Channel:C1:C1:1790000000.000100",
+        "place": "#web-app",
+        "replies": 3,
+        "messages": [
+          {
+            "by": {
+              "name": "Ana",
+              "photo": "slack-face:U1"
+            },
+            "at": 1790000000000,
+            "text": "@you can you look at the menu?",
+            "new": false,
+            "reactions": [
+              {
+                "emoji": "👀",
+                "count": 2,
+                "mine": true
+              }
+            ],
+            "files": [
+              {
+                "id": "F1",
+                "name": "recording.mov",
+                "is_video": true,
+                "kept": true,
+                "picture": "slack-file:F1",
+                "failed": null
+              },
+              {
+                "id": "F2",
+                "name": "after.png",
+                "is_video": false,
+                "kept": false,
+                "picture": null,
+                "failed": "Slack refused it"
+              }
+            ]
+          },
+          {
+            "by": {
+              "name": "Ben",
+              "photo": null
+            },
+            "at": 1790000060000,
+            "text": "I see it too.",
+            "new": true,
+            "reactions": [],
+            "files": []
+          }
+        ],
+        "reading": true,
+        "kept": true,
+        "failed": "Slack can't be reached",
+        "tickets": [
+          {
+            "name": "ABC-142",
+            "title": "Fix the menu",
+            "state": "In Progress",
+            "tab": 3
+          }
+        ],
+        "events": [
+          {
+            "title": "Design review",
+            "starts": 1790010000000,
+            "ends": 1790011800000
+          }
+        ]
+      }
+    }
   }
 ]

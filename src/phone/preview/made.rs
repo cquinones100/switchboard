@@ -285,7 +285,8 @@ impl Made {
             Wanted::History { .. }
             | Wanted::CheckLog { .. }
             | Wanted::Process { .. }
-            | Wanted::LastScreen { .. } => {
+            | Wanted::LastScreen { .. }
+            | Wanted::SlackThread { .. } => {
                 return Err("The phone isn't sent that.".into());
             }
         })

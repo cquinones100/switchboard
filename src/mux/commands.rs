@@ -675,6 +675,7 @@ impl Server {
                     for id in gone {
                         if let Some(c) = self.clients.remove(&id) {
                             c.exit("[detached]".into());
+                            self.own_views_gone(&c);
                             self.client_left(&c.session);
                         }
                     }

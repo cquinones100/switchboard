@@ -125,6 +125,11 @@ pub enum Wanted {
     LastScreen {
         item: ItemId,
     },
+    /// The messages of a row of the Slack view, whose thread is read again
+    /// when what is kept of it is old.
+    SlackThread {
+        item: ItemId,
+    },
     /// What can be done to a thing now.
     Offers {
         on: Target,

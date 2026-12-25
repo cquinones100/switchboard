@@ -414,6 +414,8 @@ extension Core {
         public let heading: String
         public let title: String
         public let line: String
+        /// What keeps it from all it could show, said under its header.
+        public let note: String?
         public let needsYou: Int
         public let state: ItemState
         public let groups: [ItemGroup]
@@ -484,6 +486,8 @@ extension Core {
         public let reopens: Reopens?
         /// The work it is, in the Work map.
         public let mapped: MapWork?
+        /// The thread, message or reminder it is, in the Slack view.
+        public let slack: SlackRow?
         public let offers: [Offer]
     }
 
@@ -644,6 +648,116 @@ extension Core {
         /// Its place among those waiting, none for one holding a slot.
         public let place: Int?
         public let since: Millis
+    }
+
+    /// A row of the Slack view: a thread, or a message or reminder in none.
+    public struct SlackRow: Codable, Equatable {
+        public let section: SlackSection
+        /// The conversation it is in, as Slack names it.
+        public let place: String
+        /// Who started it, and what they wrote first.
+        public let by: SlackPerson
+        public let text: String
+        /// When it started, for one that did before what the view lists.
+        public let started: Millis?
+        public let people: [SlackPerson]
+        public let replies: Int
+        /// How many of its messages are new to you.
+        public let new: Int
+        /// You wrote it.
+        public let mine: Bool
+        /// You wrote after it.
+        public let answered: Bool
+        /// The reaction to your message that brought it.
+        public let reaction: SlackReaction?
+        /// Why it couldn't be marked read in Slack.
+        public let markFailed: String?
+        /// Once this changes there is more of its thread to ask for.
+        public let threadAt: Millis?
+    }
+
+    public struct SlackSection: Codable, Equatable {
+        public enum Kind: String, Codable { case mentions, threads, reminders, direct, channel }
+        public let id: String
+        public let kind: Kind
+        /// A channel's has no `#`.
+        public let title: String
+        /// Whose direct messages they are.
+        public let person: SlackPerson?
+    }
+
+    public struct SlackPerson: Codable, Equatable {
+        public let name: String
+        /// Their photo, once it has been read.
+        public let photo: PictureId?
+    }
+
+    public struct SlackReaction: Codable, Equatable {
+        public let by: String
+        public let emoji: String
+    }
+
+    /// The messages of a row of the Slack view, and what they name of your
+    /// work.
+    public struct SlackThread: Codable, Equatable {
+        public let item: ItemId
+        /// The conversation it is in, as Slack names it.
+        public let place: String
+        public let replies: Int
+        /// The oldest first.
+        public let messages: [SlackMessage]
+        /// Whether the rest of it is still to be read.
+        public let reading: Bool
+        /// Whether these are the thread's own, as last read.
+        public let kept: Bool
+        public let failed: String?
+        public let tickets: [SlackTicket]
+        public let events: [SlackEvent]
+    }
+
+    public struct SlackMessage: Codable, Equatable {
+        public let by: SlackPerson
+        public let at: Millis
+        public let text: String
+        /// A reply that is new to you.
+        public let new: Bool
+        public let reactions: [SlackReactions]
+        public let files: [SlackFile]
+    }
+
+    public struct SlackReactions: Codable, Equatable {
+        public let emoji: String
+        public let count: Int
+        /// You are one of them.
+        public let mine: Bool
+    }
+
+    public struct SlackFile: Codable, Equatable {
+        /// What `play-media` is given to show it.
+        public let id: String
+        public let name: String
+        public let isVideo: Bool
+        /// It has been read, so it can be shown.
+        public let kept: Bool
+        /// The picture, or a video's first frame, once it has been read.
+        public let picture: PictureId?
+        public let failed: String?
+    }
+
+    public struct SlackTicket: Codable, Equatable {
+        public let name: String
+        /// Empty when it isn't known, as its state is.
+        public let title: String
+        public let state: String
+        /// The tab on it.
+        public let tab: TabId?
+    }
+
+    public struct SlackEvent: Codable, Equatable {
+        public let title: String
+        /// None for one that lasts all day, as its end is.
+        public let starts: Millis?
+        public let ends: Millis?
     }
 
     /// The checks of a PR, or of a merge queue's train.

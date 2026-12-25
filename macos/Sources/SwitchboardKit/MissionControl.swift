@@ -34,11 +34,12 @@ public struct MissionControl: Equatable {
     private static let columned: Set<Core.ViewId> = [tabs, prs, tickets, "autopilot", keys]
 
     /// What has the keys; Tab goes round them in this order.
+    /// The Slack view has two of its own, its sections and its reply box.
     public enum Focus: Int, CaseIterable {
         case views, filter
         /// Settings' categories, beside the options of the one in front.
         case categories
-        case list, beside, menu
+        case sections, list, reply, beside, menu
     }
 
     public enum Effect: Equatable {
@@ -152,6 +153,8 @@ public struct MissionControl: Equatable {
         public internal(set) var usual: Core.Offer?
         /// What it is in the Work map.
         public var work: WorkRow?
+        /// What it is in the Slack view.
+        public var slack: Core.SlackRow?
     }
 
     /// The rows under one sub-heading, or under none.
@@ -245,7 +248,7 @@ public struct MissionControl: Equatable {
     public private(set) var parts = Core.Parts()
     public private(set) var front: Core.ViewId = MissionControl.tabs
     public private(set) var several: Several?
-    public private(set) var focus = Focus.list
+    public internal(set) var focus = Focus.list
     /// What is typed to filter the view in front, and whether it is being.
     public private(set) var filter: TypedLine?
     public private(set) var isFiltering = false
@@ -359,6 +362,7 @@ public struct MissionControl: Equatable {
         }
         if view == Self.reminders, parts.views[view]?.standing.type == .loaded { return remindersLine }
         if view == Self.usage, let usageLine { return usageLine }
+        if view == Self.slack, let shown = parts.views[view] { return slackLine(shown, now: .now) }
         guard view == Self.tabs else { return parts.views[view]?.line ?? "" }
         let open = "\(parts.tabs.count) open"
         return switch parts.needy.count {
@@ -407,6 +411,9 @@ public struct MissionControl: Equatable {
         (calendarDay, places[Self.calendar]) = (to, nil)
         settle()
     }
+
+    /// What a view says under its header, over its items.
+    public func note(of view: Core.ViewId) -> String? { parts.views[view]?.note }
 
     /// What a view says in place of its items, or over the ones from before.
     public func says(_ view: Core.ViewId) -> String? {
@@ -488,6 +495,8 @@ public struct MissionControl: Equatable {
         case Self.resources: resourceSections(keeping: places[view]?.id)
         case Self.keys: keyRows
         case Self.reopen: reopenSections
+        // Among several views its rows are a list's, which says all in words.
+        case Self.slack where isAlone: slackSections()
         default: grouped(view)
         }
     }
@@ -629,6 +638,7 @@ public struct MissionControl: Equatable {
             // A repository leads its worktrees on the map, none of them itself.
             if view == Self.workMap { return rows.first { $0.work?.item != nil } ?? rows.first }
             // A split source lists its parts first, which may hold older ones.
+            if view == Self.slack, isAlone { return Self.opened(rows) }
             return view == Self.notifications ? Self.newest(of: rows) : rows.first
         }
         let run = { (row: Row) in row.ci != nil && place.id.hasPrefix(row.id + Self.checkMark) }
@@ -751,6 +761,7 @@ public struct MissionControl: Equatable {
         let reminder = hadView ? chosenThere : places[Self.reminders]?.id
         let hasNewKeys = now.views[Self.keys] != parts.views[Self.keys]
         let left = isTable(front) ? places[front]?.id : nil
+        let slack = showsSlack ? slackPlace : nil
         parts = now
         openHeavyTabs()
         makeKeys(isNew: hasNewKeys)
@@ -763,6 +774,7 @@ public struct MissionControl: Equatable {
         if let calendarDay, let calendarDays, calendarDay == calendarDays.today || calendarDays.day(calendarDay) == nil {
             showDay(nil)
         }
+        if let slack { keepSlack(at: slack) }
         if let left, !left.isEmpty, !lists(left, in: front) { awaited = Awaited(view: front, item: left) }
         if let awaited, lists(awaited.item, in: awaited.view) { choose(awaited.item, in: awaited.view) }
         settle()
@@ -806,6 +818,11 @@ public struct MissionControl: Equatable {
         // not loaded yet is chosen as it comes.
         awaited = item.map { Awaited(view: front, item: $0) }
         if let item, lists(item, in: front) { choose(item, in: front) }
+        // Opened by name, or on a message since gone.
+        if showsSlack, !(wanted.item.map { lists($0, in: front) } ?? false) {
+            awaited = nil
+            goToSection(0)
+        }
         leavesMissing()
         settle()
         showChosenNode()
@@ -822,12 +839,15 @@ public struct MissionControl: Equatable {
     public mutating func show(_ view: Core.ViewId) {
         let didShowMap = showsMap
         startsAfresh([view])
+        let isOpened = !shownViews.contains(view)
         if several?.views.contains(view) == false { several = nil }
         let isOther = view != front
         if isOther { (filter, isFiltering) = (nil, false) }
         (front, naming) = (view, nil)
         if isOther { leavesMissing() }
         if focus != .views { focus = .list }
+        // Slack opens a conversation at its newest.
+        if isOpened, showsSlack { goToSection(0) }
         settle()
         if !didShowMap { showChosenNode() }
     }
@@ -975,6 +995,8 @@ public struct MissionControl: Equatable {
             case .filter: canFilter(front)
             case .beside: hasBeside
             case .categories: showsCategories
+            case .sections: showsSlack
+            case .reply: slackReply != nil
             case .views, .list, .menu: true
             }
         }
@@ -1120,9 +1142,10 @@ public struct MissionControl: Equatable {
 
     private mutating func enter() -> Effect? {
         switch focus {
-        case .views, .categories: focus = .list
+        case .views, .categories, .sections: focus = .list
         case .filter: startFilter()
         case .menu: return .viewMenu
+        case .reply: return takeReply()
         case .list, .beside:
             if let effectOfChosen { return effectOfChosen }
             return showsMonth ? .say("No reminder on \(chosenDayWords). m sets one.") : nil
@@ -1141,7 +1164,8 @@ public struct MissionControl: Equatable {
         case .views: goToView(by, isRound: false, inHeading: false)
         case .categories: stepCategory(by)
         case .beside: beside.move(by: by)
-        case .filter, .list, .menu:
+        case .sections: goToSection(by)
+        case .filter, .list, .menu, .reply:
             focus = .list
             step(by)
         }
@@ -1169,28 +1193,28 @@ public struct MissionControl: Equatable {
     }
 
     /// Chooses the row this many on, a board's within its column, a table's
-    /// within its section and one of Keys within its group unless it
+    /// and Slack's within its section and one of Keys within its group unless it
     /// `crossesGroups`.
     private mutating func stepRow(_ by: Int, crossesGroups: Bool = false) {
         if showsMap { return stepNode(by) }
         if takesPlace() { return }
-        let staysInSection = isBoard(front) || isTable(front) || front == Self.keys && isAlone && !crossesGroups
-        let rows = staysInSection ? column(by: 0)?.rows : sections(of: front).flatMap(\.rows)
+        let staysInSection = isBoard(front) || isTable(front) || showsSlack || front == Self.keys && isAlone && !crossesGroups
+        let rows = staysInSection ? column(by: 0)?.rows ?? [] : sections(of: front).flatMap(\.rows)
         if showsMonth, chosen(in: front) == nil {
             // From a day with none, the nearest that way.
             let start = chosenDay
             let isBefore = { (row: Row) in Core.date(row.time ?? 0) < start }
-            let nearest = by > 0 ? rows?.first { !isBefore($0) } : rows?.last(where: isBefore)
+            let nearest = by > 0 ? rows.first { !isBefore($0) } : rows.last(where: isBefore)
             if let nearest { choose(nearest.id, in: front) }
             return
         }
-        guard let rows, let now = chosen(in: front), let at = rows.firstIndex(where: { $0.id == now.id })
+        guard let now = chosen(in: front), let at = rows.firstIndex(where: { $0.id == now.id })
         else { return }
         choose(rows[min(max(at + by, 0), rows.count - 1)].id, in: front)
     }
 
     /// The section this many on from the chosen row's.
-    private func column(by: Int) -> Section? {
+    func column(by: Int) -> Section? {
         let sections = sections(of: front)
         guard let now = chosen(in: front),
             let at = sections.firstIndex(where: { $0.rows.contains { $0.id == now.id } }),
@@ -1219,6 +1243,10 @@ public struct MissionControl: Equatable {
             return nil
         }
         if focus == .list, takesPlace() { return nil }
+        if showsSlack {
+            goAcross(by)
+            return nil
+        }
         guard focus == .list, Self.columned.contains(front), let now = chosen(in: front),
             let at = column(by: 0)?.rows.firstIndex(where: { $0.id == now.id }), let next = column(by: by)
         else { return nil }
@@ -1241,10 +1269,11 @@ public struct MissionControl: Equatable {
         switch focus {
         case .views: listed.last.map { show(way > 0 ? $0.id : Self.tabs) }
         case .beside: beside.move(by: way > 0 ? beside.last : -beside.top)
-        case .categories, .filter, .list, .menu:
+        case .sections: goToSection(way * sections(of: front).count)
+        case .categories, .filter, .list, .menu, .reply:
             if showsMap { return endNode(way) }
             let all = sections(of: front).flatMap(\.rows)
-            let rows = isTable(front) ? column(by: 0)?.rows ?? [] : all
+            let rows = isTable(front) || showsSlack ? column(by: 0)?.rows ?? [] : all
             if let row = way > 0 ? rows.last : rows.first { choose(row.id, in: front) }
         }
     }
@@ -1254,7 +1283,9 @@ public struct MissionControl: Equatable {
     private mutating func half(_ way: Int) -> Effect? {
         if focus == .views { return nil }
         if page != nil { return .scrollPageHalf(way) }
-        if focus == .beside || hasBeside && beside.last > 0 {
+        if focus == .sections {
+            goToSection(way * max(1, shownRows))
+        } else if focus == .beside || focus == .reply || hasBeside && beside.last > 0 {
             beside.moveHalf(way)
         } else if focus == .categories {
             // A category's row is half as tall as an option's.
@@ -1278,13 +1309,13 @@ public struct MissionControl: Equatable {
             return show(several.views[(at + way + several.views.count) % several.views.count])
         }
         // Each section of the list is a stop of its own.
-        if focus == .list, !showsOneCategory, let next = column(by: way), let first = next.rows.first {
+        if focus == .list, !showsOneCategory, !showsSlack, let next = column(by: way), let first = next.rows.first {
             return choose(first.id, in: front)
         }
         let at = stops.firstIndex(of: focus) ?? 0
         focus = stops[(at + way + stops.count) % stops.count]
         let sections = sections(of: front)
-        if focus == .list, !showsOneCategory, let row = (way > 0 ? sections.first : sections.last)?.rows.first {
+        if focus == .list, !showsOneCategory, !showsSlack, let row = (way > 0 ? sections.first : sections.last)?.rows.first {
             choose(row.id, in: front)
         }
     }
@@ -1302,18 +1333,24 @@ public struct MissionControl: Equatable {
     /// The second key of `C-w`: whether it was one.
     private mutating func goToPane(_ key: Key) -> Bool {
         guard case .char(let char) = key.code, !key.mods.alt else { return false }
-        let panes = [.views] + (showsCategories ? [.categories] : []) + [Focus.list] + (hasBeside ? [.beside] : [])
-        let at = panes.firstIndex(of: focus) ?? panes.firstIndex(of: .list) ?? 0
+        let panes = [Focus.views] + panesAcross
+        let at = panes.firstIndex(of: focus == .reply ? .beside : focus) ?? panes.firstIndex(of: .list) ?? 0
         switch char {
         case "h": focus = panes[max(at - 1, 0)]
         case "l": focus = panes[min(at + 1, panes.count - 1)]
         case "w": focus = panes[(at + 1) % panes.count]
         case "W": focus = panes[(at + panes.count - 1) % panes.count]
         case "j" where canSkipSections, "k" where canSkipSections:
-            if let row = column(by: char == "j" ? 1 : -1)?.rows.first { choose(row.id, in: front) }
+            if showsSlack { goToSection(char == "j" ? 1 : -1) }
+            else if let row = column(by: char == "j" ? 1 : -1)?.rows.first { choose(row.id, in: front) }
         default: return false
         }
         return true
+    }
+
+    /// The panes of the view in front, from the left.
+    var panesAcross: [Focus] {
+        (showsCategories ? [.categories] : []) + (showsSlack ? [.sections] : []) + [.list] + (hasBeside ? [.beside] : [])
     }
 
     /// Whether the view in front stacks more than one section in its list.

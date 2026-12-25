@@ -96,5 +96,13 @@
       "type": "last_screen",
       "item": "5f1c2d3e"
     }
+  },
+  {
+    "type": "ask",
+    "request": 13,
+    "wanted": {
+      "type": "slack_thread",
+      "item": "slack-thread:Channel:C1:C1:1790000000.000100"
+    }
   }
 ]

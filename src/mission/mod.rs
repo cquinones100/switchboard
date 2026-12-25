@@ -123,6 +123,7 @@ pub mod serve;
 pub mod settings_edit;
 pub mod settings_view;
 pub mod slack_board;
+pub mod slack_told;
 pub mod summary;
 pub mod tab_card;
 pub mod tabs_view;

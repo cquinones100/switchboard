@@ -2687,3 +2687,117 @@ fn the_work_map_is_the_apps_view_of_the_worktrees_and_counts_the_chosen_ones_bra
         _ => None,
     });
 }
+
+/// The Slack view with these in its file, a kept thread of the first with a
+/// picture in it, and threads read when `threads` is on.
+fn slack_of(threads: bool) -> TestServer {
+    let settings = json!({ "view_slack": true, "slack_threads": threads,
+        "slack_background": false, "photos": false, "sidebar": false, "phone": true });
+    let server = TestServer::start_with_settings(&settings.to_string());
+    std::fs::create_dir_all(&server.state).unwrap();
+    let now = switchboard::util::now_ms();
+    let ts = |ago: i64| format!("{}.000100", now / 1000 - ago);
+    let message = |channel: &str, place: &str, from: &str, text: &str, ago: i64| {
+        json!({ "kind": "channel", "channel": channel, "from": from, "where": place,
+            "text": text, "ts": ts(ago), "link": "https://acme.slack.com/archives/C1/p1" })
+    };
+    let kept = json!({ format!("C1:{}", ts(500)): { "read": now, "replies": 1, "messages": [
+        { "user": "U1", "from": "Ana", "text": "The banner jumps", "ts": ts(500),
+            "files": [{ "id": "F1", "name": "banner.png", "mimetype": "image/png" }] },
+        { "user": "U2", "from": "Ben", "text": "On my phone too", "ts": ts(400),
+            "reactions": [{ "name": "eyes", "count": 2, "mine": true }] },
+    ] } });
+    std::fs::write(server.state.join("slack-threads.json"), kept.to_string()).unwrap();
+    let files = server.home.join(".cache/switchboard/slack-files");
+    std::fs::create_dir_all(&files).unwrap();
+    std::fs::write(files.join("F1.png"), b"\x89PNG\r\n\x1a\nthe picture").unwrap();
+    let items = json!({ "checked": now, "items": [
+        message("C1", "#web", "Ana", "The banner jumps", 500),
+        message("C2", "#ops", "Cy", "Deploy at noon", 300),
+    ] });
+    std::fs::write(server.state.join("slack.json"), items.to_string()).unwrap();
+    server
+}
+
+fn slack_row(app: &mut TestFrontend, words: &str) -> switchboard_protocol::state::Item {
+    let row = |views: &[View]| {
+        let slack = views.iter().find(|v| v.id.0 == "slack")?;
+        let mut items = slack.groups.iter().flat_map(|g| &g.items);
+        items.find(|i| i.detail.contains(words)).cloned()
+    };
+    app.wait("the row", |m| match m {
+        ServerMessage::State { parts, .. } => parts.iter().find_map(|p| match p {
+            Holds::Views { views } => row(views),
+            _ => None,
+        }),
+        ServerMessage::Changed { to, .. } => match &**to {
+            Change::View { view } => row(std::slice::from_ref(view)),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+#[test]
+fn a_slack_row_says_its_section_and_its_thread_is_asked_for_by_itself() {
+    let server = slack_of(true);
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
+    let row = slack_row(&mut app, "banner");
+    let slack = row.slack.unwrap();
+    assert_eq!(slack.section.title, "web");
+    assert_eq!(slack.place, "#web");
+    assert_eq!((slack.by.name.as_str(), slack.replies), ("Ana", 1));
+
+    let on = Target::Item {
+        view: ViewId("slack".into()),
+        item: row.id.clone(),
+    };
+    let asked = Wanted::SlackThread { item: row.id };
+    let Reply::SlackThread { thread } = app.ask(asked.clone()) else {
+        panic!("no thread");
+    };
+    assert_eq!((thread.place.as_str(), thread.replies), ("#web", 1));
+    let said: Vec<_> = thread.messages.iter().map(|m| m.by.name.as_str()).collect();
+    assert_eq!(said, ["Ana", "Ben"]);
+    assert_eq!(thread.messages[1].reactions[0].emoji, "👀");
+    assert!(!thread.reading);
+    let file = &thread.messages[0].files[0];
+    let gone = app.run("play-media", on, &[("file", "F9")]);
+    refused(gone);
+    assert!(file.kept);
+    let picture = file.picture.clone().unwrap();
+    let Reply::Picture { media, .. } = app.ask(Wanted::Picture { picture }) else {
+        panic!("no picture");
+    };
+    assert_eq!(media, "image/png");
+
+    let mut phone = TestFrontend::connect(&server, Frontend::Phone, &[Part::Tabs]);
+    assert!(matches!(phone.ask(asked), Reply::Refused { .. }));
+}
+
+#[test]
+fn only_the_section_the_app_shows_has_its_slack_messages_seen() {
+    let server = slack_of(false);
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
+    let item = app.item("slack", "Deploy");
+    let slack = |item: Option<String>| Viewing {
+        view: "slack".into(),
+        item,
+        filter: None,
+        others: Vec::new(),
+        day: None,
+    };
+    let seen = server.state.join("slack-seen-items.json");
+    // Nothing of it is known to show until a row is named.
+    native.send(FromNative::Viewing(Some(slack(None))));
+    native.send(FromNative::Viewing(None));
+    native.settle();
+    assert!(!seen.exists());
+    native.send(FromNative::Viewing(Some(slack(Some(item.0)))));
+    native.settle();
+    native.send(FromNative::Viewing(None));
+    native.wait("the message seen", |_| seen.exists());
+    assert!(!server.state.join("slack-seen").exists(), "all taken");
+}

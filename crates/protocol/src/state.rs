@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::action::{Action, Choice, Job, Offer, Progress};
 use crate::calendar::Calendar;
 use crate::grid::Grid;
+use crate::restart::Restart;
+use crate::slack::SlackRow;
 use crate::whole::{PrAbout, TicketAbout};
 use crate::work_map::{MapWork, WorkRepository};
 use crate::{
@@ -550,6 +552,9 @@ pub struct View {
     pub heading: String,
     pub title: String,
     pub line: String,
+    /// What keeps it from all it could show (no Slack sign-in, live messages
+    /// down), said under its header.
+    pub note: Option<String>,
     /// How many of its items need you; of the notifications, how many are
     /// unread.
     pub needs_you: u32,
@@ -560,8 +565,8 @@ pub struct View {
     /// What can be done to the view.
     pub offers: Vec<Offer>,
     pub standing: Standing,
-    /// When what it lists was last looked up, for the CI and the PRs view
-    /// while its last look answered. The phone isn't sent it.
+    /// When what it lists was last looked up, for the CI, PRs and Slack views
+    /// while their last look answered. The phone isn't sent it.
     pub read_at: Option<Millis>,
     /// What a view that is more than its items holds.
     pub holds: Option<ViewHolds>,
@@ -643,6 +648,8 @@ pub struct Item {
     pub reopens: Option<Reopens>,
     /// The work it is, in the Work map.
     pub mapped: Option<MapWork>,
+    /// The Slack thread, message or reminder it is, in the Slack view.
+    pub slack: Option<SlackRow>,
     /// What can be done to it. None for one past the first of a long list
     /// (the notifications), whose offers are asked for (`Wanted::Offers`).
     pub offers: Vec<Offer>,
@@ -1430,68 +1437,4 @@ pub enum SettingScope {
     /// Kept with your files, on every computer that has them.
     Everywhere,
     ThisComputer,
-}
-
-// ── Switchboard's restart ───────────────────────────────────────────────────
-
-/// Switchboard's restart on the latest main, which builds it first.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Restart {
-    /// When it began, or the new build took over.
-    pub started: Millis,
-    /// What is built, once known: "main at 1a2b3c4".
-    pub head: Option<String>,
-    pub state: RestartState,
-    /// Every step there is, in order; none once it is done.
-    pub steps: Vec<RestartStep>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum RestartState {
-    Going {
-        stage: RestartStage,
-        /// The crates built, of how many the last build counted, while it
-        /// builds; none the first time.
-        built: Option<Progress>,
-    },
-    Done {
-        commit: String,
-    },
-    Failed {
-        /// Whether cargo failed, rather than what comes before it.
-        cargo: bool,
-        why: String,
-        /// Cargo's own lines on its errors.
-        lines: Vec<String>,
-    },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RestartStage {
-    /// The clone is brought up to date.
-    Update,
-    Build,
-    Install,
-    Restart,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RestartStep {
-    pub stage: RestartStage,
-    pub state: RestartStepState,
-    /// "3 commits, 2s", "212 of ~415".
-    pub detail: String,
-    /// Since when it is going.
-    pub since: Option<Millis>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RestartStepState {
-    ToCome,
-    Going,
-    Done,
-    Failed,
 }

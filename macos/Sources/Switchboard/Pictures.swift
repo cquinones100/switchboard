@@ -60,6 +60,17 @@ final class Pictures: ObservableObject {
         }
     }
 
+    /// A picture sent, no larger than a thread shows it.
+    static func thumbnail(ofBase64 data: String) -> CGImage? {
+        guard let file = Data(base64Encoded: data), let source = CGImageSourceCreateWithData(file as CFData, nil)
+        else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 720,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
     func draw(
         _ placed: Core.Placed, in context: CGContext,
         rect: (_ x: Int, _ y: Int, _ cols: Int, _ rows: Int) -> CGRect

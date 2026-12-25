@@ -208,6 +208,7 @@ struct MissionKeysView: View {
         ("1 to 9", "Choose that tab, in Tabs"),
         ("h l", "In Resources: close or open a tab's processes"),
         ("n r e p o x", "In Routines: new, run now, edit, pause or resume, open its session, delete"),
+        ("h l", "In Slack: go between its sections, the threads and the thread"),
         ("] [", "The next or the last view"),
         ("M-] M-[", "The next or the last group of views"),
         ("M-{ M-}", "Back or forward through tabs and views"),

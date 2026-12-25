@@ -501,7 +501,7 @@ fn a_view_with_nothing_in_it_opens_by_name_and_what_was_shown_is_seen() {
     let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
     native.wait_text("$");
     let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
-    app.item("slack", "deploy");
+    let item = app.item("slack", "deploy");
     native.run("mission-landing");
     native.wait("its window", |c| c.opened.len() == 1);
     assert_eq!(native.opened[0].view, "landing");
@@ -510,6 +510,12 @@ fn a_view_with_nothing_in_it_opens_by_name_and_what_was_shown_is_seen() {
 
     native.run("mission-slack");
     native.wait("Slack", |c| c.opened.len() == 2);
+    // The app says which row it opened on.
+    native.send(FromNative::Viewing(Some(Viewing {
+        item: Some(item.0),
+        ..native.opened[1].clone()
+    })));
+    native.settle();
     let seen = server.state.join("slack-seen");
     assert!(!seen.exists());
     key(&mut native, "M-1");
@@ -543,10 +549,10 @@ fn slacks_messages_a_filter_hid_are_still_new() {
     let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
     native.wait_text("$");
     let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
-    app.item("slack", "deploy");
+    let item = app.item("slack", "deploy");
     let slack = |filter: &str| Viewing {
         view: "slack".into(),
-        item: None,
+        item: Some(item.0.clone()),
         filter: Some(filter.into()),
         others: Vec::new(),
         day: None,

@@ -19,8 +19,9 @@ use switchboard::mux::native::wire::{FromNative, Viewing};
 use switchboard::mux::proto::{self, ClientMsg};
 use switchboard_protocol::action::{Outcome, Target, names};
 use switchboard_protocol::frontend::{Frontend, Wanted};
+use switchboard_protocol::restart::{Restart, RestartStage, RestartState};
 use switchboard_protocol::server::{Change, Reply};
-use switchboard_protocol::state::{Holds, Part, Restart, RestartStage, RestartState};
+use switchboard_protocol::state::{Holds, Part};
 
 /// A program that says its pid, then writes a tick every 100ms.
 const TICKER: &str = "echo pid=$$; i=0; while :; do echo tick$i; i=$((i+1)); sleep 0.1; done";

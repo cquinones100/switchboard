@@ -131,6 +131,8 @@ final class MissionControlTests: XCTestCase {
         XCTAssertEqual(chosen(control), "handoff")
         press("1", in: &control)
         XCTAssertEqual(chosen(control), "planning")
+        press("g", in: &control)
+        XCTAssertEqual(chosen(control), "note ids", "the first of every column")
         press("G", in: &control)
         XCTAssertEqual(chosen(control), "handoff")
         XCTAssertEqual(press("enter", in: &control), .itemMenu)
