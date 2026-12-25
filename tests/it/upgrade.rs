@@ -1055,6 +1055,7 @@ fn the_app_is_sent_the_restart_as_it_goes() {
         item: None,
         filter: None,
         others: Vec::new(),
+        day: None,
     })));
     native.settle();
     let says = |c: &NativeClient, words: &str| format!("{:?}", c.boxes.shown).contains(words);

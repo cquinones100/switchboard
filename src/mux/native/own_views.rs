@@ -22,7 +22,7 @@ use crate::mission::grid::TABS;
 use crate::mission::mission_view::{self, MissionView};
 use crate::mission::slack_board;
 use crate::mission::views::{self, View};
-use crate::mission::{NoticeLook, Opening, ViewId, history};
+use crate::mission::{Mission, NoticeLook, Opening, ViewId, history};
 use crate::mux::input::{Input, Key, Parsed};
 use crate::mux::keys::Action;
 use crate::mux::server::{Client, ClientId, Server};
@@ -94,6 +94,7 @@ impl Server {
             item,
             filter,
             others,
+            day: None,
         };
         // The tab's, which is out of sight, and passes on the keys it has no
         // use for.
@@ -171,6 +172,19 @@ impl Server {
 
     pub(in crate::mux) fn is_filtered(&self, id: ClientId, view: &View) -> bool {
         !self.filter_on(id, view).trim().is_empty()
+    }
+
+    /// Mission control as a client that draws its own views has it, for the
+    /// options of a view's menu that go by the chosen day.
+    pub(crate) fn own_mission(&self, id: ClientId) -> Mission {
+        let now = crate::util::local_now();
+        let native = self.clients.get(&id).and_then(|c| c.native.as_ref());
+        let viewing = native.and_then(|n| n.own_views.viewing.as_ref());
+        let mut mission = Mission::new();
+        mission.snap.now_secs = now.timestamp().as_second();
+        mission.snap.tz = now.time_zone().clone();
+        mission.reminders_day = viewing.and_then(|v| v.day.as_ref()?.parse().ok());
+        mission
     }
 
     /// A view as a client that draws its own has it filtered.

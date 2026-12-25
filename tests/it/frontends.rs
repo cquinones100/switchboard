@@ -1726,6 +1726,7 @@ fn a_views_own_menu_in_the_app_is_the_terminals_over_what_the_filter_leaves() {
             item: None,
             filter: Some(filter.into()),
             others: Vec::new(),
+            day: None,
         })));
         native.settle();
     };
@@ -1774,6 +1775,7 @@ fn a_routines_session_opens_from_the_app_with_slack_beside_it() {
         item: None,
         filter: None,
         others: vec!["slack".into()],
+        day: None,
     })));
     native.settle();
     let before = tabs_of(&server).len();
@@ -1928,6 +1930,34 @@ fn a_reminders_menu_in_the_app_is_its_tabs() {
     for name in ["go-to-tab", "remind-about-tab", "end-tab", "open-diff"] {
         assert!(menu.iter().any(|m| m == name), "{name}: {menu:?}");
     }
+}
+
+#[test]
+fn the_reminders_menu_in_the_app_is_over_the_day_chosen_there() {
+    let server = TestServer::start_with_settings(r#"{"reminders": true}"#);
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
+    native.send(FromNative::Viewing(Some(Viewing {
+        view: "reminders".into(),
+        item: None,
+        filter: None,
+        others: Vec::new(),
+        day: Some("2099-11-10".into()),
+    })));
+    native.settle();
+    let on = Target::View {
+        view: ViewId("reminders".into()),
+    };
+    let menu = offered(&mut app, &on);
+    let words: Vec<&str> = menu.iter().map(|o| o.words.as_str()).collect();
+    assert_eq!(words, ["Remind me about a tab on Tue Nov 10"]);
+    let done = app.run("act-on-view", on, &[("act", "remind-on")]);
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    let asks = "Remind me about a tab on Tue Nov 10";
+    native.wait(asks, |c| format!("{:?}", c.boxes.shown).contains(asks));
+    native.key("Enter");
+    native.wait_text("2099-11-10 9am");
 }
 
 #[test]

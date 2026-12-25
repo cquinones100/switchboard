@@ -435,6 +435,7 @@
                 "detail": "web · changes asked",
                 "time": 1790000000000,
                 "state": "needs_you",
+                "tab": null,
                 "pr": "acme/web#41",
                 "ticket": null,
                 "search_text": "retry-failed-webhook",

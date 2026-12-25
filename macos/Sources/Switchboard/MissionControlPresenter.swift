@@ -228,6 +228,7 @@ final class MissionControlPresenter {
             outside.send(.key(key, on: outside.on()))
         case .itemMenu: openItemMenu(at: nil)
         case .viewMenu: openViewMenu(at: nil)
+        case .say(let words): outside.actions.say(words.withMacKeys, isWrong: false)
         case .keys: openKeyList()
         case .take(let offer, let target):
             lastTaken = .now
@@ -240,7 +241,6 @@ final class MissionControlPresenter {
                 }
                 self?.outside.actions.say(Actions.notAnswering, isWrong: true)
             }
-        case .say(let words): outside.actions.say(words, isWrong: false)
         case nil: break
         }
     }
@@ -272,6 +272,26 @@ final class MissionControlPresenter {
         case .views(let width): change { $0.resizeViews(to: width) }
         case .list(let width): change { $0.resizeList(to: width) }
         case .open(let url): outside.openLink(url)
+        case .day(let day): change { $0.choose(day: day) }
+        case .month(let by): change { $0.moveMonth(by) }
+        case .goTo(let tab): go(to: tab)
+        case .changeReminder:
+            guard let row = model.control.chosen(in: MissionControl.reminders) else { return }
+            takeOffer("remind-about-tab", on: row.target)
+        case .remindOnDay: takeOffer("act-on-view", on: .view(MissionControl.reminders))
+        }
+    }
+
+    /// Does one of a menu's options from a button of its own.
+    private func takeOffer(_ action: String, on target: Core.Target) {
+        outside.actions.offers(on: [target]) { [weak self] options in
+            for case .action(let offer, let target) in options.map(\.does) where offer.action == action {
+                self?.lastTaken = .now
+                self?.outside.actions.take(offer, on: target)
+                return
+            }
+            let why = options.isEmpty ? Actions.notAnswering : "That can't be done now."
+            self?.outside.actions.say(why, isWrong: true)
         }
     }
 
@@ -305,6 +325,7 @@ final class MissionControlPresenter {
         if view != "settings", control.parts.views["settings"] != nil {
             last.append(OptionsMenu.Option("This view's settings", .settings))
         }
+        if control.showsMonth { last.insert(OptionsMenu.Option("Go to today", .today), at: 0) }
         if isTabs { last.insert(OptionsMenu.Option("Go to the next tab that needs you", .nextNeedy), at: 0) }
         open(OptionsMenu(title), at: place, [], on: [isTabs ? .nothing : .view(view)], then: last) { option in
             guard isTabs, case .action(let offer, _) = option.does else { return true }
@@ -371,11 +392,12 @@ final class MissionControlPresenter {
             leave()
             outside.send(.run("next-needs-you", on: outside.on()))
         case .several: openPicker()
+        case .today: change { $0.chooseToday() }
         // Only a tab's menu in the sidebar answers.
         case .answer: break
         case .settings:
             let title = model.control.title(of: model.control.front)
-            change { $0.open(Viewing(view: "settings", filter: title)) }
+            change { $0.show("settings", filteredBy: title) }
         }
     }
 

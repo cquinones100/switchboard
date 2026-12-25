@@ -607,9 +607,10 @@ impl Server {
             };
             Some(in_the_apps_menu(label, named, OfAView::Whole(act)))
         });
-        // Those of its own that read nothing of mission control's.
+        // Those of its own that read no more of mission control's than
+        // `own_mission` has.
         let own = mission_view::of(view.id).into_iter().flat_map(|own| {
-            let acts = own.view_acts(self, &crate::mission::Mission::new());
+            let acts = own.view_acts(self, &self.own_mission(app));
             let acts = acts.into_iter().filter(|(_, act)| own.acts_in_the_app(act));
             acts.map(|(label, act)| {
                 let named = apart("act-on-view", "act", act);
