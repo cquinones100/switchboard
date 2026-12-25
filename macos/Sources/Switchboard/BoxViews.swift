@@ -133,7 +133,7 @@ struct MenuBoxView: View {
             }
         }
         .padding(.horizontal, 8).frame(height: 26)
-        .background(look.field, in: RoundedRectangle(cornerRadius: 6))
+        .background(look.field, in: RoundedRectangle(cornerRadius: 6)).pointed(.iBeam)
     }
 
     private func row(_ option: MenuBox.Option, _ at: Int) -> some View {
@@ -271,7 +271,7 @@ struct ListBoxView: View {
             TypedText(typed: list.typed, placeholder: asks).font(.system(size: 18))
             Text("\(list.matched)/\(list.of)").font(.system(size: 12)).foregroundStyle(look.dim)
         }
-        .padding(.horizontal, 18).frame(height: 50)
+        .padding(.horizontal, 18).frame(height: 50).pointed(.iBeam)
     }
 
     private var preview: some View {

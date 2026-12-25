@@ -88,7 +88,7 @@ struct UsageView: View {
                 .font(.system(size: 11.5)).padding(.top, 12)
             }
             // A bar only chooses: a press on a row already chosen opens its menu.
-            UseChart(chart: board.chart) { row in if row != chosen { press(row) } }
+            UseChart(chart: board.chart, chosen: chosen, press: press)
                 .frame(height: 230).padding(.top, 10)
         }
     }
@@ -148,7 +148,7 @@ struct Segments<Choice: Hashable>: View {
                             isChosen ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.clear),
                             in: RoundedRectangle(cornerRadius: 6))
                 }
-                .buttonStyle(Bare()).focusable(false).lit()
+                .buttonStyle(Bare()).focusable(false).lit().pointed(isChosen ? .arrow : .pointingHand)
                 .accessibilityAddTraits(isChosen ? .isSelected : [])
             }
         }
@@ -160,9 +160,16 @@ struct Segments<Choice: Hashable>: View {
 
 private struct UseChart: View {
     let chart: UsageBoard.Chart
+    let chosen: String?
     let press: (String) -> Void
     @Environment(\.colorScheme) private var scheme
     @State private var pointed: Int?
+
+    /// What a click on a bar chooses.
+    private func row(of bar: Int?) -> String? {
+        let most = chart.bars.first { $0.id == bar }?.most
+        return most == chosen ? nil : most
+    }
 
     /// The space between a bar's parts, of the whole height.
     private static let gap = 0.009
@@ -214,10 +221,9 @@ private struct UseChart: View {
                             if case .active(let at) = hover { pointed = bar(at.x - frame.minX, proxy) } else { pointed = nil }
                         }
                         .onTapGesture { at in
-                            let bar = bar(at.x - frame.minX, proxy).flatMap { id in chart.bars.first { $0.id == id } }
-                            if let row = bar?.most { press(row) }
+                            if let row = row(of: bar(at.x - frame.minX, proxy)) { press(row) }
                         }
-                        .pointed(when: chart.bars.first { $0.id == pointed }?.most != nil)
+                        .pointed(when: row(of: pointed) != nil)
                     if let bar = chart.bars.first(where: { $0.id == pointed }), let x = proxy.position(forX: bar.end) {
                         let isRight = x < frame.width / 2
                         BarBox(bar: bar, chart: chart)

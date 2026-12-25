@@ -165,7 +165,7 @@ private struct ViewsList: View {
                         typed: filter, placeholder: "Filter", hasKeys: mission.keys == .viewsFilter
                     )
                     .padding(.horizontal, 8).frame(height: 26)
-                    .background(look.field, in: RoundedRectangle(cornerRadius: 6))
+                    .background(look.field, in: RoundedRectangle(cornerRadius: 6)).pointed(.iBeam)
                 }
                 ForEach(Array(mission.groups.enumerated()), id: \.offset) { _, group in
                     Text(group.name).font(.system(size: 11, weight: .semibold))

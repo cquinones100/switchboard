@@ -46,7 +46,7 @@ struct OptionsView: View {
             }
             if let filter = menu.filter {
                 TypedText(typed: filter.typed, placeholder: "Filter", hasKeys: menu.isFiltering)
-                    .font(.system(size: 13)).padding(.horizontal, 10).frame(height: 26)
+                    .font(.system(size: 13)).padding(.horizontal, 10).frame(height: 26).pointed(.iBeam)
             }
             if menu.options == nil {
                 line("Looking…")

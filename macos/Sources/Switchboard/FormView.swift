@@ -43,7 +43,7 @@ struct FormView: View {
                     hasKeys: model.form.focus == .cancel, act: cancel)
                 PanelButton(
                     words: model.isRunning || model.runsOnceKept ? "Running…" : "Run", key: "⌘↩", isMain: true, hasKeys: model.form.focus == .run,
-                    act: run)
+                    takesClicks: !model.isRunning && !model.runsOnceKept, act: run)
             }
             .padding(.top, 14)
         }

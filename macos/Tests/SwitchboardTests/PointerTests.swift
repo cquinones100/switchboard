@@ -96,16 +96,21 @@ final class PointerTests: XCTestCase {
     func testALinkInTextHasTheHandAndTheTextItsOwnCursor() throws {
         let words = try AttributedString(markdown: "[A link here](https://example.com) and words after it")
         let nowhere = try AttributedString(markdown: "[A link here](notes.md) and words after it")
+        let mail = try AttributedString(markdown: "[A link here](mailto:a@example.com) and words after it")
         let window = window {
             LinkedText(words).textSelection(.enabled).frame(width: Self.width, alignment: .leading)
             LinkedText(words).frame(width: Self.width, alignment: .leading)
             LinkedText(nowhere).frame(width: Self.width, alignment: .leading)
+            LinkedText(mail).frame(width: Self.width, alignment: .leading)
+            LinkedText(mail).frame(width: Self.width, alignment: .leading).environment(\.opensMail, false)
         }
         XCTAssertEqual(under(window, row: 0, x: 20), .pointed(.pointingHand))
         XCTAssertEqual(under(window, row: 0, x: 120), .other(.iBeam))
         XCTAssertEqual(under(window, row: 1, x: 20), .pointed(.pointingHand))
         XCTAssertEqual(under(window, row: 1, x: 120), .other(.arrow))
         XCTAssertEqual(under(window, row: 2, x: 20), .other(.arrow), "one that opens nothing")
+        XCTAssertEqual(under(window, row: 3, x: 20), .pointed(.pointingHand))
+        XCTAssertEqual(under(window, row: 4, x: 20), .other(.arrow), "a mail's, where none opens")
     }
 
     func testAnAppKitButtonHasTheHandWhileEnabled() {

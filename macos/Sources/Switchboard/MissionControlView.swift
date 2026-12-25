@@ -339,7 +339,7 @@ private struct ViewBar: View {
                     Text("Go to").foregroundStyle(.secondary)
                     TypedText(typed: naming.typed, placeholder: "a view's name")
                 }
-                .frame(width: 220)
+                .frame(width: 220).pointed(.iBeam)
             }
             if control.front == MissionControl.routines {
                 Button { act(.newRoutine) } label: {

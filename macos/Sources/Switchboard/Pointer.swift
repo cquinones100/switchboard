@@ -77,6 +77,22 @@ final class Pointer {
     }
 }
 
+/// Takes the mouse's moves over a view and does nothing with them: they wake
+/// the app, and so `Pointer`.
+private final class Wakes: NSResponder {
+    private static let one = Wakes()
+
+    static func area() -> NSTrackingArea {
+        NSTrackingArea(
+            rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInActiveApp, .inVisibleRect],
+            owner: one)
+    }
+
+    override func mouseEntered(with event: NSEvent) {}
+    override func mouseExited(with event: NSEvent) {}
+    override func mouseMoved(with event: NSEvent) {}
+}
+
 /// Lies over a SwiftUI view, found there only by `Pointer`: clicks and the
 /// rest of the mouse go to the view.
 final class PointerMark: NSView, Pointed {
@@ -85,11 +101,7 @@ final class PointerMark: NSView, Pointed {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        // What moves over it wakes the app, and so `Pointer`.
-        addTrackingArea(
-            NSTrackingArea(
-                rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInActiveApp, .inVisibleRect],
-                owner: self))
+        addTrackingArea(Wakes.area())
     }
 
     required init?(coder: NSCoder) { nil }
@@ -99,10 +111,6 @@ final class PointerMark: NSView, Pointed {
     }
 
     func cursor(at point: NSPoint, _ held: NSEvent.ModifierFlags) -> NSCursor? { cursor }
-
-    override func mouseEntered(with event: NSEvent) {}
-    override func mouseExited(with event: NSEvent) {}
-    override func mouseMoved(with event: NSEvent) {}
 }
 
 private struct Mark: NSViewRepresentable {
@@ -137,18 +145,40 @@ extension View {
 
 /// AppKit's button, with the pointing hand over it.
 final class PointedButton: NSButton, Pointed {
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil, !isWoken { addTrackingArea(Wakes.area()) }
+        isWoken = isWoken || window != nil
+    }
+
+    private var isWoken = false
+
     func cursor(at point: NSPoint, _ held: NSEvent.ModifierFlags) -> NSCursor? { isEnabled ? .pointingHand : nil }
+}
+
+private struct OpensMailKey: EnvironmentKey { static let defaultValue = true }
+
+extension EnvironmentValues {
+    /// Whether a link to a mail address opens, as one to a web page does.
+    var opensMail: Bool {
+        get { self[OpensMailKey.self] }
+        set { self[OpensMailKey.self] = newValue }
+    }
 }
 
 /// Text with links in it, each with the pointing hand over it.
 struct LinkedText: View {
     private struct IsLink: TextAttribute {}
 
-    let words: AttributedString
+    @Environment(\.opensMail) private var opensMail
+    private let words: AttributedString
 
     init(_ words: AttributedString) { self.words = words }
 
-    private func opens(_ link: URL?) -> Bool { link.flatMap { WebLink.url($0.absoluteString) } != nil }
+    private func opens(_ link: URL?) -> Bool {
+        guard let url = link.flatMap({ WebLink.url($0.absoluteString) }) else { return false }
+        return opensMail || url.scheme?.lowercased() != "mailto"
+    }
 
     var body: some View {
         if words.runs.contains(where: { opens($0.link) }) {
