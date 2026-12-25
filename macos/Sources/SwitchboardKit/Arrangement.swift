@@ -103,7 +103,7 @@ public struct Arrangement: Codable, Equatable {
 
     public mutating func focus(_ pane: Core.PaneId) {
         if !panes.contains(pane) {
-            if let tool = panes.first(where: { standsFor[$0] == pane }) {
+            if let tool = tool(inPlaceOf: pane) {
                 replace(tool, by: pane)
             } else {
                 insert(pane, .right, of: focused)
@@ -126,6 +126,20 @@ public struct Arrangement: Codable, Equatable {
         case .instead(let of):
             standsFor[pane] = of
             if panes.contains(of) { replace(of, by: pane) } else { insert(pane, .right, of: focused) }
+        }
+    }
+
+    /// The tool on the screen in a pane's place, or in that of a tool there.
+    public func tool(inPlaceOf pane: Core.PaneId) -> Core.PaneId? {
+        if panes.contains(pane) { return nil }
+        return panes.first { tool in
+            var at = tool
+            for _ in standsFor {
+                guard let of = standsFor[at] else { return false }
+                if of == pane { return true }
+                at = of
+            }
+            return false
         }
     }
 

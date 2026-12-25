@@ -218,6 +218,9 @@ public final class CoreClient {
         }
     }
 
+    /// Told of each action run, before it is.
+    public var running: (String, Core.Target) -> Void = { _, _ in }
+
     /// Runs an action; what comes of it is `told`, unless `came`, given it
     /// first, says it has dealt with it.
     public func run(
@@ -228,6 +231,7 @@ public final class CoreClient {
             if !came(.refused(why: Self.away)) { told(.refused(Self.away)) }
             return
         }
+        running(action, on)
         let request = next()
         ran[request] = came
         send(.run(Core.Run(request: request, action: action, on: on, given: given)))

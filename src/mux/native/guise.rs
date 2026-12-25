@@ -78,8 +78,9 @@ pub(super) struct Own {
     pub on: Option<On>,
     pub last: Option<TabId>,
     pub trail: Trail,
-    /// The pane it last had the keys in, in each tab: what is done to a pane
-    /// while its sidebar has them is done to that one.
+    /// The pane it last had the keys in, in each tab, or named as the one in
+    /// front: what is done to a pane while its sidebar has them is done to
+    /// that one.
     pub panes: Vec<On>,
     /// Where what it starts sends its events.
     queue: Option<mpsc::UnboundedSender<Event>>,

@@ -21,7 +21,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         open: { [weak self] in if WebLink.url($0.absoluteString) != nil { self?.server?.open($0, from: nil) } })
     private lazy var missionControl: MissionControlPresenter = MissionControlPresenter(
         MissionControlPresenter.Outside(
-            send: { [weak self] in self?.connection?.send($0) }, on: { [weak self] in self?.workspace.on }, actions: actions,
+            send: { [weak self] in
+                self?.workspace.prepare(for: $0)
+                self?.connection?.send($0)
+            }, on: { [weak self] in self?.workspace.on }, actions: actions,
             keys: { [unowned self] in workspace.typing.keys() },
             openLink: { [weak self] in if WebLink.url($0.absoluteString) != nil { self?.server?.open($0, from: nil) } },
             changed: { [weak self] in self?.focusChanged() }),
@@ -395,6 +398,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return missionControl.press(Key(.function(10), Mods(shift: true)))
         }
         if case .run = message { lastRun = .now }
+        workspace.prepare(for: message)
         connection?.send(message)
     }
 
