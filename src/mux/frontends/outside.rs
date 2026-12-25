@@ -710,11 +710,7 @@ impl Server {
     ) -> Result<Option<Reply>, String> {
         let ticket = self.ticket_seen(audience, id)?;
         let held = self.ticket_held(&ticket.short()).cloned();
-        // The app asks again by itself for a ticket beside its Inbox, which
-        // pauses as the lookups do; the phone is asked with nobody here.
-        let is_paused = audience == Audience::Full && self.away();
         let reader = self.part::<Shown>().reader(self, Why::Shown);
-        let reader = reader.paused(is_paused);
         let tx = self.tx.clone();
         self.frontend_reads(to, request, move || {
             let file = ticket.cache_file();

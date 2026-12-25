@@ -208,10 +208,21 @@ final class MissionControlPresenter {
         }
     }
 
+    /// Whether the screen is locked, or nothing was typed or clicked for as
+    /// long as the server takes for being away (`AWAY_MS`).
+    private static var isAway: Bool {
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        if session?["CGSSessionScreenIsLocked"] as? Bool == true { return true }
+        guard let any = CGEventType(rawValue: ~0) else { return false }
+        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any) >= 10 * 60
+    }
+
     private func askAgain() {
         askingAgain?.cancel()
         let again = DispatchWorkItem { [weak self] in
             guard let self, isOpen else { return }
+            // As the server's lookups pause (`pause_when_away`).
+            if Self.isAway { return askAgain() }
             asked = nil
             ask()
         }
