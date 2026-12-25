@@ -32,6 +32,9 @@ final class TextInputTests: XCTestCase {
         XCTAssertEqual(hides, 1)
         type(2)
         XCTAssertEqual(hides, 2)
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: nil)
+        type(2)
+        XCTAssertEqual(hides, 3)
     }
 
     func testWhatIsComposedIsCommittedOnceBeforeAnythingElse() {

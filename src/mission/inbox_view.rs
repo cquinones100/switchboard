@@ -27,7 +27,7 @@ use ratatui::text::Span;
 use serde_json::Value;
 
 use super::board_view::board_choices;
-use super::choices::{self, Choice, Ctx, Do, add_hand_offs, choice, handoff};
+use super::choices::{self, Choice, Ctx, Do, MenuFacts, add_hand_offs, choice, handoff};
 use super::mission_view::{Asking, Canvas, Hints, MissionView};
 use super::render::Image;
 use super::views::{Group, View, ViewId};
@@ -167,7 +167,13 @@ impl MissionView for InboxView {
 
     /// As Enter's, with "Mark it read" too, which the app runs as the menu is
     /// closed with nothing picked.
-    fn menu_in_the_app(&self, _s: &Server, item: &Item, mut list: Vec<Choice>) -> Vec<Choice> {
+    fn menu_in_the_app(
+        &self,
+        _s: &Server,
+        _facts: &MenuFacts,
+        item: &Item,
+        mut list: Vec<Choice>,
+    ) -> Vec<Choice> {
         list.push(dismiss_here(item));
         list
     }

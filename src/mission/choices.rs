@@ -646,7 +646,7 @@ pub fn tab_choices(tab: &TabModel, all: &[TabModel], reminders: bool) -> Vec<Cho
 
 /// What every item's menu needs, worked out once for a list of them
 /// (`Server::menu_facts`).
-pub(crate) struct MenuFacts {
+pub struct MenuFacts {
     pub tabs: Vec<TabModel>,
     /// `claude` is on the PATH.
     pub has_claude: bool,

@@ -7,7 +7,7 @@
 //! so a view comes and goes with its module, a plugin's included. A
 //! plugin's sidebar view, which has none, is drawn as the plain list.
 
-use super::choices::{Choice, Ctx, Do};
+use super::choices::{Choice, Ctx, Do, MenuFacts};
 use super::views::{Group, View, ViewId};
 use super::{HitBox, Mission};
 use crate::items::{Item, ViewData};
@@ -455,7 +455,13 @@ pub trait MissionView: Sync {
     /// What Enter on an item opens in the macOS app, which draws the view
     /// itself, where a terminal's Enter opens more than `list`, its
     /// `item_choices`, or the item has parts to choose there.
-    fn menu_in_the_app(&self, _s: &Server, _item: &Item, list: Vec<Choice>) -> Vec<Choice> {
+    fn menu_in_the_app(
+        &self,
+        _s: &Server,
+        _facts: &MenuFacts,
+        _item: &Item,
+        list: Vec<Choice>,
+    ) -> Vec<Choice> {
         list
     }
     /// What an item's menu does once closed in the macOS app with `act`

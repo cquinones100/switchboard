@@ -10,7 +10,7 @@ use ratatui::style::Style;
 use ratatui::text::Span;
 use serde_json::Value;
 
-use super::choices::{Choice, Ctx, Do, Work, choice, pr_places, text};
+use super::choices::{Choice, Ctx, Do, MenuFacts, Work, choice, pr_places, text};
 use super::mission_view::{Asking, Canvas, MissionView};
 use super::render::{About, RED, Row, SIDE_AT, bold, fg, lit, pane_bar, side_hits};
 use super::view_acts::{Facts, Whole};
@@ -141,8 +141,16 @@ impl MissionView for CiView {
         }
     }
 
-    fn menu_in_the_app(&self, s: &Server, item: &Item, list: Vec<Choice>) -> Vec<Choice> {
-        every_check(item, list, &|item| s.item_choices(&ID, item, &[]))
+    fn menu_in_the_app(
+        &self,
+        s: &Server,
+        facts: &MenuFacts,
+        item: &Item,
+        list: Vec<Choice>,
+    ) -> Vec<Choice> {
+        every_check(item, list, &|item| {
+            s.item_choices_given(facts, &ID, item, &[])
+        })
     }
 
     fn item_choices(&self, item: &Item, ctx: &Ctx<'_>) -> Vec<Choice> {

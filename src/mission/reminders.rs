@@ -25,7 +25,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 use serde_json::{Value, json};
 
-use super::choices::{Choice, Ctx, target_choices};
+use super::choices::{Choice, Ctx, MenuFacts, target_choices};
 use super::mission_view::{Asking, Canvas, Hints, Kept, MissionView};
 use super::serve::TabMenuFrom;
 use super::views::{Group, View, ViewId};
@@ -189,10 +189,16 @@ impl MissionView for RemindersView {
     }
 
     /// Its tab's, as Enter opens it.
-    fn menu_in_the_app(&self, s: &Server, item: &Item, list: Vec<Choice>) -> Vec<Choice> {
-        let all = s.sidebar_all_tabs();
-        let tab = all.iter().find(|t| item.target == Target::Tab(t.id));
-        tab.map_or(list, |tab| s.tab_choices_now(tab, &all))
+    fn menu_in_the_app(
+        &self,
+        s: &Server,
+        facts: &MenuFacts,
+        item: &Item,
+        list: Vec<Choice>,
+    ) -> Vec<Choice> {
+        let mut tabs = facts.tabs.iter();
+        let tab = tabs.find(|t| item.target == Target::Tab(t.id));
+        tab.map_or(list, |tab| s.tab_choices_now(tab, &facts.tabs))
     }
 
     fn act(&self, _s: &mut Server, _client: ClientId, _item: &str, _act: &str) -> Option<String> {

@@ -499,7 +499,7 @@ impl Server {
         let is_app = audience == Audience::Full && self.draws_own_views().is_some();
         let mut list = self.menu_away(facts, view, item).0;
         if let Some(own) = mission_view::of(view.id).filter(|_| is_app) {
-            list = own.menu_in_the_app(self, item, list);
+            list = own.menu_in_the_app(self, facts, item, list);
         }
         let options = list.into_iter();
         options

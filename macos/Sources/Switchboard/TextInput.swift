@@ -24,10 +24,15 @@ extension CellPainter {
 /// after the key is sent.
 enum TypedPointer {
     private static var hiddenAt: NSPoint?
+    /// Another app in front shows it again.
+    private static let leaving = NotificationCenter.default.addObserver(
+        forName: NSApplication.didResignActiveNotification, object: nil, queue: nil
+    ) { _ in hiddenAt = nil }
 
     static func hide(
         at place: NSPoint = NSEvent.mouseLocation, by hide: () -> Void = { NSCursor.setHiddenUntilMouseMoves(true) }
     ) {
+        _ = leaving
         if place == hiddenAt { return }
         hiddenAt = place
         hide()
