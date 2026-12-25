@@ -66,6 +66,7 @@ use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::wait_deploy::refused;
@@ -525,25 +526,63 @@ fn has_failed(check_run: &Value) -> bool {
         )
 }
 
-/// `look` judged by the checks named `required` alone (a base branch's
-/// required checks), the others left out: one not there yet is still to
-/// run.
-pub async fn look_required(
+/// How many of a commit's checks passed (one skipped among them), failed
+/// and are still to end.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Counted {
+    pub passed: u32,
+    pub failed: u32,
+    pub running: u32,
+}
+
+/// `look` with how many of the checks have ended, judged by those named
+/// `required` alone when given (a base branch's required checks), the others
+/// left out: one not there yet is still to run.
+pub async fn look_counted(
     repo: &str,
     at: &str,
-    required: &[String],
+    required: Option<&[String]>,
     source: &str,
-) -> anyhow::Result<Seen> {
+) -> anyhow::Result<(Seen, Counted)> {
     let (_, all) = check_runs(repo, at, source).await?;
-    Ok(seen_required(&all, required))
+    Ok(match required {
+        Some(names) => (
+            seen_required(&all, names),
+            counted(&named(&all, names), names),
+        ),
+        None => (seen(&all), counted(&all, &[])),
+    })
+}
+
+/// The checks by those names.
+fn named(check_runs: &[Value], names: &[String]) -> Vec<Value> {
+    let its = check_runs
+        .iter()
+        .filter(|c| names.iter().any(|r| r == text(c, "name")));
+    its.cloned().collect()
+}
+
+fn counted(check_runs: &[Value], required: &[String]) -> Counted {
+    let mut counted = Counted::default();
+    for check in check_runs {
+        if text(check, "status") != "completed" {
+            counted.running += 1;
+        } else if has_failed(check) {
+            counted.failed += 1;
+        } else {
+            counted.passed += 1;
+        }
+    }
+    let missing = required
+        .iter()
+        .filter(|r| !check_runs.iter().any(|c| text(c, "name") == *r));
+    counted.running += u32::try_from(missing.count()).unwrap_or(u32::MAX);
+    counted
 }
 
 fn seen_required(check_runs: &[Value], required: &[String]) -> Seen {
-    let named: Vec<Value> = check_runs
-        .iter()
-        .filter(|c| required.iter().any(|r| r == text(c, "name")))
-        .cloned()
-        .collect();
+    let named = named(check_runs, required);
     let all_there = required
         .iter()
         .all(|r| named.iter().any(|c| text(c, "name") == r));
@@ -727,6 +766,21 @@ pub fn poll() -> Duration {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn checks_are_counted_by_how_they_ended_and_a_missing_one_is_still_to_run() {
+        let run = |name: &str, status: &str, conclusion: &str| serde_json::json!({ "name": name, "status": status, "conclusion": conclusion });
+        let all = [
+            run("Tests", "completed", "success"),
+            run("Skipped", "completed", "skipped"),
+            run("Lint", "completed", "failure"),
+            run("Build", "in_progress", ""),
+        ];
+        let counted = |c: super::Counted| (c.passed, c.failed, c.running);
+        assert_eq!(counted(super::counted(&all, &[])), (2, 1, 1));
+        let missing = ["Formatting".to_string()];
+        assert_eq!(counted(super::counted(&all, &missing)), (2, 1, 2));
+    }
+
     #[test]
     fn required_checks_alone_judge_and_one_missing_is_still_to_run() {
         let run = |name: &str, conclusion: &str| serde_json::json!({ "name": name, "status": "completed", "conclusion": conclusion });

@@ -40,6 +40,7 @@ pub mod train;
 #[cfg(feature = "merge-queue")]
 pub mod watch;
 
+use crate::cmd::wait_ci::Counted;
 use crate::settings::Key;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -137,6 +138,10 @@ pub struct Train {
     /// decide it rather than the checks of its push.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub full: Option<FullRun>,
+    /// How its checks stood at the last look, for the Landing view; none
+    /// before the first, and for the full tests' run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checks: Option<Counted>,
 }
 
 /// The full tests started by hand on the fix's train.

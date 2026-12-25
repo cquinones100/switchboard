@@ -5,7 +5,7 @@ use crate::facts::PrState;
 use crate::items::{Item, ViewData};
 use crate::mux::server::Server;
 use crate::settings::{self, Key};
-use crate::sources::{LANDING, Sources, enabled, landing, queues};
+use crate::sources::{LANDING, PRS, Sources, enabled, landing, queues};
 
 impl Server {
     /// Mission control's Landing view, with the view_landing setting on:
@@ -27,6 +27,18 @@ impl Server {
             .unwrap_or_default();
         let infos = self.source_tabs();
         let models = self.sidebar_all_tabs();
+        let board = self.part::<Sources>().view(PRS);
+        let merged_at = |repo: Option<&str>, number: Option<u64>| {
+            let is_it = |i: &&Item| {
+                let pr = &i.data["pr"];
+                number.is_some() && pr["number"].as_u64() == number && pr["repo"].as_str() == repo
+            };
+            let merged = board?
+                .items
+                .iter()
+                .filter(|i| i.group.as_deref() == Some("Merged"));
+            merged.filter(|i| is_it(i)).find_map(|i| i.time)
+        };
         let tabs: Vec<landing::ViewTab> = models
             .iter()
             .map(|t| landing::ViewTab {
@@ -35,6 +47,7 @@ impl Server {
                 name: t.name.clone(),
                 waiting: t.state == crate::sidebar::model::TabState::Waiting,
                 working: t.state.busy(),
+                merged_at: merged_at(t.pr_repo.as_deref(), t.pr),
                 // Kept only while queue-and-clean lands it, its PR the
                 // repository's own: a merged PR's worktree left open
                 // otherwise isn't landing.

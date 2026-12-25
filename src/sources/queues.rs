@@ -19,8 +19,10 @@ use serde_json::{Value, json};
 use super::{TabInfo, ms_of, text};
 use crate::integrations::github;
 use crate::items::{Item, State, Target};
+use crate::views::pr;
 
-const ENTRY: &str = "position state enqueuedAt estimatedTimeToMerge pullRequest { number title url author { login } }";
+const ENTRY: &str = "position state enqueuedAt estimatedTimeToMerge pullRequest { number title url author { login } } \
+    headCommit { statusCheckRollup { contexts(first: 1) { checkRunCountsByState { state count } statusContextCountsByState { state count } } } }";
 
 /// A repository's merge queue, as GitHub last answered.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -91,6 +93,15 @@ pub fn queue_items(by_repo: &BTreeMap<String, Queue>, tabs: &[TabInfo]) -> Vec<I
             .into_iter()
             .filter(|w| !w.is_empty())
             .collect();
+            // The checks of the commit GitHub tests it at in the queue, not
+            // the PR's own.
+            let checks = entry
+                .pointer("/headCommit/statusCheckRollup/contexts")
+                .map(pr::counts_by_state)
+                .filter(|(total, ..)| *total > 0)
+                .map(|(total, passed, failed)| {
+                    json!({ "passed": passed, "failed": failed, "running": total - passed - failed })
+                });
             // A tab's PR that can't merge needs you; a tab's otherwise is
             // yours to watch.
             let colour = match tab {
@@ -113,6 +124,8 @@ pub fn queue_items(by_repo: &BTreeMap<String, Queue>, tabs: &[TabInfo]) -> Vec<I
                     "repo": repo, "number": number, "url": url, "queueUrl": queue.url,
                     "state": state, "position": position,
                     "tab": tab.map(|t| t.id.to_string()),
+                    "author": author, "checks": checks,
+                    "eta": eta(entry.get("estimatedTimeToMerge").and_then(Value::as_u64).unwrap_or(0)),
                 },
                 "search": format!("{repo} {author}"),
             }));
@@ -188,12 +201,20 @@ pub async fn fetch(repos: &[String]) -> anyhow::Result<(Value, HashSet<String>)>
         "sidebar: merge queues",
     )
     .await?;
-    let failed = errors
-        .iter()
-        .filter_map(|e| e.pointer("/path/0").and_then(Value::as_str))
+    Ok((data, unanswered(&errors)))
+}
+
+/// The repositories (`r0`) the errors leave without a queue: one about an
+/// entry's checks alone, as for a token that can't read them, leaves only
+/// its counts out.
+fn unanswered(errors: &[Value]) -> HashSet<String> {
+    let is_of_checks = |path: &&Vec<Value>| path.iter().any(|p| p == "headCommit");
+    let paths = errors.iter().filter_map(|e| e["path"].as_array());
+    paths
+        .filter(|path| !is_of_checks(path))
+        .filter_map(|path| path.first().and_then(Value::as_str))
         .map(str::to_string)
-        .collect();
-    Ok((data, failed))
+        .collect()
 }
 
 #[cfg(test)]
@@ -287,6 +308,25 @@ mod tests {
             ["acme/queued"],
             "with nothing from before, it is said as unanswered"
         );
+    }
+
+    #[test]
+    fn an_error_on_a_queued_pr_s_checks_leaves_its_queue_answered() {
+        let checks = json!([
+            "r0",
+            "mergeQueue",
+            "entries",
+            "nodes",
+            0,
+            "headCommit",
+            "statusCheckRollup"
+        ]);
+        let errors = [
+            json!({ "path": checks }),
+            json!({ "path": ["r1", "mergeQueue"] }),
+            json!({ "message": "no path" }),
+        ];
+        assert_eq!(unanswered(&errors), ["r1".to_string()].into());
     }
 
     #[test]

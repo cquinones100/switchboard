@@ -276,17 +276,28 @@ pub struct ViewTab {
     /// worktree is still there, with that worktree's shared git directory:
     /// the Landing view keeps its row, landed, until it is cleaned up.
     pub landed: Option<(u64, PathBuf)>,
+    /// When it merged (ms), where the PR board has it.
+    pub merged_at: Option<i64>,
     /// Its Claude is at work.
     pub working: bool,
 }
 
 /// A section's heading (board 193): the repository's name as its title,
 /// the way it lands by and when a tab there is done as its words, its
-/// count, and what UX 2.0 draws at its right edge in place of the count.
+/// count, and what UX 2.0 draws at its right edge in place of the count,
+/// whose part that isn't a count `note` is.
 /// `way` names the section's columns. Its title says the way too
 /// ("repo · lands by GitHub's merge queue"), for the list a narrow screen
 /// shows and the phone's groups, which draw the title alone.
-fn header(id: &str, name: &str, way: Way, onto: &str, count: usize, right: &str) -> Item {
+fn header(
+    id: &str,
+    name: &str,
+    way: Way,
+    onto: &str,
+    count: usize,
+    right: &str,
+    note: &str,
+) -> Item {
     let title = format!("{name} · {}", way.lands_words());
     Item::new(format!("header:{id}"), title).data(serde_json::json!({
         "header": true,
@@ -295,6 +306,7 @@ fn header(id: &str, name: &str, way: Way, onto: &str, count: usize, right: &str)
         "way": way.key(),
         "name": name,
         "words": way_words(way, onto),
+        "note": note,
     }))
 }
 
@@ -338,6 +350,7 @@ pub fn view_items(
                 default,
                 queue.len(),
                 &format!("{} in GitHub's queue", queue.len()),
+                "",
             ));
         }
         let github_queue = !queue.is_empty();
@@ -372,6 +385,7 @@ pub fn view_items(
                     default,
                     landed.len(),
                     &format!("{} landed", landed.len()),
+                    "",
                 ));
             }
             for t in landed {
@@ -381,28 +395,31 @@ pub fn view_items(
                 // else stopped with the worktree left (an approval it
                 // waits for, or a cleanup that failed).
                 let cleaning = t.working;
+                let mut merged = r.prs.merged.iter();
+                let merged = merged.find(|m| m.number == number).map(|m| m.at);
                 let step = if cleaning {
                     "merged · cleaning up"
                 } else {
                     "merged · its worktree is still there"
                 };
-                items.push(
-                    Item::new(
-                        format!("landed:{}", t.id),
-                        format!("#{number} {}", t.name),
-                    )
-                    .detail(format!("{step} · tab {}", t.index))
-                    .state(if t.waiting {
-                        State::Attention
-                    } else {
-                        State::Idle
-                    })
-                    .target(Target::Tab(t.id))
-                    .data(serde_json::json!({
-                        "landed": { "way": way.key(), "cleaning": cleaning, "tab": t.id.to_string() },
-                        "search": format!("{} #{number}", r.name),
-                    })),
-                );
+                let mut item =
+                    Item::new(format!("landed:{}", t.id), format!("#{number} {}", t.name))
+                        .detail(format!("{step} · tab {}", t.index))
+                        .state(if t.waiting {
+                            State::Attention
+                        } else {
+                            State::Idle
+                        })
+                        .target(Target::Tab(t.id))
+                        .data(serde_json::json!({
+                            "landed": {
+                                "way": way.key(), "cleaning": cleaning, "tab": t.id.to_string(),
+                                "repo": r.repo, "number": number,
+                            },
+                            "search": format!("{} #{number}", r.name),
+                        }));
+                item.time = merged.or(t.merged_at);
+                items.push(item);
             }
         }
     }
@@ -507,13 +524,20 @@ fn our_queue_items(r: &RepoLanding, tabs: &[ViewTab]) -> Vec<Item> {
         }
         (None, None) => format!("{} queued", q.prs.len()),
     };
+    let full = full_words(&q.full);
+    let stopped = match (&q.held, &q.failed) {
+        (Some(_), _) | (None, Some(_)) => right.as_str(),
+        (None, None) => "",
+    };
+    let note = format!("{stopped}{full}");
     let mut items = vec![header(
         &format!("{}:prqueue", r.common.display()),
         &r.name,
         Way::SwitchboardQueue,
         r.branch.as_deref().unwrap_or("the default branch"),
         q.prs.len(),
-        &(right + &full_words(&q.full)),
+        &format!("{right}{full}"),
+        note.trim_start_matches(" · "),
     )];
     items.extend(q.full.broken.as_ref().map(|b| broken_item(r, b)));
     let mut ordered: Vec<&crate::merge_queue::Queued> =
@@ -570,7 +594,9 @@ fn our_queue_items(r: &RepoLanding, tabs: &[ViewTab]) -> Vec<Item> {
         .data(serde_json::json!({
             "prqueue": {
                 "common": r.common,
+                "repo": r.repo,
                 "number": p.number,
+                "order": i + 1,
                 "tab": tab.map(|t| t.id.to_string()),
                 "testing": testing,
                 "rerun": train.filter(|_| q.in_train(p.number)).is_some_and(|t| t.rerun.is_some()),
@@ -587,6 +613,15 @@ fn our_queue_items(r: &RepoLanding, tabs: &[ViewTab]) -> Vec<Item> {
                 // failed to.
                 "passed": train.filter(|_| q.in_train(p.number)).is_some_and(|t| t.passed),
                 "mergeFailures": train.filter(|_| q.in_train(p.number)).map_or(0, |t| t.merge_failures),
+                "ci": train.filter(|_| q.in_train(p.number)).or(ahead.filter(|_| q.in_ahead(p.number))).map(|t| serde_json::json!({
+                    "since": t.since, "checks": t.checks, "full": t.full.is_some(),
+                })),
+                // The train under test, for one in the train built on it.
+                "on": train.filter(|_| q.in_ahead(p.number) && !q.in_train(p.number)).map(|t| t.branch.clone()),
+                // The PRs tested under it, those before it in line.
+                "under": ordered[..i].iter().map(|o| o.number).collect::<Vec<_>>(),
+                "held": q.held.is_some(),
+                "waitsForFix": q.full.holds().is_some_and(|b| !b.fixes.contains(&p.number)),
                 "record": r.pr_records.get(&p.number),
                 "first": at == Some(0),
                 "last": at.is_some_and(|a| a + 1 == waiting.len()),
@@ -784,6 +819,7 @@ mod tests {
             name: "six".into(),
             waiting: false,
             landed: None,
+            merged_at: None,
             working: false,
         }];
         let items = view_items(&[repo], &|_| Vec::new(), &tabs, false);

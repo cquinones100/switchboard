@@ -345,6 +345,83 @@ final class MissionControlTests: XCTestCase {
         XCTAssertEqual(run.landedToday, 4)
     }
 
+    private func landing() throws -> MissionControl {
+        let queued = { (n: Int) in self.item("q\(n)", "\(n)", more: #","pr":"acme/web#\#(n)""#) }
+        let one = { (n: Int, place: Int, tab: String, waits: String) in
+            """
+            {"item":"q\(n)","title":"work \(n)","number":\(n),"place":\(place)\(tab),"waits_on":"\(waits)",
+             "stands":"Testing next","says":"Testing on train 4.","steps":[
+              {"name":"Review","state":"done","line":"2 clean rounds"},
+              {"name":"Queued","state":"done","line":"next","at":0},{"name":"Train","state":"now","line":"4, CI running"}]}
+            """
+        }
+        let merged = #"{"item":"m","title":"Sync retry","number":18,"author":"sam","waits_on":"Cleaning up","stands":"Merged","says":"","steps":[]}"#
+        let holds = """
+            ,"holds":{"type":"landing","repositories":[
+             {"name":"acme/web","way":"Switchboard's merge queue","note":"full tests passed 2h ago","trains":[
+              {"name":"Train 3","state":"landing","checks":{"passed":2,"failed":1,"running":3},"since":60000,
+               "items":[\(one(40, 1, #","tab":3"#, "Its train's CI")),\(one(39, 2, "", "PR 40, ahead of it"))]},
+              {"name":"Train 4","state":"landing","since":240000,"on":"train 3","items":[\(one(38, 3, "", "Its CI, then train 3"))]}]},
+             {"name":"acme/app","way":"GitHub's auto-merge","trains":[
+              {"name":"Merged","state":"passed","since":300000,"items":[\(merged)]}]}]}
+            """
+        let view = view(
+            "landing", under: "Code",
+            groups: [
+                ("acme/web · lands", [queued(40), queued(39), queued(38)]),
+                ("acme/app · lands", [item("m", "#18 Sync retry", more: #","pr":"acme/app#18""#)]),
+            ], more: holds)
+        var control = MissionControl()
+        control.hold(try parts([view], listed: ["landing"]))
+        control.show("landing")
+        return control
+    }
+
+    func testLandingListsEachTrainWithItsCiAndWhatEachPrWaitsOn() throws {
+        let control = try landing()
+        let now = Date(timeIntervalSince1970: 420)
+        let all = try XCTUnwrap(control.landing(of: control.listing(of: "landing"), in: "landing", now: now))
+        XCTAssertEqual(all.map(\.name), ["web", "app"])
+        XCTAssertEqual(all[0].note, "full tests passed 2h ago")
+        let trains = all.flatMap(\.trains)
+        XCTAssertEqual(trains.map(\.name), ["Train 3", "Train 4", "Merged"])
+        XCTAssertEqual(
+            trains.map(\.words), ["CI · 3 of 6 checks · 1 failed · 6m", "CI · 3m, on top of train 3", "2 minutes ago"])
+        XCTAssertEqual(trains.map(\.progress), [0.5, 0, nil])
+        XCTAssertEqual(trains.map(\.hasFailed), [true, false, false])
+        let prs = trains.flatMap(\.prs)
+        XCTAssertEqual(prs.map(\.about), ["PR 40 · tab 3", "PR 39 · no tab", "PR 38 · no tab", "PR 18 · sam"])
+        XCTAssertEqual(prs.map(\.waitsOn), ["Its train's CI", "PR 40, ahead of it", "Its CI, then train 3", "Cleaning up"])
+        XCTAssertEqual(prs[2].chips, ["Testing next", "3rd in line"])
+        XCTAssertEqual(prs[0].facts, "PR 40 · web · tab 3")
+        XCTAssertEqual(prs[0].steps.map(\.line), ["2 clean rounds", "7 minutes ago", "4, CI running"])
+        XCTAssertEqual(prs[3].chips, ["Merged"])
+    }
+
+    func testLandingsKeysMoveThroughItsPrsAndRepositoriesAndIntoTheChecks() throws {
+        var control = try landing()
+        let onScreen = { (c: MissionControl) in c.landingPr(chosenIn: c.listing(of: "landing"))?.title }
+        XCTAssertEqual(control.reading, .pr("acme/web#40"))
+        XCTAssertEqual(control.widths.list("landing"), 570)
+        XCTAssertNil(press("j", "j", in: &control))
+        XCTAssertEqual(onScreen(control), "work 38")
+        XCTAssertNil(press("tab", in: &control))
+        XCTAssertEqual(onScreen(control), "Sync retry")
+        XCTAssertEqual(press("enter", in: &control), .itemMenu)
+        XCTAssertEqual(press("m", in: &control), .viewMenu)
+        XCTAssertNil(press("C-w", "l", in: &control))
+        XCTAssertEqual(control.focus, .beside)
+        XCTAssertNil(press("/", "4", "0", in: &control))
+        let found = control.landing(of: control.listing(of: "landing"), in: "landing")
+        XCTAssertEqual(found?.flatMap(\.trains).flatMap(\.prs).map(\.title), ["work 40"])
+    }
+
+    func testATimeTakenIsSaidToTheSecondAndOneStillGoingToTheMinute() {
+        XCTAssertEqual([22_000, 190_000, 3_900_000].map { Core.took($0) }, ["22s", "3m 10s", "1h 5m"])
+        XCTAssertEqual([22_000, 190_000].map { Core.took($0, isRough: true) }, ["<1m", "3m"])
+        XCTAssertEqual([1, 2, 3, 4, 11, 22].map(Core.ordinal), ["1st", "2nd", "3rd", "4th", "11th", "22nd"])
+    }
+
     func testSeveralViewsShareTheWindow() throws {
         var control = try control()
         var picker = ViewsPicker(control.headings, picked: .usual)

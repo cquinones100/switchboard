@@ -418,6 +418,10 @@ impl Server {
         if audience == Audience::Full && settings::is_on(Key::GITHUB) {
             self.boards_prs(&mut prs);
         }
+        // Listed with GitHub off too, whose reads then say so.
+        if audience == Audience::Full {
+            self.landings_prs(&mut prs);
+        }
         prs
     }
 
@@ -440,6 +444,20 @@ impl Server {
                 ..self.read_now(&id).unwrap_or(NOT_READ)
             };
             prs.push(pr_of(id, &read, true, when));
+        }
+    }
+
+    /// The Landing view's in neither, anyone's in a queue among them, so
+    /// one read beside the view says when its read has answered.
+    fn landings_prs(&mut self, prs: &mut Vec<is::Pr>) {
+        let landing = self.landing_view(true).into_iter();
+        for item in landing.flat_map(|view| view.items) {
+            let id = super::views::pr_about(&item).map(|id| id.0);
+            let Some(id) = id.filter(|id| prs.iter().all(|p| p.id.0 != *id)) else {
+                continue;
+            };
+            let when = self.read_now(&id).unwrap_or(NOT_READ);
+            prs.push(pr_of(id, &tab_views::read_pr(None, None), false, when));
         }
     }
 
