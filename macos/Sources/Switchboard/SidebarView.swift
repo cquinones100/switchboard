@@ -80,6 +80,8 @@ struct SidebarView: View {
     let stopped: [String]
     /// Where the row lit was last drawn, which its menu goes beside.
     let lit: Caret
+    /// Where the restart's row was.
+    let restartRow: Caret
     let act: (Act) -> Void
 
     var body: some View {
@@ -93,6 +95,12 @@ struct SidebarView: View {
             }
             .padding(.trailing, 14).frame(height: TabHeader.firstRowMiddle * 2)
             find
+            if let restart = sidebar.restart {
+                let isChosen = sidebar.chosen == .restart
+                RestartRow(restart: restart, isChosen: isChosen, isLit: isChosen && isWindowKey, place: restartRow) {
+                    act(.does(sidebar.go(.restart)))
+                }
+            }
             ScrollViewReader { scroll in
                 ScrollView {
                     VStack(spacing: 0) {

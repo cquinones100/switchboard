@@ -12,6 +12,8 @@ extension Core {
         /// The notifications told, and those a terminal's sidebar lists.
         public internal(set) var notifications: [NotificationId: Notification] = [:]
         public internal(set) var settings: [String: SettingValue] = [:]
+        /// Switchboard's own restart, going, failed or just made.
+        public internal(set) var restart: Restart?
         /// The views the connection may see, in the order they are listed.
         public internal(set) var listed: [ViewId] = []
         /// Whether the server has said what the views are.
@@ -32,6 +34,7 @@ extension Core {
             case .notifications(let notifications): self.notifications = byId(notifications)
             case .settings(let settings):
                 self.settings = Dictionary(settings.map { ($0.name, $0.value) }) { _, last in last }
+            case .restart(let restart): self.restart = restart
             default: break
             }
         }

@@ -559,6 +559,53 @@ final class WorkspaceTests: XCTestCase {
         try wait("one tab") { self.workspace.sidebar.sections.flatMap(\.tabs).map(\.id) == [first] }
     }
 
+    /// As the server says it, in place of a build.
+    func testTheRestartsRowOpensItsStepsAndClearsAFailure() throws {
+        try open(try startServer())
+        let client = try XCTUnwrap(workspace.client)
+        func hold(_ state: String) throws {
+            let step = #"{"stage":"build","state":"going","detail":"212 of ~415","since":3000}"#
+            let part = """
+                {"type":"restart","restart":{"started":1000,"head":"main at 1a2b3c4","state":\(state),"steps":[\(step)]}}
+                """
+            client.parts.hold(try Core.decoder.decode(Core.Holds.self, from: Data(part.utf8)))
+            workspace.changed()
+        }
+        try hold(#"{"type":"going","stage":"build","built":{"done":212,"of":415}}"#)
+        XCTAssertEqual(workspace.sidebar.rows.first, .restart)
+        try wait("its row drawn") { self.workspace.restartSteps.row.rect.height > 0 }
+        try picture("restart")
+        workspace.take(.perform("restart-steps"))
+        XCTAssertTrue(workspace.restartSteps.isUp)
+        type("echo un''der")
+        try wait("what was typed") { self.shows("under") }
+        workspace.sendKey(.key(Key(.named("Esc"), Mods(alt: true))))
+        XCTAssertFalse(workspace.restartSteps.isUp)
+
+        // Opened from the sidebar, which keeps its keys.
+        workspace.take(.perform("focus-sidebar"))
+        press("g")
+        key("Enter")
+        XCTAssertTrue(workspace.restartSteps.isUp)
+        press("j")
+        XCTAssertNotEqual(workspace.sidebar.chosen, .restart)
+        press("g")
+        key("Enter")
+        XCTAssertFalse(workspace.restartSteps.isUp)
+        workspace.take(.perform("focus-sidebar"))
+        workspace.take(.perform("restart-steps"))
+        workspace.take(.perform("hide-build-row"))
+        XCTAssertFalse(workspace.restartSteps.isUp)
+        XCTAssertNil(workspace.sidebar.restart)
+
+        try hold(#"{"type":"failed","cargo":true,"why":"cargo build failed","lines":["error: one"]}"#)
+        try picture("restart failed")
+        workspace.take(.perform("restart-steps"))
+        XCTAssertTrue(workspace.restartSteps.isUp)
+        workspace.take(.perform("restart-steps"))
+        XCTAssertFalse(workspace.restartSteps.isUp)
+    }
+
     func testTheSidebarListsTheNotificationsUnderItsTabs() throws {
         let server = try startServer()
         try open(server)

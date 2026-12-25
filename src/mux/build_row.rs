@@ -49,6 +49,8 @@ pub enum Fetch {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Build {
     pub started: Instant,
+    /// `started` on the clock, in milliseconds.
+    pub at: i64,
     pub fetch: Fetch,
     /// "main at 1a2b3c4", once known.
     pub head: String,
@@ -67,6 +69,7 @@ impl Build {
     pub fn new(main_clone: bool, now: Instant) -> Build {
         Build {
             started: now,
+            at: crate::util::now_ms() as i64,
             fetch: if main_clone {
                 Fetch::Going
             } else {
@@ -115,10 +118,76 @@ impl Build {
 
     /// The meter's crates built over the last count, until the build is
     /// done; none the first time.
-    fn meter(&self) -> Option<(usize, usize)> {
+    pub fn meter(&self) -> Option<(usize, usize)> {
         let of = self.of.filter(|n| *n > 0)?;
         (self.stage() == Stage::Build).then_some((self.done.min(of), of))
     }
+
+    /// Each step there is, with what it has to say.
+    pub fn steps(&self) -> Vec<StepNow> {
+        let step = |stage, words, detail: String, since| StepNow {
+            stage,
+            words,
+            detail,
+            since,
+        };
+        let stage = self.stage();
+        let fetch = match &self.fetch {
+            Fetch::None => None,
+            Fetch::Going => {
+                let since = Some(self.started);
+                Some(step(Stage::Fetch, "Fetching", String::new(), since))
+            }
+            Fetch::Done { commits, took: t } => {
+                let detail = match commits {
+                    Some(1) => format!("1 commit, {}", took(t.as_secs())),
+                    Some(n) => format!("{n} commits, {}", took(t.as_secs())),
+                    None => "origin not fetched".to_string(),
+                };
+                Some(step(Stage::Fetch, "Fetched", detail, None))
+            }
+        };
+        let since = self.building.filter(|_| stage == Stage::Build);
+        let built = match (stage, since) {
+            (Stage::Build, Some(_)) => match self.of {
+                Some(of) => format!("{} of ~{of}", self.done),
+                None => self.done.to_string(),
+            },
+            (Stage::Install | Stage::Restart, _) => match self.built_in {
+                Some(t) => format!("{} crates, {}", self.done, took(t.as_secs())),
+                None => format!("{} crates", self.done),
+            },
+            _ => String::new(),
+        };
+        let build_words = if stage > Stage::Build {
+            "Built"
+        } else {
+            "Building"
+        };
+        let to = self
+            .install
+            .as_ref()
+            .and_then(|p| p.parent())
+            .map(paths::tilde)
+            .unwrap_or_else(|| "~/.local/bin".to_string());
+        let rest = [
+            step(Stage::Build, build_words, built, since),
+            step(Stage::Install, "Install", to, None),
+            step(Stage::Restart, "Restart", "panes kept".into(), None),
+        ];
+        fetch.into_iter().chain(rest).collect()
+    }
+}
+
+/// One of the build's steps, as it stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepNow {
+    pub stage: Stage,
+    pub words: &'static str,
+    /// "3 commits, 2s", "212 of ~415", without how long it has been going.
+    pub detail: String,
+    /// Since when it is going.
+    pub since: Option<Instant>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -142,6 +211,8 @@ pub enum Shown {
     },
     Restarted {
         hash: String,
+        /// When, on the clock, in milliseconds.
+        at: i64,
         until: Instant,
     },
 }
@@ -337,79 +408,36 @@ pub fn steps_lines(shown: &Shown, now: Instant, theme: &Theme) -> Vec<BoxLine> {
         ));
         out.push(BoxLine::blank());
     }
-    let step = |out: &mut Vec<BoxLine>, this: Stage, words: String, note: String| {
-        let (mark, tone) = if this < stage {
+    for step in build.steps() {
+        let (mark, tone) = if step.stage < stage {
             ("✓".to_string(), Tone::Done)
-        } else if this > stage {
+        } else if step.stage > stage {
             ("○".to_string(), Tone::Dim)
         } else if failed.is_some() {
             ("✕".to_string(), Tone::Failed)
         } else {
             (SPINNER[frame % SPINNER.len()].to_string(), Tone::Working)
         };
-        let words_style = if this > stage {
+        let words_style = if step.stage > stage {
             Tone::Dim.style(theme)
         } else {
             Style::new().fg(theme.text)
         };
         let mut spans = vec![
             Span::styled(format!(" {mark} "), tone.bold(theme)),
-            Span::styled(words, words_style),
+            Span::styled(step.words, words_style),
         ];
+        let going = step.since.map(|at| took(now.duration_since(at).as_secs()));
+        let note: Vec<String> = [Some(step.detail).filter(|d| !d.is_empty()), going]
+            .into_iter()
+            .flatten()
+            .collect();
         if !note.is_empty() {
+            let note = note.join(", ");
             spans.push(Span::styled(format!("  ({note})"), Tone::Dim.style(theme)));
         }
         out.push(BoxLine::spans(spans));
-    };
-    let secs_since = |at: Instant| took(now.duration_since(at).as_secs());
-    match &build.fetch {
-        Fetch::None => {}
-        Fetch::Going => step(
-            &mut out,
-            Stage::Fetch,
-            "Fetching".into(),
-            secs_since(build.started),
-        ),
-        Fetch::Done { commits, took: t } => {
-            let note = match commits {
-                Some(1) => format!("1 commit, {}", took(t.as_secs())),
-                Some(n) => format!("{n} commits, {}", took(t.as_secs())),
-                None => "origin not fetched".to_string(),
-            };
-            step(&mut out, Stage::Fetch, "Fetched".into(), note);
-        }
     }
-    let of = build.of.map(|n| format!("~{n}"));
-    let build_note = match (stage, build.building) {
-        (Stage::Build, Some(at)) => match &of {
-            Some(of) => format!("{} of {of}, {}", build.done, secs_since(at)),
-            None => format!("{}, {}", build.done, secs_since(at)),
-        },
-        (Stage::Install | Stage::Restart, _) => match build.built_in {
-            Some(t) => format!("{} crates, {}", build.done, took(t.as_secs())),
-            None => format!("{} crates", build.done),
-        },
-        _ => String::new(),
-    };
-    let build_words = if stage > Stage::Build {
-        "Built"
-    } else {
-        "Building"
-    };
-    step(&mut out, Stage::Build, build_words.into(), build_note);
-    let to = build
-        .install
-        .as_ref()
-        .and_then(|p| p.parent())
-        .map(paths::tilde)
-        .unwrap_or_else(|| "~/.local/bin".to_string());
-    step(&mut out, Stage::Install, "Install".into(), to);
-    step(
-        &mut out,
-        Stage::Restart,
-        "Restart".into(),
-        "panes kept".into(),
-    );
     if let Some(m) = build.meter().filter(|_| failed.is_none()) {
         out.push(BoxLine::blank());
         let mut spans = vec![Span::raw(" ")];
@@ -582,6 +610,7 @@ mod tests {
         let now = Instant::now();
         let restarted = Shown::Restarted {
             hash: "abc1234".into(),
+            at: 1000,
             until: now + RESTARTED_FOR,
         };
         let row = restarted.row(now).unwrap();

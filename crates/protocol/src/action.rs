@@ -59,6 +59,9 @@ pub mod names {
     pub const RUN_IN_APP: &str = "run-in-app";
     /// Send a pane's page to `address`, or to a search for the words typed.
     pub const GO_TO_PAGE: &str = "go-to-page";
+    /// Clear how Switchboard's restart failed, once it has been read. Offered
+    /// only while one has.
+    pub const CLEAR_FAILED_RESTART: &str = "clear-failed-restart";
     /// Pair a phone, `device`. Answered with `Started`; the code the phone
     /// shows is asked for on the frontend used last on the computer, never on
     /// the phone.

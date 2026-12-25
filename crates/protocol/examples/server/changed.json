@@ -685,5 +685,84 @@
       "type": "job_gone",
       "job": 7
     }
+  },
+  {
+    "type": "changed",
+    "change": 444,
+    "to": {
+      "type": "whole",
+      "part": {
+        "type": "restart",
+        "restart": {
+          "started": 1790000000000,
+          "head": "main at 1a2b3c4",
+          "state": {
+            "type": "failed",
+            "cargo": true,
+            "why": "cargo build failed",
+            "lines": [
+              "error[E0308]: mismatched types",
+              "  --> src/x.rs:1:1"
+            ]
+          },
+          "steps": [
+            {
+              "stage": "update",
+              "state": "done",
+              "detail": "3 commits, 2s",
+              "since": null
+            },
+            {
+              "stage": "build",
+              "state": "failed",
+              "detail": "212 of ~415",
+              "since": null
+            },
+            {
+              "stage": "install",
+              "state": "to_come",
+              "detail": "~/.local/bin",
+              "since": null
+            },
+            {
+              "stage": "restart",
+              "state": "to_come",
+              "detail": "panes kept",
+              "since": null
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "type": "changed",
+    "change": 445,
+    "to": {
+      "type": "whole",
+      "part": {
+        "type": "restart",
+        "restart": {
+          "started": 1790000090000,
+          "head": null,
+          "state": {
+            "type": "done",
+            "commit": "1a2b3c4d5e6f"
+          },
+          "steps": []
+        }
+      }
+    }
+  },
+  {
+    "type": "changed",
+    "change": 446,
+    "to": {
+      "type": "whole",
+      "part": {
+        "type": "restart",
+        "restart": null
+      }
+    }
   }
 ]

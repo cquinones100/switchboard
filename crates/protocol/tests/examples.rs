@@ -13,7 +13,9 @@ use switchboard_protocol::action::{Answer, Asked, End, Go, Outcome, Target};
 use switchboard_protocol::frontend::Wanted;
 use switchboard_protocol::input::Input;
 use switchboard_protocol::server::{Change, Reply};
-use switchboard_protocol::state::{Holds, Part, PromptPlace, Standing, ViewHolds, Who};
+use switchboard_protocol::state::{
+    Holds, Part, PromptPlace, RestartState, Standing, ViewHolds, Who,
+};
 use switchboard_protocol::{FrontendMessage, ServerMessage, Speaks};
 
 /// The names an enum's `type` can have, from the error serde gives for one it
@@ -94,6 +96,7 @@ fn every_message_has_examples_read_and_written_back_unchanged() {
         Part,
         PromptPlace,
         Reply,
+        RestartState,
         Standing,
         Target,
         ViewHolds,

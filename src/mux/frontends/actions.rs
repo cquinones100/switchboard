@@ -76,6 +76,7 @@ fn tags_of(name: &str, on: Kind) -> &'static [&'static str] {
         (names::RUN_IN_APP, _) => &["panes", "commands"],
         (names::GO_TO_PAGE, _) => &["browser"],
         (names::PAIR_PHONE, _) => &["phone"],
+        (names::CLEAR_FAILED_RESTART, _) => &["switchboard", "restart"],
         (names::PAUSE_AUTOPILOT | names::RESUME_AUTOPILOT, _) => &["autopilot"],
         (names::SET, _) => &["settings"],
         _ => &["claude"],
@@ -234,6 +235,13 @@ fn own_actions() -> Vec<Action> {
             vec![need("address", "The address", Words, false)],
         ),
         action(
+            names::CLEAR_FAILED_RESTART,
+            "Clear the failed restart from the sidebar",
+            "As reading why it failed there does, in every sidebar.",
+            Kind::Nothing,
+            vec![],
+        ),
+        action(
             names::PAIR_PHONE,
             "Pair a phone",
             "The code it shows is asked for on the computer.",
@@ -387,6 +395,10 @@ impl Server {
                 let has_merged = !self.merged_tabs_in_front().is_empty();
                 has_merged.then_some(()).ok_or("No tab is merged.".into())
             }
+            Target::Nothing if name == names::CLEAR_FAILED_RESTART => self
+                .restart_has_failed()
+                .then_some(())
+                .ok_or("No restart has failed.".into()),
             _ => Ok(()),
         }
     }
@@ -464,6 +476,9 @@ impl Server {
         let mut offers: Vec<Offer> = Vec::new();
         for action in actions {
             let why_not = self.may_run(audience, &action.name, on).err();
+            if action.name == names::CLEAR_FAILED_RESTART && why_not.is_some() {
+                continue;
+            }
             let asks = why_not.is_none() && self.would_end(to, &action.name, on).is_some();
             offers.push(Offer {
                 choices: self.choices_for(&action.name, on),
@@ -657,6 +672,10 @@ impl Server {
             _ => match name {
                 names::CLOSE_MERGED_TABS => self.run_close_merged(to, run, &given),
                 names::NEW_CLAUDE => self.run_new_claude(to, audience, run, &given),
+                names::CLEAR_FAILED_RESTART => {
+                    self.clear_failed_restart();
+                    Ok(said(""))
+                }
                 names::PAIR_PHONE => self
                     .frontend_pairs(given.needed("device")?)
                     .map(|job| Some(Outcome::Started { job })),

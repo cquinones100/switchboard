@@ -2,8 +2,8 @@ import Foundation
 
 /// The app as a frontend of the core protocol, on a connection of its own
 /// beside the native one: the parts it follows (the actions, the tabs, their
-/// panes, what their Claudes ask, the screens shown, the jobs, and what
-/// mission control shows) as they stand, and what it asks and runs, each
+/// panes, what their Claudes ask, the screens shown, the jobs, Switchboard's
+/// restart, and what mission control shows) as they stand, and what it asks and runs, each
 /// answered once.
 /// Everything here is the main queue's.
 public final class CoreClient {
@@ -28,7 +28,7 @@ public final class CoreClient {
     public private(set) var actions: [Core.Action] = []
     /// What mission control shows, the tabs, prompts, PRs and tickets that the
     /// workspace shows too among it.
-    public private(set) var parts = Core.Parts()
+    public internal(set) var parts = Core.Parts()
     private var hasTabs = false
     private var held: [Core.PaneId: Core.Pane]?
     private var grids: [Core.PaneId: PaneGrid] = [:]
@@ -102,7 +102,7 @@ public final class CoreClient {
         end(why)
     }
 
-    private static let parts: [Core.Part] = [.actions, .tabs, .panes, .prompts, .prs, .tickets, .jobs, .views, .notifications, .settings]
+    private static let parts: [Core.Part] = [.actions, .tabs, .panes, .prompts, .prs, .tickets, .jobs, .views, .notifications, .settings, .restart]
 
     private func send(_ message: Core.FrontendMessage) {
         socket?.send { try Core.frame(message) }

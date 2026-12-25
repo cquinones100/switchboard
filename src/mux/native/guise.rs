@@ -98,6 +98,9 @@ impl Own {
     }
 }
 
+/// What a native client is told for the restart's steps.
+const RESTART_STEPS: &str = "restart-steps";
+
 /// Whether a command only moves around or arranges a client's panes and its
 /// sidebar, which a native client does itself.
 pub(crate) fn is_the_apps(action: &Action) -> bool {
@@ -623,6 +626,23 @@ impl Server {
             self.tell_native(id, ToNative::Do(action.name()));
         }
         is_its_own
+    }
+
+    /// Has a native client show the restart's steps beside its own sidebar's
+    /// row, or take them away again: whether it is one.
+    pub(in crate::mux) fn app_shows_steps(&mut self, id: ClientId) -> bool {
+        let is_native = self.is_native(id);
+        if is_native {
+            self.tell_native(id, ToNative::Do(RESTART_STEPS.into()));
+        }
+        is_native
+    }
+
+    /// "Hide the restart's progress": a client's steps box closes, and the
+    /// macOS app takes its row away too.
+    pub(in crate::mux) fn build_row_hide(&mut self, id: ClientId) {
+        self.build_steps_hide(id);
+        self.tell_native(id, ToNative::Do(Action::HideBuildRow.name()));
     }
 
     /// A command of a row of a native client's sidebar: a tab closes

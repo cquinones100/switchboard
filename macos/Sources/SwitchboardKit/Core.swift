@@ -9,7 +9,7 @@ import Foundation
 /// there may be left out here, which the crate reads as the same.
 public enum Core {
     /// The version the app speaks (`switchboard_protocol::VERSION`).
-    public static let version = 9
+    public static let version = 10
     /// The first byte of every message's frame.
     static let tag: UInt8 = 4
 
@@ -738,5 +738,60 @@ extension Core {
             case .failed(let why): try encoder.put("failed", ("why", why))
             }
         }
+    }
+}
+
+// MARK: Switchboard's restart
+
+extension Core {
+    /// Switchboard's restart on the latest main, which builds it first.
+    public struct Restart: Codable, Equatable {
+        public enum Stage: String, Codable { case update, build, install, restart }
+
+        public enum State: Codable, Equatable {
+            /// The crates built of how many the last build counted, while it
+            /// builds.
+            case going(Stage, built: Progress?)
+            case done(commit: String)
+            /// Whether cargo failed, rather than what comes before it.
+            case failed(cargo: Bool, why: String, lines: [String])
+
+            public init(from decoder: Decoder) throws {
+                let of = try Fields(decoder)
+                switch of.kind {
+                case "going": self = .going(try of("stage"), built: try of.ifAny("built"))
+                case "done": self = .done(commit: try of("commit"))
+                case "failed":
+                    self = .failed(cargo: try of("cargo"), why: try of("why"), lines: try of("lines"))
+                default: throw of.unknown
+                }
+            }
+
+            public func encode(to encoder: Encoder) throws {
+                switch self {
+                case .going(let stage, let built):
+                    try encoder.put("going", ("stage", stage), ("built", built))
+                case .done(let commit): try encoder.put("done", ("commit", commit))
+                case .failed(let cargo, let why, let lines):
+                    try encoder.put("failed", ("cargo", cargo), ("why", why), ("lines", lines))
+                }
+            }
+        }
+
+        public struct Step: Codable, Equatable {
+            public enum State: String, Codable {
+                case toCome = "to_come"
+                case going, done, failed
+            }
+            public let stage: Stage
+            public let state: State
+            public let detail: String
+            public let since: Millis?
+        }
+
+        public let started: Millis
+        public let head: String?
+        public let state: State
+        public let steps: [Step]
     }
 }

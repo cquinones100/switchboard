@@ -15,6 +15,7 @@
 //!   from what the server holds. What only a file says (a conversation, a
 //!   note) is read off the server's task and comes back as an event.
 //! - `ci`: the CI view's runs, and a failed check's log.
+//! - `restart`: Switchboard's own restart as it goes.
 //! - `actions`, `options`: what can be done to a thing, and doing it.
 //! - `asks`: the server's questions, and pairing a phone.
 //! - `echo`: the keys typed whose echo is sent at once.
@@ -50,6 +51,7 @@ mod limits;
 mod looking;
 mod options;
 mod outside;
+mod restart;
 mod state;
 mod views;
 mod wire;
@@ -656,6 +658,9 @@ impl Server {
             },
             Followed::Jobs => Holds::Jobs {
                 jobs: self.part::<Frontends>().jobs.clone(),
+            },
+            Followed::Restart => Holds::Restart {
+                restart: self.restart_part(),
             },
         })
     }

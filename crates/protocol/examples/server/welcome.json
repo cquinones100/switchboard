@@ -48,7 +48,8 @@
       "notifications",
       "settings",
       "actions",
-      "jobs"
+      "jobs",
+      "restart"
     ],
     "views": [
       "prs"
