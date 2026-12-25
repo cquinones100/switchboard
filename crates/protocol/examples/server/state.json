@@ -931,6 +931,7 @@
                     "detail": "Sam commented: How often?",
                     "time": 1790000000000,
                     "state": "working",
+                    "tab": null,
                     "pr": null,
                     "ticket": "ABC-121",
                     "search_text": "",
