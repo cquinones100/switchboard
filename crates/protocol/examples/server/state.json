@@ -540,6 +540,20 @@
                     "slot": null,
                     "work": null,
                     "key": null,
+                    "board": {
+                      "column": "changes_asked",
+                      "asked": [
+                        "sam"
+                      ],
+                      "approved_by": [
+                        "ben"
+                      ],
+                      "landing": "train 3",
+                      "merged_by": {
+                        "name": "ana",
+                        "you": false
+                      }
+                    },
                     "offers": [
                       {
                         "action": "open",
@@ -621,6 +635,7 @@
                     "slot": null,
                     "work": null,
                     "key": null,
+                    "board": null,
                     "offers": []
                   }
                 ]
@@ -805,6 +820,7 @@
                     "run": null,
                     "routine": null,
                     "key": null,
+                    "board": null,
                     "news": null,
                     "work": {
                       "title": "Count the retries",
@@ -855,6 +871,7 @@
                     "run": null,
                     "routine": null,
                     "key": null,
+                    "board": null,
                     "news": null,
                     "work": {
                       "title": "Retry a failed webhook",
@@ -984,6 +1001,7 @@
                     "slot": null,
                     "work": null,
                     "key": null,
+                    "board": null,
                     "run": null,
                     "offers": []
                   }
@@ -1044,6 +1062,7 @@
                       "pressed": 212,
                       "only": null
                     },
+                    "board": null,
                     "offers": []
                   }
                 ]
@@ -1082,6 +1101,7 @@
                       "pressed": null,
                       "only": "the diff"
                     },
+                    "board": null,
                     "offers": []
                   }
                 ]
@@ -1178,6 +1198,7 @@
                     "slot": null,
                     "work": null,
                     "key": null,
+                    "board": null,
                     "offers": []
                   }
                 ]
@@ -1218,6 +1239,7 @@
                     "slot": null,
                     "work": null,
                     "key": null,
+                    "board": null,
                     "offers": []
                   }
                 ]
@@ -1275,6 +1297,7 @@
                     "resources": null,
                     "slot": null,
                     "key": null,
+                    "board": null,
                     "offers": []
                   }
                 ]
@@ -1319,6 +1342,7 @@
                     "slot": null,
                     "work": null,
                     "key": null,
+                    "board": null,
                     "offers": []
                   },
                   {
@@ -1341,6 +1365,7 @@
                     "slot": null,
                     "work": null,
                     "key": null,
+                    "board": null,
                     "offers": []
                   }
                 ]
@@ -1569,6 +1594,7 @@
                       "file": null
                     },
                     "key": null,
+                    "board": null,
                     "news": null,
                     "resources": null,
                     "slot": null,
@@ -1598,6 +1624,7 @@
                       "file": null
                     },
                     "key": null,
+                    "board": null,
                     "news": null,
                     "resources": null,
                     "slot": null,
@@ -1633,6 +1660,7 @@
                       "file": "browser.json"
                     },
                     "key": null,
+                    "board": null,
                     "news": null,
                     "resources": null,
                     "slot": null,
@@ -1668,6 +1696,7 @@
                       "file": "keys.json"
                     },
                     "key": null,
+                    "board": null,
                     "news": null,
                     "resources": null,
                     "slot": null,
@@ -1711,6 +1740,7 @@
                     "run": null,
                     "routine": null,
                     "key": null,
+                    "board": null,
                     "news": null,
                     "option": null,
                     "resources": null,
@@ -1744,6 +1774,7 @@
                     "run": null,
                     "routine": null,
                     "key": null,
+                    "board": null,
                     "news": null,
                     "option": null,
                     "resources": {

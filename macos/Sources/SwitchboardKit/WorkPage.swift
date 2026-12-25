@@ -80,12 +80,14 @@ public struct WorkPage: Equatable {
     public let name: String
     public let title: String
     /// Under the title, `**` around what stands out.
-    public let line: String
+    public internal(set) var line: String
     /// Its lines added and removed.
-    public let lines: (added: Int, removed: Int)?
-    public let chips: [Chip]
-    public let why: String
-    public let cards: [Card]
+    public internal(set) var lines: (added: Int, removed: Int)?
+    public internal(set) var chips: [Chip]
+    public internal(set) var why: String
+    /// Its description, where that is no card of its own.
+    public internal(set) var text: String?
+    public internal(set) var cards: [Card]
     /// Under the cards, what isn't shown of them.
     public let left: String?
     /// Under the conversation, and beside it.
@@ -98,7 +100,7 @@ public struct WorkPage: Equatable {
 
     public static func == (a: WorkPage, b: WorkPage) -> Bool {
         a.name == b.name && a.title == b.title && a.line == b.line && a.chips == b.chips
-            && a.why == b.why && a.cards == b.cards && a.left == b.left && a.under == b.under
+            && a.why == b.why && a.text == b.text && a.cards == b.cards && a.left == b.left && a.under == b.under
             && a.facts == b.facts && a.url == b.url && a.read == b.read && a.new == b.new
             && a.lines?.added == b.lines?.added && a.lines?.removed == b.lines?.removed
     }
@@ -140,13 +142,16 @@ public struct WorkPage: Equatable {
 
     /// What stands where the conversation would, with none of it read yet.
     public var missing: String? {
-        if !cards.isEmpty { return nil }
+        if text != nil || !cards.isEmpty { return nil }
         return read.reading ? "Reading…" : read.failed ?? "No description"
     }
 
     /// The title's place, and a block's of a text.
     public static let top = "top"
     public static func block(_ text: String, _ at: Int) -> String { "\(text)#\(at)" }
+
+    /// The description's place.
+    public static let description = "description"
 
     static func ago(_ at: Core.Millis?, _ now: Date) -> String {
         guard let at else { return "" }
@@ -206,7 +211,7 @@ extension WorkPage {
         guard by != nil || !text.isEmpty else { return [] }
         return [
             Card(
-                id: "description", name: by.map(person) ?? "Description",
+                id: description, name: by.map(person) ?? "Description",
                 said: by == nil ? "" : after("opened this", ago(at, now)), isAuthor: by != nil,
                 isBot: by?.isBot == true,
                 code: nil, text: text.isEmpty ? "*No description*" : text, earlier: 0, replies: [], url: url)

@@ -490,6 +490,7 @@ pub fn pr_json(pr: &Pr) -> Value {
         } } }] },
         "reviewRequests": { "nodes": requested },
         "latestReviews": { "nodes": latest },
+        "latestOpinionatedReviews": { "nodes": latest },
         "reviewThreads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": threads },
         "files": { "nodes": [
             { "path": "src/index.ts", "additions": pr.additions / 2, "deletions": pr.deletions / 2 },

@@ -32,6 +32,7 @@ use crate::repos::Way;
 use crate::settings::{self, Setting};
 use crate::sidebar::history::Sidebar;
 use crate::sidebar::serve::Notices;
+use crate::sources::prboard;
 use crate::tabs::prs::TabPr;
 use crate::tickets::{self, Ticket};
 use crate::usage::resources::told as resources;
@@ -49,7 +50,6 @@ const SETTINGS_LINE: &str = "settings.json keeps only what differs from the defa
 struct Titled<'a> {
     title: String,
     heading: Option<String>,
-    stands: Option<PrStands>,
     items: Vec<&'a Item>,
 }
 
@@ -76,7 +76,7 @@ fn state_of(view: mission_views::ViewId, item: &Item) -> is::ItemState {
     }
 }
 
-/// Where one of your PRs stands, in the order they are listed.
+/// What one of your PRs waits on.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PrStands {
     NeedsYou,
@@ -86,17 +86,6 @@ enum PrStands {
 }
 
 impl PrStands {
-    const ALL: [PrStands; 4] = [Self::NeedsYou, Self::Waiting, Self::Landing, Self::Merged];
-
-    fn title(self) -> &'static str {
-        match self {
-            Self::NeedsYou => "Needs you",
-            Self::Waiting => "Waiting for review",
-            Self::Landing => "Landing",
-            Self::Merged => "Merged this week",
-        }
-    }
-
     fn state(self) -> is::ItemState {
         match self {
             Self::NeedsYou => is::ItemState::NeedsYou,
@@ -113,7 +102,7 @@ impl PrStands {
         let (review, checks) = (&item.data["review"], &item.data["checks"]);
         if is_in("Merged") {
             Self::Merged
-        } else if is_in(crate::sources::prboard::LANDING) {
+        } else if is_in(prboard::LANDING) {
             Self::Landing
         } else if is_in("Draft") || review == "CHANGES_REQUESTED" || checks == "failure" {
             Self::NeedsYou
@@ -125,32 +114,51 @@ impl PrStands {
     }
 }
 
-/// The PR board's items by what each waits on, rather than in its columns.
-fn pr_groups(view: &View) -> Vec<(PrStands, Vec<&Item>)> {
-    let grouped = PrStands::ALL.into_iter().map(|stands| {
-        let items = view.data.items.iter();
-        (
-            stands,
-            items.filter(|i| PrStands::of(i) == stands).collect(),
-        )
-    });
-    grouped
-        .filter(|(_, items): &(_, Vec<&Item>)| !items.is_empty())
-        .collect()
-}
-
 /// The PR board's line: how many are open, and how many of them need you.
-fn pr_line(groups: &[(PrStands, Vec<&Item>)]) -> String {
-    let count = |is_counted: &dyn Fn(PrStands) -> bool| -> usize {
-        let counted = groups.iter().filter(|(stands, _)| is_counted(*stands));
-        counted.map(|(_, items)| items.len()).sum()
-    };
-    let open = count(&|stands| stands != PrStands::Merged);
-    match count(&|stands| stands == PrStands::NeedsYou) {
+fn pr_line(view: &View) -> String {
+    let stands = view.data.items.iter().map(PrStands::of);
+    let (mut open, mut yours) = (0, 0);
+    for stands in stands {
+        open += usize::from(stands != PrStands::Merged);
+        yours += usize::from(stands == PrStands::NeedsYou);
+    }
+    match yours {
         0 => format!("{open} open"),
         1 => format!("{open} open · 1 needs you"),
         n => format!("{open} open · {n} need you"),
     }
+}
+
+/// Where a PR stands on the board, as its card says it.
+fn board_pr_of(item: &Item) -> Option<is::BoardPr> {
+    let column = match item.group.as_deref()? {
+        "Draft" => is::PrColumn::Draft,
+        "In review" => is::PrColumn::InReview,
+        "Changes asked" => is::PrColumn::ChangesAsked,
+        "Approved" => is::PrColumn::Approved,
+        prboard::LANDING => is::PrColumn::Landing,
+        "Merged" => is::PrColumn::Merged,
+        _ => return None,
+    };
+    let data = &item.data;
+    let text = |k: &str| data[k].as_str().filter(|t| !t.is_empty());
+    let names = |k: &str| -> Vec<String> {
+        let names = data[k].as_array().into_iter().flatten();
+        names
+            .filter_map(|n| n.as_str().map(str::to_string))
+            .collect()
+    };
+    Some(is::BoardPr {
+        column,
+        asked: names("asked"),
+        approved_by: names("approvedBy"),
+        landing: text("place").map(str::to_string),
+        // The board lists only your own.
+        merged_by: text("mergedBy").map(|name| is::MergedBy {
+            name: name.to_string(),
+            you: text("author") == Some(name),
+        }),
+    })
 }
 
 pub(super) fn pr_about(item: &Item) -> Option<wire::PrId> {
@@ -281,11 +289,11 @@ fn standing_of(view: &View) -> is::Standing {
     empty.map_or(is::Standing::Loaded, |words| is::Standing::Empty { words })
 }
 
-/// When the CI view was last read. No other view shows it, and each look
-/// would send one that says it again; a look that failed says when it failed,
-/// not how old what the view kept is.
+/// When the CI or the PRs view was last read. No other view shows it, and each
+/// look would send one that says it again; a look that failed says when it
+/// failed, not how old what the view kept is.
 fn read_at(view: &View, standing: &is::Standing, audience: Audience) -> Option<i64> {
-    let is_said = view.key() == crate::sources::CI
+    let is_said = [crate::sources::CI, crate::sources::PRS].contains(&view.key().as_str())
         && *standing == is::Standing::Loaded
         && audience == Audience::Full;
     view.data.at.filter(|_| is_said)
@@ -447,7 +455,6 @@ fn settings_groups(view: &View) -> Vec<Titled<'_>> {
             out.push(Titled {
                 title: named.map_or(group.title.as_str(), |(_, name)| name).into(),
                 heading: settings::group_of(&group.title, &names).map(str::to_string),
-                stands: None,
                 items: group.items,
             });
             continue;
@@ -459,7 +466,6 @@ fn settings_groups(view: &View) -> Vec<Titled<'_>> {
                 None => out.push(Titled {
                     title: file,
                     heading: Some(YOUR_FILES.into()),
-                    stands: None,
                     items: vec![item],
                 }),
             }
@@ -499,8 +505,8 @@ fn parts_of(is_split: bool, items: Vec<&Item>) -> Vec<(Option<String>, &Item)> {
 }
 
 /// A view with what can be done to it and to each of its items, given each
-/// by its place among them. The PRs are listed by what each waits on, but on
-/// the phone, whose list has mission control's own columns.
+/// by its place among them. A PR's state is what it waits on, but on the
+/// phone.
 pub(crate) fn view_of(
     audience: Audience,
     view: &View,
@@ -520,25 +526,18 @@ pub(crate) fn view_of(
         _ if is_usage && !view.loaded => "Loading…".into(),
         _ => routines_line(view).unwrap_or_else(|| views::line(view)),
     };
-    let mut needing = Server::needing_you(view);
+    let is_pr_board = view.id == PRS && audience == Audience::Full;
+    if is_pr_board && !view.data.items.is_empty() {
+        line = pr_line(view);
+    }
+    let needing = if is_pr_board {
+        let is_yours = |i: &&Item| PrStands::of(i) == PrStands::NeedsYou;
+        view.data.items.iter().filter(is_yours).collect()
+    } else {
+        Server::needing_you(view)
+    };
     let groups: Vec<Titled> = if is_usage {
         Vec::new()
-    } else if view.id == PRS && audience == Audience::Full {
-        let groups = pr_groups(view);
-        if !groups.is_empty() {
-            line = pr_line(&groups);
-        }
-        let yours = groups.iter().filter(|(s, _)| *s == PrStands::NeedsYou);
-        needing = yours.flat_map(|(_, items)| items.clone()).collect();
-        let titled = groups.into_iter();
-        titled
-            .map(|(stands, items)| Titled {
-                title: stands.title().into(),
-                heading: None,
-                stands: Some(stands),
-                items,
-            })
-            .collect()
     } else if view.id == settings_view::ID && audience == Audience::Full {
         line = SETTINGS_LINE.into();
         settings_groups(view)
@@ -564,7 +563,6 @@ pub(crate) fn view_of(
             .map(|g| Titled {
                 title: g.title,
                 heading: None,
-                stands: None,
                 items: g.items,
             })
             .collect()
@@ -574,13 +572,13 @@ pub(crate) fn view_of(
             .map(|g| Titled {
                 title: g.title,
                 heading: None,
-                stands: None,
                 items: g.items,
             })
             .collect()
     };
-    let state_in = |stands: Option<PrStands>, item: &Item| {
-        stands.map_or_else(|| state_of(view.id, item), PrStands::state)
+    let state_in = |item: &Item| match is_pr_board {
+        true => PrStands::of(item).state(),
+        false => state_of(view.id, item),
     };
     let limits_near = match &holds {
         Some(is::ViewHolds::Usage(usage)) => {
@@ -597,7 +595,6 @@ pub(crate) fn view_of(
         .filter(|_| is_notifications)
         .or(needing.first())
         .copied();
-    let stands = groups.first().and_then(|g| g.stands);
     let listed_first = groups.first().and_then(|g| g.items.first().copied());
     let first = first.or(listed_first.filter(|_| !is_notifications));
     let mut places = 0..;
@@ -610,7 +607,7 @@ pub(crate) fn view_of(
         needs_you: u32::try_from(needs_you).unwrap_or(u32::MAX),
         state: match first {
             _ if is_usage && needs_you > 0 => is::ItemState::NeedsYou,
-            Some(item) if !is_usage => state_in(stands, item),
+            Some(item) if !is_usage => state_in(item),
             _ => is::ItemState::Idle,
         },
         groups: groups
@@ -625,7 +622,7 @@ pub(crate) fn view_of(
                         title: item.title.clone(),
                         detail: item.detail.clone(),
                         time: item.time,
-                        state: state_in(group.stands, item),
+                        state: state_in(item),
                         tab: tab_about(item),
                         pr: pr_about(item),
                         ticket: ticket_about(item).or_else(|| {
@@ -644,6 +641,7 @@ pub(crate) fn view_of(
                         slot: is_resources.then(|| resources::slot(item)).flatten(),
                         work: is_autopilot.then(|| work_about(audience, item)).flatten(),
                         key: None,
+                        board: board_pr_of(item).filter(|_| view.id == PRS),
                         offers: places
                             .next()
                             .map_or_else(Vec::new, |at| item_offers(at, item)),
@@ -951,8 +949,8 @@ mod tests {
     }
 
     #[test]
-    fn each_pr_is_listed_by_what_it_waits_on() {
-        let items = vec![
+    fn each_pr_is_in_its_column_with_what_it_waits_on() {
+        let mut items = vec![
             board_pr(1, "Draft", "", "success"),
             board_pr(2, "In review", "REVIEW_REQUIRED", "failure"),
             board_pr(3, "Approved", "APPROVED", "success"),
@@ -962,6 +960,11 @@ mod tests {
             board_pr(7, "In review", "REVIEW_REQUIRED", "pending"),
             board_pr(8, "Changes asked", "CHANGES_REQUESTED", "success"),
         ];
+        items[1].data["asked"] = serde_json::json!(["ben"]);
+        items[2].data["approvedBy"] = serde_json::json!(["ana", "sam"]);
+        items[4].data["place"] = "train 1a2b".into();
+        items[5].data["author"] = "alex".into();
+        items[5].data["mergedBy"] = "alex".into();
         let view = View {
             id: PRS,
             title: "PRs".into(),
@@ -971,26 +974,40 @@ mod tests {
             },
             loaded: true,
         };
-        let groups = pr_groups(&view);
-        let listed: Vec<(&str, Vec<&str>)> = groups
-            .iter()
-            .map(|(s, items)| (s.title(), items.iter().map(|i| i.id.as_str()).collect()))
-            .collect();
+        let sent = |audience| view_of(audience, &view, None, Vec::new(), &|_, _| Vec::new());
+        let full = sent(Audience::Full);
+        let titles: Vec<_> = full.groups.iter().map(|g| g.title.as_str()).collect();
+        assert_eq!(titles, prboard::COLUMNS);
+        assert_eq!(
+            (full.line.as_str(), full.needs_you),
+            ("7 open · 4 need you", 4)
+        );
+        assert_eq!(full.state, is::ItemState::NeedsYou);
+        let items: Vec<_> = full.groups.into_iter().flat_map(|g| g.items).collect();
+        let find = |id: &str| items.iter().find(|i| i.id.0 == id).unwrap();
+        let states = ["pr-1", "pr-2", "pr-3", "pr-6", "pr-7"].map(|id| find(id).state);
         let expected = [
-            ("Needs you", vec!["pr-1", "pr-2", "pr-4", "pr-8"]),
-            ("Waiting for review", vec!["pr-7"]),
-            ("Landing", vec!["pr-3", "pr-5"]),
-            ("Merged this week", vec!["pr-6"]),
+            is::ItemState::NeedsYou,
+            is::ItemState::NeedsYou,
+            is::ItemState::Landing,
+            is::ItemState::Passed,
+            is::ItemState::Working,
         ];
-        assert_eq!(listed, expected);
-        assert_eq!(pr_line(&groups), "7 open · 4 need you");
-        // The phone's keeps mission control's columns.
-        let phones = view_of(Audience::Phone, &view, None, Vec::new(), &|_, _| Vec::new());
+        assert_eq!(states, expected);
+        let board = |id: &str| find(id).board.clone().unwrap();
+        assert_eq!(board("pr-2").column, is::PrColumn::InReview);
+        assert_eq!(board("pr-2").asked, ["ben"]);
+        assert_eq!(board("pr-3").approved_by, ["ana", "sam"]);
+        assert_eq!(board("pr-5").landing.as_deref(), Some("train 1a2b"));
+        assert!(board("pr-6").merged_by.unwrap().you);
+        let phones = sent(Audience::Phone);
         assert_eq!(phones.groups[0].title, "Draft");
+        let drafts = phones.groups[0].items[0].board.as_ref();
+        assert_eq!(drafts.map(|b| b.column), Some(is::PrColumn::Draft));
     }
 
     #[test]
-    fn only_a_ci_view_whose_last_look_answered_says_when_it_was_read() {
+    fn only_a_ci_or_prs_view_whose_last_look_answered_says_when_it_was_read() {
         let view = |id, error: Option<&str>| View {
             id,
             title: String::new(),
@@ -1008,6 +1025,10 @@ mod tests {
         let ci = view(ViewId::new(crate::sources::CI), None);
         assert_eq!(read(Audience::Full, &ci), Some(1_790_000_000_000));
         assert_eq!(read(Audience::Phone, &ci), None);
+        assert_eq!(
+            read(Audience::Full, &view(PRS, None)),
+            Some(1_790_000_000_000)
+        );
         assert_eq!(read(Audience::Full, &view(TICKETS, None)), None);
         let failed = view(
             ViewId::new(crate::sources::CI),

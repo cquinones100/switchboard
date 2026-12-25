@@ -150,9 +150,7 @@ final class MissionControlTests: XCTestCase {
         press("esc", in: &control)
         XCTAssertNil(control.filter)
         XCTAssertEqual(press("esc", in: &control), .close)
-        control.show("prs")
-        press("/", in: &control)
-        XCTAssertNil(control.filter)
+        XCTAssertFalse(control.canFilter("tickets"), "as in a terminal")
         control.show("tabs")
         press("/", "PR 41", in: &control)
         XCTAssertEqual(control.sections(of: "tabs").flatMap(\.rows).map(\.title), ["note ids"])
@@ -191,9 +189,9 @@ final class MissionControlTests: XCTestCase {
         let edges = [left: -5, right: 5]
         XCTAssertEqual(control.press(right, edges: edges), .send(right), "nothing beside the tabs")
         control.show("prs")
-        let list = control.widths.list("prs")
+        let beside = control.widths.beside("prs")
         XCTAssertNil(control.press(right, edges: edges))
-        XCTAssertEqual(control.widths.list("prs"), list + 35)
+        XCTAssertEqual(control.widths.beside("prs"), beside - 35, "the board takes what its PR gives")
         press("C-w", "h", in: &control)
         let views = control.widths.views
         XCTAssertNil(control.press(left, edges: edges))

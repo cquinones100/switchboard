@@ -1,33 +1,33 @@
 import Foundation
 
-/// Mission control as the app draws it (boards 249, 250, 254, 256, 258, 263, 265, 266 and 268), from the core
+/// Mission control as the app draws it (boards 249, 250, 254, 256, 258, 263, 265, 266, 268 and 270), from the core
 /// protocol's views and tabs: what is listed, what is chosen in each view and
 /// what has the keys, and what each key of the guide's table does to them.
 /// What a key asks of the rest of the app comes back as an `Effect`.
 public struct MissionControl: Equatable {
     /// The view the app makes itself, of the tabs.
     public static let tabs: Core.ViewId = "tabs"
+    public static let prs: Core.ViewId = "prs"
     public static let settings: Core.ViewId = "settings"
     static let notifications: Core.ViewId = "notifications"
     public static let autopilot: Core.ViewId = "autopilot"
     public static let landing: Core.ViewId = "landing"
     public static let reminders: Core.ViewId = "reminders"
-    /// The boards whose items no filter hides; the CI view and the Inbox have
-    /// rows of their own.
-    private static let boards: Set<Core.ViewId> = ["prs", "tickets"]
+    private static let tickets: Core.ViewId = "tickets"
     /// Those whose list takes the room its pane beside leaves.
-    private static let tables: Set<Core.ViewId> = [autopilot, routines, usage, resources, keys]
-    /// The views whose chosen PR or ticket is read beside them.
-    private static let readBeside = boards.union([landing])
+    private static let tables: Set<Core.ViewId> = [autopilot, routines, usage, resources, keys, prs]
+    /// The views whose chosen PR or ticket is read beside them; the CI view
+    /// and the Inbox have rows of their own.
+    private static let readBeside: Set<Core.ViewId> = [prs, tickets, landing]
 
     /// The lists that start wider than the others, in points.
     private static let lists: [Core.ViewId: Double] = [ci: 432, landing: 570, reminders: 560]
     /// The same of the panes beside a table.
-    private static let besides: [Core.ViewId: Double] = [resources: 300, usage: 336, keys: 240]
+    private static let besides: [Core.ViewId: Double] = [resources: 300, usage: 336, keys: 240, prs: 340]
 
     /// The views a terminal draws as columns, whose sections `h` and `l` go
     /// between as they do there.
-    private static let columned: Set<Core.ViewId> = [tabs, "prs", "tickets", "autopilot", keys]
+    private static let columned: Set<Core.ViewId> = [tabs, prs, tickets, "autopilot", keys]
 
     /// What has the keys; Tab goes round them in this order.
     public enum Focus: Int, CaseIterable {
@@ -140,6 +140,8 @@ public struct MissionControl: Equatable {
         var item: Core.ItemId { ci?.item ?? resource?.item ?? id }
         /// What it is in the Keys view.
         public var key: KeyRow?
+        /// Where it stands on the PRs view's board.
+        var board: Core.BoardPr?
     }
 
     /// The rows under one sub-heading, or under none.
@@ -314,7 +316,7 @@ public struct MissionControl: Equatable {
 
     /// The line under a view's title.
     public func line(of view: Core.ViewId) -> String {
-        if view == Self.ci, let shown = parts.views[view] {
+        if view == Self.ci || view == Self.prs, let shown = parts.views[view] {
             let read = shown.readAt.map { "read \(WorkPage.ago($0, .now))" }
             return [shown.line, read ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         }
@@ -346,7 +348,8 @@ public struct MissionControl: Equatable {
         [Self.tabs, Self.autopilot].contains(view) && several == nil
     }
     public var isAlone: Bool { several == nil }
-    public func canFilter(_ view: Core.ViewId) -> Bool { !Self.boards.contains(view) }
+    /// Not the tickets, as in a terminal.
+    public func canFilter(_ view: Core.ViewId) -> Bool { view != Self.tickets }
     public func isReadBeside(_ view: Core.ViewId) -> Bool { Self.readBeside.contains(view) }
 
     /// A view's rows under their headings, those the filter finds in the one
@@ -366,14 +369,7 @@ public struct MissionControl: Equatable {
         parts.groups.compactMap { group in
             let rows = parts.tabs(in: group.key).map(row(of:))
             if rows.isEmpty { return nil }
-            let state: Core.ItemState =
-                switch group.key {
-                case Core.Parts.needs: .needsYou
-                case "landing", "queue": .landing
-                case "failing": .failed
-                default: .idle
-                }
-            return Section(title: group.name, state: state, rows: rows)
+            return Section(title: group.name, state: Core.Parts.state(of: group.key), rows: rows)
         }
     }
 
@@ -411,16 +407,29 @@ public struct MissionControl: Equatable {
     private func grouped(_ view: Core.ViewId) -> [Section] {
         (parts.views[view]?.groups ?? []).filter { !$0.items.isEmpty }.map { group in
             Section(
-                title: group.title, state: group.items[0].state,
+                title: group.title, state: group.items[0].board?.column.state ?? group.items[0].state,
                 rows: group.items.map { item in
                     item.work.map { row(of: item, $0, in: group.title) } ?? row(of: item, in: view)
                 }, heading: group.heading)
         }
     }
 
+    /// What the card of a PR says beyond its item's words.
+    private func wordsOnCard(_ item: Core.Item) -> [String] {
+        guard let board = item.board, let pr = item.pr else { return [] }
+        if board.column == .merged {
+            return [pr.numbered] + (board.mergedBy.map { [$0.name, $0.you ? "you" : ""] } ?? [])
+        }
+        let tab = parts.tab(on: pr)
+        let group = tab.flatMap { tab in parts.groups.first { $0.key == tab.group } }
+        let words = [pr.numbered, board.landing, tab?.key, tab?.name, group?.name].compactMap { $0 }
+        return words + board.asked + board.approvedBy
+    }
+
     private func row(of item: Core.Item, in view: Core.ViewId) -> Row {
-        let pr = view == "prs" ? item.pr.flatMap { parts.prs[$0] } : nil
-        let words = [item.title, item.detail, item.searchText].joined(separator: " ").lowercased()
+        let pr = view == Self.prs ? item.pr.flatMap { parts.prs[$0] } : nil
+        let words = ([item.title, item.detail, item.searchText] + wordsOnCard(item))
+            .joined(separator: " ").lowercased()
         let whole = item.pr.map(Core.Wanted.pr) ?? item.ticket.map(Core.Wanted.ticket)
         let own = Core.Target.item(view: view, item: item.id)
         // A routine's item holds all that is read beside it.
@@ -434,7 +443,7 @@ public struct MissionControl: Equatable {
             state: item.state, number: nil, target: own,
             beside: beside.map(Beside.whole), part: item.part,
             isDimmed: item.notice.map { $0.sidebar != .shown } ?? false, time: item.time,
-            routine: item.routine, option: item.option, words: words)
+            routine: item.routine, option: item.option, words: words, board: item.board)
     }
 
     /// An item of autopilot's: beside it its issue's page, its plan note, or
@@ -963,6 +972,7 @@ public struct MissionControl: Equatable {
 
     private mutating func sideways(_ by: Int) {
         if showsMonth, focus != .views { return moveDay(.day, by) }
+        if focus == .list, moveAlongMerged(by) { return }
         if front == Self.settings, focus == .list || focus == .categories { return stepCategory(by) }
         if focus == .list, front == Self.resources { return openChosenTab(by > 0) }
         if focus == .list, takesPlace() { return }
@@ -970,6 +980,17 @@ public struct MissionControl: Equatable {
             let at = column(by: 0)?.rows.firstIndex(where: { $0.id == now.id }), let next = column(by: by)
         else { return }
         choose(next.rows[front == Self.keys ? 0 : min(at, next.rows.count - 1)].id, in: front)
+    }
+
+    /// The PRs merged this week stand in a row, which `h` and `l` go along,
+    /// `h` from its first to the columns.
+    private mutating func moveAlongMerged(_ by: Int) -> Bool {
+        guard front == Self.prs, isAlone, let now = chosen(in: front), now.board?.column == .merged,
+            let rows = column(by: 0)?.rows, let at = rows.firstIndex(where: { $0.id == now.id }),
+            rows.indices.contains(at + by)
+        else { return false }
+        choose(rows[at + by].id, in: front)
+        return true
     }
 
     private mutating func end(_ way: Int) {
@@ -1050,7 +1071,10 @@ public struct MissionControl: Equatable {
     }
 
     /// Whether the view in front stacks more than one section in its list.
-    private var canSkipSections: Bool { !isBoard(front) && sections(of: front).count > 1 }
+    public var canSkipSections: Bool {
+        let isInColumns = isBoard(front) || (front == Self.prs && isAlone)
+        return !isInColumns && sections(of: front).count > 1
+    }
 
     private mutating func goToView(_ by: Int, isRound: Bool = true, inHeading: Bool = true) {
         let its = headings.first { $0.views.contains { $0.id == front } }?.views ?? []

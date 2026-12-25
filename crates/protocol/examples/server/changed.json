@@ -450,6 +450,20 @@
                 "slot": null,
                 "work": null,
                 "key": null,
+                "board": {
+                  "column": "changes_asked",
+                  "asked": [
+                    "sam"
+                  ],
+                  "approved_by": [
+                    "ben"
+                  ],
+                  "landing": "train 3",
+                  "merged_by": {
+                    "name": "ana",
+                    "you": false
+                  }
+                },
                 "offers": [
                   {
                     "action": "open",

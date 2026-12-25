@@ -558,8 +558,8 @@ pub struct View {
     /// What can be done to the view.
     pub offers: Vec<Offer>,
     pub standing: Standing,
-    /// When what it lists was last looked up, for the CI view while its last
-    /// look answered.
+    /// When what it lists was last looked up, for the CI and the PRs view
+    /// while its last look answered. The phone isn't sent it.
     pub read_at: Option<Millis>,
     /// What a view that is more than its items holds.
     pub holds: Option<ViewHolds>,
@@ -635,6 +635,8 @@ pub struct Item {
     pub work: Option<Work>,
     /// The key it is, in the Keys view.
     pub key: Option<BoundKey>,
+    /// Where one of the PRs view's stands on its board.
+    pub board: Option<BoardPr>,
     /// What can be done to it. None for one past the first of a long list
     /// (the notifications), whose offers are asked for (`Wanted::Offers`).
     pub offers: Vec<Offer>,
@@ -673,6 +675,38 @@ pub enum KeySection {
     Apps,
     /// Commands with no key, which the palette runs.
     Palette,
+}
+
+/// One of your PRs on the PRs view's board.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoardPr {
+    pub column: PrColumn,
+    /// Those asked to review it who are still to.
+    pub asked: Vec<String>,
+    pub approved_by: Vec<String>,
+    /// Where it is in its merge queue, in words, while it is in one ("train
+    /// 1a2b", "GitHub's, 3rd").
+    pub landing: Option<String>,
+    pub merged_by: Option<MergedBy>,
+}
+
+/// The PRs view's columns, in order; `Merged` holds those of this week.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrColumn {
+    Draft,
+    InReview,
+    ChangesAsked,
+    Approved,
+    Landing,
+    Merged,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergedBy {
+    pub name: String,
+    /// Whether that is you.
+    pub you: bool,
 }
 
 /// What someone did on a ticket that you haven't read of yet.
