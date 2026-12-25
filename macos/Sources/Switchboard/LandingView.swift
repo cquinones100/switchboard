@@ -152,7 +152,7 @@ struct LandingPane: View {
             if whole.checks.isEmpty {
                 Text(read.reading ? "Reading them…" : read.failed ?? "It has none.").foregroundStyle(.secondary)
             } else if let failed = read.failed {
-                Text("Couldn't be read again: \(failed)").foregroundStyle(.secondary)
+                Text(failed).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true).padding(.top, 6)
             }
         case .refused(let why):
