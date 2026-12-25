@@ -420,14 +420,20 @@ public struct MissionControl: Equatable {
         }
     }
 
+    /// Whether Reopen lists its merged worktrees, unfolded or searched.
+    public var listsMerged: Bool {
+        let isSearched = front == Self.reopen && filter?.text.contains { !$0.isWhitespace } == true
+        return showsMerged || isSearched
+    }
+
     /// Reopen's rows of the kinds shown, the merged worktrees with them once
     /// they are, or while a filter may find one.
     private var reopenSections: [Section] {
-        let isSearched = front == Self.reopen && filter?.text.isEmpty == false
+        let hasMerged = listsMerged
         return grouped(Self.reopen).compactMap { section in
             let rows = section.rows.filter { row in
                 guard let kind = row.reopens?.kind else { return true }
-                let isFolded = kind == .mergedWorktree && !showsMerged && !isSearched
+                let isFolded = kind == .mergedWorktree && !hasMerged
                 return !isFolded && reopenKind?.has(kind) != false
             }
             return rows.isEmpty ? nil : Section(title: section.title, state: section.state, rows: rows)
@@ -690,7 +696,12 @@ public struct MissionControl: Equatable {
         // that was chosen, and the item it was left on may have another id
         // since.
         let chosen = chosen(in: front)?.item
-        if let item = wanted.item, item != chosen, places[front]?.id != item { choose(item, in: front) }
+        // One gone since, a session resumed say, leaves its place as it was.
+        if let item = wanted.item, item != chosen,
+            sections(of: front).contains(where: { $0.rows.contains { $0.id == item } })
+        {
+            choose(item, in: front)
+        }
         leavesMissing()
         settle()
     }
@@ -808,7 +819,10 @@ public struct MissionControl: Equatable {
         settle()
     }
 
-    public mutating func foldMerged() { showsMerged.toggle() }
+    public mutating func foldMerged() { showsMerged = !listsMerged }
+
+    /// Mission control opened again: what Reopen lists is as it first was.
+    public mutating func startOver() { (reopenKind, showsMerged) = (nil, false) }
 
     public mutating func startFilter() {
         guard canFilter(front) else { return }

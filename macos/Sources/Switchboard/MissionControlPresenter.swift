@@ -157,6 +157,7 @@ final class MissionControlPresenter {
     }
 
     private func show(_ viewing: Viewing) {
+        let isOpening = !isOpen
         isOpen = true
         closePanels()
         if pageWatch == nil {
@@ -168,6 +169,7 @@ final class MissionControlPresenter {
         waiting = nil
         change { control in
             if let parts { control.hold(parts) }
+            if isOpening { control.startOver() }
             control.open(viewing)
         }
         workspace.cover(with: content)
@@ -567,7 +569,7 @@ final class MissionControlPresenter {
             targets += tab.panes.map(Core.Target.pane)
         }
         if row.reopens?.kind == .mergedWorktrees {
-            first = [OptionsMenu.Option(control.showsMerged ? "Hide them" : "Show them", .foldMerged)]
+            first = [OptionsMenu.Option(control.listsMerged ? "Hide them" : "Show them", .foldMerged)]
         }
         open(OptionsMenu(row.title), at: place, first, on: targets.filter { $0 != .nothing }) { option in
             if case .action(let offer, _) = option.does, row.ci?.has(offer) == false { return false }

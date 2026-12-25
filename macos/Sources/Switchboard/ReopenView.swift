@@ -28,7 +28,7 @@ struct ReopenView: View {
                 if let row = listing.chosen, let reopens = row.reopens {
                     Divider()
                     BroughtBack(
-                        row: row, reopens: reopens, showsMerged: control.showsMerged, screen: screen, act: act)
+                        row: row, reopens: reopens, showsMerged: control.listsMerged, screen: screen, act: act)
                 }
             }
         }
@@ -54,6 +54,7 @@ private struct ShelfList: View {
                     in: RoundedRectangle(cornerRadius: 8))
                 .contentShape(Rectangle()).lit()
                 .onTapGesture { act(.section(shelf.title)) }.pointed(when: !shelf.rows.isEmpty)
+                .opacity(shelf.rows.isEmpty ? 0.5 : 1).allowsHitTesting(!shelf.rows.isEmpty)
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(shelf.isChosen ? [.isButton, .isSelected] : .isButton)
             }
