@@ -271,20 +271,29 @@ private struct Changed: View {
     }
 }
 
-/// Someone, by the first letter of their name.
+/// Someone: their photo, or the first letter of their name on a color of
+/// their own.
 struct Face: View {
     let name: String
     let size: Double
+    var photo: CGImage?
 
     private static let colors = [0x8E5BD0, 0xC0567A, 0x3F7FC4, 0x3D8F6A, 0xB0703A]
 
     var body: some View {
-        let hex = Self.colors[name.unicodeScalars.reduce(0) { $0 + Int($1.value) } % Self.colors.count]
-        let part = { (shift: Int) in Double(hex >> shift & 0xFF) / 255 }
-        Text(name.prefix(1).uppercased()).font(.system(size: size / 2, weight: .bold)).foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(Color(.sRGB, red: part(16), green: part(8), blue: part(0)), in: Circle())
-            .accessibilityHidden(true)
+        Group {
+            if let photo {
+                Image(decorative: photo, scale: 1).resizable().scaledToFill()
+            } else {
+                let hex = Self.colors[name.unicodeScalars.reduce(0) { $0 + Int($1.value) } % Self.colors.count]
+                let part = { (shift: Int) in Double(hex >> shift & 0xFF) / 255 }
+                Text(name.prefix(1).uppercased()).font(.system(size: size / 2, weight: .bold))
+                    .foregroundStyle(.white).frame(width: size, height: size)
+                    .background(Color(.sRGB, red: part(16), green: part(8), blue: part(0)))
+            }
+        }
+        .frame(width: size, height: size).clipShape(Circle())
+        .accessibilityHidden(true)
     }
 }
 

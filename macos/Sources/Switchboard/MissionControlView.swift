@@ -25,6 +25,11 @@ struct MissionControlView: View {
         case section(String)
         /// What the chosen row's menu does first.
         case usual
+        /// A section of Slack's, and the view's menu over it.
+        case slackSection(String), sectionMenu(String)
+        case slackReply
+        /// A picture or a video of the chosen thread, to be shown.
+        case play(file: String)
         case viewMenu(Core.ViewId)
         case filter, read
         case scroll(Int)
@@ -78,7 +83,15 @@ struct MissionControlView: View {
                 VStack(spacing: 0) {
                     ViewBar(control: control, line: control.line(of: control.front, now: clock.date), act: act)
                     Divider()
-                    if let several = control.several { cells(several) } else { alone }
+                    if let several = control.several {
+                        cells(several)
+                    } else {
+                        if let note = control.note(of: control.front) {
+                            told(note).padding(.horizontal, 16).padding(.vertical, 6)
+                            Divider()
+                        }
+                        alone
+                    }
                     Divider()
                     foot
                 }
@@ -139,6 +152,10 @@ struct MissionControlView: View {
         } else if control.isTable(view), control.says(view) == nil {
             ReopenView(
                 control: control, listing: listing, screen: listing.chosen.flatMap { model.screen(of: $0.id) },
+                act: act)
+        } else if control.showsSlack {
+            SlackView(
+                control: control, listing: listing, reply: control.reading.flatMap(model.read), pictures: model.pictures,
                 act: act)
         } else {
             GeometryReader { room in
@@ -248,6 +265,7 @@ struct MissionControlView: View {
             .padding(.horizontal, 16).padding(.top, 10)
             // It only gives the view the keys, so the arrow stays.
             .contentShape(Rectangle()).onTapGesture { act(.show(view)) }
+            if let note = control.note(of: view) { told(note).padding(.horizontal, 16).padding(.top, 2) }
             if view == MissionControl.calendar, let day = control.shownDay {
                 DayView(control: control, day: day, listing: control.listing(of: view), act: act)
             } else {
@@ -256,6 +274,11 @@ struct MissionControlView: View {
         }
         .opacity(isFront ? 1 : 0.7)
         .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func told(_ note: String) -> some View {
+        Text(note).font(.system(size: 11)).foregroundStyle(.secondary).textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var foot: some View {
@@ -288,6 +311,8 @@ struct MissionControlView: View {
                 case MissionControl.prs where control.isAlone:
                     ["Column h l", "Card j k", "Scroll the PR J K", "Into the PR ⌃W l"]
                 case MissionControl.calendar where control.calendarDays != nil: ["Event j k", "Day h l"]
+                case MissionControl.slack where control.showsSlack:
+                    ["Move j k", "Section, threads, thread h l"] + (control.slackReply == nil ? [] : ["Reply ⇥"])
                 default: []
                 }
             }

@@ -581,7 +581,8 @@
                         "asks": false,
                         "choices": {}
                       }
-                    ]
+                    ],
+                    "slack": null
                   }
                 ]
               }
@@ -600,7 +601,8 @@
               "type": "loaded"
             },
             "read_at": null,
-            "holds": null
+            "holds": null,
+            "note": null
           },
           {
             "id": "notifications",
@@ -640,7 +642,42 @@
                     "work": null,
                     "reopens": null,
                     "mapped": null,
-                    "offers": []
+                    "offers": [],
+                    "slack": {
+                      "section": {
+                        "id": "channel:c1",
+                        "kind": "channel",
+                        "title": "web-app",
+                        "person": null
+                      },
+                      "place": "#web-app",
+                      "by": {
+                        "name": "Ana",
+                        "photo": "slack-face:U1"
+                      },
+                      "text": "@you can you look at the menu?",
+                      "started": 1789990000000,
+                      "people": [
+                        {
+                          "name": "Ana",
+                          "photo": "slack-face:U1"
+                        },
+                        {
+                          "name": "Ben",
+                          "photo": null
+                        }
+                      ],
+                      "replies": 3,
+                      "new": 2,
+                      "mine": false,
+                      "answered": true,
+                      "reaction": {
+                        "by": "Ben",
+                        "emoji": "👀"
+                      },
+                      "mark_failed": "Slack refused it",
+                      "thread_at": 1790000000000
+                    }
                   }
                 ]
               }
@@ -650,7 +687,8 @@
               "type": "loaded"
             },
             "read_at": null,
-            "holds": null
+            "holds": null,
+            "note": null
           },
           {
             "id": "usage",
@@ -795,7 +833,8 @@
                   "requests": null
                 }
               }
-            }
+            },
+            "note": null
           },
           {
             "id": "calendar",
@@ -908,7 +947,8 @@
                 }
               ],
               "beyond": "The calendar is read two weeks ahead and one back."
-            }
+            },
+            "note": null
           },
           {
             "id": "autopilot",
@@ -967,7 +1007,8 @@
                       "no_plan": null
                     },
                     "reopens": null,
-                    "offers": []
+                    "offers": [],
+                    "slack": null
                   }
                 ]
               },
@@ -1017,7 +1058,8 @@
                       "no_plan": "No plan"
                     },
                     "reopens": null,
-                    "offers": []
+                    "offers": [],
+                    "slack": null
                   }
                 ]
               }
@@ -1054,7 +1096,8 @@
                   }
                 ]
               }
-            }
+            },
+            "note": null
           },
           {
             "id": "routines",
@@ -1126,7 +1169,8 @@
                     "work": null,
                     "reopens": null,
                     "mapped": null,
-                    "offers": []
+                    "offers": [],
+                    "slack": null
                   }
                 ]
               }
@@ -1136,7 +1180,8 @@
               "type": "loaded"
             },
             "read_at": null,
-            "holds": null
+            "holds": null,
+            "note": null
           },
           {
             "id": "keys",
@@ -1188,7 +1233,8 @@
                     "slot": null,
                     "work": null,
                     "reopens": null,
-                    "offers": []
+                    "offers": [],
+                    "slack": null
                   }
                 ]
               },
@@ -1229,7 +1275,8 @@
                     "slot": null,
                     "work": null,
                     "reopens": null,
-                    "offers": []
+                    "offers": [],
+                    "slack": null
                   }
                 ]
               }
@@ -1244,7 +1291,8 @@
               "week": {
                 "J": 212
               }
-            }
+            },
+            "note": null
           },
           {
             "id": "tickets",
@@ -1259,7 +1307,8 @@
               "type": "loading"
             },
             "read_at": null,
-            "holds": null
+            "holds": null,
+            "note": null
           },
           {
             "id": "ci",
@@ -1328,7 +1377,8 @@
                     "work": null,
                     "reopens": null,
                     "mapped": null,
-                    "offers": []
+                    "offers": [],
+                    "slack": null
                   }
                 ]
               },
@@ -1371,7 +1421,8 @@
                     "work": null,
                     "reopens": null,
                     "mapped": null,
-                    "offers": []
+                    "offers": [],
+                    "slack": null
                   }
                 ]
               }
@@ -1381,7 +1432,8 @@
               "type": "loaded"
             },
             "read_at": 1790000000000,
-            "holds": null
+            "holds": null,
+            "note": null
           },
           {
             "id": "inbox",
@@ -1431,7 +1483,8 @@
                     "work": null,
                     "reopens": null,
                     "mapped": null,
-                    "offers": []
+                    "offers": [],
+                    "slack": null
                   }
                 ]
               }
@@ -1441,7 +1494,8 @@
               "type": "loaded"
             },
             "read_at": null,
-            "holds": null
+            "holds": null,
+            "note": null
           },
           {
             "id": "work-map",
@@ -1496,7 +1550,8 @@
                       "used_at": 1790000000000,
                       "merged": false
                     },
-                    "offers": []
+                    "offers": [],
+                    "slack": null
                   }
                 ]
               },
@@ -1538,7 +1593,8 @@
                       "used_at": null,
                       "merged": false
                     },
-                    "offers": []
+                    "offers": [],
+                    "slack": null
                   }
                 ]
               }
@@ -1564,7 +1620,8 @@
                   "lands": null
                 }
               ]
-            }
+            },
+            "note": null
           },
           {
             "id": "landing",
@@ -1601,7 +1658,8 @@
                     "work": null,
                     "reopens": null,
                     "mapped": null,
-                    "offers": []
+                    "offers": [],
+                    "slack": null
                   },
                   {
                     "id": "prqueue:/home/sam/web/.git:39",
@@ -1626,7 +1684,8 @@
                     "work": null,
                     "reopens": null,
                     "mapped": null,
-                    "offers": []
+                    "offers": [],
+                    "slack": null
                   }
                 ]
               }
@@ -1767,7 +1826,8 @@
                 }
               ]
             },
-            "read_at": null
+            "read_at": null,
+            "note": null
           },
           {
             "id": "inbox",
@@ -1783,7 +1843,8 @@
               "words": "Nothing new."
             },
             "read_at": null,
-            "holds": null
+            "holds": null,
+            "note": null
           },
           {
             "id": "slack",
@@ -1799,7 +1860,8 @@
               "words": "Connect Slack in Claude Code, with /mcp."
             },
             "read_at": null,
-            "holds": null
+            "holds": null,
+            "note": "Slack messages aren't coming as they're posted."
           },
           {
             "id": "tickets",
@@ -1816,7 +1878,8 @@
               "empty": null
             },
             "read_at": null,
-            "holds": null
+            "holds": null,
+            "note": null
           },
           {
             "id": "settings",
@@ -1861,7 +1924,8 @@
                     "slot": null,
                     "work": null,
                     "reopens": null,
-                    "offers": []
+                    "offers": [],
+                    "slack": null
                   },
                   {
                     "id": "setting:diff_beside_share",
@@ -1893,7 +1957,8 @@
                     "slot": null,
                     "work": null,
                     "reopens": null,
-                    "offers": []
+                    "offers": [],
+                    "slack": null
                   }
                 ]
               },
@@ -1931,7 +1996,8 @@
                     "slot": null,
                     "work": null,
                     "reopens": null,
-                    "offers": []
+                    "offers": [],
+                    "slack": null
                   }
                 ]
               },
@@ -1969,7 +2035,8 @@
                     "slot": null,
                     "work": null,
                     "reopens": null,
-                    "offers": []
+                    "offers": [],
+                    "slack": null
                   }
                 ]
               }
@@ -1979,7 +2046,8 @@
               "type": "loaded"
             },
             "read_at": null,
-            "holds": null
+            "holds": null,
+            "note": null
           },
           {
             "id": "resources",
@@ -2021,7 +2089,8 @@
                     },
                     "work": null,
                     "reopens": null,
-                    "offers": []
+                    "offers": [],
+                    "slack": null
                   }
                 ]
               },
@@ -2097,7 +2166,8 @@
                           ]
                         }
                       }
-                    ]
+                    ],
+                    "slack": null
                   }
                 ]
               }
@@ -2139,7 +2209,8 @@
                   "held": 0
                 }
               ]
-            }
+            },
+            "note": null
           },
           {
             "id": "reopen",
@@ -2186,7 +2257,8 @@
                       "brings_back": "a tab in ~/web, named as it was, with its Claude resumed",
                       "has_screen": true
                     },
-                    "offers": []
+                    "offers": [],
+                    "slack": null
                   }
                 ]
               }
@@ -2196,7 +2268,8 @@
               "type": "loaded"
             },
             "read_at": null,
-            "holds": null
+            "holds": null,
+            "note": null
           }
         ]
       },

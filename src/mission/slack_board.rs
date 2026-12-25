@@ -45,6 +45,7 @@ use serde_json::Value;
 
 use super::diagrams::Ready;
 use super::render::{Image, Shape};
+use super::slack_told::{Row, Seen, Told, work_of};
 use super::views::View;
 use super::{HitBox, Spot};
 use crate::day::slack_emoji::{self, Custom, Piece};
@@ -54,7 +55,6 @@ use crate::photos::{Service, Who};
 use crate::sidebar::model::TabModel;
 use crate::sidebar::render::Line;
 use crate::sidebar::text::{cut, width, wrap};
-use crate::tickets::Ticket;
 use crate::ui::Theme;
 use crate::ui::kit::{self, Col, Tone};
 use crate::ui::when::{self, Said as Ago};
@@ -158,7 +158,7 @@ fn texts(spans: Vec<Span<'static>>) -> Vec<Run> {
     spans.into_iter().map(Run::Text).collect()
 }
 
-fn get<'a>(item: &'a Item, key: &str) -> &'a str {
+pub(super) fn get<'a>(item: &'a Item, key: &str) -> &'a str {
     item.data.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
@@ -196,7 +196,7 @@ impl Section {
 
 /// The section a message is in: Mentions and Threads whole, a direct
 /// message or a channel's by its conversation.
-fn section_key(item: &Item) -> (Kind, String) {
+pub(super) fn section_key(item: &Item) -> (Kind, String) {
     let conversation = || {
         item.data
             .pointer("/message/channel")
@@ -215,12 +215,12 @@ fn section_key(item: &Item) -> (Kind, String) {
 }
 
 /// A row's message's own time, whatever brought it.
-fn secs_of(item: &Item) -> f64 {
+pub(super) fn secs_of(item: &Item) -> f64 {
     get(item, "ts").parse::<f64>().unwrap_or(0.0)
 }
 
 /// When a row came: a reaction's time, else its message's.
-fn when(item: &Item) -> f64 {
+pub(super) fn when(item: &Item) -> f64 {
     item.data
         .pointer("/reaction/at")
         .and_then(Value::as_str)
@@ -275,7 +275,7 @@ fn oldest_first(items: &mut [Item]) {
 
 /// A reaction to your message in a DM, outside a thread, is a row of its own, by this after
 /// its thread's key, so the message keeps its place in the conversation.
-fn apart(item: &Item) -> &'static str {
+pub(super) fn apart(item: &Item) -> &'static str {
     let reaction = item.data.get("reaction").is_some_and(Value::is_object);
     if reaction && get(item, "kind") == "dm" && !is_reply(item) {
         ":reaction"
@@ -306,7 +306,7 @@ fn by_threads(items: &mut Vec<Item>) {
     items.extend(rows.into_iter().map(thread_row));
 }
 
-fn is_old(item: &Item) -> bool {
+pub(super) fn is_old(item: &Item) -> bool {
     item.data.get("old").and_then(Value::as_bool) == Some(true)
 }
 
@@ -355,7 +355,7 @@ pub fn members(item: &Item) -> Vec<Item> {
 }
 
 /// How many messages a row stands for, and how many of them are new.
-fn counts(item: &Item) -> (usize, usize) {
+pub(super) fn counts(item: &Item) -> (usize, usize) {
     match item.data.get("members").and_then(Value::as_array) {
         Some(all) => (
             all.len(),
@@ -696,38 +696,7 @@ pub fn board(view: &View, look: &Look) -> (Vec<Line>, Vec<HitBox>, Vec<Image>) {
         (Vec::new(), Vec::new(), 0)
     };
     let pane = match (pane_at, chosen) {
-        (Some((_, w)), Some(item)) => {
-            // Since you last looked at the look, or at this thread when
-            // the board left the look's other sections unseen.
-            let seen = view
-                .data
-                .head
-                .get("seen")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                .max(
-                    view.data
-                        .head
-                        .pointer(&format!(
-                            "/read_threads/{}",
-                            get(item, "thread").replace('~', "~0").replace('/', "~1")
-                        ))
-                        .and_then(Value::as_i64)
-                        .unwrap_or(0),
-                );
-            let seen_alone: Vec<String> = view
-                .data
-                .head
-                .get("seen_alone")
-                .and_then(Value::as_array)
-                .map(|all| {
-                    all.iter()
-                        .filter_map(|k| k.as_str().map(str::to_string))
-                        .collect()
-                })
-                .unwrap_or_default();
-            thread_lines(item, look, w, seen, &seen_alone)
-        }
+        (Some((_, w)), Some(item)) => thread_lines(item, look, w, &Seen::of(&view.data, item)),
         (Some(_), None) => vec![
             Vec::new(),
             texts(vec![Span::styled(
@@ -1509,7 +1478,7 @@ fn started(ts: &str, look: &Look) -> String {
 /// message once it is read, which may be older than the look, else the
 /// oldest message the row stands for; and whether it started before the
 /// look brought anything of it.
-fn root_of(item: &Item) -> (Said, bool) {
+pub(super) fn root_of(item: &Item) -> (Said, bool) {
     let all = members(item);
     let oldest = &all[all.len() - 1];
     let listed = said_of(oldest);
@@ -1543,7 +1512,7 @@ pub fn words_of(item: &Item) -> Vec<String> {
 }
 
 /// A message of the view as a thread's message.
-fn said_of(item: &Item) -> Said {
+pub(super) fn said_of(item: &Item) -> Said {
     Said {
         user: get(item, "user").to_string(),
         from: get(item, "from").to_string(),
@@ -1557,7 +1526,7 @@ fn said_of(item: &Item) -> Said {
 }
 
 /// A message that answers another in its thread.
-fn is_reply(item: &Item) -> bool {
+pub(super) fn is_reply(item: &Item) -> bool {
     item.data
         .pointer("/message/thread")
         .and_then(Value::as_str)
@@ -1567,7 +1536,7 @@ fn is_reply(item: &Item) -> bool {
 /// Who is in a row's thread, `(user, name)` each once: everyone in it
 /// as it was read, then whoever wrote the messages the row stands for that
 /// the read didn't have.
-fn people_of(item: &Item) -> Vec<(String, String)> {
+pub(super) fn people_of(item: &Item) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = item
         .data
         .get("people")
@@ -1606,33 +1575,19 @@ fn message_lines(item: &Item, look: &Look, w: usize, chosen: bool, lit: bool) ->
         (false, true) => Tone::Dim,
         (false, false) => Tone::Text,
     };
-    let (listed, fresh) = counts(item);
-    // With threads off no row stands for a thread: each is its message.
-    let (root, before) = if look.threads_on {
-        root_of(item)
-    } else {
-        (said_of(item), false)
-    };
+    let Row {
+        root,
+        is_older: before,
+        people,
+        replies,
+        new: fresh,
+        is_thread,
+        is_answered: answered,
+    } = Row::of(item, look.threads_on);
     let from = match root.from.as_str() {
         "" => "Someone",
         f => f,
     };
-    // Slack's count when the thread was read, with the replies a look
-    // saved since; until it is read, the replies the row stands for.
-    let read_to = item.data.get("read_to").and_then(Value::as_f64);
-    let saved_after = |from: f64| {
-        members(item)
-            .iter()
-            // By the message's own time: a reaction to a reply already
-            // read is no reply saved since.
-            .filter(|m| is_reply(m) && secs_of(m) > from)
-            .count()
-    };
-    let replies = match item.data.get("replies").and_then(Value::as_u64) {
-        Some(n) => n as usize + read_to.map_or(0, saved_after),
-        None => saved_after(f64::MIN),
-    };
-    let is_thread = replies > 0 || listed > 1;
     let place = match get(item, "kind") {
         "mention" | "thread" if look.cols >= NAMES_AT => get(item, "where"),
         _ => "",
@@ -1644,8 +1599,6 @@ fn message_lines(item: &Item, look: &Look, w: usize, chosen: bool, lit: bool) ->
     if before {
         facts.push(format!("started {}", started(&root.ts, look)));
     }
-    let answered = get(item, "kind") != "dm"
-        && item.data.get("answered").and_then(Value::as_bool) == Some(true);
     // A message with no replies says you answered it among its facts.
     if answered && !is_thread {
         facts.push("↩ replied".into());
@@ -1761,7 +1714,7 @@ fn message_lines(item: &Item, look: &Look, w: usize, chosen: bool, lit: bool) ->
         };
         // As many of its people as leave room for its counts.
         let room = inner.saturating_sub(indent + width(&reply_words) + 12);
-        for (user, name) in people_of(item) {
+        for (user, name) in people {
             if x + kit::AvatarSize::Small.cols() > indent + room {
                 break;
             }
@@ -1941,13 +1894,7 @@ fn brought_by(kind: &str) -> &'static str {
 /// message with its sender's photo, how long ago and its text, replies
 /// since you last looked marked; its pictures and videos; then From your
 /// work.
-fn thread_lines(
-    item: &Item,
-    look: &Look,
-    w: usize,
-    seen: i64,
-    seen_alone: &[String],
-) -> Vec<Vec<Run>> {
+fn thread_lines(item: &Item, look: &Look, w: usize, seen: &Seen) -> Vec<Vec<Run>> {
     let theme = look.theme;
     let dim = Tone::Dim.style(theme);
     let place = match get(item, "where") {
@@ -1955,55 +1902,10 @@ fn thread_lines(
         p => p,
     };
     let kind = get(item, "kind");
-    let fresh_after = |m: &Said| (m.ts.parse::<f64>().unwrap_or(0.0) * 1000.0) as i64 > seen;
-    // The thread as read, with every message the row stands for after it
-    // (all of them until it is read, newer replies a look saved since),
-    // oldest first, so none of them is out of sight.
-    let at = |m: &Said| m.ts.parse::<f64>().unwrap_or(0.0);
-    let mut listed: Vec<Said> = look.thread.map(|t| t.messages.clone()).unwrap_or_default();
-    let read_to = listed.iter().map(at).fold(f64::MIN, f64::max);
-    let mut saved_since = 0;
-    for m in members(item).iter().rev() {
-        let said = said_of(m);
-        if at(&said) > read_to {
-            listed.push(said);
-            saved_since += 1;
-        }
-    }
-    listed.sort_by(|a, b| at(a).total_cmp(&at(b)));
-    let messages: &[Said] = &listed;
-    let first_is_root = look.thread.is_some() || !members(item).last().is_some_and(is_reply);
-    // A message seen on its own (acted on from its menu) isn't new,
-    // whatever its time, in any section: the look's, then this row's.
-    let channel = item
-        .data
-        .pointer("/message/channel")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let mut seen_alone: Vec<String> = seen_alone
-        .iter()
-        .filter_map(|k| k.strip_prefix(&format!("{channel}:")).map(str::to_string))
-        .collect();
-    seen_alone.extend(
-        members(item)
-            .iter()
-            .filter(|m| is_old(m))
-            .map(|m| get(m, "ts").to_string()),
-    );
-    let fresh_after = |m: &Said| fresh_after(m) && !seen_alone.contains(&m.ts);
-    let replies = messages.len() - usize::from(first_is_root);
-    // Slack's count when it knows more than are kept, with the replies a
-    // look saved since, as the row counts them.
-    let replies = look
-        .thread
-        .map_or(replies, |t| replies.max(t.replies as usize + saved_since));
+    let Told { messages, replies } = Told::of(item, look.thread, seen);
     let mut facts = Vec::new();
     if replies > 0 {
-        let fresh = messages
-            .iter()
-            .skip(usize::from(first_is_root))
-            .filter(|m| fresh_after(m))
-            .count();
+        let fresh = messages.iter().filter(|(_, new)| *new).count();
         let mut words = format!(
             "thread · {replies} repl{}",
             if replies == 1 { "y" } else { "ies" }
@@ -2025,8 +1927,8 @@ fn thread_lines(
             .into_iter()
             .map(texts),
     );
-    for (n, m) in messages.iter().enumerate() {
-        let fresh = (n > 0 || !first_is_root) && fresh_after(m);
+    for (m, fresh) in &messages {
+        let fresh = *fresh;
         let mark = if fresh {
             Run::Text(Span::styled("▎", Tone::Accent.style(theme)))
         } else {
@@ -2139,7 +2041,8 @@ fn thread_lines(
             None => out.push(texts(vec![Span::styled(" Reading the thread…", dim)])),
         }
     }
-    out.extend(from_your_work(messages, look, w));
+    let said: Vec<&Said> = messages.iter().map(|(m, _)| m).collect();
+    out.extend(from_your_work(&said, look, w));
     out
 }
 
@@ -2156,52 +2059,27 @@ fn mark_again(run: &Run) -> Run {
 /// issue it links or names (`owner/repo#12`) with the tab on it and the
 /// title its tab shows; then today's events it names, with how soon they
 /// start.
-fn from_your_work(messages: &[Said], look: &Look, w: usize) -> Vec<Vec<Run>> {
+fn from_your_work(messages: &[&Said], look: &Look, w: usize) -> Vec<Vec<Run>> {
     let theme = look.theme;
-    let text: String = messages
-        .iter()
-        .map(|m| m.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    let mut ids = crate::tickets::linear::ids_in(&text);
-    for id in messages.iter().flat_map(|m| m.refs.iter()) {
-        if !ids.contains(id) {
-            ids.push(id.clone());
-        }
-    }
-    let issues = crate::tickets::github::issues_in(&text);
-    let lower = text.to_lowercase();
-    let now = jiff::Timestamp::from_millisecond(look.now_ms).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
-    // Each as when it is: "today" all day, "now" while it runs, else how
-    // soon it starts; one already over is left out.
-    let events: Vec<(String, String)> = look
-        .work
-        .iter()
-        .filter(|v| v.id == crate::day::calendar_view::ID)
-        .flat_map(|v| v.data.items.iter())
-        .filter_map(|i| {
-            serde_json::from_value::<crate::day::calendar::CalEvent>(i.data.clone()).ok()
-        })
-        .filter(|e| e.title.chars().count() >= 4 && lower.contains(&e.title.to_lowercase()))
-        .filter_map(|e| {
-            if e.all_day {
-                return Some((e.title.clone(), "today".to_string()));
+    let work = work_of(messages, look.work, look.tabs, look.tz, look.now_ms);
+    // Each event as when it is: "today" all day, "now" while it runs, else
+    // how soon it starts.
+    let events = work.events.into_iter().map(|e| {
+        let soon = match e.starts {
+            None => "today".to_string(),
+            Some(at) if at <= look.now_ms => "now".to_string(),
+            Some(at) => {
+                let minutes = (at - look.now_ms) / 60_000;
+                if minutes < 60 {
+                    format!("in {}m", minutes.max(1))
+                } else {
+                    format!("in {}h {}m", minutes / 60, minutes % 60)
+                }
             }
-            let at = e.starts(look.tz)?;
-            if at <= now {
-                let ended = e.ends(look.tz).is_some_and(|end| end <= now);
-                return (!ended).then(|| (e.title.clone(), "now".to_string()));
-            }
-            let minutes = (at.as_millisecond() - look.now_ms) / 60_000;
-            let soon = if minutes < 60 {
-                format!("in {}m", minutes.max(1))
-            } else {
-                format!("in {}h {}m", minutes / 60, minutes % 60)
-            };
-            Some((e.title.clone(), soon))
-        })
-        .collect();
-    if ids.is_empty() && issues.is_empty() && events.is_empty() {
+        };
+        (e.title, soon)
+    });
+    if work.tickets.is_empty() && events.len() == 0 {
         return Vec::new();
     }
     let states = look.cols >= NAMES_AT;
@@ -2210,44 +2088,9 @@ fn from_your_work(messages: &[Said], look: &Look, w: usize) -> Vec<Vec<Run>> {
         vec![Run::Text(kit::head_rule(w, theme))],
         texts(kit::label("From your work", Tone::Dim, None, w, theme)),
     ];
-    // Each ticket as its row shows it: what it is called, its title, its
-    // state, and the tab on it.
-    let mut rows: Vec<(String, String, String, Option<&TabModel>)> = Vec::new();
-    for id in ids {
-        let ticket = look
-            .work
-            .iter()
-            .filter(|v| v.id == crate::mission::board_view::TICKETS)
-            .flat_map(|v| v.data.items.iter())
-            .find(|i| i.id.eq_ignore_ascii_case(&id) && i.data.get("ticket").is_some());
-        let title = ticket
-            .and_then(|i| i.data.get("title").and_then(Value::as_str))
-            .unwrap_or("")
-            .to_string();
-        let state = ticket
-            .and_then(|i| i.data.get("state").and_then(Value::as_str))
-            .unwrap_or("")
-            .to_string();
-        let linear = Ticket::Linear(id.clone());
-        let tab = look.tabs.iter().find(|t| {
-            t.ticket.as_ref() == Some(&linear)
-                || crate::tickets::linear::id_in_name(&t.ticket_name).as_deref()
-                    == Some(id.as_str())
-        });
-        rows.push((id, title, state, tab));
-    }
-    for issue in issues {
-        let tab = look.tabs.iter().find(|t| t.ticket.as_ref() == Some(&issue));
-        let short = issue.short();
-        // The title its tab's label gives, `#12: <title>`.
-        let title = tab
-            .and_then(|t| t.name.strip_prefix(&format!("{short}: ")))
-            .unwrap_or("")
-            .to_string();
-        rows.push((short, title, String::new(), tab));
-    }
-    for (id, title, state, tab) in rows {
-        let after = match tab {
+    for ticket in work.tickets {
+        let (id, title, state) = (ticket.name, ticket.title, ticket.state);
+        let after = match ticket.tab {
             Some(t) => format!("tab {}", t.index),
             None => "no tab yet".into(),
         };
@@ -2320,6 +2163,7 @@ mod tests {
     use super::*;
     use crate::day::slack_thread::Said;
     use crate::items::ViewData;
+    use crate::tickets::Ticket;
     use serde_json::json;
 
     const NOW: i64 = 1_800_000_000_000;

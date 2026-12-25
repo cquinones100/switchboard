@@ -80,6 +80,11 @@ impl Photos {
         shown
     }
 
+    /// Whether someone's photo has loaded, asking for nothing.
+    pub fn has(&self, who: &Who) -> bool {
+        settings::is_on(Key::PHOTOS) && matches!(self.held.get(who), Some((Some(_), _)))
+    }
+
     fn event(&mut self, ctx: &mut dyn Ctx, event: PhotosEvent) {
         let now = util::now_ms();
         match event {

@@ -290,13 +290,13 @@ fn standing_of(view: &View) -> is::Standing {
     empty.map_or(is::Standing::Loaded, |words| is::Standing::Empty { words })
 }
 
-/// When the CI or the PRs view was last read. No other view shows it, and each
-/// look would send one that says it again; a look that failed says when it
-/// failed, not how old what the view kept is.
+/// When the CI, the PRs or the Slack view was last read. No other view shows
+/// it, and each look would send one that says it again; a look that failed says
+/// when it failed, not how old what the view kept is.
 fn read_at(view: &View, standing: &is::Standing, audience: Audience) -> Option<i64> {
-    let is_said = [crate::sources::CI, crate::sources::PRS].contains(&view.key().as_str())
-        && *standing == is::Standing::Loaded
-        && audience == Audience::Full;
+    let shows_it = [crate::sources::CI, crate::sources::PRS].contains(&view.key().as_str())
+        || view.id == crate::day::slack_view::ID;
+    let is_said = shows_it && *standing == is::Standing::Loaded && audience == Audience::Full;
     view.data.at.filter(|_| is_said)
 }
 
@@ -658,6 +658,7 @@ pub(crate) fn view_of(
                         board: board_pr_of(item).filter(|_| view.id == PRS),
                         reopens: reopens::about(item),
                         mapped: None,
+                        slack: None,
                         offers: places
                             .next()
                             .map_or_else(Vec::new, |at| item_offers(at, item)),
@@ -667,6 +668,13 @@ pub(crate) fn view_of(
             .collect(),
         offers,
         read_at: read_at(view, &standing, audience),
+        note: (view
+            .data
+            .head
+            .get("note")
+            .and_then(serde_json::Value::as_str))
+        .filter(|_| audience == Audience::Full)
+        .map(str::to_string),
         standing,
         holds,
     }
@@ -757,7 +765,7 @@ impl Server {
         } else {
             None
         };
-        let acted_on = self.view_acted_on(audience, view);
+        let acted_on = self.view_acted_on(audience, view, None);
         // Two weeks of notifications are a long list to build menus for at
         // each change: the first listed have theirs, and the app asks an older one's
         // as it opens.
@@ -793,6 +801,9 @@ impl Server {
         }
         if view.id == crate::mission::work_map_view::ID {
             self.tell_work_map(&mut seen, view);
+        }
+        if audience == Audience::Full && view.id == crate::day::slack_view::ID {
+            self.slack_rows(view, &mut seen);
         }
         seen
     }
@@ -1030,7 +1041,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_ci_or_prs_view_whose_last_look_answered_says_when_it_was_read() {
+    fn only_a_ci_prs_or_slack_view_whose_last_look_answered_says_when_it_was_read() {
         let view = |id, error: Option<&str>| View {
             id,
             title: String::new(),
@@ -1052,6 +1063,9 @@ mod tests {
             read(Audience::Full, &view(PRS, None)),
             Some(1_790_000_000_000)
         );
+        let slack = view(crate::day::slack_view::ID, None);
+        assert_eq!(read(Audience::Full, &slack), Some(1_790_000_000_000));
+        assert_eq!(read(Audience::Phone, &slack), None);
         assert_eq!(read(Audience::Full, &view(TICKETS, None)), None);
         let failed = view(
             ViewId::new(crate::sources::CI),

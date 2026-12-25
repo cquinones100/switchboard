@@ -39,6 +39,7 @@
 //!
 //! - `frontend`: what a frontend sends.
 //! - `server`: what the server sends.
+//! - `slack`: a row of the Slack view and its thread.
 //! - `state`: the parts of the server's state.
 //! - `whole`: a PR and a ticket read whole.
 //! - `grid`: a pane's screen.
@@ -50,7 +51,9 @@ pub mod calendar;
 pub mod frontend;
 pub mod grid;
 pub mod input;
+pub mod restart;
 pub mod server;
+pub mod slack;
 pub mod state;
 pub mod whole;
 pub mod work_map;
@@ -63,7 +66,7 @@ pub use server::ServerMessage;
 /// The protocol's version. Both sides speak exactly the same one, so any
 /// change to a message bumps it and no field needs a default, but for what
 /// says the version itself (`Speaks`).
-pub const VERSION: u32 = 22;
+pub const VERSION: u32 = 23;
 
 /// The first byte of every message's frame.
 pub const TAG: u8 = 4;

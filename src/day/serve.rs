@@ -29,6 +29,8 @@ use std::path::PathBuf;
 use jiff::Zoned;
 use serde_json::Value;
 
+mod told;
+
 use super::calendar::{self, CalEvent, Feed, Fetched, Rsvp, SavedDay};
 use super::{
     Claude, ClaudeAsk, Dirs, changes, log, new_notes, slack, slack_api, slack_live, slack_look,
@@ -170,6 +172,8 @@ pub struct Day {
     slack_thread_failed: HashMap<String, (i64, String)>,
     /// The files that failed to read, until one is read.
     slack_file_failed: HashMap<String, String>,
+    /// When the last read of each file, and of each thread by its key, ended.
+    slack_arrived: HashMap<String, i64>,
     /// When your Slack reminders were last asked for, and whether they
     /// are being read.
     reminders_asked: Option<i64>,
@@ -464,6 +468,7 @@ impl Day {
                             log(&dirs.state, &format!("slack: thread {key}: {why}"));
                             // Choosing it waits as a look does.
                             self.slack_reading.insert(key.clone(), at);
+                            self.slack_arrived.insert(key.clone(), at);
                             self.slack_thread_failed.insert(key, (at, why));
                         }
                     }
@@ -475,6 +480,7 @@ impl Day {
             }
             DayEvent::SlackThread(key, result) => {
                 self.slack_thread_busy = false;
+                self.slack_arrived.insert(key.clone(), util::now_ms());
                 match result {
                     Ok(()) => {
                         // Marked asked as it ends, however long the read
@@ -494,6 +500,7 @@ impl Day {
             }
             DayEvent::SlackFile(id, result) => {
                 self.slack_file_busy = false;
+                self.slack_arrived.insert(id.clone(), util::now_ms());
                 match result {
                     Ok(()) => {
                         self.slack_fetching.remove(&id);
@@ -526,6 +533,11 @@ impl Day {
                     now - *at < SLACK_RETRY_MS
                         && (!fresh || self.slack_thread_failed.contains_key(key))
                 });
+                for (key, thread) in &threads {
+                    if self.slack_threads.get(key) != Some(thread) {
+                        self.slack_arrived.insert(key.clone(), now);
+                    }
+                }
                 self.slack_threads = threads;
             }
             DayEvent::SlackPicture(id, frames) => {
@@ -1086,8 +1098,14 @@ impl Day {
     /// (`item`): its thread, once read, the pictures of it decoded, and why
     /// its thread couldn't be read, when it couldn't, and its files that couldn't. A
     /// thread not kept is read now, then each of its pictures and videos
-    /// not kept, one at a time, and those kept are decoded off the task.
-    pub fn slack_extras(&mut self, ctx: &mut dyn Ctx, item: Option<&Item>) -> SlackExtras {
+    /// not kept, one at a time, and those kept are decoded off the task when
+    /// the server draws them (`draws`).
+    pub fn slack_extras(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        item: Option<&Item>,
+        draws: bool,
+    ) -> SlackExtras {
         if !settings::is_on(Key::SLACK_THREADS) {
             return Default::default();
         }
@@ -1181,7 +1199,8 @@ impl Day {
                 continue;
             }
             if on_disk {
-                if n < SLACK_PICTURES / 2
+                if draws
+                    && n < SLACK_PICTURES / 2
                     && due(self.slack_undrawable.get(&f.id))
                     && self.slack_decoding.insert(f.id.clone())
                 {
@@ -1209,7 +1228,7 @@ impl Day {
         // A GIF shows the frame the clock is at, the next one timed while
         // a view shows it (`slack_frame`).
         let (_, next) = slack_thread::step(&mut pictures, &self.slack_animations, util::now_ms());
-        if let Some(wait) = next {
+        if let Some(wait) = next.filter(|_| draws) {
             self.slack_frame_later(ctx, wait);
         }
         let unread = thread
@@ -1354,50 +1373,6 @@ impl Day {
             })
             .collect()
     }
-
-    /// What `p` shows for the chosen Slack message, in the order it steps
-    /// through them: the message's own pictures and videos (a video first),
-    /// then the rest of its thread's, each as kept on this computer (its
-    /// file's ID, name, path, and whether it is a video); and the ID of the
-    /// one `clicked` (its place among `Thread::files`), when one was.
-    pub fn slack_playable(
-        &self,
-        item: &Item,
-        clicked: Option<usize>,
-    ) -> (Vec<Playable>, Option<String>) {
-        let get = |k: &str| item.data.get(k).and_then(Value::as_str);
-        let (Some(key), Some(ts)) = (get("thread"), get("ts")) else {
-            return Default::default();
-        };
-        let Some(thread) = self.slack_threads.get(key) else {
-            return Default::default();
-        };
-        let mut own: Vec<&slack_thread::SlackFile> = thread
-            .messages
-            .iter()
-            .filter(|m| m.ts == ts)
-            .flat_map(|m| m.files.iter())
-            .filter(|f| f.drawn())
-            .collect();
-        own.sort_by_key(|f| !f.is_video());
-        let mut order = own.clone();
-        order.extend(thread.files());
-        // Each file once, where it first comes, so p steps through them all.
-        let mut seen = HashSet::new();
-        order.retain(|f| seen.insert(f.id.clone()));
-        let kept = order
-            .into_iter()
-            .filter_map(|f| {
-                let path = slack_thread::kept(f)?;
-                Some((f.id.clone(), f.name.clone(), path, f.is_video()))
-            })
-            .collect();
-        let clicked = clicked
-            .and_then(|n| thread.files().nth(n))
-            .map(|f| f.id.clone());
-        (kept, clicked)
-    }
-
     /// After a look, the threads it found something new in, for the board's
     /// pane and reply counts, read in a task of their own, one such read at
     /// a time; not while you're

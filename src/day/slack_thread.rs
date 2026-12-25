@@ -653,6 +653,17 @@ fn frame_file(f: &SlackFile) -> Option<PathBuf> {
     Some(files_dir().join(format!("{}.frame.png", named(f)?)))
 }
 
+/// Where what a file is drawn as is kept, once it is: itself, or a video's
+/// first frame.
+pub fn picture_file(f: &SlackFile) -> Option<PathBuf> {
+    let path = kept(f)?;
+    if f.is_video() {
+        frame_file(f)
+    } else {
+        Some(path)
+    }
+}
+
 /// The file's bytes from `slack_read_file`'s answer: an image comes as a
 /// `data:` URI (`connector::call` turns an image block into one), other
 /// files as base64 in the text, the longest such run.
@@ -814,12 +825,7 @@ fn prune(now: SystemTime) {
 /// while it isn't kept or can't be drawn. Run off the server's task, which
 /// it spares hashing the frames too (`held`).
 pub fn load(f: &SlackFile) -> Option<Animation> {
-    let path = if f.is_video() {
-        kept(f)?;
-        frame_file(f)?
-    } else {
-        kept(f)?
-    };
+    let path = picture_file(f)?;
     if f.kind().is_some_and(|k| k.1 == "gif")
         && let Some(frames) = std::fs::read(&path).ok().and_then(|b| gif_frames(&b))
         && frames.len() > 1

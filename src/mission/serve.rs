@@ -3603,7 +3603,7 @@ impl Server {
             Do::OpenView(slug) => self.open_mission(client, Opening::View(slug)),
             Do::ShowIn { view, id } => self.show_in_view(client, &view, &id),
             Do::AnswerWith { tab, reply } => self.answer_tab(client, tab, &reply),
-            Do::SlackPlay(item) => self.slack_play_now(client, Some(*item)),
+            Do::SlackPlay(item) => self.slack_play_now(client, Some(*item), None),
             Do::EditFile { dir, file } => self.edit_own_file(client, &dir, &file),
             Do::CardScreen(tab) => {
                 let Some(mut m) = self.take_mission(client) else {

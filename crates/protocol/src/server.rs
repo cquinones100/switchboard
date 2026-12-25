@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::action::{Action, Job, Offer, Outcome, Question};
 use crate::grid::{GridChange, Row};
+use crate::slack::SlackThread;
 use crate::state::{
     CheckLog, Group, Holds, Note, Notification, Pane, PartKind, Pr, ProcessDetail, Prompt, Said,
     Setting, Tab, Ticket, View, WholeNote, WholePr, WholeTicket,
@@ -206,6 +207,9 @@ pub enum Reply {
     },
     LastScreen {
         lines: Vec<String>,
+    },
+    SlackThread {
+        thread: SlackThread,
     },
     Offers {
         offers: Vec<Offer>,
