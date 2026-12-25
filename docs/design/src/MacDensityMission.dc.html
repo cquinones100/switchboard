@@ -35,6 +35,7 @@ kbd{font:500 var(--small)/var(--smallline) -apple-system,BlinkMacSystemFont,'SF 
 b{font-weight:600}
 .cut{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .orange{color:var(--orange)}.blue{color:var(--blue)}.green{color:var(--green)}.purple{color:var(--purple)}.red{color:var(--red)}.dim{color:var(--d)}.faint{color:var(--f)}
+.board{width:3840px;display:flex;flex-wrap:wrap;align-content:flex-start}
 .side{width:212px}
 .views{padding:0 var(--pad);flex:1;overflow:hidden}
 .head{display:flex;align-items:center;height:var(--head);margin-top:var(--headgap);padding:0 var(--pad);font-size:var(--small);font-weight:600;color:var(--d)}
@@ -54,7 +55,7 @@ b{font-weight:600}
 .kan{display:flex;align-items:flex-start;gap:var(--between)}.kan>div{flex:1 1 0;min-width:0}
 .kh{display:flex;font-weight:600;padding:0 var(--space,4px);font-size:var(--column);line-height:var(--columnline);height:var(--columnline);margin-bottom:var(--gap)}.kh span{margin-left:auto;font-weight:500}
 .crd{border-radius:var(--corner);background:var(--card);box-shadow:0 0 0 .5px var(--line),0 1px 3px rgba(0,0,0,.2);padding:var(--cardy) var(--cardx);margin-bottom:var(--gap);overflow:hidden}
-.tabcard{height:88px;padding:12px 14px}
+.tabcard{height:var(--tabcard)}
 .crd.ring{box-shadow:0 0 0 2.500px var(--blue)}
 .crd div{white-space:nowrap;overflow:hidden;color:var(--d);height:var(--bodyline);line-height:var(--bodyline);font-size:var(--body);margin-top:var(--lead)}
 .crd .up{display:flex;font-size:var(--small);height:var(--smallline);line-height:var(--smallline);font-weight:600;margin-top:0}.crd .up>:last-child{margin-left:auto}
@@ -70,7 +71,7 @@ b{font-weight:600}
 .chips{display:flex;gap:var(--space,6px);margin:var(--pad) 0}.chips span{border-radius:20px;background:var(--fill);height:var(--pill);padding:0 var(--pad);font-size:var(--small);line-height:var(--pill)}
 </style>
 </helmet>
-<div class="board" style="height:8460px">
+<div class="board" style="height:2820px">
 <a class="index" href="Index.dc.html">index</a>
 <sc-for list="{{boards}}" as="k" hint-placeholder-count="9"><div class="desk" style="{{k.vars}}">
 <div class="says">{{k.view}} · {{k.name}}<span>{{k.about}}</span></div>
@@ -91,7 +92,7 @@ b{font-weight:600}
 </div></sc-for>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":8460}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":3840,"height":2820}}'>
 class Component extends DCLogic {
 renderVals() {
 // THREE DENSITIES OF ONE WINDOW: each look is one scale, in points, that every part of the app takes its sizes from. Today's
@@ -99,29 +100,29 @@ renderVals() {
 // Where today's views each set a padding or a gap of their own, the styles hold it as the default, var(--space, 6px), and A and B
 // set the variable: space within a row, inner inside a box, apart between parts, bend a corner.
 const LOOKS = [
-  { name: 'Today', about: 'text of 13 and 11 pt · a tab 44 pt on two lines · rows of 24 to 36 pt · paddings of 6 to 20 pt',
+  { name: 'Today', about: 'text of 13 and 11 pt · a tab 44 pt on two lines · rows of 24 to 36 pt · a tab’s card 88 pt · paddings of 6 to 20 pt',
     text: 13, textline: 17, small: 11, smallline: 14, title: 14, titleline: 18, top: 52, button: 22, field: 28, fieldgap: 6, head: 26, headgap: 6, tab: 44, held: 24, row: 26, lead: 3, view: 30, foot: 38, header: 84, cap: 30, capbutton: 18, segment: 24, plain: 12, gap: 10, pad: 10, wide: 18, round: 7, corner: 10, pill: 18, pillwide: 30, band: 4, inset: 14, insettop: 12, option: 30, choice: 36 },
-  { name: 'A · near the terminal', about: 'text of 11 pt, 10 at the smallest · 12 for titles · a tab 20 pt on one line · rows of 20 pt · paddings of 4 to 8 pt',
-    text: 11, textline: 13, small: 10, smallline: 12, title: 12, titleline: 14, top: 28, button: 20, field: 20, fieldgap: 4, head: 20, headgap: 2, tab: 20, held: 20, row: 20, lead: 1, view: 20, foot: 20, header: 30, cap: 20, capbutton: 20, segment: 20, plain: 11, gap: 4, pad: 6, wide: 8, round: 4, corner: 6, pill: 14, pillwide: 26, band: 3, inset: 6, insettop: 4, option: 20, choice: 20, space: 4, inner: 6, apart: 8, bend: 4 },
-  { name: 'B · in between', about: 'text of 12 pt, 11 at the smallest · 13 for titles · a tab 30 pt on two lines · rows of 24 pt · paddings of 6 to 10 pt',
-    text: 12, textline: 15, small: 11, smallline: 13, title: 13, titleline: 16, top: 36, button: 22, field: 24, fieldgap: 4, head: 24, headgap: 2, tab: 30, held: 24, row: 24, lead: 2, view: 24, foot: 24, header: 60, cap: 24, capbutton: 20, segment: 22, plain: 12, gap: 6, pad: 8, wide: 10, round: 5, corner: 8, pill: 16, pillwide: 28, band: 3, inset: 10, insettop: 8, option: 24, choice: 24, space: 6, inner: 8, apart: 10, bend: 5 },
+  { name: 'A · the terminal’s density', about: 'text of 12 pt, 11 at the smallest · 13 for titles · a tab 32 pt on two lines · rows of 18 pt · a tab’s card 60 pt · paddings of 4 to 6 pt',
+    text: 12, textline: 15, small: 11, smallline: 13, title: 13, titleline: 16, top: 28, button: 18, field: 20, fieldgap: 4, head: 18, headgap: 2, tab: 32, held: 18, row: 18, lead: 2, view: 18, foot: 20, header: 30, cap: 20, capbutton: 18, segment: 18, plain: 12, cardheight: 60, cardpad: 4, gap: 4, pad: 6, wide: 6, round: 4, corner: 6, pill: 16, pillwide: 28, band: 3, inset: 6, insettop: 4, option: 18, choice: 18, space: 4, inner: 6, apart: 6, bend: 4 },
+  { name: 'B · in between', about: 'text of 12.5 pt, 11 at the smallest · 13 for titles · a tab 38 pt on two lines · rows of 22 pt · a tab’s card 72 pt · paddings of 6 to 10 pt',
+    text: 12.5, textline: 16, small: 11, smallline: 14, title: 13, titleline: 17, top: 36, button: 20, field: 24, fieldgap: 4, head: 22, headgap: 2, tab: 38, held: 22, row: 22, lead: 3, view: 22, foot: 24, header: 58, cap: 24, capbutton: 20, segment: 20, plain: 12, cardheight: 72, cardpad: 6, gap: 6, pad: 8, wide: 10, round: 5, corner: 8, pill: 16, pillwide: 28, band: 3, inset: 10, insettop: 8, option: 22, choice: 22, space: 6, inner: 8, apart: 10, bend: 5 },
 ];
 const [TODAY, A, B] = LOOKS;
 const vars = (look) => Object.entries(look).filter(([, size]) => typeof size === 'number').map(([name, size]) => '--' + name + ':' + size + 'px').join(';');
 // "26 tabs, against today's 10", which each proposal says under its window.
 const against = (look, count, things) => look === TODAY ? count(TODAY) + ' ' + things : count(look) + ' ' + things + ', against today’s ' + count(TODAY);
 // Mission control's parts. Today each view sets numbers of its own; in A and B every part takes one of the scale's.
-const OWN = { Tabs: { corner: 11, between: 18, column: 13, columnline: 17 }, PRs: {}, Autopilot: { edge: 16, edgex: 14, below: 22 } };
+const OWN = { Tabs: { corner: 11, cardx: 14, cardy: 12, between: 18, column: 13, columnline: 17 }, PRs: {}, Autopilot: { edge: 16, edgex: 14, below: 22 } };
 const partsOf = (k, view) => k === TODAY
   ? { keys: 30, headgap: 8, edge: 18, edgex: 18, between: 10, column: 12, columnline: 15, cardx: 11, cardy: 10, body: 12, bodyline: 15, below: 16, undergap: 6, bartop: 8, skip: 24, check: 24, big: 20, tabcard: 88, viewtop: 44, ...OWN[view] }
-  : { keys: k.foot, edge: k.pad, edgex: k.pad, between: k.gap, column: k.text, columnline: k.textline, cardx: k.pad, cardy: k.gap, body: k.text, bodyline: k.textline, below: k.pad, undergap: k.gap, bartop: k.gap, skip: k.row, check: k.row, big: k.title, tabcard: 0, viewtop: k.top };
+  : { keys: k.foot, edge: k.pad, edgex: k.pad, between: k.gap, column: k.text, columnline: k.textline, cardx: k.cardpad, cardy: k.cardpad, body: k.text, bodyline: k.textline, below: k.pad, undergap: k.gap, bartop: k.gap, skip: k.row, check: k.row, big: k.title, tabcard: k.cardheight, viewtop: k.top };
 const WINDOW = 820;
 const HEADINGS = [['Work', [['Tabs', 5], ['Landing'], ['Autopilot', 2], ['Routines'], ['Reopen']]], ['Code', [['PRs', 2], ['Tickets'], ['CI', 1, 'red']]], ['Day', [['Calendar'], ['Reminders', 1], ['Slack', 2], ['Inbox', 4], ['Notifications', 7]]], ['System', [['Usage'], ['Resources'], ['Settings'], ['Keys'], ['Work map']]]];
 const TABS = [
-  ['Needs You', 'orange', [['stable note IDs', 'Asks to run git push', 'notes · 2 minutes', 2], ['review PR 41', 'Asks: which fixture?', 'notes · 8 minutes', 6], ['full titles', '2 of 401 tests failed', 'switchboard · 12 minutes', 4], ['alert routing', 'Asks to edit routes.rs', 'web-app · 15 minutes', 12], ['notes export', 'Plan ready to read', 'notes · 21 minutes', 15]]],
-  ['Working', 'd', [['planning', 'Watching fork parity', 'switchboard · 2 minutes', 1], ['uncommitted diff', 'Editing diffview.rs', 'switchboard · 5 minutes', 3], ['Rust port notes', 'Reading upgrade.rs', 'switchboard · 9 minutes', 7], ['image cache', 'Running 42 tests', 'switchboard · 9 minutes', 10], ['sync retry', 'Editing backoff.rs', 'web-app · 11 minutes', 11], ['calendar RSVP', 'Review round 2', 'switchboard · 14 minutes', 13], ['settings layout', 'Writing the test', 'switchboard · 16 minutes', 14], ['palette ranking', 'Reading palette.rs', 'switchboard · 18 minutes', 16], ['hover highlight', 'Editing pointer.rs', 'switchboard · 20 minutes', 17], ['billing page', 'Building', 'web-app · 24 minutes', 18], ['search index', 'Running clippy', 'notes · 25 minutes', 19], ['note links', 'Editing links.rs', 'notes · 31 minutes', 20]]],
-  ['Landing', 'purple', [['benchmark harness', 'Train 3, testing', 'PR 219', 5], ['tab colors', 'Train 3, testing', 'PR 208', 21], ['undo in notes', 'Train 4, waiting', 'PR 2035', 22], ['folded groups', 'Train 4, waiting', 'PR 2031', 23]]],
-  ['Idle', 'd', [['handoff', 'Finished', '58 minutes', 8], ['oncall watch', 'Between its rounds', '14 minutes', 9], ['deploy notes', 'Finished', '1 hour', 24], ['fixture cleanup', 'Finished', '2 hours', 25], ['schema sketch', 'Finished', '2 hours', 26], ['log reader', 'Finished', '3 hours', 27], ['keyboard map', 'Finished', '5 hours', 28], ['week summary', 'Finished', '1 day', 29], ['font fallback', 'Finished', '1 day', 30], ['crash report', 'Finished', '2 days', 31], ['old migration', 'Finished', '3 days', 32]]],
+  ['Needs You', 'orange', [['stable note IDs', 'Asks to run git push', 'notes · PR 212 · 2 minutes', 2], ['review PR 41', 'Asks: which fixture?', 'notes · PR 41 · 8 minutes', 6], ['full titles', '2 of 401 tests failed', 'switchboard · PR 2027 · 12 minutes', 4], ['alert routing', 'Asks to edit routes.rs', 'web-app · 15 minutes', 12], ['notes export', 'Plan ready to read', 'notes · 21 minutes', 15]]],
+  ['Working', 'd', [['planning', 'Watching fork parity', 'switchboard · 2 minutes', 1], ['uncommitted diff', 'Editing diffview.rs', 'switchboard · 5 minutes', 3], ['Rust port notes', 'Reading upgrade.rs', 'switchboard · 9 minutes', 7], ['image cache', 'Running 42 tests', 'switchboard · 9 minutes', 10], ['sync retry', 'Editing backoff.rs', 'web-app · 11 minutes', 11], ['calendar RSVP', 'Review round 2', 'switchboard · 14 minutes', 13], ['settings layout', 'Writing the test', 'switchboard · 16 minutes', 14], ['palette ranking', 'Reading palette.rs', 'switchboard · 18 minutes', 16], ['hover highlight', 'Editing pointer.rs', 'switchboard · 20 minutes', 17], ['billing page', 'Building', 'web-app · PR 51 · 24 minutes', 18], ['search index', 'Running clippy', 'notes · PR 42 · 25 minutes', 19], ['note links', 'Editing links.rs', 'notes · 31 minutes', 20]]],
+  ['Landing', 'purple', [['benchmark harness', 'Train 3, testing', 'switchboard · PR 219 · 2 hours', 5], ['tab colors', 'Train 3, testing', 'switchboard · PR 208 · 1 hour', 21], ['undo in notes', 'Train 4, waiting', 'notes · PR 2035 · 40 minutes', 22], ['folded groups', 'Train 4, waiting', 'switchboard · PR 2031 · 1 hour', 23]]],
+  ['Idle', 'd', [['handoff', 'Finished', 'switchboard · 58 minutes', 8], ['oncall watch', 'Between its rounds', 'web-app · 14 minutes', 9], ['deploy notes', 'Finished', 'web-app · 1 hour', 24], ['fixture cleanup', 'Finished', 'web-app · 2 hours', 25], ['schema sketch', 'Finished', 'notes · 2 hours', 26], ['log reader', 'Finished', 'web-app · 3 hours', 27], ['keyboard map', 'Finished', 'switchboard · PR 43 · 5 hours', 28], ['week summary', 'Finished', 'notes · 1 day', 29], ['font fallback', 'Finished', 'switchboard · 1 day', 30], ['crash report', 'Finished', 'web-app · 2 days', 31], ['old migration', 'Finished', 'web-app · 3 days', 32]]],
 ];
 const PRS = [
   ['Draft', 'd', [['PR 40', 'none', 'Filter the notes by date', 'notes', 'No tab'], ['PR 42', 'run', 'Sketch the search index', 'notes', 'Tab 19'], ['PR 43', 'none', 'Keyboard map for the palette', 'switchboard', 'Tab 28']]],
@@ -150,14 +151,14 @@ const SIGN = { ok: ['✓', 'green'], bad: ['✗', 'red'], run: ['●', 'orange']
 const up = (text, end = '', name = 'd', endTone = 'f') => ({ cls: 'up', text, end, style: tone(name), tone: tone(endTone) });
 const words = (text, most, cls = '', style = '') => wrap(text, most).map((text, at) => ({ cls: cls + (at ? ' tight' : ''), text, end: '', style, tone: '' }));
 const views = [
-  { view: 'Tabs', line: '32 open · 5 need you', things: 'cards fit whole', keys: [['Actions', '↩'], ['Go to a tab', '⌥1–9'], ['The view’s menu', 'm'], ['Keys', '?']],
+  { view: 'Tabs', line: '32 open · 5 need you', keys: [['Actions', '↩'], ['Go to a tab', '⌥1–9'], ['The view’s menu', 'm'], ['Keys', '?']],
     columns: (k) => TABS.map(([name, color, tabs]) => ({ name, color, cards: tabs.map(([title, says, place, n]) => ({ n, height: k.tabcard, lines: [{ cls: 'up name', text: title, end: n < 10 ? '⌥' + n : n, style: 'font-size:var(--text);height:var(--textline);line-height:var(--textline);color:var(--t)', tone: 'font-size:var(--small);font-weight:500;' + tone('f') }, ...words(says, 99), ...words(place, 99)], progress: [] })) })), chosen: [0, 0] },
-  { view: 'PRs', line: '21 open · 2 need you · read 1 minute ago', things: 'cards fit whole', most: { [TODAY.name]: 15, [A.name]: 20, [B.name]: 15 }, keys: [['Actions', '↩'], ['Column', 'h l'], ['Card', 'j k'], ['Scroll the PR', 'J K'], ['Into the PR', '⌃W l'], ['The view’s menu', 'm'], ['Keys', '?']],
+  { view: 'PRs', line: '21 open · 2 need you · read 1 minute ago', most: { [TODAY.name]: 15, [A.name]: 18, [B.name]: 15 }, keys: [['Actions', '↩'], ['Column', 'h l'], ['Card', 'j k'], ['Scroll the PR', 'J K'], ['Into the PR', '⌃W l'], ['The view’s menu', 'm'], ['Keys', '?']],
     columns: (k, most) => PRS.map(([name, color, prs]) => ({ name, color, cards: prs.map(([pr, checks, title, about, foot, footTone]) => ({ lines: [up(pr, SIGN[checks][0], 'blue', SIGN[checks][1]), ...words(title, most, 'name'), { cls: '', text: about, end: '' }, { cls: '', text: foot, end: '', style: tone(footTone ?? 'd') }], progress: [] })) })), chosen: [2, 0], merged: MERGED,
     beside: { width: 'width:340px', title: 'Full titles in the sidebar', facts: 'PR 2027 · switchboard · tab 4', chips: [{ text: 'Changes asked', tone: tone('red') }, { text: '2 of 9 checks failed' }],
       parts: [{ head: 'Before', text: 'Before this PR, the sidebar cut every title at 20 letters, so two tabs on one project read the same.' }, { head: 'Change', text: 'Give a title the whole row, and cut it only where the tab’s number starts.' }, { head: 'How a row is shared', text: 'The branch gives way first, then the state. The title goes last.' }, { head: 'Ana asked for changes 1 hour ago', text: 'A long title still runs under the number when a group is folded.' }, { head: 'Ben commented 40 minutes ago', text: 'The row under the mouse moves its title by a point too.' }],
       listed: 'Checks', rows: [['✗', 'red', 'test (ubuntu)', '3m 58s'], ['✗', 'red', 'clippy', '1m 03s'], ['✓', 'green', 'Formatting', '22s'], ['✓', 'green', 'test (macos)', '6m 11s'], ['✓', 'green', 'docs', '48s'], ['✓', 'green', 'licenses', '12s'], ['✓', 'green', 'app build', '5m 02s'], ['✓', 'green', 'app tests', '2m 40s'], ['✓', 'green', 'links', '9s']] } },
-  { view: 'Autopilot', line: 'switchboard · 3 of 3 working · 7 of 8 open · lands without asking · $6.20 of $15 today', things: 'cards fit whole', most: { [TODAY.name]: 11, [A.name]: 15, [B.name]: 12 }, keys: [['Actions', '↩'], ['Column', 'h l'], ['Card', 'j k'], ['Into the page', '⌃W l'], ['The view’s menu', 'm'], ['Keys', '?']],
+  { view: 'Autopilot', line: 'switchboard · 3 of 3 working · 7 of 8 open · lands without asking · $6.20 of $15 today', most: { [TODAY.name]: 11, [A.name]: 14, [B.name]: 12 }, keys: [['Actions', '↩'], ['Column', 'h l'], ['Card', 'j k'], ['Into the page', '⌃W l'], ['The view’s menu', 'm'], ['Keys', '?']],
     columns: (k, most) => AUTOPILOT.map(([name, color, items]) => ({ name, color, cards: items.map(([place, took, title, about, says, done]) => ({ lines: [up(place, took, color), ...words(title, most, 'name'), { cls: '', text: about, end: '' }, ...says.flatMap((line) => words(line, most))], progress: done ? [{ style: 'width:' + done + '%;background:var(--' + color + ')' }] : [] })) })), chosen: [3, 0], skipped: SKIPPED,
     beside: { width: 'width:362px', title: 'Give each note a stable ID', facts: 'Issue 73 · Priya opened it 2 days ago', chips: [{ text: 'Open', tone: tone('green') }, { text: 'autopilot' }, { text: 'priority 1' }],
       parts: [{ head: 'Today', text: 'A link holds the note’s title, so renaming the note breaks every link to it.' }, { head: 'Change', text: 'Keep a note’s ID on its last line, and have links use it.' }, { head: 'Acceptance criteria', text: 'A note renamed twice keeps every link to it, and a note from before this change takes an ID the first time it is saved.' }, { head: 'Out of scope', text: 'Links between two people’s notes.' }],
@@ -199,6 +200,7 @@ const viewsIn = (k) => {
   for (const [, listed] of HEADINGS) { at += k.headgap + k.head; for (const _ of listed) if ((at += k.view) <= WINDOW) count++; }
   return { count, left: Math.floor((WINDOW - at) / k.view) };
 };
+// A row a view, today's look, A and B side by side in it.
 const boards = views.flatMap((its) => LOOKS.map((look) => {
   const full = (one) => ({ ...one, ...partsOf(one, its.view) }), k = full(look), { columns } = laidOut(k, its), { count, left } = viewsIn(k);
   return { ...look, vars: vars(k), view: its.view, line: its.line, titled: look === A ? 'title aside' : 'title stack',
@@ -208,8 +210,8 @@ const boards = views.flatMap((its) => LOOKS.map((look) => {
     skipped: its.skipped ? [{ count: its.skipped.length, rows: its.skipped.map(([name, why]) => ({ name, why })) }] : [],
     beside: its.beside ? [{ ...its.beside, rows: its.beside.rows.map(([mark, color, name, end]) => ({ mark, tone: tone(color), name, end })) }] : [],
     keys: its.keys.map(([does, key]) => ({ does, key })),
-    fits: against(look, (one) => laidOut(full(one), its).fits, its.skipped ? 'cards and skipped rows fit whole' : its.things),
-    viewsFit: against(look, (one) => inColumn(full(one), its), its.view === 'Tabs' ? 'in a full column' : 'in a full column, each with a title of two lines') + ' · all ' + count + ' views in the list, with room for ' + left + ' more' + (look === TODAY ? '' : ', against today’s ' + viewsIn(full(TODAY)).left) };
+    fits: against(look, (one) => inColumn(full(one), its), its.view === 'Tabs' ? 'cards fit in each column' : 'cards fit in each column, with a title of two lines'),
+    viewsFit: against(look, (one) => laidOut(full(one), its).fits, its.skipped ? 'cards and skipped rows whole in the window' : 'cards whole in the window') + ' · all ' + count + ' views in the list, with room for ' + left + ' more' + (look === TODAY ? '' : ', against today’s ' + viewsIn(full(TODAY)).left) };
 }));
 return { boards };
 }
