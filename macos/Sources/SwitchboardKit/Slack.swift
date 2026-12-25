@@ -141,11 +141,14 @@ extension MissionControl {
     /// Plays a video of the chosen thread, or shows a picture of it, whether or
     /// not the row's menu offers to.
     public func play(file: String) -> Effect? {
-        guard showsSlack else { return nil }
+        showsSlack ? take(Self.showing(file: file)) : nil
+    }
+
+    /// What shows a file of a thread, taken on its row of the Slack view.
+    public static func showing(file: String) -> Core.Offer {
         let given = Core.Choice(value: file, words: "", detail: "", group: nil)
-        return take(
-            Core.Offer(
-                action: "play-media", words: "", allowed: true, whyNot: nil, asks: false, choices: ["file": [given]]))
+        return Core.Offer(
+            action: "play-media", words: "", allowed: true, whyNot: nil, asks: false, choices: ["file": [given]])
     }
 }
 

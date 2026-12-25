@@ -46,7 +46,7 @@ final class ResourcesTests: XCTestCase {
         let views = """
             {"type":"views","views":[{"id":"resources","heading":"System","title":"Resources","line":"",
              "needs_you":0,"state":"idle","offers":[],"standing":{"type":"loaded"},
-             "groups":[{"title":"Builds","items":[\(slot)]},{"title":"","items":[\(tabs.joined(separator: ","))]}],
+             "groups":[{"title":"Builds","is_folded":false,"items":[\(slot)]},{"title":"","is_folded":false,"items":[\(tabs.joined(separator: ","))]}],
              "holds":{"type":"resources","slots":[{"name":"Builds","cap":2,"held":1},{"name":"Test runs","cap":2,"held":0}],
               "computer":{"cpu":38,"cores":10,"memory_used":22978179072,"memory_total":34359738368,"own_cpu":2,
                "own_memory":88080384,"history":{"cpu":[30,38],"memory":[17179869184]}}}}]}

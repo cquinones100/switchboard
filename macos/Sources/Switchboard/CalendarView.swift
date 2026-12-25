@@ -5,7 +5,7 @@ import SwitchboardKit
 private struct MinuteKey: EnvironmentKey { static let defaultValue = Date.now }
 
 extension EnvironmentValues {
-    /// The minute it is, which draws what tells the time again as it changes.
+    /// When what tells the time was last drawn, at least once a minute.
     var minute: Date {
         get { self[MinuteKey.self] }
         set { self[MinuteKey.self] = newValue }
@@ -33,9 +33,7 @@ struct CalendarView: View {
                     if let event = day.events.first(where: { $0.item == listing.chosen?.id }) {
                         // Its width is what is at its right.
                         Edge(width: width, isAtRight: true) { act(.list($0)) }
-                        let isOfIt = answering?.to == listing.chosen?.target
-                        let answer = answering.map { isOfIt ? .thisOne($0.reply) : .another } ?? ReplySwitch.Pending.none
-                        EventPane(event: event, day: day, control: control, pending: answer, act: act)
+                        EventPane(event: event, day: day, control: control, pending: .of(answering, to: [.item(view: MissionControl.calendar, item: event.item)]), act: act)
                             .frame(width: width).id("\(day.date) \(event.item)")
                     }
                 }
@@ -269,7 +267,7 @@ private struct NowLine: View {
 }
 
 /// The chosen event, whole.
-private struct EventPane: View {
+struct EventPane: View {
     let event: Core.Event
     let day: Core.CalendarDay
     let control: MissionControl
@@ -393,13 +391,18 @@ private struct PaneButton: View {
 }
 
 /// Your answer to an invitation, the one given lit.
-private struct ReplySwitch: View {
+struct ReplySwitch: View {
     /// An answer on its way, until which no other is given.
     enum Pending: Equatable {
         case none, another
         case thisOne(Core.EventReply)
 
         var isOfThisOne: Bool { if case .thisOne = self { true } else { false } }
+
+        static func of(_ answering: MissionControlModel.Answering?, to its: [Core.Target]) -> Pending {
+            guard let answering else { return .none }
+            return its.contains(answering.to) ? .thisOne(answering.reply) : .another
+        }
     }
 
     let reply: Core.EventReply

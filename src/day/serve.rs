@@ -53,8 +53,9 @@ pub enum DayEvent {
     SlackLooked(Result<String, String>, Option<i64>),
     /// The threads a look found something new in, read.
     SlackThreadsRead(Result<slack_thread::Read, String>),
-    /// The chosen Slack message's thread read, by its key.
-    SlackThread(String, Result<(), String>),
+    /// The chosen Slack message's thread read, by its key, given when it
+    /// isn't kept.
+    SlackThread(String, Result<Option<slack_thread::Thread>, String>),
     /// A Slack file read and kept, by its ID.
     SlackFile(String, Result<(), String>),
     /// `slack-threads.json` read, as it was at its modified time.
@@ -134,6 +135,9 @@ pub struct Day {
     slack_kept: bool,
     /// The Slack threads kept (`slack-threads.json`), as last read.
     slack_threads: BTreeMap<String, slack_thread::Thread>,
+    /// Those read for a notification whose message the Slack view no longer
+    /// lists, which the file doesn't keep.
+    slack_threads_let_go: HashMap<String, slack_thread::Thread>,
     slack_threads_at: Option<std::time::SystemTime>,
     slack_threads_loading: bool,
     /// The threads and files asked for once the Slack view's message is
@@ -146,7 +150,8 @@ pub struct Day {
     /// they were asked for again meanwhile.
     slack_wanted_busy: bool,
     slack_wanted_again: bool,
-    slack_file_busy: bool,
+    /// The file being read, one at a time, by its ID.
+    slack_file_busy: Option<String>,
     /// The pictures decoded for drawing, by file ID, the oldest let go
     /// past `SLACK_PICTURES`; and those being decoded.
     slack_pictures: HashMap<String, crate::mission::diagrams::Ready>,
@@ -205,6 +210,8 @@ pub type Playable = (String, String, std::path::PathBuf, bool);
 /// (`Day::slack_extras`).
 #[derive(Default)]
 pub struct SlackExtras {
+    /// Whether its thread or a file of it is being read, or is about to be.
+    pub reading: bool,
     /// Its thread, once read.
     pub thread: Option<slack_thread::Thread>,
     /// Its thread's pictures decoded, by file ID.
@@ -216,6 +223,20 @@ pub struct SlackExtras {
     /// Its thread's files kept on this computer, by ID, which `p` shows.
     pub kept: HashSet<String>,
 }
+
+/// A Slack message's thread (`Day::slack_thread_of`).
+#[derive(Default)]
+struct ThreadRead {
+    thread: Option<slack_thread::Thread>,
+    /// Why it couldn't be read, when it couldn't.
+    failed: Option<String>,
+    reading: bool,
+}
+
+/// How long a thread just read may take to be taken in from its file.
+const SLACK_TAKEN_MS: i64 = 10_000;
+/// How long a thread the file doesn't keep is held after it was read.
+const SLACK_HELD_MS: i64 = 60 * 60_000;
 
 /// How long a thread or file that failed to read waits before it is asked
 /// for again, and how many decoded pictures are held.
@@ -313,6 +334,8 @@ impl Day {
         let now = util::local_now();
         let ms = now.timestamp().as_millisecond();
         let dirs = Dirs::here();
+        self.slack_threads_let_go
+            .retain(|_, t| ms - t.read < SLACK_HELD_MS);
         let started = *self.started.get_or_insert(ms);
         let away = ctx.away();
         if self.away && !away {
@@ -482,13 +505,16 @@ impl Day {
                 self.slack_thread_busy = false;
                 self.slack_arrived.insert(key.clone(), util::now_ms());
                 match result {
-                    Ok(()) => {
+                    Ok(let_go) => {
                         // Marked asked as it ends, however long the read
                         // took, so a draw before the file it wrote is taken
                         // in (`slack_threads_changed`) doesn't read it
                         // again.
                         self.slack_reading.insert(key.clone(), util::now_ms());
                         self.slack_thread_failed.remove(&key);
+                        if let Some(thread) = let_go {
+                            self.slack_threads_let_go.insert(key, thread);
+                        }
                     }
                     Err(e) => {
                         log(&dirs.state, &format!("slack: thread {key}: {e}"));
@@ -499,7 +525,7 @@ impl Day {
                 }
             }
             DayEvent::SlackFile(id, result) => {
-                self.slack_file_busy = false;
+                self.slack_file_busy = None;
                 self.slack_arrived.insert(id.clone(), util::now_ms());
                 match result {
                     Ok(()) => {
@@ -1094,44 +1120,33 @@ impl Day {
         });
     }
 
-    /// What the Slack board draws beyond its items for the chosen message
-    /// (`item`): its thread, once read, the pictures of it decoded, and why
-    /// its thread couldn't be read, when it couldn't, and its files that couldn't. A
-    /// thread not kept is read now, then each of its pictures and videos
-    /// not kept, one at a time, and those kept are decoded off the task when
-    /// the server draws them (`draws`).
-    pub fn slack_extras(
-        &mut self,
-        ctx: &mut dyn Ctx,
-        item: Option<&Item>,
-        draws: bool,
-    ) -> SlackExtras {
+    /// A Slack message's thread as kept, read now when it isn't or is out of
+    /// date, why it couldn't be, and whether it is still being read.
+    fn slack_thread_of(&mut self, ctx: &mut dyn Ctx, item: &Item) -> ThreadRead {
         if !settings::is_on(Key::SLACK_THREADS) {
             return Default::default();
         }
-        let Some(item) = item else {
-            return Default::default();
-        };
-        let get = |k: &str| item.data.get(k).and_then(Value::as_str).unwrap_or("");
-        let key = get("thread").to_string();
-        let thread = self.slack_threads.get(&key).cloned();
-        let failed = self
-            .slack_thread_failed
-            .get(&key)
-            .map(|(_, why)| why.clone());
+        let key = item.data["thread"].as_str().unwrap_or("").to_string();
+        let kept = self.slack_threads.get(&key);
+        let thread = kept.or_else(|| self.slack_threads_let_go.get(&key));
+        let thread = thread.cloned();
+        let failed = self.slack_thread_failed.get(&key);
+        let failed = failed.map(|(_, why)| why.clone());
         let now = util::now_ms();
         let due = |asked: Option<&i64>| asked.is_none_or(|at| now - at >= SLACK_RETRY_MS);
         // Reading pauses while you're away, as the looks do; what is kept
         // still draws.
         let running = tokio::runtime::Handle::try_current().is_ok() && !ctx.away();
-        let stale = thread
-            .as_ref()
-            .is_none_or(|t| now - t.read >= slack_thread::STALE_MS);
+        let is_old = |t: &slack_thread::Thread| now - t.read >= slack_thread::STALE_MS;
+        let stale = thread.as_ref().is_none_or(is_old) && !key.is_empty() && running;
+        let asked = self.slack_reading.get(&key);
+        // Read, and its file not taken in yet.
+        let just_read = asked.is_some_and(|at| now - at < SLACK_TAKEN_MS) && failed.is_none();
+        // One thread is read at a time: this one, or the one before it.
+        let reading = stale && (due(asked) || just_read || self.slack_thread_busy);
         if stale
-            && !key.is_empty()
-            && running
             && !self.slack_thread_busy
-            && due(self.slack_reading.get(&key))
+            && due(asked)
             && let Some((channel, ts)) = key.split_once(':')
         {
             self.slack_thread_busy = true;
@@ -1144,21 +1159,51 @@ impl Day {
                     match slack_thread::read_threads(&state, &Claude, token, &[(channel, ts)], now)
                         .await
                     {
-                        Ok(read) => match read.failed.into_iter().next() {
+                        Ok(mut read) => match read.failed.pop() {
                             Some((_, why)) => Err(why),
-                            None => Ok(()),
+                            None => Ok(read.let_go.remove(&key)),
                         },
                         Err(e) => Err(e.to_string()),
                     };
                 let _ = tx.send(Event::to::<Day>(DayEvent::SlackThread(key, result)));
             });
         }
+        ThreadRead {
+            thread,
+            failed,
+            reading,
+        }
+    }
+
+    /// What the Slack board draws beyond its items for the chosen message
+    /// (`item`): its thread, once read (`slack_thread_of`), the pictures of
+    /// it decoded, and why its thread couldn't be read, when it couldn't, and
+    /// its files that couldn't. Each of its pictures and videos not kept is
+    /// read, one at a time, and those kept are decoded off the task when the
+    /// server draws them (`draws`).
+    pub fn slack_extras(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        item: Option<&Item>,
+        draws: bool,
+    ) -> SlackExtras {
+        let Some(item) = item.filter(|_| settings::is_on(Key::SLACK_THREADS)) else {
+            return Default::default();
+        };
+        let ThreadRead {
+            thread,
+            failed,
+            mut reading,
+        } = self.slack_thread_of(ctx, item);
+        let now = util::now_ms();
+        let due = |asked: Option<&i64>| asked.is_none_or(|at| now - at >= SLACK_RETRY_MS);
+        let running = tokio::runtime::Handle::try_current().is_ok() && !ctx.away();
         let mut pictures = HashMap::new();
         let mut kept = HashSet::new();
         // Every file is read, the chosen message's first; the first of them
         // decoded, fewer than are held, so holding them never lets one go
         // that is asked for again.
-        let ts = get("ts");
+        let ts = item.data["ts"].as_str().unwrap_or("");
         let mut files: Vec<&slack_thread::SlackFile> = Vec::new();
         if let Some(t) = &thread {
             let own = t.messages.iter().filter(|m| m.ts == ts);
@@ -1210,8 +1255,14 @@ impl Day {
                         let _ = tx.send(Event::to::<Day>(DayEvent::SlackPicture(f.id, img)));
                     });
                 }
-            } else if !self.slack_file_busy && due(self.slack_fetching.get(&f.id)) {
-                self.slack_file_busy = true;
+            } else if self.slack_file_busy.as_ref() == Some(&f.id) {
+                reading = true;
+            } else if due(self.slack_fetching.get(&f.id)) {
+                reading = true;
+                if self.slack_file_busy.is_some() {
+                    continue;
+                }
+                self.slack_file_busy = Some(f.id.clone());
                 self.slack_fetching.insert(f.id.clone(), now);
                 let (f, tx) = (f.clone(), ctx.queue());
                 tokio::spawn(async move {
@@ -1240,6 +1291,7 @@ impl Day {
             })
             .collect();
         SlackExtras {
+            reading,
             thread,
             pictures,
             failed,

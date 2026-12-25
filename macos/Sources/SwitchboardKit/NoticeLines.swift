@@ -27,7 +27,7 @@ extension Core.Parts {
         let lines = view.groups.compactMap { group -> (line: NoticeLine, at: Core.Millis)? in
             var listed = Set<Core.NotificationId>()
             let items = group.items.sorted { ($0.time ?? 0) > ($1.time ?? 0) }.filter { item in
-                let id = Self.notification(of: item)
+                let id = Core.notification(of: item.id)
                 return notifications[id] != nil && listed.insert(id).inserted
             }
             guard let newest = items.first else { return nil }
@@ -36,12 +36,6 @@ extension Core.Parts {
             return (line, newest.time ?? 0)
         }
         return lines.sorted { $0.at > $1.at }.map(\.line)
-    }
-
-    /// An item's id is its notification's, with which time it came after it
-    /// (src/mission/history.rs's `own_id`).
-    private static func notification(of item: Core.Item) -> Core.NotificationId {
-        String(item.id.prefix { $0 != "\u{1f}" })
     }
 
     /// Its words on one line, as the terminal's sidebar has them
@@ -66,4 +60,10 @@ extension Core.Parts {
         }
         return [title, detail].filter { !$0.isEmpty }.joined(separator: " · ")
     }
+}
+
+extension Core {
+    /// An item's id is its notification's, with which time it came after it
+    /// (src/mission/history.rs's `own_id`).
+    static func notification(of id: ItemId) -> NotificationId { String(id.prefix { $0 != "\u{1f}" }) }
 }

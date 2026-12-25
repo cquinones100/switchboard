@@ -104,5 +104,13 @@
       "type": "slack_thread",
       "item": "slack-thread:Channel:C1:C1:1790000000.000100"
     }
+  },
+  {
+    "type": "ask",
+    "request": 14,
+    "wanted": {
+      "type": "notice",
+      "item": "slack\tD1\u001f1790000000000"
+    }
   }
 ]

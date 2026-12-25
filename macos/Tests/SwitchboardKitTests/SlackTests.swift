@@ -24,7 +24,7 @@ final class SlackTests: XCTestCase {
     private func parts(_ items: [String]) throws -> Core.Parts {
         let views = """
             {"type":"views","views":[{"id":"slack","heading":"Day","title":"Slack","line":"5 messages","note":"No sign-in","needs_you":2,
-             "state":"idle","read_at":1000,"groups":[{"title":"","items":[\(items.joined(separator: ","))]}],
+             "state":"idle","read_at":1000,"groups":[{"title":"","is_folded":false,"items":[\(items.joined(separator: ","))]}],
              "offers":[],"standing":{"type":"loaded"}}]}
             """
         var parts = Core.Parts()

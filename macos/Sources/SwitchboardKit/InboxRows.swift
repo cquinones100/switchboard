@@ -58,16 +58,6 @@ extension MissionControl {
     static func key(of tab: Core.Tab) -> String { tab.number < 10 ? "M-\(tab.number)" : "Tab \(tab.number)" }
 }
 
-extension Core {
-    /// How long ago something was, as short as it is said ("5m", "3h", "1d").
-    public static func age(_ at: Millis, now: Date = .now) -> String {
-        let minutes = max(0, Int(now.timeIntervalSince1970 - Double(at) / 1000) / 60)
-        if minutes < 1 { return "now" }
-        if minutes < 60 { return "\(minutes)m" }
-        return minutes < 24 * 60 ? "\(minutes / 60)h" : "\(minutes / (24 * 60))d"
-    }
-}
-
 extension Core.WholeTicket {
     /// Whether this comment isn't among those it was read with, as one past
     /// the first hundred isn't.

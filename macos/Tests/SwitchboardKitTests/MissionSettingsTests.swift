@@ -21,7 +21,7 @@ final class MissionSettingsTests: XCTestCase {
         let group = { (title: String, heading: String?, items: [String]) in
             """
             {"title":"\(title)","heading":\(heading.map { "\"\($0)\"" } ?? "null"),
-             "items":[\(items.joined(separator: ","))]}
+             "is_folded":false,"items":[\(items.joined(separator: ","))]}
             """
         }
         let groups = [

@@ -71,6 +71,15 @@ fn reaction_of(item: &Item) -> Option<is::SlackReaction> {
     })
 }
 
+pub(super) fn ticket_of(named: slack_told::NamedTicket) -> is::SlackTicket {
+    is::SlackTicket {
+        name: named.name,
+        title: named.title,
+        state: named.state,
+        tab: named.tab.map(|tab| tab_id(tab.id)),
+    }
+}
+
 fn named(name: &str) -> String {
     let known = Some(name).filter(|name| !name.is_empty());
     known.unwrap_or("Someone").to_string()
@@ -164,8 +173,24 @@ impl Server {
         let mut items = view.data.items.iter();
         let item = items.find(|i| history::own_id(i) == id.0);
         let item = item.ok_or("It is no longer listed.")?;
-        let extras = self.with(|p: &mut Day, ctx| p.slack_extras(ctx, Some(item), false));
-        self.slack_faces(&slack_board::people(&view, extras.thread.as_ref()));
+        let (thread, _) = self.thread_told(&view, item, true);
+        Ok(Some(Reply::SlackThread { thread }))
+    }
+
+    /// A row of `view`, the Slack view or one that stands for it, with its
+    /// thread, which with `reads` is read if it isn't kept; and whether more
+    /// of it is being read.
+    pub(super) fn thread_told(
+        &mut self,
+        view: &View,
+        item: &Item,
+        reads: bool,
+    ) -> (is::SlackThread, bool) {
+        let shown = reads.then_some(item);
+        let extras = self.with(|p: &mut Day, ctx| p.slack_extras(ctx, shown, false));
+        if reads {
+            self.slack_faces(&slack_board::people(view, extras.thread.as_ref()));
+        }
         let told = Told::of(item, extras.thread.as_ref(), &Seen::of(&view.data, item));
         let work: Vec<View> = [calendar_view::ID, board_view::TICKETS]
             .iter()
@@ -176,7 +201,7 @@ impl Server {
         let now = util::local_now();
         let work = slack_told::work_of(&said, &work, &tabs, now.time_zone(), util::now_ms());
         let is_reminder = item.data.get("reminder").is_some();
-        let reads = settings::is_on(Key::SLACK_THREADS) && !is_reminder;
+        let reads = reads && settings::is_on(Key::SLACK_THREADS) && !is_reminder;
         let file = |f: &SlackFile| is::SlackFile {
             id: f.id.clone(),
             name: f.name.clone(),
@@ -203,21 +228,14 @@ impl Server {
             files: said.files.iter().map(file).collect(),
         });
         let thread = is::SlackThread {
-            item: id.clone(),
+            item: wire::ItemId(history::own_id(item)),
             place: item.data["where"].as_str().unwrap_or_default().to_string(),
             replies: count(told.replies),
             messages: messages.collect(),
             reading: reads && extras.thread.is_none() && extras.failed.is_none(),
             kept: extras.thread.is_some(),
             failed: extras.failed,
-            tickets: (work.tickets.into_iter())
-                .map(|t| is::SlackTicket {
-                    name: t.name,
-                    title: t.title,
-                    state: t.state,
-                    tab: t.tab.map(|tab| tab_id(tab.id)),
-                })
-                .collect(),
+            tickets: work.tickets.into_iter().map(ticket_of).collect(),
             events: (work.events.into_iter())
                 .map(|e| is::SlackEvent {
                     title: e.title,
@@ -226,7 +244,7 @@ impl Server {
                 })
                 .collect(),
         };
-        Ok(Some(Reply::SlackThread { thread }))
+        (thread, extras.reading)
     }
 
     /// Shows one of a thread's pictures or videos, as a click on it does.

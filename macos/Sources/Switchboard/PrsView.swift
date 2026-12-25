@@ -129,6 +129,8 @@ struct PrPane: View {
     let scroll: MissionControl.Scroll
     let hasKeys: Bool
     let pictures: Pictures
+    /// What a right click opens.
+    var menu = MissionControlView.Act.itemMenu
     let act: (MissionControlView.Act) -> Void
 
     var body: some View {
@@ -162,6 +164,6 @@ struct PrPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .modifier(Ring(isOn: hasKeys, radius: 0))
         .contentShape(Rectangle()).onTapGesture { act(.read) }
-        .onRightClick { act(.itemMenu) }
+        .onRightClick { act(menu) }
     }
 }

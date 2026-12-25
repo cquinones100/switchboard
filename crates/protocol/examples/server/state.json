@@ -528,6 +528,8 @@
               {
                 "title": "Changes asked",
                 "heading": null,
+                "item": null,
+                "is_folded": false,
                 "items": [
                   {
                     "id": "pr:acme/web#41",
@@ -625,6 +627,8 @@
               {
                 "title": "Slack",
                 "heading": null,
+                "item": "group:Slack",
+                "is_folded": true,
                 "items": [
                   {
                     "id": "slack\tD1\u001f1790000000000",
@@ -972,6 +976,8 @@
               {
                 "title": "Blocked",
                 "heading": null,
+                "item": null,
+                "is_folded": false,
                 "items": [
                   {
                     "id": "held:Count the retries",
@@ -1027,6 +1033,8 @@
               {
                 "title": "Working",
                 "heading": null,
+                "item": null,
+                "is_folded": false,
                 "items": [
                   {
                     "id": "pilot:@16",
@@ -1123,6 +1131,8 @@
               {
                 "title": "Recurring",
                 "heading": null,
+                "item": null,
+                "is_folded": false,
                 "items": [
                   {
                     "id": "routine:r1",
@@ -1208,6 +1218,8 @@
               {
                 "title": "tabs",
                 "heading": null,
+                "item": null,
+                "is_folded": false,
                 "items": [
                   {
                     "id": "key:4",
@@ -1256,6 +1268,8 @@
               {
                 "title": "Diff",
                 "heading": null,
+                "item": null,
+                "is_folded": false,
                 "items": [
                   {
                     "id": "M-d: copying:0",
@@ -1337,6 +1351,8 @@
               {
                 "title": "Failing",
                 "heading": null,
+                "item": null,
+                "is_folded": false,
                 "items": [
                   {
                     "id": "https://github.com/acme/web/pull/41",
@@ -1402,6 +1418,8 @@
               {
                 "title": "Running",
                 "heading": null,
+                "item": null,
+                "is_folded": false,
                 "items": [
                   {
                     "id": "train:/home/sam/web:ci/train-3",
@@ -1464,6 +1482,8 @@
               {
                 "title": "Today",
                 "heading": null,
+                "item": null,
+                "is_folded": false,
                 "items": [
                   {
                     "id": "n1",
@@ -1527,6 +1547,8 @@
               {
                 "title": "web",
                 "heading": null,
+                "item": null,
+                "is_folded": false,
                 "items": [
                   {
                     "id": "/home/sam/web/.claude/worktrees/tab-colors",
@@ -1578,6 +1600,8 @@
               {
                 "title": "Other tabs",
                 "heading": null,
+                "item": null,
+                "is_folded": false,
                 "items": [
                   {
                     "id": "tab:13",
@@ -1655,6 +1679,8 @@
               {
                 "title": "acme/web · lands by Switchboard's merge queue",
                 "heading": null,
+                "item": null,
+                "is_folded": false,
                 "items": [
                   {
                     "id": "prqueue:/home/sam/web/.git:40",
@@ -1897,6 +1923,8 @@
               {
                 "title": "In review",
                 "heading": null,
+                "item": null,
+                "is_folded": false,
                 "items": [
                   {
                     "id": "ABC-121",
@@ -1938,6 +1966,8 @@
               {
                 "title": "Closed",
                 "heading": null,
+                "item": null,
+                "is_folded": false,
                 "items": [
                   {
                     "id": "ABC-118",
@@ -1998,6 +2028,8 @@
               {
                 "title": "Tabs and header",
                 "heading": null,
+                "item": null,
+                "is_folded": false,
                 "items": [
                   {
                     "id": "setting:tab_names",
@@ -2073,6 +2105,8 @@
               {
                 "title": "browser.json",
                 "heading": "Your files",
+                "item": null,
+                "is_folded": false,
                 "items": [
                   {
                     "id": "own:browser.json:default",
@@ -2113,6 +2147,8 @@
               {
                 "title": "keys.json",
                 "heading": "Your files",
+                "item": null,
+                "is_folded": false,
                 "items": [
                   {
                     "id": "own:keys.json:",
@@ -2170,6 +2206,8 @@
               {
                 "title": "Builds",
                 "heading": null,
+                "item": null,
+                "is_folded": false,
                 "items": [
                   {
                     "id": "slot:48300",
@@ -2208,6 +2246,8 @@
               {
                 "title": "",
                 "heading": null,
+                "item": null,
+                "is_folded": false,
                 "items": [
                   {
                     "id": "3",
@@ -2335,6 +2375,8 @@
               {
                 "title": "Closed Tabs",
                 "heading": null,
+                "item": null,
+                "is_folded": false,
                 "items": [
                   {
                     "id": "5f1c2d3e",

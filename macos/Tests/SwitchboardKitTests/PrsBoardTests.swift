@@ -35,7 +35,7 @@ final class PrsBoardTests: XCTestCase {
                     item(8, "merged", more: #","merged_by":{"name":"ana","you":false}"#, daysAgo: 1),
                 ]
             ),
-        ].map { #"{"title":"\#($0.0)","items":[\#($0.1.joined(separator: ","))]}"# }
+        ].map { #"{"title":"\#($0.0)","is_folded":false,"items":[\#($0.1.joined(separator: ","))]}"# }
         let tabs = [(3, "needs", 3), (12, "working", 5), (5, "working", 5)].map { number, group, pr in
             """
             {"id":\(number),"number":\(number),"name":"t","session":"main","group":"\(group)","place":0,"claude":"idle",

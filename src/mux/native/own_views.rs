@@ -23,13 +23,14 @@ use crate::mission::mission_view::{self, MissionView};
 use crate::mission::slack_board;
 use crate::mission::slack_told;
 use crate::mission::views::{self, View};
-use crate::mission::work_map_view;
-use crate::mission::{Mission, NoticeLook, Opening, ViewId, history};
+use crate::mission::{Mission, NoticeLook, Opening, ViewId, choices, history};
+use crate::mission::{notifications_view, work_map_view};
 use crate::mux::input::{Input, Key, Parsed};
 use crate::mux::keys::Action;
 use crate::mux::server::{Client, ClientId, Server};
 use crate::mux::trail::Left;
 use crate::settings;
+use crate::sidebar::notices;
 use crate::ui::Handed;
 use crate::ui::picture::Picture;
 use crate::ui::pictures::Pictures;
@@ -272,15 +273,39 @@ impl Server {
         self.own_calendar_notes();
     }
 
-    /// Has the notes read for the event chosen in the Calendar view of a
-    /// client that draws its own.
+    /// The event a chosen row of the Notifications view is about, a source's
+    /// heading standing for its newest.
+    fn event_of_notice(&mut self, chosen: &str) -> Option<String> {
+        let id = match chosen.strip_prefix(history::GROUP) {
+            Some(source) => {
+                let all = self.view_now(notifications_view::ID.key())?;
+                let items = all.data.items.iter().filter(|i| !views::is_header(i));
+                let its =
+                    items.filter(|i| notices::group_of(&choices::notice_of(i).0) == Some(source));
+                its.rev().max_by_key(|i| i.time)?.id.clone()
+            }
+            None => history::item_of(chosen).0.to_string(),
+        };
+        let own = id.strip_prefix("meeting\t")?;
+        Some(notices::id_in_its_view("meeting", own))
+    }
+
+    /// Has the notes read for the event a client that draws its own views
+    /// shows: the one chosen in the Calendar, or a meeting's notification.
     pub(crate) fn own_calendar_notes(&mut self) {
         let natives = self.clients.values().filter_map(|c| c.native.as_ref());
         let viewing = natives.filter_map(|n| n.own_views.viewing.as_ref());
-        let calendars = viewing.filter(|v| v.view == calendar_view::ID.key());
-        let chosen: Vec<String> = calendars.filter_map(|v| v.item.clone()).collect();
-        for item in chosen {
-            calendar_view::chosen_in_the_app(self, &item);
+        let chosen = viewing.filter_map(|v| Some((v.view.clone(), v.item.clone()?)));
+        let chosen: Vec<(String, String)> = chosen.collect();
+        for (view, item) in chosen {
+            let event = match view.as_str() {
+                view if view == calendar_view::ID.key() => Some(item),
+                view if view == notifications_view::ID.key() => self.event_of_notice(&item),
+                _ => None,
+            };
+            if let Some(event) = event {
+                calendar_view::chosen_in_the_app(self, &event);
+            }
         }
     }
 

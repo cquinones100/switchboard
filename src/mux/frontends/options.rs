@@ -65,7 +65,7 @@ const NAMES: [&str; 18] = [
 /// frontend on the computer while the macOS app draws the views: what they
 /// open is over its workspace, and what they ask is asked as an action's
 /// question where nothing opens (`in_place`).
-const NAMES_IN_THE_APP: [&str; 56] = [
+const NAMES_IN_THE_APP: [&str; 60] = [
     "reopen",
     "resume-session",
     "open-tab-here",
@@ -122,6 +122,10 @@ const NAMES_IN_THE_APP: [&str; 56] = [
     "remind-about-tab",
     "flag-or-unflag-tab",
     "end-tab",
+    super::notices::FOLD,
+    super::notices::UNFOLD,
+    super::notices::DISMISS_GROUP,
+    super::notices::DISMISS_SHOWN,
 ];
 
 /// The worktrees a question listed, as they are held with it.
@@ -691,6 +695,9 @@ impl Server {
         audience: Audience,
         on: &Target,
     ) -> Result<Vec<Offer>, String> {
+        if let Some(source) = super::notices::source_named(audience, on) {
+            return Ok(self.source_offers(source));
+        }
         let (view, item) = self.menu_of(audience, on)?;
         let goes_to = self.goes_to(audience);
         Ok(match item {
@@ -749,6 +756,9 @@ impl Server {
         run: &Run,
         answered: bool,
     ) -> Result<Option<Outcome>, String> {
+        if let Some(source) = super::notices::source_named(audience, &run.on) {
+            return self.source_option_run(source, &run.action).map(Some);
+        }
         let (view, item) = self.menu_of(audience, &run.on)?;
         if audience == Audience::Full
             && run.action == PLAY

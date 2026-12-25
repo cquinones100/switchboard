@@ -435,6 +435,8 @@
           {
             "title": "Changes asked",
             "heading": null,
+            "item": null,
+            "is_folded": false,
             "items": [
               {
                 "id": "pr:acme/web#41",

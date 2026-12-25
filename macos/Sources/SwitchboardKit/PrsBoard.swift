@@ -88,9 +88,14 @@ extension MissionControl {
         return PrsBoard(listing.sections, parts, now: now, in: calendar)
     }
 
-    /// The chosen PR's page beside the board.
+    /// The chosen PR's page beside the board, or beside a notification of it,
+    /// which may be of one the board no longer has.
     public func prPage(_ whole: Core.WholePr, chosenIn listing: Listing) -> WorkPage? {
-        guard let board = listing.chosen?.board else { return nil }
+        let isNews = listing.chosen?.notice != nil
+        let onBoard = isNews ? parts.views[Self.prs]?.groups.flatMap(\.items).first { $0.pr == whole.pr.id } : nil
+        guard let board = listing.chosen?.board ?? onBoard?.board else {
+            return isNews ? WorkPage(whole, now: now) : nil
+        }
         return WorkPage(whole, on: board, tab: parts.tab(on: whole.pr.id), now: now)
     }
 }

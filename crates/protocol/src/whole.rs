@@ -1,10 +1,13 @@
-//! What a PR and a ticket hold once they are read whole, beside what their
-//! lists say of them: the conversation, the people and what each is tied to.
+//! What a PR, a ticket and a notification hold once they are read whole,
+//! beside what their lists say of them: the conversation, the people and what
+//! each is tied to.
 
 use serde::{Deserialize, Serialize};
 
-use crate::Millis;
+use crate::action::Offer;
+use crate::slack::{SlackThread, SlackTicket};
 use crate::state::{CheckCounts, PrState, TicketState};
+use crate::{ItemId, Millis};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrAbout {
@@ -186,4 +189,27 @@ pub struct LinkedPr {
 pub struct Link {
     pub title: String,
     pub url: String,
+}
+
+/// A notification whole, as the view it came from shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WholeNotice {
+    pub item: ItemId,
+    /// Where it happened (a Slack channel), else its title.
+    pub place: String,
+    /// The title of the view that lists what it is about, none for one no
+    /// view lists.
+    pub view: Option<String>,
+    /// Its own words, empty for one with a thread.
+    pub text: String,
+    /// Why a Slack message is among yours, in words, empty for any other.
+    pub why: String,
+    /// A Slack message's.
+    pub thread: Option<SlackThread>,
+    /// Whether more of its thread is being read, so there is more to ask for.
+    pub reading: bool,
+    /// The tickets it names, but for those its thread has.
+    pub tickets: Vec<SlackTicket>,
+    /// What can be done to it now.
+    pub offers: Vec<Offer>,
 }

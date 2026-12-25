@@ -23,7 +23,7 @@ final class KeyRowsTests: XCTestCase {
     private func control(week: String = #","week":{"J":212,"T":53}"#) throws -> MissionControl {
         KeyTable.current = nil
         let group = { (title: String, items: [String]) in
-            #"{"title":"\#(title)","items":[\#(items.joined(separator: ","))]}"#
+            #"{"title":"\#(title)","is_folded":false,"items":[\#(items.joined(separator: ","))]}"#
         }
         let groups = [
             group("tabs", [

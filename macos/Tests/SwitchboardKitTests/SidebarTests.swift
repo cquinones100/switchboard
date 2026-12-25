@@ -244,9 +244,9 @@ final class SidebarTests: XCTestCase {
         for part in [
             """
             {"type":"views","views":[{"id":"notifications","heading":"Day","title":"Notifications","line":"","needs_you":3,
-             "state":"idle","groups":[{"title":"Slack","items":[\(slack.joined(separator: ","))]},
-             {"title":"PRs","items":[\(prs.joined(separator: ","))]},
-             {"title":"Notes","items":[\(notes.joined(separator: ","))]}],"offers":[],"standing":{"type":"loaded"}}]}
+             "state":"idle","groups":[{"title":"Slack","is_folded":false,"items":[\(slack.joined(separator: ","))]},
+             {"title":"PRs","is_folded":false,"items":[\(prs.joined(separator: ","))]},
+             {"title":"Notes","is_folded":false,"items":[\(notes.joined(separator: ","))]}],"offers":[],"standing":{"type":"loaded"}}]}
             """,
             #"{"type":"notifications","notifications":[\#(ids.map(told).joined(separator: ","))]}"#,
             """

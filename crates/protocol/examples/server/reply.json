@@ -552,5 +552,86 @@
         ]
       }
     }
+  },
+  {
+    "type": "reply",
+    "request": 14,
+    "reply": {
+      "type": "notice",
+      "notice": {
+        "item": "slack\tD1\u001f1790000000000",
+        "place": "#general",
+        "view": "Slack",
+        "text": "",
+        "why": "a reply in your thread",
+        "thread": {
+          "item": "slack-thread:Channel:C1:C1:1790000000.000100",
+          "place": "#web-app",
+          "replies": 3,
+          "messages": [
+            {
+              "by": {
+                "name": "Ben",
+                "photo": null
+              },
+              "at": 1790000060000,
+              "text": "I see it too.",
+              "new": true,
+              "reactions": [],
+              "files": []
+            }
+          ],
+          "reading": false,
+          "kept": true,
+          "failed": null,
+          "tickets": [
+            {
+              "name": "ABC-121",
+              "title": "Retry a webhook",
+              "state": "In Progress",
+              "tab": 12
+            }
+          ],
+          "events": []
+        },
+        "reading": true,
+        "tickets": [],
+        "offers": [
+          {
+            "action": "show-in-view",
+            "words": "Show it in the Slack view",
+            "allowed": true,
+            "why_not": null,
+            "asks": false,
+            "choices": {}
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "reply",
+    "request": 15,
+    "reply": {
+      "type": "notice",
+      "notice": {
+        "item": "behind\tmain",
+        "place": "main is ahead",
+        "view": null,
+        "text": "3 commits",
+        "why": "",
+        "thread": null,
+        "reading": false,
+        "tickets": [
+          {
+            "name": "ABC-122",
+            "title": "Keep the log",
+            "state": "Todo",
+            "tab": null
+          }
+        ],
+        "offers": []
+      }
+    }
   }
 ]

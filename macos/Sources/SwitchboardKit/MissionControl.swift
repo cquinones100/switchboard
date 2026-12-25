@@ -10,7 +10,6 @@ public struct MissionControl: Equatable {
     public static let prs: Core.ViewId = "prs"
     public static let tickets: Core.ViewId = "tickets"
     public static let settings: Core.ViewId = "settings"
-    static let notifications: Core.ViewId = "notifications"
     public static let autopilot: Core.ViewId = "autopilot"
     public static let reopen: Core.ViewId = "reopen"
     public static let landing: Core.ViewId = "landing"
@@ -23,7 +22,7 @@ public struct MissionControl: Equatable {
     private static let readBeside: Set<Core.ViewId> = [prs, tickets, landing]
 
     /// The lists that start wider than the others, in points.
-    private static let lists: [Core.ViewId: Double] = [ci: 432, landing: 570, reminders: 560]
+    private static let lists: [Core.ViewId: Double] = [ci: 432, landing: 570, reminders: 560, notifications: 460]
     /// The same of the panes beside a table.
     private static let besides: [Core.ViewId: Double] = [
         calendar: 420, resources: 300, usage: 336, keys: 240, prs: 340, tickets: 404, workMap: 298,
@@ -130,7 +129,7 @@ public struct MissionControl: Equatable {
         public var isDimmed = false
         /// Where a ticket stands.
         var stands: Core.TicketStands?
-        public internal(set) var time: Core.Millis?
+        public var time: Core.Millis?
         /// The routine it is, which is read beside the list.
         var routine: Core.Routine?
         /// The option it is, in Settings.
@@ -157,6 +156,16 @@ public struct MissionControl: Equatable {
         public var work: WorkRow?
         /// What it is in the Slack view.
         public var slack: Core.SlackRow?
+        /// What it is in the Notifications view.
+        public var notice: NoticeRow?
+
+        /// Whether it is a heading over the rows after it.
+        var isHeading: Bool { notice?.heading != nil }
+        /// Drawn but never chosen, as a heading is under a filter: its menu
+        /// would act on what the filter hides.
+        public var isPassedOver = false
+
+        func has(_ terms: [Substring]) -> Bool { terms.allSatisfy { words.contains($0) } }
     }
 
     /// The rows under one sub-heading, or under none.
@@ -172,9 +181,14 @@ public struct MissionControl: Equatable {
         /// What it is listed under with others.
         public var heading: String?
 
+        /// The rows the keys stop on.
+        var stops: [Row] { rows.filter { !$0.isPassedOver } }
+
         /// How many it lists, a run with its failed checks being one, and a
         /// tab with its processes.
-        public var count: Int { rows.filter { $0.ci?.check == nil && $0.resource?.item == nil }.count }
+        public var count: Int {
+            rows.filter { $0.ci?.check == nil && $0.resource?.item == nil && !$0.isHeading }.count
+        }
 
         /// Its rows by the sub-headings they stand under.
         public var parts: [Part] {
@@ -454,10 +468,17 @@ public struct MissionControl: Equatable {
     public func sections(of view: Core.ViewId) -> [Section] {
         let terms = view == front ? (filter?.text ?? "").lowercased().split(whereSeparator: \.isWhitespace) : []
         if view == Self.workMap { return workSections(matching: terms.map(String.init)) }
-        let all = view == Self.tabs ? tabSections : itemSections(of: view)
+        if view == Self.notifications {
+            return noticeSections(with: terms)
+        }
+        return Self.found(terms, in: view == Self.tabs ? tabSections : itemSections(of: view))
+    }
+
+    /// Those of a section's rows with every term.
+    private static func found(_ terms: [Substring], in all: [Section]) -> [Section] {
         if terms.isEmpty { return all }
         return all.compactMap { section in
-            let found = section.rows.filter { row in terms.allSatisfy { row.words.contains($0) } }
+            let found = section.rows.filter { $0.has(terms) }
             if found.isEmpty { return nil }
             return Section(title: section.title, state: section.state, rows: found, heading: section.heading)
         }
@@ -605,16 +626,14 @@ public struct MissionControl: Equatable {
         let isOfTable = isTable(view) && item.reopens.map { $0.kind != .mergedWorktrees } ?? false
         let prompt = isOfTable ? item.reopens?.prompt ?? "" : nil
         let detail = pr.map { "\($0.id.numbered) · \($0.id.repository)" } ?? prompt ?? item.detail
-        let stands = [item.notice?.sidebar.rawValue, item.time.map { Core.when($0) }].compactMap { $0 }
         return Row(
             id: item.id, title: pr?.title ?? item.title,
-            under: [detail, item.notice?.ledTo ?? ""].filter { !$0.isEmpty },
-            right: pr?.status.words ?? item.option?.value ?? stands.joined(separator: " · "), rightState: pr?.status.state,
-            state: item.state, number: nil, target: own,
-            beside: beside.map(Beside.whole), part: item.part,
-            isDimmed: item.notice.map { $0.sidebar != .shown } ?? false, stands: item.stands,
-            time: item.time, routine: item.routine, option: item.option, words: words, board: item.board,
-            reopens: item.reopens, usual: item.offers.first { Self.reopening.contains($0.action) && $0.allowed })
+            under: [detail].filter { !$0.isEmpty },
+            right: pr?.status.words ?? item.option?.value ?? item.time.map { Core.when($0) } ?? "",
+            rightState: pr?.status.state, state: item.state, number: nil, target: own, beside: beside.map(Beside.whole),
+            part: item.part, stands: item.stands, time: item.time, routine: item.routine, option: item.option, words: words,
+            board: item.board, reopens: item.reopens,
+            usual: item.offers.first { Self.reopening.contains($0.action) && $0.allowed })
     }
 
     private static let reopening: Set<String> = ["reopen", "resume-session", "open-tab-here"]
@@ -641,7 +660,7 @@ public struct MissionControl: Equatable {
     public func chosen(in view: Core.ViewId) -> Row? { listing(of: view).chosen }
 
     private func chosen(of sections: [Section], in view: Core.ViewId) -> Row? {
-        let rows = sections.flatMap(\.rows)
+        let rows = sections.flatMap(\.stops)
         if view == Self.reminders, showsMonth {
             let onDay = rows.filter { isOnChosenDay($0) }
             return onDay.first { $0.id == places[view]?.id } ?? onDay.first
@@ -651,26 +670,22 @@ public struct MissionControl: Equatable {
             if view == Self.workMap { return rows.first { $0.work?.item != nil } ?? rows.first }
             // A split source lists its parts first, which may hold older ones.
             if view == Self.slack, isAlone { return Self.opened(rows) }
-            return view == Self.notifications ? Self.newest(of: rows) : rows.first
+            guard view == Self.notifications else { return rows.first }
+            // A heading only while every source is folded.
+            return Self.newest(of: rows.filter { !$0.isHeading }) ?? rows.first
         }
         let run = { (row: Row) in row.ci != nil && place.id.hasPrefix(row.id + Self.checkMark) }
         let tab = { (row: Row) in row.resource != nil && place.id.hasPrefix(row.id + Self.processMark) }
-        let itself = rows.first { $0.id == place.id } ?? rows.first(where: place.holds)
-        if let row = itself ?? rows.first(where: run) ?? rows.first(where: tab) { return row }
+        let itself =
+            rows.first { $0.id == place.id } ?? rows.first(where: place.holds) ?? rows.first(where: run) ?? rows.first(where: tab)
+            ?? (view == Self.notifications ? heading(over: place.id, among: rows) : nil)
+        if let row = itself { return row }
         if place.lasting != nil { return nil }
         // One that has gone leaves its place to what came there, a check that
         // fails no longer to its run, and a process that has ended to its tab.
         let section = isTable(view) ? sections.first { $0.title == place.section } : nil
         if let left = section?.rows, !left.isEmpty { return left[min(place.within, left.count - 1)] }
         return rows.isEmpty ? nil : rows[min(place.at, rows.count - 1)]
-    }
-
-    /// The newest row, the first listed of equal ones.
-    private static func newest(of rows: [Row]) -> Row? {
-        rows.reduce(nil) { newest, row in
-            guard let newest else { return row }
-            return (row.time ?? .min) > (newest.time ?? .min) ? row : newest
-        }
     }
 
     /// What is beside the view in front.
@@ -803,7 +818,12 @@ public struct MissionControl: Equatable {
     }
 
     private func lists(_ item: Core.ItemId, in view: Core.ViewId) -> Bool {
-        sections(of: view).contains { $0.rows.contains { $0.id == item } }
+        // A folded source has its own still, its heading standing for them.
+        if view == Self.notifications {
+            let groups = parts.views[view]?.groups ?? []
+            return groups.contains { $0.item == item || $0.items.contains { $0.id == item } }
+        }
+        return sections(of: view).contains { $0.rows.contains { $0.id == item } }
     }
 
     private var shownViews: [Core.ViewId] { several?.views ?? [front] }
@@ -991,7 +1011,7 @@ public struct MissionControl: Equatable {
         let its = section?.rows.first { $0.id == row }
         return Place(
             id: row, lasting: its?.lasting, beside: its?.beside,
-            at: sections.flatMap(\.rows).firstIndex { $0.id == row } ?? 0, section: section?.title,
+            at: sections.flatMap(\.stops).firstIndex { $0.id == row } ?? 0, section: section?.title,
             within: section?.rows.firstIndex { $0.id == row } ?? 0)
     }
 
@@ -1062,10 +1082,12 @@ public struct MissionControl: Equatable {
 
     private mutating func pressFilter(_ key: Key) -> Taken? {
         switch key {
-        case Key(.named("Esc")): (filter, isFiltering) = (nil, false)
+        case Key(.named("Esc")):
+            isFiltering = false
+            clearFilter()
         case Key(.named("Enter")):
             isFiltering = false
-            if filter?.text.isEmpty == true { filter = nil }
+            if filter?.text.isEmpty == true { clearFilter() }
         case Key(.named("Down")), Key(.char("n"), Mods(ctrl: true)): stepRow(1, crossesGroups: true)
         case Key(.named("Up")), Key(.char("p"), Mods(ctrl: true)): stepRow(-1, crossesGroups: true)
         case let key:
@@ -1085,6 +1107,12 @@ public struct MissionControl: Equatable {
             }
         }
         return Taken()
+    }
+
+    /// The Notifications go back to their newest, as in a terminal.
+    private mutating func clearFilter() {
+        filter = nil
+        if front == Self.notifications { places[front] = nil }
     }
 
     /// The keys with `M-`: mission control's own, and else the workspace's.
@@ -1142,7 +1170,7 @@ public struct MissionControl: Equatable {
             return effectOfChosen ?? .viewMenu
         case .named("Esc"):
             if filter != nil {
-                filter = nil
+                clearFilter()
             } else if several != nil {
                 several = nil
             } else {
@@ -1194,7 +1222,7 @@ public struct MissionControl: Equatable {
 
     /// Moves on from a missing item to what is in its place.
     private mutating func takesPlace() -> Bool {
-        let rows = sections(of: front).flatMap(\.rows)
+        let rows = sections(of: front).flatMap(\.stops)
         guard isMissing, let at = places[front]?.at, !rows.isEmpty else { return false }
         choose(rows[min(at, rows.count - 1)].id, in: front)
         return true
@@ -1212,7 +1240,7 @@ public struct MissionControl: Equatable {
         if showsMap { return stepNode(by) }
         if takesPlace() { return }
         let staysInSection = isBoard(front) || isTable(front) || showsSlack || front == Self.keys && isAlone && !crossesGroups
-        let rows = staysInSection ? column(by: 0)?.rows ?? [] : sections(of: front).flatMap(\.rows)
+        let rows = staysInSection ? column(by: 0)?.stops ?? [] : sections(of: front).flatMap(\.stops)
         if showsMonth, chosen(in: front) == nil {
             // From a day with none, the nearest that way.
             let start = chosenDay
@@ -1223,7 +1251,10 @@ public struct MissionControl: Equatable {
         }
         guard let now = chosen(in: front), let at = rows.firstIndex(where: { $0.id == now.id })
         else { return }
-        choose(rows[min(max(at + by, 0), rows.count - 1)].id, in: front)
+        // The Notifications go round, as in a terminal.
+        let isRound = front == Self.notifications && abs(by) == 1
+        let to = isRound ? (at + by + rows.count) % rows.count : min(max(at + by, 0), rows.count - 1)
+        choose(rows[to].id, in: front)
     }
 
     /// The section this many on from the chosen row's.
@@ -1286,8 +1317,8 @@ public struct MissionControl: Equatable {
         case .sections: goToSection(way * sections(of: front).count)
         case .categories, .filter, .list, .menu, .reply:
             if showsMap { return endNode(way) }
-            let all = sections(of: front).flatMap(\.rows)
-            let rows = isTable(front) || showsSlack ? column(by: 0)?.rows ?? [] : all
+            let all = sections(of: front).flatMap(\.stops)
+            let rows = isTable(front) || showsSlack ? column(by: 0)?.stops ?? [] : all
             if let row = way > 0 ? rows.last : rows.first { choose(row.id, in: front) }
         }
     }
@@ -1323,13 +1354,13 @@ public struct MissionControl: Equatable {
             return show(several.views[(at + way + several.views.count) % several.views.count])
         }
         // Each section of the list is a stop of its own.
-        if focus == .list, !showsOneCategory, !showsSlack, let next = column(by: way), let first = next.rows.first {
+        if focus == .list, !showsOneCategory, !showsSlack, let next = column(by: way), let first = next.stops.first {
             return choose(first.id, in: front)
         }
         let at = stops.firstIndex(of: focus) ?? 0
         focus = stops[(at + way + stops.count) % stops.count]
         let sections = sections(of: front)
-        if focus == .list, !showsOneCategory, !showsSlack, let row = (way > 0 ? sections.first : sections.last)?.rows.first {
+        if focus == .list, !showsOneCategory, !showsSlack, let row = (way > 0 ? sections.first : sections.last)?.stops.first {
             choose(row.id, in: front)
         }
     }
@@ -1356,7 +1387,7 @@ public struct MissionControl: Equatable {
         case "W": focus = panes[(at + panes.count - 1) % panes.count]
         case "j" where canSkipSections, "k" where canSkipSections:
             if showsSlack { goToSection(char == "j" ? 1 : -1) }
-            else if let row = column(by: char == "j" ? 1 : -1)?.rows.first { choose(row.id, in: front) }
+            else if let row = column(by: char == "j" ? 1 : -1)?.stops.first { choose(row.id, in: front) }
         default: return false
         }
         return true

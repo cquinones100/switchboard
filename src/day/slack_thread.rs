@@ -551,16 +551,25 @@ pub async fn read_threads(
         }
     }
     let read = got.len();
+    let mut let_go = got.clone();
     save(state, got)?;
-    Ok(Read { read, failed })
+    let kept = self::read(state);
+    let_go.retain(|key, _| !kept.contains_key(key));
+    Ok(Read {
+        read,
+        failed,
+        let_go,
+    })
 }
 
-/// What reading threads did: how many were read and kept, and why each
-/// that couldn't be read couldn't, by its key.
+/// What reading threads did: how many were read, why each that couldn't be
+/// read couldn't, by its key, and those read that aren't kept, their
+/// messages no longer in `slack.json`.
 #[derive(Debug, Default)]
 pub struct Read {
     pub read: usize,
     pub failed: Vec<(String, String)>,
+    pub let_go: BTreeMap<String, Thread>,
 }
 
 /// After a look: reads the threads it found something new in
@@ -1172,6 +1181,21 @@ mod tests {
         let texts: Vec<&str> = t.messages.iter().map(|m| m.text.as_str()).collect();
         assert_eq!(texts, ["first", "second", "third"]);
         assert_eq!(t.replies, 2);
+    }
+
+    #[test]
+    fn a_thread_of_no_message_still_saved_is_handed_back() {
+        let state = std::env::temp_dir().join(format!(
+            "sb-slack-let-go-{}-{}",
+            std::process::id(),
+            util::now_ms()
+        ));
+        std::fs::create_dir_all(&state).unwrap();
+        let asked = [("C1".to_string(), "1.0".to_string())];
+        let read_now = util::block_on(read_threads(&state, &Pages, None, &asked, 7)).unwrap();
+        assert!(read(&state).is_empty());
+        assert_eq!(read_now.let_go["C1:1.0"].messages.len(), 3);
+        let _ = std::fs::remove_dir_all(&state);
     }
 
     #[test]

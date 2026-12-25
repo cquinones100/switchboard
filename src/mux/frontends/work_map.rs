@@ -152,6 +152,8 @@ fn under_repositories(seen: &mut is::View, view: &View) {
     let groups = repositories.iter().map(|repository| is::ItemGroup {
         title: repository.name.clone(),
         heading: None,
+        item: None,
+        is_folded: false,
         items: under.remove(&repository.key).unwrap_or_default(),
     });
     seen.groups = groups.collect();
