@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::action::{Action, Choice, Job, Offer, Progress};
+use crate::calendar::Calendar;
 use crate::grid::Grid;
 use crate::whole::{PrAbout, TicketAbout};
 use crate::{
@@ -1079,6 +1080,7 @@ pub enum ViewHolds {
     Keys {
         week: Option<BTreeMap<char, u32>>,
     },
+    Calendar(Calendar),
 }
 
 /// The whole computer, and Switchboard's own server in it.

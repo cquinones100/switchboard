@@ -821,6 +821,7 @@ extension Core {
         /// How often each letter and digit was pressed with Alt this week,
         /// none while that isn't counted.
         case keys(week: [String: Int]?)
+        case calendar(CalendarDays)
 
         private enum Name: String, CodingKey { case type, run, repositories, computer, slots, week }
 
@@ -837,6 +838,7 @@ extension Core {
                     try of.decodeIfPresent(Computer.self, forKey: .computer),
                     slots: try of.decode([Slots].self, forKey: .slots))
             case "keys": self = .keys(week: try of.decodeIfPresent([String: Int].self, forKey: .week))
+            case "calendar": self = .calendar(try CalendarDays(from: decoder))
             default:
                 throw DecodingError.dataCorruptedError(
                     forKey: .type, in: of, debugDescription: "holds no such thing")
@@ -845,6 +847,7 @@ extension Core {
 
         public func encode(to encoder: Encoder) throws {
             if case .usage(let usage) = self { try usage.encode(to: encoder) }
+            if case .calendar(let calendar) = self { try calendar.encode(to: encoder) }
             var of = encoder.container(keyedBy: Name.self)
             switch self {
             case .usage: try of.encode("usage", forKey: .type)
@@ -861,6 +864,7 @@ extension Core {
             case .keys(let week):
                 try of.encode("keys", forKey: .type)
                 try of.encodeIfPresent(week, forKey: .week)
+            case .calendar: try of.encode("calendar", forKey: .type)
             }
         }
     }

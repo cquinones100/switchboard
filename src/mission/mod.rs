@@ -141,6 +141,7 @@ use std::time::Instant;
 
 use ratatui::buffer::Buffer;
 
+use crate::day::calendar::{CalEvent, Rsvp};
 use crate::items::Item;
 use crate::mux::input::{Key, Mouse};
 use crate::mux::server::ClientId;
@@ -1690,8 +1691,8 @@ pub enum After {
     Worktrees,
     /// A ticket closed: the ticket board and the Inbox ask again.
     Tickets,
-    /// An invitation answered: the calendar feed read again.
-    Calendar,
+    /// An invitation answered, or not (`None`): the feed is read again.
+    Answered(Option<(Box<CalEvent>, Rsvp)>),
     /// One of your Slack reminders marked complete: off the view at once.
     SlackReminderDone(String),
     /// A Slack reply sent: what came before it in its conversation and

@@ -46,6 +46,7 @@
 //! - `input`: what is typed to a pane's program.
 
 pub mod action;
+pub mod calendar;
 pub mod frontend;
 pub mod grid;
 pub mod input;
@@ -61,7 +62,7 @@ pub use server::ServerMessage;
 /// The protocol's version. Both sides speak exactly the same one, so any
 /// change to a message bumps it and no field needs a default, but for what
 /// says the version itself (`Speaks`).
-pub const VERSION: u32 = 20;
+pub const VERSION: u32 = 21;
 
 /// The first byte of every message's frame.
 pub const TAG: u8 = 4;

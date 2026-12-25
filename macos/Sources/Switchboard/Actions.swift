@@ -472,14 +472,21 @@ final class Actions {
         client?.whole(.lastScreen(item), answer)
     }
 
-    /// Does what was offered, asking first for what it needs.
-    func take(_ offer: Core.Offer, on target: Core.Target) {
-        guard let client else { return say(Self.notAnswering, isWrong: true) }
+    /// Does what was offered, asking first for what it needs. `ended` runs
+    /// once it is done or wasn't, of one that asks for nothing.
+    func take(_ offer: Core.Offer, on target: Core.Target, ended: @escaping (_ isDone: Bool) -> Void = { _ in }) {
+        guard let client else {
+            ended(false)
+            return say(Self.notAnswering, isWrong: true)
+        }
         let action = client.actions.first { $0.name == offer.action && $0.on == target.kind }
         guard let action, !action.needs.isEmpty else {
             // A menu's option is told from another of its name by its choice.
             let given = offer.choices.mapValues { $0.prefix(1).map(\.value) }
-            return client.run(offer.action, on: target, given: given)
+            return client.run(offer.action, on: target, given: given) { outcome in
+                if case .done = outcome { ended(true) } else { ended(false) }
+                return false
+            }
         }
         var form = ActionForm(action, on: target, choices: offer.choices)
         if case .tab(let tab) = target { form.start(remindedOf: client.tab(tab)?.reminder?.note) }

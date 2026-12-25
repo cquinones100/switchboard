@@ -139,8 +139,9 @@ impl Server {
             // The connector takes several seconds.
             Do::Rsvp(event, answer) => Ran::Later(Box::pin(async move {
                 let said = crate::day::calendar::rsvp(&event, answer).await;
-                after(After::Calendar);
-                Ok(Some(said))
+                // One said to have failed may have been taken all the same.
+                after(After::Answered(said.is_ok().then_some((event, answer))));
+                said.map(Some)
             })),
             Do::SlackReminderDone { id, .. } => Ran::Later(Box::pin(async move {
                 match crate::day::slack_user::complete(&id).await {

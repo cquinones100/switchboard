@@ -1490,6 +1490,7 @@ impl Server {
                     self.mission_changed();
                     self.mission_redraw();
                 }
+                self.own_calendar_notes();
             }
             MissionEvent::Summary {
                 session,
@@ -3828,7 +3829,12 @@ impl Server {
                 self.mission_worktrees(true);
                 self.mission_revived(true);
             }
-            After::Calendar => self.with(|p: &mut crate::day::Day, ctx| p.calendar_reread(ctx)),
+            After::Answered(given) => self.with(|p: &mut crate::day::Day, ctx| {
+                p.invitation_answered(
+                    ctx,
+                    given.as_ref().map(|(event, answer)| (&**event, *answer)),
+                )
+            }),
             After::SlackReminderDone(id) => {
                 self.with(|p: &mut crate::day::Day, ctx| p.slack_reminder_done(ctx, &id))
             }

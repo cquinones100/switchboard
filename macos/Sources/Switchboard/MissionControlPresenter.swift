@@ -18,6 +18,16 @@ final class MissionControlModel: ObservableObject {
         let reply: Core.Reply
     }
 
+    /// The answer to an invitation on its way, which takes seconds: another
+    /// sent meanwhile could reach the calendar first.
+    @Published fileprivate(set) var answering: Answering?
+
+    struct Answering: Equatable {
+        let to: Core.Target
+        let reply: Core.EventReply
+        let connection: Int
+    }
+
     struct Whole: Equatable {
         let of: Core.Wanted
         let reply: Core.Reply
@@ -134,6 +144,10 @@ final class MissionControlPresenter {
     // MARK: Opening and closing
 
     func hold(_ parts: Core.Parts) {
+        // One lost with its connection is never said to have ended.
+        if let answering = model.answering, answering.connection != outside.actions.connections {
+            model.answering = nil
+        }
         guard isOpen else { return waiting = parts }
         if parts == model.control.parts { return ask() }
         change { $0.hold(parts) }
@@ -456,7 +470,7 @@ final class MissionControlPresenter {
         case .keys: openKeyList()
         case .take(let offer, let target):
             lastTaken = .now
-            outside.actions.take(offer, on: target)
+            take(offer, on: target)
         case .takeFromMenu(let act, let view):
             outside.actions.offers(on: [.view(view)]) { [weak self] offered in
                 for case .action(let offer, let target) in offered.map(\.does) where offer.does(act) {
@@ -510,9 +524,7 @@ final class MissionControlPresenter {
         case .day(let day): change { $0.choose(day: day) }
         case .month(let by): change { $0.moveMonth(by) }
         case .goTo(let tab): go(to: tab)
-        case .changeReminder:
-            guard let row = model.control.chosen(in: MissionControl.reminders) else { return }
-            takeOffer("remind-about-tab", on: row.target)
+        case .changeReminder: takeOfItem("remind-about-tab")
         case .category(let option): change { $0.press(category: option) }
         case .flip(let option):
             change { $0.press(option, in: MissionControl.settings) }
@@ -521,15 +533,50 @@ final class MissionControlPresenter {
             change { $0.press(option, in: MissionControl.settings) }
             openItemMenu(at: NSEvent.mouseLocation)
         case .remindOnDay: takeOffer("act-on-view", on: .view(MissionControl.reminders))
+        case .calendarDay(let by): moveCalendar(by: by)
+        case .calendarToday: change { $0.showToday() }
+        case .option(let name, let choice): takeOfItem(name, choice)
+        case .reply(let reply): if let answer = reply.answer { takeOfItem(Self.answer, answer) }
         }
     }
 
-    /// Does one of a menu's options from a button of its own.
-    private func takeOffer(_ action: String, on target: Core.Target) {
+    private func moveCalendar(by days: Int) {
+        var effect: MissionControl.Effect?
+        change { effect = $0.moveCalendar(by: days) }
+        perform(effect)
+    }
+
+    private static let answer = "answer-invitation"
+
+    /// Takes what a menu or a click chose. One answer to an invitation is given
+    /// at a time, wherever it is chosen.
+    private func take(_ offer: Core.Offer, on target: Core.Target) {
+        let given = offer.choices.values.first?.first?.value
+        let replies: [Core.EventReply] = [.going, .maybe, .notGoing]
+        guard offer.action == Self.answer, let reply = replies.first(where: { $0.answer == given })
+        else { return outside.actions.take(offer, on: target) }
+        if model.answering != nil { return outside.actions.say("Your last answer is still on its way.", isWrong: true) }
+        model.answering = .init(to: target, reply: reply, connection: outside.actions.connections)
+        outside.actions.take(offer, on: target) { [weak self] isDone in
+            // The view that says it given comes up to a second later.
+            DispatchQueue.main.asyncAfter(deadline: .now() + (isDone ? 1.5 : 0)) { self?.model.answering = nil }
+        }
+    }
+
+    /// Does one of the chosen item's options.
+    private func takeOfItem(_ action: String, _ choice: String? = nil) {
+        guard let row = model.control.chosen(in: model.control.front) else { return }
+        takeOffer(action, choice, on: row.target)
+    }
+
+    /// Does one of a menu's options from a button of its own, told from another
+    /// of its name by its choice.
+    private func takeOffer(_ action: String, _ choice: String? = nil, on target: Core.Target) {
         outside.actions.offers(on: [target]) { [weak self] options in
             for case .action(let offer, let target) in options.map(\.does) where offer.action == action {
+                if let choice, !offer.choices.values.contains(where: { $0.first?.value == choice }) { continue }
                 self?.lastTaken = .now
-                self?.outside.actions.take(offer, on: target)
+                self?.take(offer, on: target)
                 return
             }
             let why = options.isEmpty ? Actions.notAnswering : "That can't be done now."
@@ -609,6 +656,12 @@ final class MissionControlPresenter {
             let isWeek = control.isUsageOfWeek
             first = [OptionsMenu.Option(isWeek ? "Show today" : "Show this week", .usage(ofWeek: !isWeek))]
         }
+        if view == MissionControl.calendar, control.calendarDays != nil {
+            first = [
+                .init("Go to today", .today), .init("The day before", .calendarDay(by: -1)),
+                .init("The day after", .calendarDay(by: 1)),
+            ]
+        }
         open(OptionsMenu(title), at: place, first, on: [isTabs ? .nothing : .view(view)], then: last) { option in
             guard isTabs, case .action(let offer, _) = option.does else { return true }
             return offer.action == "close-merged-tabs"
@@ -640,7 +693,7 @@ final class MissionControlPresenter {
             }
             guard self.menu?.model === options else {
                 // Closed before it was filled.
-                if case .action(let offer, let target)? = whenClosed?.does { outside.actions.take(offer, on: target) }
+                if case .action(let offer, let target)? = whenClosed?.does { take(offer, on: target) }
                 return
             }
             closing = whenClosed
@@ -672,7 +725,7 @@ final class MissionControlPresenter {
         switch option.does {
         case .action(let offer, let target):
             lastTaken = .now
-            outside.actions.take(offer, on: target)
+            take(offer, on: target)
         case .goTo(let tab): go(to: tab)
         case .nextNeedy:
             // The server's walk, as its key's: the flagged tabs, those whose
@@ -680,7 +733,8 @@ final class MissionControlPresenter {
             leave()
             outside.send(.run("next-needs-you", on: outside.on()))
         case .several: openPicker()
-        case .today: change { $0.chooseToday() }
+        case .today: change { $0.showsMonth ? $0.chooseToday() : $0.showToday() }
+        case .calendarDay(let by): moveCalendar(by: by)
         case .link(let url): outside.openLink(url)
         case .usage(let isWeek): change { $0.showUsage(ofWeek: isWeek) }
         case .sort(let sort): change { $0.sort = sort }
@@ -764,7 +818,7 @@ final class MissionControlPresenter {
     private func closePanels() {
         let unpicked = closing
         defer {
-            if case .action(let offer, let target)? = unpicked?.does { outside.actions.take(offer, on: target) }
+            if case .action(let offer, let target)? = unpicked?.does { take(offer, on: target) }
         }
         watch.map(NotificationCenter.default.removeObserver)
         watch = nil

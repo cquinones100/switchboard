@@ -194,6 +194,7 @@ struct MissionKeysView: View {
         ("h l, j k, ⇧H ⇧L", "In Reminders: a day, a week, a month"),
         ("⌃N ⌃P", "In Reminders: the next or the previous reminder"),
         ("h l, j k", "In Settings: a category, an option"),
+        ("h l", "The day before or after, in Calendar"),
         ("g G", "The first or the last"),
         ("⌃D ⌃U", "Half a page down or up"),
         ("J K", "Scroll the pane or the page beside a line"),
