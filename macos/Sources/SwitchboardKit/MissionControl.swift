@@ -457,8 +457,8 @@ public struct MissionControl: Equatable {
     /// Whether a pane stands beside the list.
     private var hasBeside: Bool { showsMonth || reading != nil }
 
-    /// The comment the chosen notification of the Inbox is about.
-    public var newComment: String? { chosen(in: front)?.inbox?.news.comment }
+    /// The chosen notification of the Inbox.
+    public var notification: InboxRow? { chosen(in: front)?.inbox }
 
     /// The view that what is typed goes to.
     public var named: Core.ViewId? {
@@ -621,7 +621,7 @@ public struct MissionControl: Equatable {
 
     private mutating func settle() {
         let now = showsMonth ? Beside.reminder(chosen(in: front)?.target) : reading.map(Beside.page)
-        let new = newComment
+        let new = notification?.news.comment
         if now != read || new != readNew { (read, readNew, beside) = (now, new, Scroll()) }
         if !stops.contains(focus) { focus = .list }
     }

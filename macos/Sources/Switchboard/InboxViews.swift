@@ -58,7 +58,7 @@ struct InboxTicketPane: View {
                 GeometryReader { room in
                     let isWide = room.size.width >= Self.wide
                     HStack(spacing: 0) {
-                        conversation(page, isWide: isWide, width: room.size.width - (isWide ? Self.factsWidth + 1 : 0))
+                        conversation(page, of: whole, isWide: isWide, width: room.size.width - (isWide ? Self.factsWidth + 1 : 0))
                         if isWide {
                             Rectangle().fill(.separator).frame(width: 1)
                             ScrollView {
@@ -80,7 +80,7 @@ struct InboxTicketPane: View {
         .onRightClick { act(.itemMenu) }
     }
 
-    private func conversation(_ page: WorkPage, isWide: Bool, width: Double) -> some View {
+    private func conversation(_ page: WorkPage, of whole: Core.WholeTicket, isWide: Bool, width: Double) -> some View {
         ScrolledText(
             top: scroll.top, last: scroll.last, moved: { act(.scroll($0)) },
             fits: { act(.fits(last: $0, rows: $1)) }
@@ -88,6 +88,10 @@ struct InboxTicketPane: View {
             VStack(alignment: .leading, spacing: 10) {
                 if page.missing == nil, page.read.reading || page.read.failed != nil {
                     Text(page.readLine(.now)).foregroundStyle(look.dim).help(page.read.failed ?? "")
+                }
+                if let new = page.new, whole.lacks(new), !whole.isBehind(inbox) {
+                    Text("Its new comment isn't among those read here: open the ticket in Linear.")
+                        .foregroundStyle(look.dim)
                 }
                 WorkPageColumn(
                     page: page, chosen: nil, isWide: isWide, isPaired: true, diagrams: [], pictures: pictures,

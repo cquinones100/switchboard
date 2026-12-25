@@ -190,13 +190,13 @@ final class MissionControlPresenter {
         guard let target = model.control.reading else { return asked = nil }
         // A routine is in its item, and there is nothing more to ask for.
         if case .offers = target { return asked = nil }
-        let (parts, new) = (model.control.parts, model.control.newComment)
+        let (parts, notification) = (model.control.parts, model.control.notification)
         var (pr, ticket, view): (Core.Pr?, Core.Ticket?, Core.View?)
         if case .pr(let id) = target { pr = parts.prs[id] }
         if case .ticket(let id) = target { (ticket, view) = (parts.tickets[id], parts.views[model.control.front]) }
         if case .checkLog = target { view = parts.views[model.control.front] }
         let now = Asked(
-            target: target, new: new, pr: pr, ticket: ticket, view: view, connection: outside.actions.connections)
+            target: target, new: notification?.news.comment, pr: pr, ticket: ticket, view: view, connection: outside.actions.connections)
         if now == asked { return }
         asked = now
         askingAgain?.cancel()
@@ -204,7 +204,7 @@ final class MissionControlPresenter {
             guard let self, isOpen, model.control.reading == target else { return }
             model.whole = MissionControlModel.Whole(of: target, reply: reply)
             addLinks()
-            if case .ticket(let whole) = reply, whole.isBehind(new) { askAgain() }
+            if case .ticket(let whole) = reply, whole.isBehind(notification) { askAgain() }
         }
     }
 
@@ -221,8 +221,9 @@ final class MissionControlPresenter {
         askingAgain?.cancel()
         let again = DispatchWorkItem { [weak self] in
             guard let self, isOpen else { return }
-            // As the server's lookups pause (`pause_when_away`).
-            if Self.isAway { return askAgain() }
+            // As the server's lookups pause.
+            let pauses = model.control.parts.settings["pause_when_away"] != .on(false)
+            if pauses, Self.isAway { return askAgain() }
             asked = nil
             ask()
         }

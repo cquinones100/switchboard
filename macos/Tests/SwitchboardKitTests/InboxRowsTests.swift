@@ -23,9 +23,11 @@ final class InboxRowsTests: XCTestCase {
             item("n1", "ABC-121", #"{"by":"Sam","did":"commented","said":"How often?","comment":"c1","landed":\#(landed)}"#, tab: 2),
             item("n2", "ABC-121", #"{"by":"Ada","did":"mentioned","said":"this one?","comment":"c2"}"#),
         ]
-        let older = [item("n3", "ABC-9", #"{"by":"Priya","did":"assigned"}"#)]
+        let later = item("n4", "ABC-121", #"{"by":"Ada","did":"commented","said":"And?","comment":"c4"}"#)
+            .replacingOccurrences(of: "1790000000000", with: "1790000060000")
+        let older = [item("n3", "ABC-9", #"{"by":"Priya","did":"assigned"}"#), later]
         let views = """
-            {"type":"views","views":[{"id":"inbox","heading":"Day","title":"Inbox","line":"Linear · 3 unread",
+            {"type":"views","views":[{"id":"inbox","heading":"Day","title":"Inbox","line":"Linear · 4 unread",
              "needs_you":1,"state":"needs_you","groups":[{"title":"Today","items":[\(today.joined(separator: ","))]},
              {"title":"Yesterday","items":[\(older.joined(separator: ","))]}],"offers":[],"standing":{"type":"loaded"}}]}
             """
@@ -49,11 +51,11 @@ final class InboxRowsTests: XCTestCase {
     func testEachNotificationSaysWhoWhatAndWhichTicketUnderItsDay() throws {
         let control = try control()
         let sections = control.sections(of: "inbox")
-        XCTAssertEqual(control.line(of: "inbox"), "Linear · 3 unread")
+        XCTAssertEqual(control.line(of: "inbox"), "Linear · 4 unread")
         XCTAssertEqual(sections.map(\.title), ["Today", "Yesterday"])
         let rows = sections.flatMap(\.rows)
-        XCTAssertEqual(rows.compactMap(\.inbox?.news.by), ["Sam", "Ada", "Priya"])
-        XCTAssertEqual(rows.map(\.under), [["How often?"], ["You were mentioned: this one?"], ["Assigned it to you"]])
+        XCTAssertEqual(rows.compactMap(\.inbox?.news.by), ["Sam", "Ada", "Priya", "Ada"])
+        XCTAssertEqual(rows.map(\.under), [["How often?"], ["You were mentioned: this one?"], ["Assigned it to you"], ["And?"]])
         XCTAssertEqual(rows[0].title, "ABC-121 Fix it")
         XCTAssertEqual(rows[2].whole, .ticket("ABC-9"))
     }
@@ -96,8 +98,13 @@ final class InboxRowsTests: XCTestCase {
         let row = try XCTUnwrap(try control().sections(of: "inbox").first?.rows.first?.inbox)
         let page = WorkPage(try XCTUnwrap(tickets.first), for: row, now: now)
         XCTAssertEqual(page.new, "c1")
-        XCTAssertFalse(try XCTUnwrap(tickets.first).isBehind("c1"))
-        XCTAssertTrue(try XCTUnwrap(tickets.first).isBehind("a later one"))
+        // Read as it came; n2's comment isn't in it, nor will be until later.
+        let rows = try control().sections(of: "inbox").flatMap(\.rows)
+        let whole = try XCTUnwrap(tickets.first)
+        XCTAssertFalse(whole.isBehind(rows[0].inbox))
+        XCTAssertFalse(whole.isBehind(rows[1].inbox), "a read as new as it won't bring it")
+        XCTAssertTrue(whole.lacks("c2"))
+        XCTAssertTrue(whole.isBehind(rows[3].inbox), "read before it")
         XCTAssertTrue(page.cards.contains { $0.id == page.new })
         XCTAssertEqual(page.facts[1].title, "Tab")
         XCTAssertEqual(page.facts[1].count, "M-2")

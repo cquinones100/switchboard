@@ -10,6 +10,7 @@ extension MissionControl {
     /// What a row of the Inbox tells of its ticket.
     public struct InboxRow: Equatable {
         public let news: Core.News
+        let at: Core.Millis?
         /// The tab its ticket is open in, that tab's key, and its group.
         let tab: Core.Tab?
         let key: String
@@ -36,7 +37,7 @@ extension MissionControl {
         let tab = tab(of: item)
         let inbox = item.news.map { news in
             InboxRow(
-                news: news, tab: tab, key: tab.map(Self.key) ?? "",
+                news: news, at: item.time, tab: tab, key: tab.map(Self.key) ?? "",
                 group: tab.flatMap { tab in parts.groups.first { $0.key == tab.group }?.name } ?? "")
         }
         var row = Row(
@@ -68,13 +69,20 @@ extension Core {
 }
 
 extension Core.WholeTicket {
-    /// Whether it hasn't been read, its last read failed, or it was read
-    /// before this comment on it.
-    public func isBehind(_ comment: String?) -> Bool {
-        if ticket.read.failed != nil { return true }
-        guard let comments = about?.comments else { return true }
-        guard let comment else { return false }
+    /// Whether this comment isn't among those it was read with, as one past
+    /// the first hundred isn't.
+    public func lacks(_ comment: String) -> Bool {
+        let comments = about?.comments ?? []
         return !comments.contains { $0.id == comment || $0.replies.contains { $0.id == comment } }
+    }
+
+    /// Whether it hasn't been read, its last read failed, or it was read
+    /// before the comment this notification is about.
+    public func isBehind(_ row: MissionControl.InboxRow?) -> Bool {
+        if ticket.read.failed != nil || about == nil { return true }
+        guard let row, let comment = row.news.comment, lacks(comment) else { return false }
+        guard let read = ticket.read.at, let at = row.at else { return true }
+        return read < at
     }
 }
 
