@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The Mac app’s workspace at three densities</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.board{--sel:rgba(255,255,255,.13);--win:#1e1e21;--side:rgba(44,44,50,.86);--pop:rgba(50,50,56,.94);--pane:#16161a;--line:rgba(255,255,255,.09);--t:rgba(255,255,255,.88);--d:rgba(255,255,255,.55);--f:rgba(255,255,255,.32);--fill:rgba(255,255,255,.08);--card:#2a2a2e;--seg:#5b5b61;--blue:#0a84ff;--orange:#ff9f0a;--green:#30d158;--purple:#bf5af2;--red:#ff453a;--yellow:#ffd60a;--code:#dcdce0;
+width:1280px;position:relative;overflow:hidden;background:#17182a;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',Inter,system-ui,sans-serif;color:var(--t);-webkit-font-smoothing:antialiased}
+.board *{box-sizing:border-box}
+.index{position:absolute;z-index:1;top:4px;right:24px;font-size:11px;line-height:16px;color:var(--d);text-decoration:none}
+.desk{width:1280px;height:940px;position:relative;overflow:hidden;background:radial-gradient(120% 90% at 20% 0%,#45507a 0%,#2b2f4b 45%,#17182a 100%);font-size:var(--text);line-height:var(--textline)}
+.says{position:absolute;left:24px;right:24px;top:20px;font-size:14px;line-height:20px;font-weight:600;white-space:nowrap}
+.says span{font-weight:400;font-size:12px;color:var(--d);margin-left:10px}
+.fits{position:absolute;left:24px;right:24px;top:878px;font-size:13px;line-height:20px;font-weight:600}
+.fits span{font-weight:400;color:var(--d);margin-left:8px}
+.window{position:absolute;left:24px;top:48px;width:1232px;height:820px;border-radius:12px;background:var(--win);box-shadow:0 0 0 .5px rgba(0,0,0,.5),inset 0 0 0 .5px var(--line),0 24px 60px rgba(0,0,0,.42);display:flex;overflow:hidden}
+.side{flex:none;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column}
+.lights{height:var(--top);flex:none;display:flex;align-items:center;gap:8px;padding:0 var(--inner,14px) 0 14px}
+.lights i{width:12px;height:12px;border-radius:50%}
+.lights .new{margin-left:auto}.lights .icon+.icon{margin-left:calc(var(--space,14px) - 8px)}
+.icon{width:var(--button);height:var(--button);flex:none;border-radius:var(--round);display:flex;align-items:center;justify-content:center;color:var(--d)}
+.icon svg,.st svg{display:block;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.find{height:var(--field);flex:none;border-radius:var(--round);background:var(--fill);display:flex;align-items:center;gap:var(--space,7px);padding:0 var(--inner,9px);color:var(--d);font-size:var(--plain)}
+.find kbd{margin-left:auto}
+kbd{font:500 var(--small)/var(--smallline) -apple-system,BlinkMacSystemFont,'SF Pro Text',Inter,sans-serif;color:var(--f);white-space:nowrap}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+b{font-weight:600}
+.cut{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.orange{color:var(--orange)}.blue{color:var(--blue)}.green{color:var(--green)}.purple{color:var(--purple)}.red{color:var(--red)}.dim{color:var(--d)}.faint{color:var(--f)}
+.title small i{display:inline-block;height:var(--link,auto);line-height:var(--link,inherit)}
+.side{width:268px}
+.side .find{margin:0 var(--apart,14px) var(--fieldgap)}
+.list{padding:0 var(--pad);flex:1;overflow:hidden}
+.group{display:flex;align-items:center;height:var(--head);margin-top:var(--headgap);padding:0 var(--pad);font-size:var(--small);line-height:var(--smallline);font-weight:600;color:var(--d)}
+.group span{margin-left:auto;font-weight:400}
+.tab{display:flex;gap:var(--pad);height:var(--tab);align-items:center;padding:0 var(--pad);border-radius:var(--round)}
+.tab.on{background:var(--sel)}
+.st{width:16px;flex:none;display:flex;justify-content:center}
+.w{min-width:0;flex:1}
+.w b{display:block;font-weight:500;line-height:var(--textline);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.w small{display:block;font-size:var(--small);line-height:var(--smallline);color:var(--d);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pill{flex:none;min-width:var(--pillwide);height:var(--pill);padding:0 var(--space,6px);border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:var(--small);font-weight:600;line-height:var(--smallline);box-shadow:inset 0 0 0 .5px rgba(0,0,0,.28)}
+.held{display:flex;align-items:center;gap:var(--space,8px);height:var(--held);padding:0 var(--inner,6px) 0 calc(16px + 2 * var(--pad));font-size:var(--plain);color:var(--d)}
+.held i{width:9px;height:7px;border-radius:1.500px;background:currentColor}
+.held.on{color:var(--t)}
+.notices{border-top:1px solid var(--line);padding:0 var(--pad) var(--inner,8px);flex:none}
+.notice{display:flex;align-items:center;gap:var(--space,6px);height:var(--row);padding:0 var(--pad);white-space:nowrap}
+.notice b{font-weight:500;font-size:var(--plain)}.notice span{font-size:var(--small)}
+.foot{height:var(--foot);flex:none;border-top:1px solid var(--line);display:flex;align-items:center;padding:0 var(--apart,14px) 0 var(--apart,20px);font-size:var(--small);color:var(--d)}
+.foot kbd{margin-left:auto}
+.bar{height:var(--header);flex:none;position:relative;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;align-items:center;align-content:center;gap:var(--lead) 0;padding:var(--band) var(--apart,14px) 0 var(--wide)}
+.band{position:absolute;left:0;right:0;top:0;height:var(--band)}
+.title{flex:1;min-width:0;display:flex;align-items:baseline;gap:var(--space,10px);white-space:nowrap}
+.title b{font-size:var(--title);line-height:var(--titleline)}.title small{font-size:var(--small);color:var(--t);opacity:.72}.title small i{font-style:normal;color:#6cb6ff}
+.tools{display:flex;gap:var(--space,14px)}
+.segs{display:flex;gap:2px;padding:2px;border-radius:var(--bend,8px);background:var(--fill)}
+.segs span{height:var(--segment);padding:0 var(--space,8px);border-radius:var(--bend,6px);display:flex;align-items:center;gap:var(--space,5px);font-size:var(--plain);font-weight:500}
+.segs em{font:600 var(--small)/var(--smallline) -apple-system,BlinkMacSystemFont,Inter,sans-serif;padding:0 var(--space,4px);border-radius:4px;background:var(--sel);color:var(--d)}
+.segs .on{background:var(--seg);color:var(--t)}.segs .on em{background:var(--blue);color:#fff}
+.two .segs{order:3}.two .title{flex:1 0 60%}
+.one .segs{order:2;padding:0;margin-right:var(--apart)}.one .tools{order:3}
+.panes{flex:1;display:flex;gap:var(--gap);padding:var(--gap);min-height:0}
+.pane{border-radius:var(--corner);background:var(--pane);box-shadow:0 0 0 1px var(--line);display:flex;flex-direction:column;overflow:hidden;min-width:0}
+.pane.keys{box-shadow:0 0 0 2.500px var(--blue)}
+.cap{height:var(--cap);flex:none;display:flex;align-items:center;gap:var(--space,8px);padding:0 var(--inner,14px);font-size:var(--small);line-height:var(--smallline);font-weight:500;color:var(--d);border-bottom:1px solid var(--line);white-space:nowrap}
+.cap b{font-weight:500;color:var(--t)}
+.cap .icon{width:var(--capbutton);height:var(--capbutton)}.cap .push{margin-left:auto}
+.grid{margin:var(--insettop) var(--inset) 0;overflow:hidden;font:13px/18px 'JetBrains Mono','SF Mono',ui-monospace,monospace;font-variant-ligatures:none;white-space:pre;color:var(--code)}
+.grid div{height:18px}.grid .c{color:var(--d)}.grid .g{color:var(--green)}.grid .r{color:var(--red)}.grid .o{color:var(--orange)}.grid .h{font-weight:700}
+</style>
+</helmet>
+<div class="board" style="height:2820px">
+<a class="index" href="Index.dc.html">index</a>
+<sc-for list="{{looks}}" as="k" hint-placeholder-count="3"><div class="desk" style="{{k.vars}}">
+<div class="says">{{k.name}}<span>{{k.about}}</span></div>
+<div class="window">
+<div class="side">
+<div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><div class="icon new"><svg width="14" height="14" viewBox="0 0 16 16"><path d="M8 2.500a3.700 3.700 0 0 0-3.700 3.700c0 3.300-1.300 4.300-1.300 4.300h10s-1.300-1-1.300-4.300A3.700 3.700 0 0 0 8 2.500M6.800 13h2.400"></path></svg></div><div class="icon "><svg width="14" height="14" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"></path></svg></div></div>
+<div class="find"><svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="5" cy="5" r="3.6"></circle><path d="M8 8l3 3"></path></svg>Find a tab<kbd>⌥J</kbd></div>
+<div class="list"><sc-for list="{{k.groups}}" as="g" hint-placeholder-count="4"><div class="group" style="{{g.tone}}">{{g.name}}<span>{{g.count}}</span></div><sc-for list="{{g.tabs}}" as="t" hint-placeholder-count="5"><div class="{{t.cls}}"><div class="st" style="{{t.tone}}"><svg width="13" height="13" viewBox="0 0 14 14"><path d="{{t.mark}}"></path></svg></div><div class="w"><b>{{t.name}}</b><small>{{t.sub}}</small></div><div class="pill" style="{{t.color}}">{{t.key}}</div></div><sc-for list="{{t.panes}}" as="p" hint-placeholder-count="0"><div class="held on"><i></i>{{p.name}}</div></sc-for></sc-for></sc-for></div>
+<div class="notices"><div class="group">Notifications<span>7</span></div><sc-for list="{{notices}}" as="n" hint-placeholder-count="3"><div class="notice"><b>{{n.title}}</b><span class="orange">{{n.count}}</span><span class="dim cut">{{n.words}}</span></div></sc-for></div>
+<div class="foot">Mission Control<kbd>⌥Space</kbd></div>
+</div>
+<div class="main">
+<div class="{{k.bar}}" style="{{k.tint}}"><div class="band" style="{{k.band}}"></div>
+<div class="title"><b>stable note IDs</b><small>notes · stable-note-ids · <i>PR 212</i> · <i>SWB-41</i></small></div>
+<div class="segs"><span class="on"><em>⌥C</em>Claude</span><span><em>⌥D</em>Diff</span><span><em>⌥V</em>PR</span><span><em>⌥I</em>Ticket</span><span><em>⌥E</em>Note</span></div>
+<div class="tools"><div class="icon"><svg width="14" height="14" viewBox="0 0 16 16"><path d="M3 8h.1M8 8h.1M13 8h.1" stroke-width="2.4"></path></svg></div><div class="icon "><svg width="14" height="14" viewBox="0 0 16 16"><path d="M2 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1zM6.500 3v10"></path></svg></div><div class="icon "><svg width="14" height="14" viewBox="0 0 16 16"><path d="M5.5 5.5h5v5h-5zM5.5 5.5H4A1.7 1.7 0 1 1 5.5 4zM10.500 5.500V4A1.700 1.700 0 1 1 12 5.500zM10.500 10.500H12a1.700 1.700 0 1 1-1.500 1.500zM5.500 10.500V12A1.700 1.700 0 1 1 4 10.500z"></path></svg></div></div>
+</div>
+<div class="panes"><sc-for list="{{k.panes}}" as="p" hint-placeholder-count="2"><div class="{{p.cls}}" style="{{p.flex}}"><div class="cap"><b>{{p.name}}</b>~/notes<div class="icon push"><svg width="11" height="11" viewBox="0 0 16 16"><path d="M9.500 6.500L13 3M10 3h3v3M6.500 9.500L3 13M3 10v3h3"></path></svg></div><div class="icon "><svg width="11" height="11" viewBox="0 0 16 16"><path d="M4 8h8"></path></svg></div><div class="icon"><svg width="14" height="14" viewBox="0 0 16 16"><path d="M3 8h.1M8 8h.1M13 8h.1" stroke-width="2.4"></path></svg></div></div><div class="grid" style="{{p.height}}"><sc-for list="{{p.lines}}" as="l" hint-placeholder-count="36"><div class="{{l.cls}}">{{l.text}}</div></sc-for></div></div></sc-for></div>
+</div>
+</div>
+<div class="fits">{{k.tabsFit}}<span>{{k.rowsFit}}</span></div>
+</div></sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":2820}}'>
+class Component extends DCLogic {
+renderVals() {
+// THREE DENSITIES OF ONE WINDOW: each look is one scale, in points, that every part of the app takes its sizes from. Today's
+// follow the numbers the views hold now (macos/Sources/Switchboard); A and B are the proposals. What fits is counted from the scale.
+// Where today's views each set a padding or a gap of their own, the styles hold it as the default, var(--space, 6px), and A and B
+// set the variable: space within a row, inner inside a box, apart between parts, bend a corner.
+const LOOKS = [
+  { name: 'Today', about: 'text of 13 and 11 pt · a tab 44 pt on two lines · rows of 24 to 36 pt · a tab’s card 88 pt · paddings of 6 to 20 pt',
+    text: 13, textline: 17, small: 11, smallline: 14, title: 14, titleline: 18, top: 52, button: 22, field: 28, fieldgap: 6, head: 26, headgap: 6, tab: 44, held: 24, row: 26, lead: 3, view: 30, foot: 38, header: 84, cap: 30, capbutton: 18, segment: 24, plain: 12, gap: 10, pad: 10, wide: 18, round: 7, corner: 10, pill: 18, pillwide: 30, band: 4, inset: 14, insettop: 12, option: 30, choice: 36 },
+  { name: 'A · the terminal’s density', about: 'text of 12 pt, 11 at the smallest · 13 for titles · a tab 32 pt on two lines · rows of 18 pt · a tab’s card 60 pt · paddings of 4 to 6 pt',
+    text: 12, textline: 15, small: 11, smallline: 13, title: 13, titleline: 16, top: 28, button: 18, field: 20, fieldgap: 4, head: 18, headgap: 2, tab: 32, held: 18, row: 18, lead: 2, view: 18, foot: 20, header: 30, cap: 20, capbutton: 18, segment: 18, plain: 12, cardheight: 60, cardpad: 4, gap: 4, pad: 6, wide: 6, round: 4, corner: 6, pill: 16, pillwide: 28, band: 3, inset: 6, insettop: 4, option: 18, choice: 18, space: 4, inner: 6, apart: 6, bend: 4, link: 18 },
+  { name: 'B · in between', about: 'text of 12.5 pt, 11 at the smallest · 13 for titles · a tab 38 pt on two lines · rows of 22 pt · a tab’s card 72 pt · paddings of 6 to 10 pt',
+    text: 12.5, textline: 16, small: 11, smallline: 14, title: 13, titleline: 17, top: 36, button: 20, field: 24, fieldgap: 4, head: 22, headgap: 2, tab: 38, held: 22, row: 22, lead: 3, view: 22, foot: 24, header: 58, cap: 24, capbutton: 20, segment: 20, plain: 12, cardheight: 72, cardpad: 6, gap: 6, pad: 8, wide: 10, round: 5, corner: 8, pill: 16, pillwide: 28, band: 3, inset: 10, insettop: 8, option: 22, choice: 22, space: 6, inner: 8, apart: 10, bend: 5, link: 20 },
+];
+const [TODAY, A, B] = LOOKS;
+const vars = (look) => Object.entries(look).filter(([, size]) => typeof size === 'number').map(([name, size]) => '--' + name + ':' + size + 'px').join(';');
+// What fits in a look's window, which A and B say against today's.
+const against = (look, count, things) => look === TODAY ? count(TODAY) + ' ' + things : count(look) + ' ' + things + ', against today’s ' + count(TODAY);
+const MARK = { ask: 'M7 1.500a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11M7 4.200v3.300M7 9.700v.1', work: 'M7 1.500A5.500 5.500 0 1 1 1.500 7', land: 'M7 12V2.500M3 6.500l4-4 4 4', idle: 'M7 3.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7' };
+// Each tab's color as the app draws it (board 271, src/tabs/color.rs, soft): a hue, and tab 9's the deep step.
+const HUES = [140, 315, 93, 243, 64, 199, 264, 15, 129], DEEP = 9;
+const colorOf = (n) => {
+  const hue = HUES[n - 1] ?? (n * 137) % 360, [c, floor] = n === DEEP ? [126, 95] : [73, 162];
+  const part = Math.floor((hue % 60) * 255 / 60), x = Math.floor(c * (255 - Math.abs(part * 2 - 255)) / 255);
+  return [[c, x, 0], [x, c, 0], [0, c, x], [0, x, c], [x, 0, c], [c, 0, x]][Math.floor(hue / 60)].map((v) => v + floor);
+};
+const wordsOn = ([r, g, b]) => (299 * r + 587 * g + 114 * b) / 1000 > 140 ? 'rgba(0,0,0,.86)' : '#fff';
+const css = (n, alpha) => 'background:rgba(' + colorOf(n).join(',') + ',' + alpha + ')';
+const GROUPS = [
+  { name: 'Needs You', tone: 'orange', mark: 'ask', tabs: [[2, 'stable note IDs', 'Asks to run git push'], [6, 'review PR 41', 'Asks: which fixture?'], [4, 'full titles', '2 of 401 tests failed'], [12, 'alert routing', 'Asks to edit routes.rs'], [15, 'notes export', 'Plan ready to read']] },
+  { name: 'Working', tone: 'd', mark: 'work', tabs: [[1, 'planning', 'Watching fork parity'], [3, 'uncommitted diff', 'Editing diffview.rs'], [7, 'Rust port notes', 'Reading upgrade.rs'], [10, 'image cache', 'Running 42 tests'], [11, 'sync retry', 'Editing backoff.rs'], [13, 'calendar RSVP', 'Review round 2'], [14, 'settings layout', 'Writing the test'], [16, 'palette ranking', 'Reading palette.rs'], [17, 'hover highlight', 'Editing pointer.rs'], [18, 'billing page', 'Building'], [19, 'search index', 'Running clippy'], [20, 'note links', 'Editing links.rs']] },
+  { name: 'Landing', tone: 'd', mark: 'land', markTone: 'purple', tabs: [[5, 'benchmark harness', 'Train 3, testing'], [21, 'tab colors', 'Train 3, testing'], [22, 'undo in notes', 'Train 4, waiting'], [23, 'folded groups', 'Train 4, waiting']] },
+  { name: 'Idle', tone: 'd', mark: 'idle', markTone: 'f', tabs: [[8, 'handoff', '58 minutes'], [9, 'oncall watch', '14 minutes'], [24, 'deploy notes', '1 hour'], [25, 'fixture cleanup', '2 hours'], [26, 'schema sketch', '2 hours'], [27, 'log reader', '3 hours'], [28, 'keyboard map', '5 hours'], [29, 'week summary', '1 day'], [30, 'font fallback', '1 day'], [31, 'crash report', '2 days'], [32, 'old migration', '3 days']] },
+];
+const FRONT = 2, PANES = [{ name: 'Claude' }, { name: 'zsh' }];
+const notices = [{ title: 'CI', count: 1, words: 'clippy failed on alert routing' }, { title: 'Slack', count: 2, words: 'Ana replied in #web-app' }, { title: 'Linear', count: 4, words: 'SWB-41 moved to In Review' }];
+const WINDOW = 820;
+// The list's height between Find and the notifications, and the tabs whole in it.
+const tabsIn = (k) => {
+  const held = 1 + k.headgap + k.head + notices.length * k.row + k.pad;
+  const room = WINDOW - k.top - k.field - k.fieldgap - held - k.foot;
+  let [at, count] = [0, 0];
+  for (const group of GROUPS) {
+    at += k.headgap + k.head;
+    for (const [n] of group.tabs) {
+      at += k.tab;
+      if (at > room) return count;
+      count++;
+      if (n === FRONT) at += PANES.length * k.held;
+    }
+  }
+  return count;
+};
+const rowsIn = (k) => Math.floor((WINDOW - k.header - 2 * k.gap - k.cap - 2 * k.insettop) / 18);
+const line = (text, cls = '') => ({ text, cls });
+const CLAUDE = [
+  line("> keep a note's ID when its title changes", 'c'), line(''), line('● Each note takes an ID as it is first saved, and links'), line('  use it, so a renamed note keeps its links.'), line(''),
+  line('● Read(src/notes/id.rs)', 'h'), line('  ⎿  Read 64 lines', 'c'), line(''), line('● Update(src/notes/id.rs)', 'h'), line('  ⎿  Added 4 lines, removed 2 lines', 'c'),
+  line('     19   pub fn id_of(note: &Note) -> Id {', 'c'), line('     20 -   let title = &note.title;', 'r'), line('     21 -   slug(title)', 'r'), line('     20 +   if let Some(id) = &note.id {', 'g'), line('     21 +     return id.clone();', 'g'), line('     22 +   }', 'g'), line('     23 +   Id::new()', 'g'), line('     24   }', 'c'), line(''),
+  line('● Update(src/notes/links.rs)', 'h'), line('  ⎿  Added 1 line, removed 1 line', 'c'), line('     88 -   links.get(&slug(&title))', 'r'), line('     88 +   links.get(&note.id)', 'g'), line(''),
+  line('● Bash(cargo test notes::)', 'h'), line('  ⎿  test result: ok. 42 passed; 0 failed', 'g'), line(''), line('● The tests pass. Pushing the branch so the PR has it.'), line(''), line('● Bash(git push origin stable-note-ids)', 'h'), line('  ⎿  Waiting for your answer', 'o'), line(''),
+  line('  Do you want to run this command?'), line('  › 1. Yes'), line("    2. Yes, and don't ask again for git push"), line('    3. No, and tell Claude what to do instead'), line(''), line('  esc to cancel', 'c'), line(''), line('  notes · stable-note-ids · 38% of the context', 'c'), line('  auto mode on', 'c'),
+];
+const ZSH = [line('~/notes % cargo run'), line('   Compiling notes v0.4.0', 'c'), line('    Finished in 3.1s', 'c'), line('     Running target/debug/notes', 'c'), line('✓ 128 notes read', 'g'), line('✓ serving on port 4010', 'g'), line(''),
+  ...Array.from({ length: 40 }, (_, i) => line('10:' + (41 + Math.floor(i * 9 / 60)) + ':' + String(i * 9 % 60).padStart(2, '0') + ['  GET /notes          200', '  GET /notes/8e1f2a   200', '  PUT /notes/8e1f2a   200', '  GET /links          200'][i % 4], 'c'))];
+const looks = LOOKS.map((k) => {
+  const rows = rowsIn(k), pane = (name, lines, flex, keys) => ({ name, cls: keys ? 'pane keys' : 'pane', flex: 'flex:' + flex + ' 1 0', height: 'height:' + rows * 18 + 'px', lines: lines.slice(0, rows) });
+  return { ...k, vars: vars(k), bar: k === A ? 'bar one' : 'bar two', tint: css(FRONT, .2), band: css(FRONT, 1),
+    groups: GROUPS.map((g) => ({ name: g.name, count: g.tabs.length, tone: 'color:var(--' + g.tone + ')', tabs: g.tabs.map(([n, name, sub]) => ({
+      cls: 'tab' + (n === FRONT ? ' on' : ''), mark: MARK[g.mark], tone: 'color:var(--' + (g.markTone ?? g.tone) + ')', name, sub, key: n < 10 ? '⌥' + n : n,
+      color: css(n, 1) + ';color:' + wordsOn(colorOf(n)), panes: n === FRONT ? PANES : [] })) })),
+    panes: [pane('Claude', CLAUDE, 1.62, true), pane('zsh', ZSH, 1, false)],
+    tabsFit: against(k, tabsIn, 'sidebar tabs fit'), rowsFit: against(k, rowsIn, 'rows of the terminal’s own 13 pt text in each pane') };
+});
+return { looks, notices };
+}
+}
+</script>
+</body>
+</html>

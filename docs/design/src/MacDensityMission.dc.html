@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The Mac app’s mission control at three densities</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.board{--sel:rgba(255,255,255,.13);--win:#1e1e21;--side:rgba(44,44,50,.86);--pop:rgba(50,50,56,.94);--pane:#16161a;--line:rgba(255,255,255,.09);--t:rgba(255,255,255,.88);--d:rgba(255,255,255,.55);--f:rgba(255,255,255,.32);--fill:rgba(255,255,255,.08);--card:#2a2a2e;--seg:#5b5b61;--blue:#0a84ff;--orange:#ff9f0a;--green:#30d158;--purple:#bf5af2;--red:#ff453a;--yellow:#ffd60a;--code:#dcdce0;
+width:1280px;position:relative;overflow:hidden;background:#17182a;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',Inter,system-ui,sans-serif;color:var(--t);-webkit-font-smoothing:antialiased}
+.board *{box-sizing:border-box}
+.index{position:absolute;z-index:1;top:4px;right:24px;font-size:11px;line-height:16px;color:var(--d);text-decoration:none}
+.desk{width:1280px;height:940px;position:relative;overflow:hidden;background:radial-gradient(120% 90% at 20% 0%,#45507a 0%,#2b2f4b 45%,#17182a 100%);font-size:var(--text);line-height:var(--textline)}
+.says{position:absolute;left:24px;right:24px;top:20px;font-size:14px;line-height:20px;font-weight:600;white-space:nowrap}
+.says span{font-weight:400;font-size:12px;color:var(--d);margin-left:10px}
+.fits{position:absolute;left:24px;right:24px;top:878px;font-size:13px;line-height:20px;font-weight:600}
+.fits span{font-weight:400;color:var(--d);margin-left:8px}
+.window{position:absolute;left:24px;top:48px;width:1232px;height:820px;border-radius:12px;background:var(--win);box-shadow:0 0 0 .5px rgba(0,0,0,.5),inset 0 0 0 .5px var(--line),0 24px 60px rgba(0,0,0,.42);display:flex;overflow:hidden}
+.side{flex:none;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column}
+.lights{height:var(--top);flex:none;display:flex;align-items:center;gap:8px;padding:0 var(--inner,14px) 0 14px}
+.lights i{width:12px;height:12px;border-radius:50%}
+.lights .new{margin-left:auto}.lights .icon+.icon{margin-left:calc(var(--space,14px) - 8px)}
+.icon{width:var(--button);height:var(--button);flex:none;border-radius:var(--round);display:flex;align-items:center;justify-content:center;color:var(--d)}
+.icon svg,.st svg{display:block;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.find{height:var(--field);flex:none;border-radius:var(--round);background:var(--fill);display:flex;align-items:center;gap:var(--space,7px);padding:0 var(--inner,9px);color:var(--d);font-size:var(--plain)}
+.find kbd{margin-left:auto}
+kbd{font:500 var(--small)/var(--smallline) -apple-system,BlinkMacSystemFont,'SF Pro Text',Inter,sans-serif;color:var(--f);white-space:nowrap}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+b{font-weight:600}
+.cut{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.orange{color:var(--orange)}.blue{color:var(--blue)}.green{color:var(--green)}.purple{color:var(--purple)}.red{color:var(--red)}.dim{color:var(--d)}.faint{color:var(--f)}
+.board{width:3840px;display:flex;flex-wrap:wrap;align-content:flex-start}
+.side{width:212px}
+.views{padding:0 var(--pad);flex:1;overflow:hidden}
+.head{display:flex;align-items:center;height:var(--head);margin-top:var(--headgap);padding:0 var(--pad);font-size:var(--small);font-weight:600;color:var(--d)}
+.view{display:flex;align-items:center;height:var(--view);padding:0 var(--pad);border-radius:var(--bend,8px);font-weight:500}
+.view span{margin-left:auto;font-size:var(--plain);color:var(--orange)}
+.view.on{background:var(--sel)}
+.bar{height:var(--top);flex:none;display:flex;align-items:center;gap:var(--inner,12px);padding:0 var(--inner,12px) 0 var(--wide);border-bottom:1px solid var(--line)}
+.title{flex:1;min-width:0;white-space:nowrap}
+.title b{font-size:var(--title);line-height:var(--titleline)}.title small{font-size:var(--small);line-height:var(--smallline);color:var(--d)}
+.stack b,.stack small{display:block}.aside b{margin-right:var(--space)}
+.bar .find{width:220px;font-size:var(--text)}
+.side .lights{height:var(--viewtop)}
+.more{height:var(--field);display:flex;align-items:center;gap:var(--space,7px);padding:0 var(--inner,8px);color:var(--d)}
+.keys{height:var(--keys);flex:none;border-top:1px solid var(--line);display:flex;align-items:center;gap:var(--apart,16px);padding:0 var(--wide);font-size:var(--small);color:var(--d);white-space:nowrap}
+.split{flex:1;display:flex;min-height:0}
+.items{flex:1;min-width:0;overflow:hidden;padding:var(--edge) var(--edgex) 0}
+.kan{display:flex;align-items:flex-start;gap:var(--between)}.kan>div{flex:1 1 0;min-width:0}
+.kh{display:flex;font-weight:600;padding:0 var(--space,4px);font-size:var(--column);line-height:var(--columnline);height:var(--columnline);margin-bottom:var(--gap)}.kh span{margin-left:auto;font-weight:500}
+.crd{border-radius:var(--corner);background:var(--card);box-shadow:0 0 0 .5px var(--line),0 1px 3px rgba(0,0,0,.2);padding:var(--cardy) var(--cardx);margin-bottom:var(--gap);overflow:hidden}
+.tabcard{height:var(--tabcard)}
+.crd.ring{box-shadow:0 0 0 2.500px var(--blue)}
+.crd div{white-space:nowrap;overflow:hidden;color:var(--d);height:var(--bodyline);line-height:var(--bodyline);font-size:var(--body);margin-top:var(--lead)}
+.crd .up{display:flex;font-size:var(--small);height:var(--smallline);line-height:var(--smallline);font-weight:600;margin-top:0}.crd .up>:last-child{margin-left:auto}
+.crd .name{color:var(--t);font-weight:600}.crd .tight{margin-top:0}
+.crd .prog{height:4px;border-radius:2px;background:var(--fill);margin-top:var(--bartop)}.prog i{display:block;height:4px;border-radius:2px}
+.under{margin-top:var(--below)}.under .kh{color:var(--d);font-size:var(--small);margin-bottom:var(--undergap)}
+.past{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--gap)}.past .crd{margin:0;opacity:.72}
+.skip{border-radius:var(--corner);background:var(--card);box-shadow:0 0 0 .5px var(--line);padding:var(--space,4px) 0}
+.skip div{height:var(--skip);display:flex;align-items:center;gap:var(--space,8px);padding:0 var(--inner,12px);font-size:var(--body);white-space:nowrap}.skip span{margin-left:auto;color:var(--d)}
+.det{flex:none;border-left:1px solid var(--line);overflow:hidden;padding:var(--apart,18px) var(--apart,20px)}
+.det h2{margin:0 0 var(--space,4px);font-size:var(--big);line-height:1.300;font-weight:700}.det p{margin:0 0 var(--pad)}.det h3{margin:var(--wide) 0 var(--space,4px);font-size:var(--text);line-height:var(--textline);font-weight:600}
+.det .f{display:flex;gap:var(--space,8px);align-items:center;height:var(--check)}.det .f span:last-child{margin-left:auto;color:var(--d)}
+.chips{display:flex;gap:var(--space,6px);margin:var(--pad) 0}.chips span{border-radius:20px;background:var(--fill);height:var(--pill);padding:0 var(--pad);font-size:var(--small);line-height:var(--pill)}
+</style>
+</helmet>
+<div class="board" style="height:2820px">
+<a class="index" href="Index.dc.html">index</a>
+<sc-for list="{{boards}}" as="k" hint-placeholder-count="9"><div class="desk" style="{{k.vars}}">
+<div class="says">{{k.view}} · {{k.name}}<span>{{k.about}}</span></div>
+<div class="window">
+<div class="side"><div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div><div class="views"><sc-for list="{{k.headings}}" as="h" hint-placeholder-count="4"><div class="head">{{h.name}}</div><sc-for list="{{h.views}}" as="v" hint-placeholder-count="5"><div class="{{v.cls}}">{{v.name}}<span style="{{v.tone}}">{{v.count}}</span></div></sc-for></sc-for></div></div>
+<div class="main">
+<div class="bar"><div class="{{k.titled}}"><b>{{k.view}}</b><small>{{k.line}}</small></div><div class="find">Filter<kbd>/</kbd></div><div class="more">•••<kbd>m</kbd></div></div>
+<div class="split"><div class="items"><div class="kan"><sc-for list="{{k.columns}}" as="c" hint-placeholder-count="5"><div><div class="kh" style="{{c.tone}}">{{c.name}}<span>{{c.count}}</span></div><sc-for list="{{c.cards}}" as="d" hint-placeholder-count="5"><div class="{{d.cls}}"><sc-for list="{{d.lines}}" as="l" hint-placeholder-count="3"><div class="{{l.cls}}" style="{{l.style}}"><span>{{l.text}}</span><span style="{{l.tone}}">{{l.end}}</span></div></sc-for><sc-for list="{{d.progress}}" as="p" hint-placeholder-count="1"><div class="prog"><i style="{{p.style}}"></i></div></sc-for></div></sc-for></div></sc-for></div>
+<sc-for list="{{k.merged}}" as="m" hint-placeholder-count="0"><div class="under"><div class="kh">Merged This Week<span>{{m.count}}</span></div><div class="past"><sc-for list="{{m.cards}}" as="d" hint-placeholder-count="4"><div class="crd"><div class="up">{{d.pr}}</div><div class="name">{{d.name}}</div><div>{{d.about}}</div></div></sc-for></div></div></sc-for>
+<sc-for list="{{k.skipped}}" as="m" hint-placeholder-count="0"><div class="under"><div class="kh">Skipped<span>{{m.count}}</span></div><div class="skip"><sc-for list="{{m.rows}}" as="r" hint-placeholder-count="2"><div>{{r.name}}<span>{{r.why}}</span></div></sc-for></div></div></sc-for>
+</div>
+<sc-for list="{{k.beside}}" as="b" hint-placeholder-count="0"><div class="det" style="{{b.width}}"><h2>{{b.title}}</h2><div class="dim">{{b.facts}}</div><div class="chips"><sc-for list="{{b.chips}}" as="c" hint-placeholder-count="2"><span style="{{c.tone}}">{{c.text}}</span></sc-for></div><sc-for list="{{b.parts}}" as="p" hint-placeholder-count="3"><h3>{{p.head}}</h3><p>{{p.text}}</p></sc-for><h3>{{b.listed}}</h3><sc-for list="{{b.rows}}" as="r" hint-placeholder-count="6"><div class="f"><b style="{{r.tone}}">{{r.mark}}</b><span>{{r.name}}</span><span>{{r.end}}</span></div></sc-for></div></sc-for>
+</div>
+<div class="keys"><sc-for list="{{k.keys}}" as="y" hint-placeholder-count="5"><span>{{y.does}} <kbd>{{y.key}}</kbd></span></sc-for></div>
+</div>
+</div>
+<div class="fits">{{k.fits}}<span>{{k.viewsFit}}</span></div>
+</div></sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":3840,"height":2820}}'>
+class Component extends DCLogic {
+renderVals() {
+// THREE DENSITIES OF ONE WINDOW: each look is one scale, in points, that every part of the app takes its sizes from. Today's
+// follow the numbers the views hold now (macos/Sources/Switchboard); A and B are the proposals. What fits is counted from the scale.
+// Where today's views each set a padding or a gap of their own, the styles hold it as the default, var(--space, 6px), and A and B
+// set the variable: space within a row, inner inside a box, apart between parts, bend a corner.
+const LOOKS = [
+  { name: 'Today', about: 'text of 13 and 11 pt · a tab 44 pt on two lines · rows of 24 to 36 pt · a tab’s card 88 pt · paddings of 6 to 20 pt',
+    text: 13, textline: 17, small: 11, smallline: 14, title: 14, titleline: 18, top: 52, button: 22, field: 28, fieldgap: 6, head: 26, headgap: 6, tab: 44, held: 24, row: 26, lead: 3, view: 30, foot: 38, header: 84, cap: 30, capbutton: 18, segment: 24, plain: 12, gap: 10, pad: 10, wide: 18, round: 7, corner: 10, pill: 18, pillwide: 30, band: 4, inset: 14, insettop: 12, option: 30, choice: 36 },
+  { name: 'A · the terminal’s density', about: 'text of 12 pt, 11 at the smallest · 13 for titles · a tab 32 pt on two lines · rows of 18 pt · a tab’s card 60 pt · paddings of 4 to 6 pt',
+    text: 12, textline: 15, small: 11, smallline: 13, title: 13, titleline: 16, top: 28, button: 18, field: 20, fieldgap: 4, head: 18, headgap: 2, tab: 32, held: 18, row: 18, lead: 2, view: 18, foot: 20, header: 30, cap: 20, capbutton: 18, segment: 18, plain: 12, cardheight: 60, cardpad: 4, gap: 4, pad: 6, wide: 6, round: 4, corner: 6, pill: 16, pillwide: 28, band: 3, inset: 6, insettop: 4, option: 18, choice: 18, space: 4, inner: 6, apart: 6, bend: 4, link: 18 },
+  { name: 'B · in between', about: 'text of 12.5 pt, 11 at the smallest · 13 for titles · a tab 38 pt on two lines · rows of 22 pt · a tab’s card 72 pt · paddings of 6 to 10 pt',
+    text: 12.5, textline: 16, small: 11, smallline: 14, title: 13, titleline: 17, top: 36, button: 20, field: 24, fieldgap: 4, head: 22, headgap: 2, tab: 38, held: 22, row: 22, lead: 3, view: 22, foot: 24, header: 58, cap: 24, capbutton: 20, segment: 20, plain: 12, cardheight: 72, cardpad: 6, gap: 6, pad: 8, wide: 10, round: 5, corner: 8, pill: 16, pillwide: 28, band: 3, inset: 10, insettop: 8, option: 22, choice: 22, space: 6, inner: 8, apart: 10, bend: 5, link: 20 },
+];
+const [TODAY, A, B] = LOOKS;
+const vars = (look) => Object.entries(look).filter(([, size]) => typeof size === 'number').map(([name, size]) => '--' + name + ':' + size + 'px').join(';');
+// What fits in a look's window, which A and B say against today's.
+const against = (look, count, things) => look === TODAY ? count(TODAY) + ' ' + things : count(look) + ' ' + things + ', against today’s ' + count(TODAY);
+// Mission control's parts. Today each view sets numbers of its own; in A and B every part takes one of the scale's.
+const OWN = { Tabs: { corner: 11, cardx: 14, cardy: 12, between: 18, column: 13, columnline: 17 }, PRs: {}, Autopilot: { edge: 16, edgex: 14, below: 22 } };
+const partsOf = (k, view) => k === TODAY
+  ? { keys: 30, headgap: 8, edge: 18, edgex: 18, between: 10, column: 12, columnline: 15, cardx: 11, cardy: 10, body: 12, bodyline: 15, below: 16, undergap: 6, bartop: 8, skip: 24, check: 24, big: 20, tabcard: 88, viewtop: 44, ...OWN[view] }
+  : { keys: k.foot, edge: k.pad, edgex: k.pad, between: k.gap, column: k.text, columnline: k.textline, cardx: k.cardpad, cardy: k.cardpad, body: k.text, bodyline: k.textline, below: k.pad, undergap: k.gap, bartop: k.gap, skip: k.row, check: k.row, big: k.title, tabcard: k.cardheight, viewtop: k.top };
+const WINDOW = 820;
+const HEADINGS = [['Work', [['Tabs', 5], ['Landing'], ['Autopilot', 2], ['Routines'], ['Reopen']]], ['Code', [['PRs', 2], ['Tickets'], ['CI', 1, 'red']]], ['Day', [['Calendar'], ['Reminders', 1], ['Slack', 2], ['Inbox', 4], ['Notifications', 7]]], ['System', [['Usage'], ['Resources'], ['Settings'], ['Keys'], ['Work map']]]];
+const TABS = [
+  ['Needs You', 'orange', [['stable note IDs', 'Asks to run git push', 'notes · PR 212 · 2 minutes', 2], ['review PR 41', 'Asks: which fixture?', 'notes · PR 41 · 8 minutes', 6], ['full titles', '2 of 401 tests failed', 'switchboard · PR 2027 · 12 minutes', 4], ['alert routing', 'Asks to edit routes.rs', 'web-app · 15 minutes', 12], ['notes export', 'Plan ready to read', 'notes · 21 minutes', 15]]],
+  ['Working', 'd', [['planning', 'Watching fork parity', 'switchboard · 2 minutes', 1], ['uncommitted diff', 'Editing diffview.rs', 'switchboard · 5 minutes', 3], ['Rust port notes', 'Reading upgrade.rs', 'switchboard · 9 minutes', 7], ['image cache', 'Running 42 tests', 'switchboard · 9 minutes', 10], ['sync retry', 'Editing backoff.rs', 'web-app · 11 minutes', 11], ['calendar RSVP', 'Review round 2', 'switchboard · 14 minutes', 13], ['settings layout', 'Writing the test', 'switchboard · 16 minutes', 14], ['palette ranking', 'Reading palette.rs', 'switchboard · 18 minutes', 16], ['hover highlight', 'Editing pointer.rs', 'switchboard · 20 minutes', 17], ['billing page', 'Building', 'web-app · PR 51 · 24 minutes', 18], ['search index', 'Running clippy', 'notes · PR 42 · 25 minutes', 19], ['note links', 'Editing links.rs', 'notes · 31 minutes', 20]]],
+  ['Landing', 'purple', [['benchmark harness', 'Train 3, testing', 'switchboard · PR 219 · 2 hours', 5], ['tab colors', 'Train 3, testing', 'switchboard · PR 208 · 1 hour', 21], ['undo in notes', 'Train 4, waiting', 'notes · PR 2035 · 40 minutes', 22], ['folded groups', 'Train 4, waiting', 'switchboard · PR 2031 · 1 hour', 23]]],
+  ['Idle', 'd', [['handoff', 'Finished', 'switchboard · 58 minutes', 8], ['oncall watch', 'Between its rounds', 'web-app · 14 minutes', 9], ['deploy notes', 'Finished', 'web-app · 1 hour', 24], ['fixture cleanup', 'Finished', 'web-app · 2 hours', 25], ['schema sketch', 'Finished', 'notes · 2 hours', 26], ['log reader', 'Finished', 'web-app · 3 hours', 27], ['keyboard map', 'Finished', 'switchboard · PR 43 · 5 hours', 28], ['week summary', 'Finished', 'notes · 1 day', 29], ['font fallback', 'Finished', 'switchboard · 1 day', 30], ['crash report', 'Finished', 'web-app · 2 days', 31], ['old migration', 'Finished', 'web-app · 3 days', 32]]],
+];
+const PRS = [
+  ['Draft', 'd', [['PR 40', 'none', 'Filter the notes by date', 'notes', 'No tab'], ['PR 42', 'run', 'Sketch the search index', 'notes', 'Tab 19'], ['PR 43', 'none', 'Keyboard map for the palette', 'switchboard', 'Tab 28']]],
+  ['In Review', 'blue', [['PR 41', 'ok', 'Open links in the note', 'notes', '⌥6 Needs you', 'orange'], ['PR 44', 'ok', 'Retry a sync that timed out', 'web-app', 'Ana to review'], ['PR 45', 'run', 'Rank the palette by use', 'switchboard', 'Sam to review'], ['PR 46', 'ok', 'Read the log in pages', 'web-app', 'Lee to review'], ['PR 47', 'ok', 'Copy a pane as text', 'switchboard', 'Priya to review'], ['PR 48', 'bad', 'Route alerts by channel', 'web-app', 'Ben to review'], ['PR 49', 'ok', 'Show a note’s word count', 'notes', 'Ana to review'], ['PR 50', 'ok', 'Remember the last search', 'notes', 'Sam to review']]],
+  ['Changes Asked', 'red', [['PR 2027', 'bad', 'Full titles in the sidebar', 'switchboard', '⌥4 Needs you', 'orange'], ['PR 51', 'ok', 'Billing page totals', 'web-app', 'Tab 18']]],
+  ['Approved', 'green', [['PR 2009', 'ok', 'Show uncommitted changes', 'switchboard', 'By Ana, Sam'], ['PR 212', 'ok', 'Give each note a stable ID', 'notes', 'By Priya'], ['PR 52', 'run', 'Clean up the fixtures', 'web-app', 'By Lee']]],
+  ['Landing', 'purple', [['PR 219', 'ok', 'Benchmark harness', 'switchboard', 'Train 3 · ⌥5'], ['PR 208', 'ok', 'Tab colors in the sidebar', 'switchboard', 'Train 3 · tab 21'], ['PR 2035', 'ok', 'Undo in the notes', 'notes', 'Train 4 · tab 22'], ['PR 2031', 'ok', 'Fold the sidebar’s groups', 'switchboard', 'Train 4 · tab 23'], ['PR 2019', 'ok', 'Quieter tips', 'switchboard', 'Train 4']]],
+];
+const MERGED = [['PR 2021', 'Land without asking', 'Today, by you'], ['PR 2024', 'Sealed PR reviews', 'Today, by you'], ['PR 318', 'A mark for each state', 'Today, by you'], ['PR 53', 'Why a train stopped', 'Today, by you'], ['PR 2012', 'Shorter alerts', '1 day ago, by Ana'], ['PR 54', 'Wider search box', '3 days ago, by Lee'], ['PR 55', 'Faster first paint', '3 days ago, by you'], ['PR 56', 'Log rotation', '4 days ago, by Ana']];
+const AUTOPILOT = [
+  ['Next', 'd', [['1st', '', 'cycle through idle tabs', 'Issue 61', ['Priority 2']], ['2nd', '', 'dim the panes behind', 'Issue 62', ['Priority 3']], ['3rd', '', 'open a note by its ID', 'Issue 63', ['Priority 3']], ['4th', '', 'search closed tabs', 'Issue 64', ['Priority 3']], ['5th', '', 'group alerts by hour', 'Issue 65', ['Priority 4']], ['6th', '', 'quiet hours for tips', 'Issue 66', ['Priority 4']], ['7th', '', 'sort tabs by age', 'Issue 67', ['Priority 4']]]],
+  ['Blocked', 'd', [['Blocked', '', 'cache PR and ticket images', 'Issue 68', ['After stable note IDs']], ['Blocked', '', 'rename a note in place', 'Issue 69', ['After stable note IDs']]]],
+  ['Working', 'blue', [['⌥3', '21m', 'show changes not committed', 'Issue 70', ['Editing diffview.rs'], 60], ['⌥7', '9m', 'note what an upgrade keeps', 'Issue 71', ['Reading upgrade.rs'], 25], ['Tab 10', '32m', 'keep images on disk', 'Issue 72', ['Running 42 tests'], 45]]],
+  ['Needs You', 'orange', [['⌥2', '48m', 'give each note a stable ID', 'Issue 73', ['Asks to run git push'], 80], ['Tab 15', '1h', 'export a note as a page', 'Issue 74', ['Plan ready to read'], 15]]],
+  ['Landing', 'purple', [['⌥5', '2h', 'a harness for benchmarks', 'PR 219', ['Train 3, testing'], 90], ['Tab 23', '1h', 'fold the sidebar’s groups', 'PR 2031', ['Train 4, waiting'], 85]]],
+  ['Landed', 'green', [['✓ Merged', '', 'land without asking', 'PR 2021', ['40m ago'], 100], ['✓ Merged', '', 'sealed review of PRs', 'PR 2024', ['1h ago'], 100], ['✓ Merged', '', 'a mark for each state', 'PR 318', ['2h ago'], 100], ['✓ Merged', '', 'say why a train stopped', 'PR 53', ['3h ago'], 100]]],
+];
+const SKIPPED = [['a condensed sidebar for short screens', 'Needs a choice'], ['editor config for new installs', 'No plan'], ['a tour of the views', 'Too large'], ['share a note by link', 'Needs a choice']];
+// A card's words broken into lines as wide as its column lets them be, in characters.
+const wrap = (text, most) => text.split(' ').reduce((lines, word) => {
+  const last = lines.at(-1);
+  return last !== undefined && (last + ' ' + word).length <= most ? [...lines.slice(0, -1), last + ' ' + word] : [...lines, word];
+}, []);
+const tone = (name) => 'color:var(--' + name + ')';
+const SIGN = { ok: ['✓', 'green'], bad: ['✗', 'red'], run: ['●', 'orange'], none: ['○', 'd'] };
+const up = (text, end = '', name = 'd', endTone = 'f') => ({ cls: 'up', text, end, style: tone(name), tone: tone(endTone) });
+const words = (text, most, cls = '', style = '') => wrap(text, most).map((text, at) => ({ cls: cls + (at ? ' tight' : ''), text, end: '', style, tone: '' }));
+const views = [
+  { view: 'Tabs', line: '32 open · 5 need you', keys: [['Actions', '↩'], ['Go to a tab', '⌥1–9'], ['The view’s menu', 'm'], ['Keys', '?']],
+    columns: (k) => TABS.map(([name, color, tabs]) => ({ name, color, cards: tabs.map(([title, says, place, n]) => ({ n, height: k.tabcard, lines: [{ cls: 'up name', text: title, end: n < 10 ? '⌥' + n : n, style: 'font-size:var(--text);height:var(--textline);line-height:var(--textline);color:var(--t)', tone: 'font-size:var(--small);font-weight:500;' + tone('f') }, ...words(says, 99), ...words(place, 99)], progress: [] })) })), chosen: [0, 0] },
+  { view: 'PRs', line: '21 open · 2 need you · read 1 minute ago', most: { [TODAY.name]: 15, [A.name]: 18, [B.name]: 15 }, keys: [['Actions', '↩'], ['Column', 'h l'], ['Card', 'j k'], ['Scroll the PR', 'J K'], ['Into the PR', '⌃W l'], ['The view’s menu', 'm'], ['Keys', '?']],
+    columns: (k, most) => PRS.map(([name, color, prs]) => ({ name, color, cards: prs.map(([pr, checks, title, about, foot, footTone]) => ({ lines: [up(pr, SIGN[checks][0], 'blue', SIGN[checks][1]), ...words(title, most, 'name'), { cls: '', text: about, end: '' }, { cls: '', text: foot, end: '', style: tone(footTone ?? 'd') }], progress: [] })) })), chosen: [2, 0], merged: MERGED,
+    beside: { width: 'width:340px', title: 'Full titles in the sidebar', facts: 'PR 2027 · switchboard · tab 4', chips: [{ text: 'Changes asked', tone: tone('red') }, { text: '2 of 9 checks failed' }],
+      parts: [{ head: 'Before', text: 'Before this PR, the sidebar cut every title at 20 letters, so two tabs on one project read the same.' }, { head: 'Change', text: 'Give a title the whole row, and cut it only where the tab’s number starts.' }, { head: 'How a row is shared', text: 'The branch gives way first, then the state. The title goes last.' }, { head: 'Ana asked for changes 1 hour ago', text: 'A long title still runs under the number when a group is folded.' }, { head: 'Ben commented 40 minutes ago', text: 'The row under the mouse moves its title by a point too.' }],
+      listed: 'Checks', rows: [['✗', 'red', 'test (ubuntu)', '3m 58s'], ['✗', 'red', 'clippy', '1m 03s'], ['✓', 'green', 'Formatting', '22s'], ['✓', 'green', 'test (macos)', '6m 11s'], ['✓', 'green', 'docs', '48s'], ['✓', 'green', 'licenses', '12s'], ['✓', 'green', 'app build', '5m 02s'], ['✓', 'green', 'app tests', '2m 40s'], ['✓', 'green', 'links', '9s']] } },
+  { view: 'Autopilot', line: 'switchboard · 3 of 3 working · 7 of 8 open · lands without asking · $6.20 of $15 today', most: { [TODAY.name]: 11, [A.name]: 14, [B.name]: 12 }, keys: [['Actions', '↩'], ['Column', 'h l'], ['Card', 'j k'], ['Into the page', '⌃W l'], ['The view’s menu', 'm'], ['Keys', '?']],
+    columns: (k, most) => AUTOPILOT.map(([name, color, items]) => ({ name, color, cards: items.map(([place, took, title, about, says, done]) => ({ lines: [up(place, took, color), ...words(title, most, 'name'), { cls: '', text: about, end: '' }, ...says.flatMap((line) => words(line, most))], progress: done ? [{ style: 'width:' + done + '%;background:var(--' + color + ')' }] : [] })) })), chosen: [3, 0], skipped: SKIPPED,
+    beside: { width: 'width:362px', title: 'Give each note a stable ID', facts: 'Issue 73 · Priya opened it 2 days ago', chips: [{ text: 'Open', tone: tone('green') }, { text: 'autopilot' }, { text: 'priority 1' }],
+      parts: [{ head: 'Today', text: 'A link holds the note’s title, so renaming the note breaks every link to it.' }, { head: 'Change', text: 'Keep a note’s ID on its last line, and have links use it.' }, { head: 'Acceptance criteria', text: 'A note renamed twice keeps every link to it, and a note from before this change takes an ID the first time it is saved.' }, { head: 'Out of scope', text: 'Links between two people’s notes.' }],
+      listed: 'Its tab', rows: [['●', 'orange', 'Asks to run git push', '2m'], ['✓', 'green', '42 tests passed', '4m'], ['✓', 'green', 'Review round 2 came back clean', '11m'], ['✓', 'green', 'Commit 8e1f2a', '26m']] } },
+];
+// How tall a card is, as its styles lay it out.
+const tall = (k, card) => {
+  if (card.height) return card.height;
+  const line = (one) => (one.cls.includes('up') ? (one.cls.includes('name') ? k.textline : k.smallline) : k.bodyline + (one.cls.includes('tight') ? 0 : k.lead));
+  return 2 * k.cardy + card.lines.reduce((sum, one) => sum + line(one), 0) + card.progress.length * (4 + k.bartop);
+};
+const laidOut = (k, its) => {
+  const columns = its.columns(k, its.most?.[k.name]), room = WINDOW - k.top - k.keys - k.edge;
+  let [fits, longest] = [0, 0];
+  for (const column of columns) {
+    let at = k.columnline + k.gap;
+    for (const card of column.cards) {
+      at += tall(k, card);
+      if (at <= room) fits++;
+      at += k.gap;
+    }
+    longest = Math.max(longest, at);
+  }
+  // The week's merged ones, four side by side, or the skipped ones, a row each, under the columns.
+  const from = longest + k.below + k.columnline + k.undergap;
+  const past = 2 * k.cardy + k.smallline + 2 * (k.bodyline + k.lead);
+  const merged = (its.merged ?? []).filter((_, at) => from + (past + k.gap) * Math.floor(at / 4) + past <= room).length;
+  const skipped = (its.skipped ?? []).filter((_, at) => from + (k.space ?? 4) + (at + 1) * k.skip <= room).length;
+  return { columns, fits: fits + merged + skipped };
+};
+// How many cards a full column shows whole: Tabs' own, and elsewhere one whose title takes two lines, the most usual.
+const TWO_LINES = { PRs: (k) => 2 * k.cardy + k.smallline + 4 * k.bodyline + 3 * k.lead, Autopilot: (k) => 2 * k.cardy + k.smallline + 4 * k.bodyline + 3 * k.lead + 4 + k.bartop };
+const inColumn = (k, its) => {
+  const card = its.view === 'Tabs' ? tall(k, its.columns(k)[0].cards[0]) : TWO_LINES[its.view](k);
+  return Math.floor((WINDOW - k.top - k.keys - k.edge - k.columnline) / (card + k.gap));
+};
+const viewsIn = (k) => {
+  let [at, count] = [k.viewtop, 0];
+  for (const [, listed] of HEADINGS) { at += k.headgap + k.head; for (const _ of listed) if ((at += k.view) <= WINDOW) count++; }
+  return { count, left: Math.floor((WINDOW - at) / k.view) };
+};
+// A row a view, today's look, A and B side by side in it.
+const boards = views.flatMap((its) => LOOKS.map((look) => {
+  const full = (one) => ({ ...one, ...partsOf(one, its.view) }), k = full(look), { columns } = laidOut(k, its), { count, left } = viewsIn(k);
+  return { ...look, vars: vars(k), view: its.view, line: its.line, titled: look === A ? 'title aside' : 'title stack',
+    headings: HEADINGS.map(([name, listed]) => ({ name, views: listed.map(([name, count = '', color = 'orange']) => ({ name, count, tone: tone(color), cls: name === its.view ? 'view on' : 'view' })) })),
+    columns: columns.map((column, x) => ({ name: column.name, count: column.cards.length, tone: tone(column.color), cards: column.cards.map((card, y) => ({ ...card, cls: 'crd' + (its.chosen[0] === x && its.chosen[1] === y ? ' ring' : '') + (card.height ? ' tabcard' : '') })) })),
+    merged: its.merged ? [{ count: its.merged.length, cards: its.merged.map(([pr, name, about]) => ({ pr, name, about })) }] : [],
+    skipped: its.skipped ? [{ count: its.skipped.length, rows: its.skipped.map(([name, why]) => ({ name, why })) }] : [],
+    beside: its.beside ? [{ ...its.beside, rows: its.beside.rows.map(([mark, color, name, end]) => ({ mark, tone: tone(color), name, end })) }] : [],
+    keys: its.keys.map(([does, key]) => ({ does, key })),
+    fits: against(look, (one) => inColumn(full(one), its), its.view === 'Tabs' ? 'cards fit in each column' : 'cards fit in each column, with a title of two lines'),
+    viewsFit: against(look, (one) => laidOut(full(one), its).fits, its.skipped ? 'cards and skipped rows whole in the window' : 'cards whole in the window') + ' · all ' + count + ' views in the list, with room for ' + left + ' more' + (look === TODAY ? '' : ', against today’s ' + viewsIn(full(TODAY)).left) };
+}));
+return { boards };
+}
+}
+</script>
+</body>
+</html>

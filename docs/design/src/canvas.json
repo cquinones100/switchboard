@@ -1084,6 +1084,18 @@
     "PicturesTopBar.dc.html": {
       "title": "272. The top bar with M-g Pictures after M-h History, and after M-m Map in a tab that has a behavior map: a key and a click; under the screen, the same row with M-g lit while the tab's pictures are in the side panel, where M-g puts them in place of whatever it showed",
       "page": "design"
+    },
+    "MacDensityWorkspace.dc.html": {
+      "title": "273. The Mac app's workspace at three densities, one under the other: today's, A at the terminal's with a tab on two lines of 32 pt, and B in between with a tab on two lines of 38 pt; the sidebar, the tab's header and two panes, and under each how many tabs and terminal rows fit",
+      "page": "design"
+    },
+    "MacDensityMission.dc.html": {
+      "title": "274. The Mac app's mission control at the same three densities, side by side in a row a view: Tabs, PRs and Autopilot in front, their cards holding what they hold today, and under each how many cards a column fits",
+      "page": "design"
+    },
+    "MacDensityBoxes.dc.html": {
+      "title": "275. The Mac app's boxes at the same three densities: the palette, a tab's menu, a question and a message, and under each how many options fit",
+      "page": "design"
     }
   }
 }
