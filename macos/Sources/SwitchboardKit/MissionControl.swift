@@ -837,7 +837,11 @@ public struct MissionControl: Equatable {
         settle()
     }
 
-    public mutating func foldMerged() { showsMerged = !listsMerged }
+    /// On the row chosen as it was, not one left on that is listed again.
+    public mutating func foldMerged() {
+        if let row = chosen(in: Self.reopen) { choose(row.id, in: Self.reopen) }
+        showsMerged = !listsMerged
+    }
 
     /// Mission control opened again: what Reopen lists is as it first was.
     public mutating func startOver() { (reopenKind, showsMerged) = (nil, false) }
