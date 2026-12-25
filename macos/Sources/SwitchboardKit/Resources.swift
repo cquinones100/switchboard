@@ -181,10 +181,13 @@ extension MissionControl {
         for tab in heavyTabs { folds[tab] = folds[tab] ?? true }
     }
 
-    /// Opens a tab to its processes, or closes it. A filter shows every tab
-    /// open, so there is nothing to change while one is on.
+    /// A filter shows every tab open, so there is nothing to change while one
+    /// is on.
+    public var canFold: Bool { front != Self.resources || filter?.text.isEmpty != false }
+
+    /// Opens a tab to its processes, or closes it.
     public mutating func fold(_ tab: Core.ItemId) {
-        if front == Self.resources, filter?.text.isEmpty == false { return }
+        guard canFold else { return }
         let isOpen = folds[tab] == true
         let hasChosen = chosen(in: Self.resources)?.item == tab
         // Closed while it is calm, it still opens once it needs you.

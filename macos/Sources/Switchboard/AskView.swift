@@ -34,9 +34,13 @@ final class AskModel: ObservableObject {
         guard takesWords else {
             return choices.indices.contains(focus) ? .choice(choices[focus].value) : nil
         }
-        if focus == 1 { return .closed }
+        return focus == 1 ? .closed : words.map { .words($0) }
+    }
+
+    /// The words typed, if any.
+    var words: String? {
         let words = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-        return words.isEmpty ? nil : .words(words)
+        return words.isEmpty ? nil : words
     }
 }
 
@@ -96,7 +100,9 @@ struct AskView: View {
             PanelButton(words: "Cancel", key: "esc", isMain: false, hasKeys: model.focus == 1) {
                 answer(.closed)
             }
-            PanelButton(words: "OK", key: "↩", isMain: true, hasKeys: model.focus == 2) {
+            PanelButton(
+                words: "OK", key: "↩", isMain: true, hasKeys: model.focus == 2, takesClicks: model.words != nil
+            ) {
                 model.focus = 2
                 if let words = model.answer { answer(words) }
             }

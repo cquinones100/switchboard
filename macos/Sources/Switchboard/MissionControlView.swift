@@ -189,6 +189,7 @@ struct MissionControlView: View {
                 Text(control.line(of: view)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }
             .padding(.horizontal, 16).padding(.top, 10)
+            // It only gives the view the keys, so the arrow stays.
             .contentShape(Rectangle()).onTapGesture { act(.show(view)) }
             ViewItems(control: control, view: view, listing: control.listing(of: view), act: act)
         }
@@ -312,7 +313,7 @@ private struct SourceList: View {
             hasKeys ? AnyShapeStyle(Color.accentColor) : isLit ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear),
             in: RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle()).lit()
-        .onTapGesture { act(.show(view.id)) }
+        .onClick { act(.show(view.id)) }
         .onRightClick { act(.viewMenu(view.id)) }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isLit ? [.isButton, .isSelected] : .isButton)
@@ -339,7 +340,7 @@ private struct ViewBar: View {
                     Text("Go to").foregroundStyle(.secondary)
                     TypedText(typed: naming.typed, placeholder: "a view's name")
                 }
-                .frame(width: 220)
+                .frame(width: 220).pointed(.iBeam)
             }
             if control.front == MissionControl.routines {
                 Button { act(.newRoutine) } label: {
@@ -389,7 +390,7 @@ private struct ViewBar: View {
         .padding(.horizontal, 9).frame(width: 220, height: 28)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
         .modifier(Ring(isOn: control.isFiltering || control.focus == .filter, radius: 7))
-        .contentShape(Rectangle()).onTapGesture { act(.filter) }
+        .contentShape(Rectangle()).onTapGesture { act(.filter) }.pointed(.iBeam)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
     }
 }
@@ -540,7 +541,7 @@ struct ItemMouse: ViewModifier {
     let menu: () -> Void
 
     func body(content: Content) -> some View {
-        content.contentShape(Rectangle()).lit().onTapGesture(perform: press).onRightClick(menu).id(id)
+        content.contentShape(Rectangle()).lit().onClick(press).onRightClick(menu).id(id)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(isChosen ? [.isButton, .isSelected] : .isButton)
     }

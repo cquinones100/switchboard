@@ -7,7 +7,7 @@ import SwitchboardKit
 final class StatusView: NSView {
     private let heading = NSTextField(labelWithString: "")
     private let detail = NSTextField(wrappingLabelWithString: "")
-    private let button = NSButton(title: "", target: nil, action: nil)
+    private let button = PointedButton(title: "", target: nil, action: nil)
     private let act: (Status.Remedy) -> Void
     private var remedy: Status.Remedy?
 

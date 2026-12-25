@@ -64,7 +64,7 @@ struct SettingsView: View {
                 ? AnyShapeStyle(Color.accentColor) : category.isFront ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear),
             in: RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle()).lit().id(category.id)
-        .onTapGesture { if category.isFound { act(.category(category.id)) } }
+        .onTapGesture { if category.isFound { act(.category(category.id)) } }.pointed(when: category.isFound)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(category.isFront ? [.isButton, .isSelected] : .isButton)
     }
@@ -134,8 +134,7 @@ private struct OptionRow: View {
                     .lineLimit(isChosen ? nil : 2).fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .onTapGesture { act(.press(row: option.id, in: MissionControl.settings)) }
+            .onClick { act(.press(row: option.id, in: MissionControl.settings)) }
             .onRightClick { act(.rowMenu(row: option.id, in: MissionControl.settings)) }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(isChosen ? [.isButton, .isSelected] : .isButton)
@@ -148,7 +147,7 @@ private struct OptionRow: View {
         switch option.control {
         case .onOff(let isOn):
             Toggle(option.title, isOn: Binding { isOn } set: { _ in act(.flip(option: option.id)) })
-                .labelsHidden().toggleStyle(.switch).controlSize(.small).tint(.green).focusable(false)
+                .labelsHidden().toggleStyle(.switch).controlSize(.small).tint(.green).focusable(false).pointed()
         case .menu:
             button {
                 HStack(spacing: 8) {

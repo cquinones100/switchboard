@@ -165,7 +165,7 @@ private struct ViewsList: View {
                         typed: filter, placeholder: "Filter", hasKeys: mission.keys == .viewsFilter
                     )
                     .padding(.horizontal, 8).frame(height: 26)
-                    .background(look.field, in: RoundedRectangle(cornerRadius: 6))
+                    .background(look.field, in: RoundedRectangle(cornerRadius: 6)).pointed(.iBeam)
                 }
                 ForEach(Array(mission.groups.enumerated()), id: \.offset) { _, group in
                     Text(group.name).font(.system(size: 11, weight: .semibold))
@@ -214,7 +214,7 @@ private struct MissionBar: View {
             }
             Spacer()
             if let naming = mission.naming {
-                Text("Go to: \(naming)").font(.system(size: 12.5)).foregroundStyle(look.accent)
+                Text("Go to: \(naming)").font(.system(size: 12.5)).foregroundStyle(look.accent).pointed(.iBeam)
             }
             if mission.filters {
                 Button { act(.filter) } label: {
@@ -234,7 +234,7 @@ private struct MissionBar: View {
                             .stroke(mission.keys == .filter ? look.accent : .clear)
                     }
                 }
-                .buttonStyle(Bare()).focusable(false)
+                .buttonStyle(Bare()).focusable(false).pointed(.iBeam)
             }
             if let front = mission.views.first(where: \.front) {
                 Button { act(.viewMenu(front.place)) } label: {
@@ -267,6 +267,7 @@ private struct OneView: View {
                         .foregroundStyle(view.front ? look.accent : look.dim)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 14).padding(.top, 10)
+                        // It only gives the view the keys, so the arrow stays.
                         .contentShape(Rectangle()).onTapGesture { act(.cell(view.cell)) }
                 }
                 ForEach(Array(view.says.enumerated()), id: \.offset) { _, said in
@@ -350,7 +351,7 @@ private struct Item: ViewModifier {
     func body(content: Content) -> some View {
         let isChosen = at == view.chosen && view.front
         content.contentShape(Rectangle()).lit()
-            .onTapGesture { press(at) }
+            .onClick { press(at) }
             .onRightClick { menu(at) }
             .background {
                 if isChosen {

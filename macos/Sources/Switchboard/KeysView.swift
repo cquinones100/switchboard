@@ -42,8 +42,11 @@ struct KeysView: View {
                 }
                 if room.size.height > 420 {
                     Divider()
-                    KeyboardView(lines: board.keyboard, front: board.front?.title, choose: choose, menu: menu)
-                        .background(RightClick { act(.viewMenu(Self.view)) })
+                    KeyboardView(
+                        lines: board.keyboard, front: board.front?.title, chosen: board.chosen?.id, choose: choose,
+                        menu: menu
+                    )
+                    .background(RightClick { act(.viewMenu(Self.view)) })
                 }
             }
         }
@@ -215,7 +218,7 @@ private struct GroupList: View {
         .padding(.horizontal, 10).frame(height: 28)
         .background(
             group.isFront ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 7))
-        .contentShape(Rectangle()).lit().onTapGesture { choose(group.id) }.onRightClick { menu(group.id) }
+        .contentShape(Rectangle()).lit().onClick { choose(group.id) }.onRightClick { menu(group.id) }
         .id(group.id)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(group.isFront ? [.isButton, .isSelected] : .isButton)
@@ -226,6 +229,7 @@ private struct KeyboardView: View {
     /// None while the presses aren't counted.
     let lines: [[KeysBoard.Letter]]?
     let front: String?
+    let chosen: String?
     let choose: (String) -> Void
     let menu: (String) -> Void
     /// How far each line of a keyboard starts from the first.
@@ -269,6 +273,7 @@ private struct KeyboardView: View {
                 if key.isOutlined { RoundedRectangle(cornerRadius: 5).strokeBorder(.secondary) }
             }
             .contentShape(Rectangle()).lit().onTapGesture { key.row.map(choose) }
+            .pointed(when: key.row != nil && key.row != chosen)
             .overlay { if let row = key.row { RightClick { menu(row) } } }
             .accessibilityAddTraits(key.row == nil ? [] : .isButton)
     }

@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let pictures = Pictures()
     private lazy var workspace = WorkspaceView(pictures: pictures)
     private let menuBar = MenuBar()
+    private let pointer = Pointer()
     private lazy var mission = MissionWindow(
         pictures: pictures, typing: workspace.typing,
         painter: { [unowned self] in workspace.painter },
@@ -124,6 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         workspace.work.whole = { [weak self] in self?.actions.whole($0, $1) }
         workspace.work.readAgain = { [weak self] in self?.actions.readAgain($0) }
         watchKeys()
+        pointer.start()
         watchEnding()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()

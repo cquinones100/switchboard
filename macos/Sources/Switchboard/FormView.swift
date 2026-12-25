@@ -43,7 +43,7 @@ struct FormView: View {
                     hasKeys: model.form.focus == .cancel, act: cancel)
                 PanelButton(
                     words: model.isRunning || model.runsOnceKept ? "Running…" : "Run", key: "⌘↩", isMain: true, hasKeys: model.form.focus == .run,
-                    act: run)
+                    takesClicks: !model.isRunning && !model.runsOnceKept, act: run)
             }
             .padding(.top, 14)
         }
@@ -96,7 +96,7 @@ struct FormView: View {
                 .lineLimit(2)
                 .modifier(FieldLook(hasKeys: hasKeys))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plain).pointed()
     }
 
     private func choices(_ field: ActionForm.Field, _ at: Int) -> some View {
@@ -109,7 +109,7 @@ struct FormView: View {
                             isTicked: field.need.takes == .choices && field.picked.contains(choice.value)
                         )
                         .id(index)
-                        .onTapGesture { model.form.pick(index, in: at) }
+                        .onClick { model.form.pick(index, in: at) }
                     }
                 }
                 .padding(4)

@@ -79,7 +79,7 @@ struct PaletteView: View {
                 LazyVStack(spacing: 0) {
                     ForEach(model.rows) { row in
                         PaletteRow(row: row, isChosen: row.id == model.chosen?.id)
-                            .onTapGesture { choose(row) }
+                            .onTapGesture { choose(row) }.pointed(when: row.whyNot == nil)
                             .onContinuousHover(coordinateSpace: .global) { phase in
                                 guard case .active(let at) = phase else { return }
                                 if let mouse, mouse != at { model.light(row) }

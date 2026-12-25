@@ -145,7 +145,7 @@ private struct MonthGrid: View {
             Circle().fill(day.hasReminder ? Core.ItemState.needsYou.color : .clear).frame(width: 4, height: 4)
         }
         .frame(maxWidth: .infinity, minHeight: 30)
-        .contentShape(Rectangle()).lit().onTapGesture { act(.day(day.id)) }
+        .contentShape(Rectangle()).lit().onClick { act(.day(day.id)) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(day.id.formatted(date: .complete, time: .omitted))
         .accessibilityValue(day.hasReminder ? "Has a reminder" : "")
@@ -208,7 +208,7 @@ private struct Panel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-            Text(words).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+            LinkedText(words).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 11)
                 .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
                 .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.separator) }

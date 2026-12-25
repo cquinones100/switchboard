@@ -45,6 +45,7 @@ struct WorkPageView: View {
                 .allowsHitTesting(false)
         }
         .environment(\.sought, view.sought)
+        .environment(\.opensMail, false)
         // Anyone may write a link in a comment, so it goes the way every
         // link does, where only a web address opens.
         .environment(\.openURL, OpenURLAction { url in
@@ -80,6 +81,7 @@ struct WorkPageView: View {
         HStack(spacing: 6) {
             Text("/").foregroundStyle(look.dim)
             TypedText(typed: Typed(text: typed, cursor: typed.unicodeScalars.count), placeholder: "Find in it", hasKeys: model.hasKeys)
+                .frame(height: 30).pointed(.iBeam)
             Spacer(minLength: 0)
             button("↩", "Find it") { change { $0.find(.look) } }
             button("✕", "Leave the search") { change { $0.find(.leave) } }

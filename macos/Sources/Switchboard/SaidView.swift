@@ -49,7 +49,8 @@ struct SaidView: View {
         .frame(maxWidth: 460)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 11))
         .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(.separator))
-        .contentShape(Rectangle())
-        .onTapGesture(perform: dismiss)
+        .contentShape(Rectangle()).onTapGesture(perform: dismiss)
+        // The jobs stay until they are done.
+        .pointed(when: said.line != nil)
     }
 }

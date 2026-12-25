@@ -46,7 +46,7 @@ struct OptionsView: View {
             }
             if let filter = menu.filter {
                 TypedText(typed: filter.typed, placeholder: "Filter", hasKeys: menu.isFiltering)
-                    .font(.system(size: 13)).padding(.horizontal, 10).frame(height: 26)
+                    .font(.system(size: 13)).padding(.horizontal, 10).frame(height: 26).pointed(.iBeam)
             }
             if menu.options == nil {
                 line("Looking…")
@@ -107,7 +107,7 @@ struct OptionsView: View {
         .background(isChosen ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 7))
         .contentShape(Rectangle())
         .onHover { if $0 { model.menu.light(at) } }
-        .onTapGesture { take(.take(option)) }
+        .onTapGesture { take(.take(option)) }.pointed(when: option.whyNot == nil)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isChosen ? [.isButton, .isSelected] : .isButton)
     }
@@ -140,7 +140,7 @@ struct ViewsPickerView: View {
                                 Color.accentColor.opacity(isPicked && picker.focus == .layout ? 0.9 : 0),
                                 lineWidth: 2)
                         }
-                        .contentShape(Rectangle()).onTapGesture { model.picker.lay(layout) }
+                        .contentShape(Rectangle()).onTapGesture { model.picker.lay(layout) }.pointed(when: !isPicked)
                         .accessibilityAddTraits(isPicked ? [.isButton, .isSelected] : .isButton)
                 }
             }
@@ -181,7 +181,7 @@ struct ViewsPickerView: View {
         }
         .font(.system(size: 13)).padding(.horizontal, 8).frame(height: 26)
         .background(Color.accentColor.opacity(isChosen ? 0.25 : 0), in: RoundedRectangle(cornerRadius: 6))
-        .contentShape(Rectangle()).onTapGesture { model.picker.pick(view.id) }
+        .onClick { model.picker.pick(view.id) }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(place == nil ? .isButton : [.isButton, .isSelected])
     }

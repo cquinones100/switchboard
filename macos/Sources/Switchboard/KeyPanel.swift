@@ -149,6 +149,7 @@ struct PanelButton: View {
     /// Whether it ends something.
     var ends = false
     let hasKeys: Bool
+    var takesClicks = true
     let act: () -> Void
 
     var body: some View {
@@ -167,7 +168,7 @@ struct PanelButton: View {
                     .strokeBorder(Color.accentColor.opacity(hasKeys ? 0.9 : 0), lineWidth: 2))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plain).pointed(when: takesClicks)
         .accessibilityLabel(words)
     }
 

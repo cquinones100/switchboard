@@ -85,7 +85,7 @@ struct ResourcesView: View {
                 }
             }
             .foregroundStyle(isSorted ? .primary : .secondary)
-            .contentShape(Rectangle()).lit().onTapGesture { act(.sort(column)) }
+            .contentShape(Rectangle()).lit().onClick { act(.sort(column)) }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(isSorted ? [.isButton, .isSelected] : .isButton)
         }
@@ -120,11 +120,16 @@ struct ResourcesView: View {
         switch one.kind {
         case .tab(let isOpen):
             HStack(spacing: 0) {
-                Image(systemName: isOpen ? "chevron.down" : "chevron.right")
+                let chevron = Image(systemName: isOpen ? "chevron.down" : "chevron.right")
                     .font(.system(size: 8, weight: .bold)).foregroundStyle(quiet)
                     .frame(width: 14, height: Self.row, alignment: .leading)
-                    .contentShape(Rectangle()).onTapGesture { act(.fold(one.id)) }
-                    .accessibilityLabel(isOpen ? "Close" : "Open").accessibilityAddTraits(.isButton)
+                // Otherwise a click on it is one on its row.
+                if control.canFold {
+                    chevron.onClick { act(.fold(one.id)) }
+                        .accessibilityLabel(isOpen ? "Close" : "Open").accessibilityAddTraits(.isButton)
+                } else {
+                    chevron.accessibilityHidden(true)
+                }
                 Text(one.name)
             }
         case .process: Text(one.name).padding(.leading, 18).help(one.name)
