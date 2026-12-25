@@ -304,10 +304,11 @@ impl Server {
         }
     }
 
-    /// The views right of a tab's pane, or of its panes stacked by M-J, with
-    /// those parked behind them, when closing them leaves the pictures room
-    /// there; none with a split of yours among them. The pictures need less
-    /// room than a view does, so this isn't `in_place::beside`.
+    /// The views right of a tab's pane (or of a view in its place), or of its
+    /// panes stacked by M-J, with those parked behind them, when closing
+    /// them leaves the pictures room there; none with a split of yours among
+    /// them. The pictures need less room than a view does, so this isn't
+    /// `in_place::beside`.
     fn views_in_side_panel(&self, tab: TabId) -> Option<Vec<PaneId>> {
         let t = self
             .tabs
@@ -316,11 +317,12 @@ impl Server {
         let spread = self.session_of_tab(tab)?.spread_for(t);
         let runs_view = |p: PaneId| self.runs_view(p);
         let placed = t.layout.place(spread).panes;
-        let (column, right): (Vec<_>, Vec<_>) =
-            placed.into_iter().partition(|(_, r)| r.x == spread.x);
-        let right: Vec<PaneId> = right.into_iter().map(|(p, _)| p).collect();
-        let is_beside_your_pane = column.iter().any(|(p, _)| !runs_view(*p));
-        if !is_beside_your_pane || !right.iter().all(|p| runs_view(*p)) {
+        let right: Vec<PaneId> = placed
+            .into_iter()
+            .filter(|(_, r)| r.x != spread.x)
+            .map(|(p, _)| p)
+            .collect();
+        if !right.iter().all(|p| runs_view(*p)) {
             return None;
         }
         let mut left = t.layout.clone();

@@ -1172,6 +1172,39 @@ fn clearing_the_tabs_diff_cache_removes_its_story_order_and_base_after_a_yes() {
 }
 
 #[test]
+fn m_g_closes_the_note_beside_a_diff_in_the_panes_place() {
+    // Room beside the pane for pictures, not for a view.
+    let server = TestServer::start_with_settings(r#"{"lone_pane_width": "150"}"#);
+    stand_in_claude(&server.home);
+    let work = repository(server.dir.path());
+    let notes = server.home.join("Notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::write(notes.join("Plan.md"), "# Plan\n").unwrap();
+    let mut client = server.attach_as("xterm-ghostty", 240, 40);
+    client.wait_text("$");
+    server.ok(&["set", "@tab_note", "Plan.md"]);
+    client.type_text(&format!("cd {}\r", work.display()));
+    wait_until("the shell to cd", || {
+        let cwd = panes(&server)[0]["cwd"].clone();
+        cwd.as_str().is_some_and(|d| d.ends_with("work"))
+    });
+    let shot = server.dir.path().join("shot.png");
+    common::four_colours(&shot, 64);
+    server.ok(&["look", shot.to_str().unwrap()]);
+    client.wait_text("shot.png");
+    client.send(b"\x1bd");
+    client.wait_text(" 1 Change the core");
+    assert_eq!(panes(&server).len(), 1, "in the pane's place");
+    client.send(b"\x1be");
+    wait_until("the note beside it", || panes(&server).len() == 2);
+    client.send(b"\x1bg");
+    client.wait_text("h Esc M-g");
+    let left = panes(&server);
+    assert_eq!(left.len(), 1, "the note alone closed: {left:?}");
+    assert_eq!(left[0]["options"]["@in_place"], "diff");
+}
+
+#[test]
 fn m_d_opens_beside_a_narrow_lone_pane_and_in_its_place_without_the_room() {
     let server = TestServer::start();
     let quiet = json!({"notifications": false, "tips": false, "github": false, "linear": false});
