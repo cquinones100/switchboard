@@ -277,6 +277,7 @@ mod tests {
             paused: false,
             session: "s1".into(),
             session_dir: "/work/api".into(),
+            output: String::new(),
             handled: now_secs - 60,
         };
         let triage = routine(

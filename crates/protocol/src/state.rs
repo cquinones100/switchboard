@@ -574,14 +574,14 @@ pub enum Standing {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ItemGroup {
     /// Empty for items under no heading.
     pub title: String,
     pub items: Vec<Item>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     pub id: ItemId,
     pub title: String,
@@ -602,6 +602,8 @@ pub struct Item {
     pub notice: Option<Notice>,
     /// The run of CI it is.
     pub run: Option<CiRun>,
+    /// The routine it is, in the Routines view.
+    pub routine: Option<Routine>,
     /// What can be done to it. None for one past the first of a long list
     /// (the notifications), whose offers are asked for (`Wanted::Offers`).
     pub offers: Vec<Offer>,
@@ -673,6 +675,68 @@ pub enum InSidebar {
     Read,
     /// Gone from its source's list by itself.
     Older,
+}
+
+/// A prompt of yours run on a schedule. When it runs next is its item's time.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Routine {
+    /// When it runs, in words.
+    pub schedule: String,
+    /// Whether it runs again and again, rather than once.
+    pub repeats: bool,
+    pub paused: bool,
+    /// The run it is in now, or about to start.
+    pub going: Option<RoutineGoing>,
+    /// The directory it runs in, from your home.
+    pub directory: String,
+    pub prompt: String,
+    /// The tools a run may use.
+    pub tools: Vec<String>,
+    /// Its latest runs, the newest first.
+    pub runs: Vec<RoutineRun>,
+    /// This week's runs, a list a day from Monday to Sunday.
+    pub week: Vec<Vec<RoutineRuns>>,
+    /// What Claude replied in the last run that wasn't skipped, cut short when
+    /// long; none when it gave no reply.
+    pub output: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutineGoing {
+    /// Due, and about to start.
+    Waiting,
+    Running,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RoutineRun {
+    /// When it ran, or was due when it didn't.
+    pub at: Millis,
+    pub outcome: RoutineOutcome,
+    /// The reply's first line, or why it failed or didn't run.
+    pub words: String,
+    pub seconds: u32,
+    /// In dollars.
+    pub spent: f64,
+}
+
+/// A day's runs that went one way.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoutineRuns {
+    pub outcome: RoutineOutcome,
+    pub count: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutineOutcome {
+    Ran,
+    /// Missed while the computer slept, and run on waking.
+    Late,
+    /// Missed, or its last run was still going.
+    Skipped,
+    Failed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

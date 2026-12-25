@@ -198,6 +198,7 @@ struct MissionKeysView: View {
         ("⌃W j k", "The next or the last section"),
         ("Your keys that resize a pane", "Resize the list of views or the pane beside"),
         ("1 to 9", "Choose that tab, in Tabs"),
+        ("n r e p o x", "In Routines: new, run now, edit, pause or resume, open its session, delete"),
         ("] [", "The next or the last view"),
         ("M-] M-[", "The next or the last group of views"),
         ("M-{ M-}", "Back or forward through tabs and views"),

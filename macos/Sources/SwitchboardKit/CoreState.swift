@@ -439,6 +439,8 @@ extension Core {
         public let notice: Notice?
         /// The run of CI it is.
         public let run: CiRun?
+        /// The routine it is, in the Routines view.
+        public let routine: Routine?
         public let offers: [Offer]
     }
 
@@ -485,6 +487,46 @@ extension Core {
         /// Which of the lines says why, from 0.
         public let whyAt: Int?
     }
+
+    /// A prompt of yours run on a schedule. When it runs next is its item's
+    /// time.
+    public struct Routine: Codable, Equatable {
+        public enum Going: String, Codable { case waiting, running }
+        /// When it runs, in words.
+        public let schedule: String
+        /// Whether it runs again and again, rather than once.
+        public let repeats: Bool
+        public let paused: Bool
+        public let going: Going?
+        public let directory: String
+        public let prompt: String
+        /// The tools a run may use.
+        public let tools: [String]
+        /// Its latest runs, the newest first.
+        public let runs: [RoutineRun]
+        /// This week's runs, a list a day from Monday to Sunday.
+        public let week: [[RoutineRuns]]
+        /// What Claude replied in the last run that wasn't skipped.
+        public let output: String?
+    }
+
+    public struct RoutineRun: Codable, Equatable {
+        public let at: Millis
+        public let outcome: RoutineOutcome
+        /// The reply's first line, or why it failed or didn't run.
+        public let words: String
+        public let seconds: Int
+        /// In dollars.
+        public let spent: Double
+    }
+
+    /// A day's runs that went one way.
+    public struct RoutineRuns: Codable, Equatable {
+        public let outcome: RoutineOutcome
+        public let count: Int
+    }
+
+    public enum RoutineOutcome: String, Codable { case ran, late, skipped, failed }
 
     public struct Notice: Codable, Equatable {
         public enum InSidebar: String, Codable { case shown, dismissed, read, older }

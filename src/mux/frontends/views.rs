@@ -333,6 +333,30 @@ fn notice_about(item: &Item) -> Option<is::Notice> {
     })
 }
 
+/// The routine an item of the Routines view is.
+#[cfg(feature = "routines")]
+fn routine_of(view: mission_views::ViewId, item: &Item) -> Option<is::Routine> {
+    let is_its = view == crate::routines::mission_view::ID;
+    is_its.then(|| crate::routines::view::told(item)).flatten()
+}
+
+#[cfg(not(feature = "routines"))]
+fn routine_of(_view: mission_views::ViewId, _item: &Item) -> Option<is::Routine> {
+    None
+}
+
+/// The Routines view's line, as mission control's header says it.
+#[cfg(feature = "routines")]
+fn routines_line(view: &View) -> Option<String> {
+    let is_its = view.id == crate::routines::mission_view::ID && !view.data.items.is_empty();
+    is_its.then(|| crate::routines::view::bar_words(view, &crate::util::local_now()))
+}
+
+#[cfg(not(feature = "routines"))]
+fn routines_line(_view: &View) -> Option<String> {
+    None
+}
+
 /// A group's items, each with the sub-heading it is under: a source of many
 /// notifications split as mission control splits it, but on the phone, whose
 /// list has no sub-headings.
@@ -365,7 +389,7 @@ pub(crate) fn view_of(
     let mut line = match &holds {
         Some(is::ViewHolds::Usage(usage)) => usage_line(usage),
         _ if is_usage && !view.loaded => "Loading…".into(),
-        _ => views::line(view),
+        _ => routines_line(view).unwrap_or_else(|| views::line(view)),
     };
     let mut needing = Server::needing_you(view);
     let groups: Vec<(String, Option<PrStands>, Vec<&Item>)> = if is_usage {
@@ -437,6 +461,7 @@ pub(crate) fn view_of(
                         part,
                         notice: notice_about(item),
                         run: super::ci::run_of(item),
+                        routine: routine_of(view.id, item),
                         offers: places
                             .next()
                             .map_or_else(Vec::new, |at| item_offers(at, item)),

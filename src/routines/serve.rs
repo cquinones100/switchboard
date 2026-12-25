@@ -133,7 +133,7 @@ impl Part for Routines {
 
 impl Routines {
     /// Reads the routines again when their folder changed (or on the
-    /// first look), with each one's runs of the last days.
+    /// first look), with each one's runs that `routine::kept` leaves.
     fn read(&mut self, ctx: &mut dyn Ctx) {
         let dir = routine::dir();
         if !self.read {
@@ -601,6 +601,7 @@ impl Routines {
                     r.session_dir = r.dir.clone();
                 }
                 r.needs = reply.denied.clone();
+                r.keep_output(&reply.text);
                 if !reply.denied.is_empty() {
                     let words = format!("needs {}", reply.denied.join(", "));
                     (Outcome::Failed, words, reply.cost)
@@ -622,6 +623,7 @@ impl Routines {
                 }
             }
             Err(why) => {
+                r.output.clear();
                 // A session Claude Code no longer has is let go, so the
                 // next run starts one.
                 if why.contains("No conversation found") {
@@ -680,11 +682,11 @@ impl Routines {
             self.said.insert(r.id.clone(), item);
             self.notices(ctx);
         }
-        // Only the last `KEEP_DAYS` are kept, as a read keeps them.
+        // Kept as a read keeps them.
         let since = util::now_secs() - super::KEEP_DAYS * 86_400;
         let runs = self.runs.entry(r.id.clone()).or_default();
         runs.push(run);
-        runs.retain(|run| run.at() >= since);
+        *runs = routine::kept(std::mem::take(runs), since);
         ctx.mission_changed();
     }
 
@@ -881,6 +883,7 @@ impl Routines {
             paused: was.as_ref().is_some_and(|w| w.paused),
             // Kept with where it was made, `resumable` resuming it only there.
             session: was.as_ref().map(|w| w.session.clone()).unwrap_or_default(),
+            output: was.as_ref().map(|w| w.output.clone()).unwrap_or_default(),
             session_dir: was
                 .as_ref()
                 .map(|w| w.session_dir.clone())

@@ -17,7 +17,7 @@ use switchboard_protocol::action::{Answer, Asked, Go, Offer, Outcome, Target, na
 use switchboard_protocol::frontend::{Frontend, FrontendMessage, Last, Looking, OnScreen, Wanted};
 use switchboard_protocol::input::{Held, Input, KeyCode};
 use switchboard_protocol::server::{Change, Reply, ServerMessage};
-use switchboard_protocol::state::{Holds, Part, PartKind};
+use switchboard_protocol::state::{Holds, Part, PartKind, RoutineOutcome, View};
 use switchboard_protocol::{ItemId, PaneId, PrId, PromptId, RequestId, TabId, VERSION, ViewId};
 
 fn wait_until(server: &TestServer, what: &str, done: impl Fn() -> bool) {
@@ -1724,6 +1724,64 @@ fn a_routines_session_opens_from_the_app_with_slack_beside_it() {
     let done = app.run("act-on-item", on, &[("act", "open-session")]);
     assert!(matches!(done, Outcome::Done(_)), "{done:?}");
     assert_eq!(tabs_of(&server).len(), before + 1);
+}
+
+#[test]
+fn a_routine_comes_with_its_runs_its_last_output_and_what_its_keys_do() {
+    let server = started();
+    let routines = server.state.join("routines");
+    std::fs::create_dir_all(&routines).unwrap();
+    let routine = json!({ "id": "r1", "name": "Daily check", "dir": server.home, "when": "daily 9am",
+        "schedule": { "kind": "once", "at": 4_000_000_000_i64 }, "whenMissed": "onWaking",
+        "prompt": "Check the build.", "model": "", "tools": ["Read"], "needs": ["Bash"], "paused": false,
+        "session": "", "output": "I need Bash.", "handled": 0 });
+    let at = switchboard::util::now_ms() / 1000;
+    let run = format!("{at}\t{at}\t\t22\t0.02\tfailed\tneeds Bash\n");
+    std::fs::write(routines.join("runs-r1.tsv"), run).unwrap();
+    std::fs::write(routines.join("r1.json"), routine.to_string()).unwrap();
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
+    let has_offers = |views: &[View]| {
+        let view = views.iter().find(|v| v.id.0 == "routines")?;
+        let item = view.groups.first()?.items.first()?;
+        (!item.offers.is_empty()).then(|| view.clone())
+    };
+    let view = app.wait("the routine", |m| match m {
+        ServerMessage::State { parts, .. } => parts.iter().find_map(|p| match p {
+            Holds::Views { views } => has_offers(views),
+            _ => None,
+        }),
+        ServerMessage::Changed { to, .. } => match &**to {
+            Change::View { view } => has_offers(std::slice::from_ref(view)),
+            _ => None,
+        },
+        _ => None,
+    });
+    assert!(
+        view.line.starts_with("1 routine · next at "),
+        "{}",
+        view.line
+    );
+    assert_eq!(view.groups[0].title, "Once");
+    let act = |offers: &[Offer]| -> Vec<String> {
+        let acts = offers.iter().map(|o| o.choices["act"][0].value.clone());
+        acts.collect()
+    };
+    let on = Target::View {
+        view: view.id.clone(),
+    };
+    assert_eq!(act(&offered(&mut app, &on)), ["new"]);
+    let item = &view.groups[0].items[0];
+    let expected = ["allow-needed", "run-now", "edit", "pause", "delete"];
+    assert_eq!(act(&item.offers), expected);
+    let told = item.routine.as_ref().unwrap();
+    assert!(!told.repeats && !told.paused);
+    assert_eq!(told.output.as_deref(), Some("I need Bash."));
+    assert_eq!(told.runs[0].outcome, RoutineOutcome::Failed);
+    assert_eq!((told.runs[0].seconds, told.runs[0].spent), (22, 0.02));
+    assert_eq!(told.week.len(), 7);
+    assert_eq!(told.week.iter().flatten().map(|r| r.count).sum::<u32>(), 1);
 }
 
 // Two weeks of notifications: all are listed, and an old one's menu is had

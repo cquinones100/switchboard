@@ -154,6 +154,7 @@ pub fn routines(was: &Was, home: &Path, now: &Zoned, taken: &[Routine]) -> Vec<(
             paused: !on,
             session: String::new(),
             session_dir: String::new(),
+            output: String::new(),
             // The todo note counts from today's start, so a day whose
             // hour has passed still gets its note on the first tick, as
             // the built-in note did whenever the server ran after its hour.

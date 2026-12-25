@@ -24,9 +24,10 @@ use jiff::tz::TimeZone;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 use serde_json::{Value, json};
+use switchboard_protocol::state as is;
 
 use super::routine::{Routine, Run, WhenMissed};
-use super::{LATE_BY, Live};
+use super::{KEEP_DAYS, LATE_BY, Live};
 use crate::items::{Item, State};
 use crate::mission::page::{self, Paged, Stop};
 use crate::mission::views::View;
@@ -46,6 +47,11 @@ const PANE_SHARE: usize = 62;
 const PANE_LEAST: usize = 34;
 /// What the view says with no routine.
 pub const EMPTY: &str = "No routines yet. n makes one: a prompt of yours run on a schedule by a headless Claude, opening no tab.";
+
+/// The list's sections, by `section`.
+const SECTIONS: [&str; 3] = ["Recurring", "Once", "Ran once"];
+/// How many of a routine's runs a frontend is told.
+const RUNS_TOLD: usize = super::KEEP_NEWEST;
 
 /// What the server holds that the items are made from.
 pub struct Facts<'a> {
@@ -104,6 +110,10 @@ pub fn items(routines: &[Routine], f: &Facts<'_>) -> Vec<Item> {
             };
             let runs: Vec<&Run> = f.runs.get(&r.id).map(|v| v.iter().collect()).unwrap_or_default();
             let last = runs.last().map(|run| run_json(run));
+            // One that failed before Claude started has no reply, and the
+            // one kept is an earlier run's.
+            let tried = runs.iter().rev().find(|run| run.outcome.mark() != "–");
+            let output = if tried.is_some_and(|run| run.ran == 0) { "" } else { &r.output };
             let mut week = vec![Vec::<String>::new(); 7];
             for run in &runs {
                 let day = jiff::Timestamp::from_second(run.at())
@@ -126,6 +136,7 @@ pub fn items(routines: &[Routine], f: &Facts<'_>) -> Vec<Item> {
             let describe = r.schedule.describe(&f.now);
             let next_words = next.map(|n| when::stamp(n * 1000, &f.now)).unwrap_or_default();
             let mut item = Item::new(format!("routine:{}", r.id), r.name.clone());
+            item.group = Some(SECTIONS[usize::from(section(r, &tz))].to_string());
             let mut detail = vec![describe.clone()];
             if r.paused {
                 detail.push("paused".into());
@@ -136,10 +147,14 @@ pub fn items(routines: &[Routine], f: &Facts<'_>) -> Vec<Item> {
             }
             item.detail = detail.join(" · ");
             item.time = next.map(|n| n * 1000);
-            item.state = match (live, last.as_ref().and_then(|l| l["mark"].as_str())) {
-                (Some(_), _) => State::Active,
-                (None, Some("✕")) => State::Attention,
-                _ => State::Idle,
+            // An old failure is still told, but no longer needs you.
+            let has_just_failed = runs
+                .last()
+                .is_some_and(|r| r.outcome.mark() == "✕" && r.at() >= now - KEEP_DAYS * 86_400);
+            item.state = match live {
+                Some(_) => State::Active,
+                None if has_just_failed => State::Attention,
+                None => State::Idle,
             };
             item.data = json!({
                 "routine": r.id,
@@ -160,6 +175,7 @@ pub fn items(routines: &[Routine], f: &Facts<'_>) -> Vec<Item> {
                 "missed": match r.when_missed { WhenMissed::OnWaking => "waking", WhenMissed::Skip => "skip" },
                 "session": !r.resumable().is_empty(),
                 "live": live,
+                "output": output,
                 "last": last,
                 "week": week,
                 "runs": runs.iter().rev().map(|run| run_json(run)).collect::<Vec<_>>(),
@@ -182,6 +198,63 @@ fn section_of(item: &Item) -> u64 {
         .get("section")
         .and_then(Value::as_u64)
         .unwrap_or(0)
+}
+
+/// An item's routine as the core protocol tells it.
+pub fn told(item: &Item) -> Option<is::Routine> {
+    id_of(item)?;
+    let list = |key: &str| item.data[key].as_array().map_or(&[][..], Vec::as_slice);
+    let run = |run: &Value| {
+        Some(is::RoutineRun {
+            at: run["at"].as_i64()? * 1000,
+            outcome: outcome_told(run["mark"].as_str()?)?,
+            words: run["words"].as_str().unwrap_or_default().to_string(),
+            seconds: u32::try_from(run["secs"].as_i64()?).unwrap_or_default(),
+            spent: run["cost"].as_f64().unwrap_or_default(),
+        })
+    };
+    let day = |marks: &Value| {
+        let mut runs: Vec<is::RoutineRuns> = Vec::new();
+        let marks = marks.as_array().into_iter().flatten();
+        for outcome in marks.filter_map(|m| outcome_told(m.as_str()?)) {
+            match runs.iter_mut().find(|r| r.outcome == outcome) {
+                Some(same) => same.count += 1,
+                None => runs.push(is::RoutineRuns { outcome, count: 1 }),
+            }
+        }
+        runs
+    };
+    Some(is::Routine {
+        schedule: s(item, "describe").to_string(),
+        repeats: section_of(item) == 0,
+        paused: b(item, "paused"),
+        going: match s(item, "live") {
+            "running" => Some(is::RoutineGoing::Running),
+            "waiting" => Some(is::RoutineGoing::Waiting),
+            _ => None,
+        },
+        directory: s(item, "dir").to_string(),
+        prompt: s(item, "prompt").to_string(),
+        tools: tools(item),
+        runs: list("runs")
+            .iter()
+            .filter_map(run)
+            .take(RUNS_TOLD)
+            .collect(),
+        week: list("week").iter().map(day).collect(),
+        output: Some(s(item, "output").to_string()).filter(|o| !o.is_empty()),
+    })
+}
+
+/// How a run went, by its mark (`Outcome::mark`).
+fn outcome_told(mark: &str) -> Option<is::RoutineOutcome> {
+    Some(match mark {
+        "✓" => is::RoutineOutcome::Ran,
+        "◌" => is::RoutineOutcome::Late,
+        "–" => is::RoutineOutcome::Skipped,
+        "✕" => is::RoutineOutcome::Failed,
+        _ => return None,
+    })
 }
 
 /// The routine's id an item is.
@@ -385,7 +458,7 @@ fn list(
         return (out, 0, starts);
     }
     let mut chosen_line = 0;
-    for (sec, label) in [(0, "Recurring"), (1, "Once"), (2, "Ran once")] {
+    for (sec, label) in (0..).zip(SECTIONS) {
         let these: Vec<usize> = (0..items.len())
             .filter(|i| section_of(&items[*i]) == sec)
             .collect();
@@ -1149,6 +1222,7 @@ mod tests {
             paused: false,
             session: String::new(),
             session_dir: String::new(),
+            output: String::new(),
             handled: 0,
         }
     }
@@ -1166,10 +1240,21 @@ mod tests {
             },
         );
         daily.handled = secs - 3600;
-        let soon = routine("r2", "Ship notes", Schedule::Once { at: secs + 600 });
+        daily.output = "Sorted four".into();
+        let mut soon = routine("r2", "Ship notes", Schedule::Once { at: secs + 600 });
+        soon.output = "An earlier run's".into();
         let mut gone = routine("r3", "Old", Schedule::Once { at: secs - 600 });
         gone.handled = secs - 600;
-        let runs = HashMap::from([(
+        let gone_dir = Run {
+            due: secs - 40 * 86_400,
+            ran: 0,
+            tab: String::new(),
+            secs: 0,
+            cost: 0.0,
+            outcome: Outcome::Refused,
+            words: "/work/api is gone".into(),
+        };
+        let mut runs = HashMap::from([(
             "r1".to_string(),
             vec![
                 Run {
@@ -1192,6 +1277,7 @@ mod tests {
                 },
             ],
         )]);
+        runs.insert("r2".to_string(), vec![gone_dir]);
         let live = HashMap::new();
         let f = Facts {
             now: now.clone(),
@@ -1206,6 +1292,15 @@ mod tests {
         assert_eq!(items[0].data["week"][2], json!(["–"]));
         assert_eq!(items[0].data["last"]["mark"], "–");
         assert_eq!(s(&items[1], "nextWords"), "2:40 PM");
+        // A run passed over leaves the reply before it, one that couldn't
+        // start has none.
+        let first = told(&items[0]).unwrap();
+        assert_eq!(first.output.as_deref(), Some("Sorted four"));
+        assert_eq!(first.week[1][0].count, 1);
+        let refused = told(&items[1]).unwrap();
+        assert_eq!(refused.runs[0].outcome, is::RoutineOutcome::Failed);
+        assert_eq!(refused.output, None);
+        assert_eq!(items[1].state, State::Idle, "it failed long ago");
         assert_eq!(section_of(&items[2]), 2);
         assert!(items[2].detail.contains("ran once"), "{}", items[2].detail);
     }

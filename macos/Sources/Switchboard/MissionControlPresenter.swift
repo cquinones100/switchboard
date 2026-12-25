@@ -179,6 +179,8 @@ final class MissionControlPresenter {
     /// another way.
     private func ask() {
         guard let target = model.control.reading else { return asked = nil }
+        // A routine is in its item, and there is nothing more to ask for.
+        if case .offers = target { return asked = nil }
         let parts = model.control.parts
         var (pr, ticket, view): (Core.Pr?, Core.Ticket?, Core.View?)
         if case .pr(let id) = target { pr = parts.prs[id] }
@@ -215,6 +217,10 @@ final class MissionControlPresenter {
         var effect: MissionControl.Effect?
         let edges = outside.keys()?.edges ?? [:]
         change { effect = $0.press(key, edges: edges) }
+        perform(effect)
+    }
+
+    private func perform(_ effect: MissionControl.Effect?) {
         switch effect {
         case .close: close()
         case .send(let key):
@@ -223,6 +229,18 @@ final class MissionControlPresenter {
         case .itemMenu: openItemMenu(at: nil)
         case .viewMenu: openViewMenu(at: nil)
         case .keys: openKeyList()
+        case .take(let offer, let target):
+            lastTaken = .now
+            outside.actions.take(offer, on: target)
+        case .takeFromMenu(let act, let view):
+            outside.actions.offers(on: [.view(view)]) { [weak self] offered in
+                for case .action(let offer, let target) in offered.map(\.does) where offer.does(act) {
+                    self?.perform(.take(offer, on: target))
+                    return
+                }
+                self?.outside.actions.say(Actions.notAnswering, isWrong: true)
+            }
+        case .say(let words): outside.actions.say(words, isWrong: false)
         case nil: break
         }
     }
@@ -238,6 +256,10 @@ final class MissionControlPresenter {
             change { $0.press(row, in: view) }
             openItemMenu(at: NSEvent.mouseLocation)
         case .itemMenu: openItemMenu(at: NSEvent.mouseLocation)
+        case .take(let acts, let row):
+            change { $0.press(row, in: MissionControl.routines) }
+            perform(model.control.take(acts, of: row))
+        case .newRoutine: perform(MissionControl.newRoutine)
         case .viewMenu(let view):
             change { $0.show(view) }
             openViewMenu(at: NSEvent.mouseLocation)

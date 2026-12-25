@@ -531,6 +531,7 @@
                     "part": null,
                     "notice": null,
                     "run": null,
+                    "routine": null,
                     "offers": [
                       {
                         "action": "open",
@@ -603,6 +604,7 @@
                       "led_to": "you went to tab 5"
                     },
                     "run": null,
+                    "routine": null,
                     "offers": []
                   }
                 ]
@@ -717,6 +719,77 @@
             }
           },
           {
+            "id": "routines",
+            "heading": "Work",
+            "title": "Routines",
+            "line": "1 routine · next at Mon 10:00 AM",
+            "needs_you": 1,
+            "state": "needs_you",
+            "groups": [
+              {
+                "title": "Recurring",
+                "items": [
+                  {
+                    "id": "routine:r1",
+                    "title": "Dependency check",
+                    "detail": "Mondays at 10:00 AM · next Mon 10:00 AM",
+                    "time": 1790000000000,
+                    "state": "needs_you",
+                    "pr": null,
+                    "ticket": null,
+                    "search_text": "Run the audit. ~/code/web",
+                    "part": null,
+                    "notice": null,
+                    "routine": {
+                      "schedule": "Mondays at 10:00 AM",
+                      "repeats": true,
+                      "paused": false,
+                      "going": "running",
+                      "directory": "~/code/web",
+                      "prompt": "Run the audit.",
+                      "tools": [
+                        "Read",
+                        "Grep"
+                      ],
+                      "runs": [
+                        {
+                          "at": 1789900000000,
+                          "outcome": "failed",
+                          "words": "needs Bash",
+                          "seconds": 22,
+                          "spent": 0.02
+                        }
+                      ],
+                      "week": [
+                        [
+                          {
+                            "outcome": "failed",
+                            "count": 1
+                          }
+                        ],
+                        [],
+                        [],
+                        [],
+                        [],
+                        [],
+                        []
+                      ],
+                      "output": "I need Bash to run the audit."
+                    },
+                    "run": null,
+                    "offers": []
+                  }
+                ]
+              }
+            ],
+            "offers": [],
+            "standing": {
+              "type": "loaded"
+            },
+            "read_at": null,
+            "holds": null
+          },
+          {
             "id": "tickets",
             "heading": "Code",
             "title": "Tickets",
@@ -786,6 +859,7 @@
                         }
                       ]
                     },
+                    "routine": null,
                     "offers": []
                   }
                 ]
@@ -817,6 +891,7 @@
                       "landing": "Switchboard's merge queue",
                       "failed": []
                     },
+                    "routine": null,
                     "offers": []
                   }
                 ]

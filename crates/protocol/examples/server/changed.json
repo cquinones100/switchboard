@@ -441,6 +441,7 @@
                 "part": null,
                 "notice": null,
                 "run": null,
+                "routine": null,
                 "offers": [
                   {
                     "action": "open",
