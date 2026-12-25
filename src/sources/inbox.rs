@@ -102,6 +102,7 @@ pub fn inbox_from(nodes: &[Value], now_ms: i64) -> Vec<Item> {
                 "actor_id": text(n, "/actor/id"),
                 "kind": kind_of(kind),
                 "comment": text(n, "/comment/id"),
+                "said": body,
             }));
             item.time = ms_of(n.get("createdAt").and_then(Value::as_str));
             item

@@ -64,6 +64,9 @@ final class MissionControlPresenter {
     private(set) var keyList: KeyPanel?
     /// What closing the menu with nothing picked does.
     private var closing: OptionsMenu.Option?
+    /// What the open menu lists the links of, and where it was opened.
+    private var linked: Core.Wanted?
+    private var menuPlace: NSPoint?
     private var watch: Any?
 
     /// When an option was last taken: a box that opens then is its.
@@ -193,6 +196,7 @@ final class MissionControlPresenter {
         outside.actions.whole(target) { [weak self] reply in
             guard let self, isOpen, model.control.reading == target else { return }
             model.whole = MissionControlModel.Whole(of: target, reply: reply)
+            addLinks()
         }
     }
 
@@ -315,6 +319,19 @@ final class MissionControlPresenter {
             guard case .action(_, on: .pane) = option.does else { return true }
             return OptionsMenu.isTold(option)
         }
+        linked = control.reading
+        addLinks()
+    }
+
+    /// Gives the chosen ticket's menu the links of the ticket, which may be
+    /// read only once the menu is open.
+    private func addLinks() {
+        guard let (panel, options) = menu, let linked, case .ticket(let whole)? = model.read(of: linked) else { return }
+        let links = WorkPage(whole, now: .now).rows.compactMap { row in
+            row.url.flatMap(WebLink.url).map { OptionsMenu.Option("Open \(row.words)", .link($0)) }
+        }
+        options.menu.link(links)
+        put(panel, at: menuPlace)
     }
 
     private func openViewMenu(at place: NSPoint?) {
@@ -345,6 +362,7 @@ final class MissionControlPresenter {
             .floating, OptionsView(model: options) { [weak self] in self?.take($0) })
         panel.press = { [weak self] in self?.pressMenu($0) ?? false }
         self.menu = (panel, options)
+        menuPlace = place
         put(up: panel, at: place)
         outside.actions.offers(on: targets) { [weak self] offered in
             guard let self else { return }
@@ -362,6 +380,7 @@ final class MissionControlPresenter {
             }
             closing = whenClosed
             let outcome = options.menu.hold(first + offered.filter(keep) + last)
+            addLinks()
             // As large as what it now holds, from its top.
             self.put(panel, at: place)
             outcome.map(self.take)
@@ -378,7 +397,11 @@ final class MissionControlPresenter {
     }
 
     private func take(_ outcome: OptionsMenu.Outcome) {
-        if case .take = outcome { closing = nil }
+        // The server does what closing the menu does as it takes an option of
+        // its own, but knows nothing of a link.
+        if case .take(let option) = outcome {
+            if case .link = option.does {} else { closing = nil }
+        }
         closePanels()
         guard case .take(let option) = outcome else { return }
         switch option.does {
@@ -393,6 +416,7 @@ final class MissionControlPresenter {
             outside.send(.run("next-needs-you", on: outside.on()))
         case .several: openPicker()
         case .today: change { $0.chooseToday() }
+        case .link(let url): outside.openLink(url)
         // Only a tab's menu in the sidebar answers.
         case .answer: break
         case .settings:
@@ -476,7 +500,7 @@ final class MissionControlPresenter {
         watch.map(NotificationCenter.default.removeObserver)
         watch = nil
         let up = [menu?.panel, picker?.panel, keyList].compactMap { $0 }
-        (menu, picker, keyList, closing) = (nil, nil, nil, nil)
+        (menu, picker, keyList, closing, linked) = (nil, nil, nil, nil, nil)
         for panel in up {
             let hadKeys = panel.isKeyWindow
             panel.parent?.removeChildWindow(panel)

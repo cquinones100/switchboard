@@ -617,9 +617,44 @@ pub struct Item {
     pub run: Option<CiRun>,
     /// The routine it is, in the Routines view.
     pub routine: Option<Routine>,
+    /// What a notification of the Inbox tells of its ticket.
+    pub news: Option<News>,
     /// What can be done to it. None for one past the first of a long list
     /// (the notifications), whose offers are asked for (`Wanted::Offers`).
     pub offers: Vec<Offer>,
+}
+
+/// What someone did on a ticket that you haven't read of yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct News {
+    /// Who did it.
+    pub by: String,
+    pub did: Did,
+    /// The start of what they wrote, for a comment.
+    pub said: Option<String>,
+    /// That comment, by its id in the ticket read whole: a `Comment`'s, or
+    /// a `CommentReply`'s.
+    pub comment: Option<String>,
+    /// The newest commit on a default branch that names the ticket.
+    pub landed: Option<LandedCommit>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Did {
+    Assigned,
+    Commented,
+    Mentioned,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LandedCommit {
+    /// Its short hash.
+    pub hash: String,
+    pub subject: String,
+    pub at: Millis,
+    /// The files it touches.
+    pub files: Vec<String>,
 }
 
 /// The checks of a PR, or of a merge queue's train.

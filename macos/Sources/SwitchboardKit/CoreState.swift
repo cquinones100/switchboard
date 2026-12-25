@@ -449,7 +449,30 @@ extension Core {
         public let run: CiRun?
         /// The routine it is, in the Routines view.
         public let routine: Routine?
+        /// What a notification of the Inbox tells of its ticket.
+        public let news: News?
         public let offers: [Offer]
+    }
+
+    /// What someone did on a ticket that you haven't read of yet.
+    public struct News: Codable, Equatable {
+        public let by: String
+        public let did: Did
+        /// The start of what they wrote.
+        public let said: String?
+        /// That comment, by its id in the ticket read whole.
+        public let comment: String?
+        /// The newest commit on a default branch that names the ticket.
+        public let landed: LandedCommit?
+    }
+
+    public enum Did: String, Codable { case assigned, commented, mentioned }
+
+    public struct LandedCommit: Codable, Equatable {
+        public let hash: String
+        public let subject: String
+        public let at: Millis
+        public let files: [String]
     }
 
     /// The checks of a PR, or of a merge queue's train.

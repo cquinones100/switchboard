@@ -93,20 +93,21 @@ struct WorkPageView: View {
         ScrollViewReader { scroll in
             HStack(spacing: 0) {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        head(page, isWide: isWide)
-                        if let missing = page.missing { Text(missing).foregroundStyle(look.dim) }
-                        ForEach(page.cards) { card($0).id($0.id) }
-                        if let left = page.left { Text(left).foregroundStyle(look.dim) }
-                        ForEach(page.under) { part($0) }
-                        if !isWide { facts(page) }
-                    }
+                    WorkPageColumn(
+                        page: page, chosen: view.chosen, isWide: isWide, isPaired: false,
+                        diagrams: model.pictures, pictures: pictures, menu: click,
+                        open: { click($0.id) }
+                    )
                     .padding(.horizontal, isWide ? 26 : 18).padding(.vertical, isWide ? 20 : 16)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if isWide {
                     Rectangle().fill(look.line).frame(width: 1)
-                    ScrollView { facts(page).padding(18) }.frame(width: Self.factsWidth)
+                    ScrollView {
+                        WorkPageFacts(page: page, chosen: view.chosen, isPaired: false, open: { click($0.id) })
+                            .padding(18)
+                    }
+                    .frame(width: Self.factsWidth)
                 }
             }
             .onChange(of: model.wanted.times) {
@@ -118,186 +119,6 @@ struct WorkPageView: View {
     /// A card, which may be longer than the view, by its top.
     private func anchor(_ page: WorkPage) -> UnitPoint {
         page.cards.contains { $0.id == model.wanted.id } ? .top : .center
-    }
-
-    private func marked(_ words: String) -> AttributedString {
-        AttributedString(words).marking(view.sought, in: look)
-    }
-
-    private func head(_ page: WorkPage, isWide: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(marked(page.title)).font(.system(size: isWide ? 20 : 17, weight: .bold))
-                .textSelection(.enabled).id(WorkPage.top)
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text((try? AttributedString(markdown: page.line)) ?? AttributedString(page.line))
-                    .foregroundStyle(look.dim)
-                if let lines = page.lines {
-                    Text("·").foregroundStyle(look.dim)
-                    changed(lines.added, lines.removed)
-                }
-            }
-            if !page.chips.isEmpty {
-                HStack(spacing: 8) {
-                    ForEach(Array(page.chips.enumerated()), id: \.offset) { _, one in chip(one.words, one.tone) }
-                    Text(page.why).foregroundStyle(look.dim)
-                }
-                .padding(.top, 8)
-            }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.bottom, 4)
-    }
-
-    private func color(_ tone: WorkPage.Tone) -> Color {
-        switch tone {
-        case .plain: look.text
-        case .dim: look.dim
-        case .good: look.green
-        case .bad: look.red
-        case .wait: look.yellow
-        case .merged: look.purple
-        }
-    }
-
-    private func chip(_ words: String, _ tone: WorkPage.Tone) -> some View {
-        Text(words).font(.system(size: 11, weight: .semibold)).foregroundStyle(color(tone)).lineLimit(1)
-            .padding(.horizontal, 8).frame(height: 20).background(look.chosen, in: Capsule())
-    }
-
-    private func changed(_ added: Int, _ removed: Int) -> some View {
-        HStack(spacing: 5) {
-            Text(verbatim: "+\(added)").foregroundStyle(look.green)
-            Text(verbatim: "−\(removed)").foregroundStyle(look.red)
-        }
-        .fixedSize()
-    }
-
-    private static let faces = [0x8E5BD0, 0xC0567A, 0x3F7FC4, 0x3D8F6A, 0xB0703A]
-
-    /// Someone, by the first letter of their name.
-    private func face(_ name: String) -> some View {
-        let hex = Self.faces[name.unicodeScalars.reduce(0) { $0 + Int($1.value) } % Self.faces.count]
-        let part = { (shift: Int) in Double(hex >> shift & 0xFF) / 255 }
-        return Text(name.prefix(1).uppercased()).font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
-            .frame(width: 20, height: 20)
-            .background(Color(.sRGB, red: part(16), green: part(8), blue: part(0)), in: Circle())
-            .accessibilityHidden(true)
-    }
-
-    private func card(_ card: WorkPage.Card) -> some View {
-        let isChosen = card.id == view.chosen
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 7) {
-                by(card.name, card.said)
-                if card.isAuthor { chip("Author", .plain) }
-                if card.isBot { chip("Bot", .dim) }
-                Spacer(minLength: 0)
-                Button { click(card.id) } label: {
-                    Text(isChosen ? "↩" : "•••").font(.system(size: 11)).foregroundStyle(look.dim)
-                        .frame(width: 24, height: 20)
-                }
-                .buttonStyle(Bare()).focusable(false).lit().accessibilityLabel("What to do with it")
-            }
-            if let code = card.code {
-                Text(code).font(.system(size: 11.5, design: .monospaced)).lineLimit(1)
-                    .foregroundStyle(code.hasPrefix("+") ? look.green : code.hasPrefix("-") ? look.red : look.text)
-                    .padding(.horizontal, 9).padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(look.window, in: RoundedRectangle(cornerRadius: 6))
-            }
-            MarkdownView(text: card.text, diagrams: model.pictures, pictures: pictures, place: card.id)
-            if card.earlier > 0 {
-                Text(card.earlier == 1 ? "1 earlier reply" : "\(card.earlier) earlier replies")
-                    .foregroundStyle(look.dim)
-            }
-            ForEach(Array(card.replies.enumerated()), id: \.offset) { at, reply in
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 7) {
-                        by(reply.name, reply.said)
-                        if reply.isBot { chip("Bot", .dim) }
-                    }
-                    MarkdownView(
-                        text: reply.text, diagrams: model.pictures, pictures: pictures, place: "\(card.id)/\(at)")
-                }
-                .padding(.leading, 11)
-                .overlay(alignment: .leading) { Rectangle().fill(look.line).frame(width: 2) }
-            }
-        }
-        .padding(.horizontal, 14).padding(.vertical, 12)
-        .background(look.card, in: RoundedRectangle(cornerRadius: 11))
-        .overlay {
-            RoundedRectangle(cornerRadius: 11)
-                .strokeBorder(isChosen ? look.accent : look.line, lineWidth: isChosen ? 2 : 0.5)
-        }
-        .onRightClick { click(card.id) }
-    }
-
-    @ViewBuilder private func by(_ name: String, _ said: String) -> some View {
-        face(name)
-        Text(name).fontWeight(.semibold).lineLimit(1)
-        Text(said).foregroundStyle(look.dim).lineLimit(1).truncationMode(.middle)
-    }
-
-    // MARK: The facts
-
-    private func facts(_ page: WorkPage) -> some View {
-        VStack(alignment: .leading, spacing: 16) { ForEach(page.facts) { part($0) } }
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func part(_ part: WorkPage.Part) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if !part.title.isEmpty {
-                HStack {
-                    Text(part.title).fontWeight(.semibold)
-                    Spacer(minLength: 0)
-                    Text(part.count).fontWeight(.medium)
-                }
-                .font(.system(size: 11)).foregroundStyle(look.dim).padding(.bottom, 5)
-            }
-            ForEach(Array(part.groups.enumerated()), id: \.offset) { _, group in
-                if !group.title.isEmpty {
-                    Text(group.title).font(.system(size: 11)).foregroundStyle(look.dim).padding(.top, 4)
-                }
-                ForEach(group.rows) { row($0).id($0.id) }
-            }
-            if let more = part.more { Text(more).foregroundStyle(look.dim).frame(height: 24) }
-        }
-        .font(.system(size: 12))
-    }
-
-    @ViewBuilder private func row(_ row: WorkPage.Row) -> some View {
-        if row.url == nil {
-            words(row)
-        } else {
-            Button { click(row.id) } label: { words(row) }
-                .buttonStyle(Bare()).focusable(false).lit()
-        }
-    }
-
-    private func words(_ row: WorkPage.Row) -> some View {
-        let isPath = if case .lines = row.end { true } else { false }
-        return HStack(spacing: 7) {
-            switch row.lead {
-            case .none: EmptyView()
-            case .mark(let mark, let tone):
-                Text(mark).fontWeight(.bold).foregroundStyle(color(tone)).frame(width: 12)
-            case .face: face(row.words)
-            case .name(let name): Text(name).foregroundStyle(look.dim).frame(width: 66, alignment: .leading)
-            }
-            Text(marked(row.words)).foregroundStyle(color(row.tone)).lineLimit(1)
-                .truncationMode(isPath ? .middle : .tail).help(row.words)
-            Spacer(minLength: 0)
-            switch row.end {
-            case .none: EmptyView()
-            case .words(let words, let tone): Text(words).foregroundStyle(color(tone)).fixedSize()
-            case .lines(let added, let removed): changed(added, removed)
-            }
-        }
-        .frame(height: 24).padding(.horizontal, 4)
-        .background(row.id == view.chosen ? look.chosen : .clear, in: RoundedRectangle(cornerRadius: 5))
-        .padding(.horizontal, -4)
-        .contentShape(Rectangle())
     }
 
     // MARK: Its menus

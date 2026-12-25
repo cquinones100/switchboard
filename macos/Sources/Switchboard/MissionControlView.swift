@@ -85,7 +85,8 @@ struct MissionControlView: View {
                         .frame(width: reading == nil ? nil : width)
                     if let reading {
                         Edge(width: width) { act(.list($0)) }
-                        beside(reading, in: listing).id(reading)
+                        beside(reading, in: listing)
+                            .id([AnyHashable(reading), AnyHashable(listing.chosen?.inbox?.news.comment)])
                     }
                 }
             }
@@ -102,6 +103,9 @@ struct MissionControlView: View {
                 run: run, check: check, reply: reply, scroll: control.beside, hasKeys: hasKeys, act: act)
         } else if let pr = control.landingPr(chosenIn: listing) {
             LandingPane(pr: pr, reply: reply, scroll: control.beside, hasKeys: hasKeys, act: act)
+        } else if let inbox = listing.chosen?.inbox {
+            InboxTicketPane(
+                inbox: inbox, reply: reply, scroll: control.beside, hasKeys: hasKeys, pictures: pictures, act: act)
         } else {
             ReadingPane(
                 reply: reply, scroll: control.beside, hasKeys: hasKeys, pictures: pictures, act: act)
@@ -136,19 +140,25 @@ struct MissionControlView: View {
     }
 
     private var foot: some View {
-        let control = model.control
-        let isLog = if case .checkLog = control.reading { true } else { false }
-        let own =
-            switch control.front {
-            case MissionControl.tabs: ["Go to a tab M-1–9"]
-            case MissionControl.reminders where control.showsMonth: ["Day, week h j k l", "Month ⇧H ⇧L"]
-            case MissionControl.routines: ["New routine n", "Pause or resume p", "Run now r"]
-            case MissionControl.landing:
-                ["Move j k"] + (control.isAlone ? ["Repository ⇥"] : [])
-                    + (control.reading == nil ? [] : ["Into the checks ⌃W l"])
-            default: isLog ? ["Run or check j k", "Scroll the log J K", "Into the log ⌃W l"] : []
+        let (control, front) = (model.control, model.control.front)
+        let own: [String] =
+            switch control.reading {
+            case .checkLog: ["Run or check j k", "Scroll the log J K", "Into the log ⌃W l"]
+            case .ticket where front == MissionControl.inbox:
+                ["Move j k", "Scroll the ticket J K", "Into the ticket ⌃W l"]
+            default:
+                switch front {
+                case MissionControl.tabs: ["Go to a tab M-1–9"]
+                case MissionControl.reminders where control.showsMonth: ["Day, week h j k l", "Month ⇧H ⇧L"]
+                case MissionControl.routines: ["New routine n", "Pause or resume p", "Run now r"]
+                case MissionControl.landing:
+                    ["Move j k"] + (control.isAlone ? ["Repository ⇥"] : [])
+                        + (control.reading == nil ? [] : ["Into the checks ⌃W l"])
+                default: []
+                }
             }
-        let keys = ["Actions ↩"] + own + ["The view's menu m", "Keys ?"]
+        let actions = front == MissionControl.inbox ? "Actions, marks it read ↩" : "Actions ↩"
+        let keys = [actions] + own + ["The view's menu m", "Keys ?"]
         return Text(
             (control.isChoosingPane ? ["⌃W, then h l w: panes · j k: sections"] : keys)
                 .joined(separator: " · ").replacingOccurrences(of: "M-1", with: "M-1".withMacKeys)
@@ -394,6 +404,8 @@ private struct ViewItems: View {
                         Group {
                             if let ci = row.ci {
                                 CiRunRow(row: row, ci: ci, isChosen: isChosen(row), hasKeys: hasKeys)
+                            } else if let inbox = row.inbox {
+                                InboxRowView(row: row, inbox: inbox, isChosen: isChosen(row), hasKeys: hasKeys)
                             } else {
                                 ItemRow(row: row, isChosen: isChosen(row), hasKeys: hasKeys)
                             }
@@ -401,6 +413,9 @@ private struct ViewItems: View {
                         .modifier(item(row))
                     }
                 }
+            }
+            if view == MissionControl.inbox, !sections.isEmpty {
+                Text(MissionControl.inboxFoot).font(.system(size: 11)).foregroundStyle(.secondary).padding(12)
             }
         }
     }

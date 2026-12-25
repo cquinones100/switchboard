@@ -507,7 +507,7 @@ fn mark_of(item: &Item) -> Mark {
 
 /// A day's label: Today, Yesterday, the weekday within the week, else the
 /// date.
-fn day_label(day: jiff::civil::Date, today: jiff::civil::Date) -> String {
+pub fn day_label(day: jiff::civil::Date, today: jiff::civil::Date) -> String {
     let back = today.since(day).map_or(0, |s| s.get_days());
     match back {
         0 => "Today".into(),

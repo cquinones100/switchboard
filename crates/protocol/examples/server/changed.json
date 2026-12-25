@@ -443,6 +443,7 @@
                 "notice": null,
                 "run": null,
                 "routine": null,
+                "news": null,
                 "offers": [
                   {
                     "action": "open",

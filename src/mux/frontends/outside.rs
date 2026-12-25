@@ -488,6 +488,14 @@ impl Server {
                 tickets.extend(ticket.filter(|t| !tickets.contains(t)));
             }
         }
+        // Each read beside its notification, whoever's it is.
+        if audience == Audience::Full && sources::enabled(sources::INBOX) {
+            let inbox = self.part::<sources::Sources>().view(sources::INBOX);
+            for item in inbox.map_or(&[][..], |view| &view.items) {
+                let ticket = item.data["ticket"].as_str().and_then(Ticket::parse);
+                tickets.extend(ticket.filter(|t| !tickets.contains(t)));
+            }
+        }
         self.tickets_read_since(&tickets);
         let known = &self.part::<Frontends>().notes.tickets;
         tickets

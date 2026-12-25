@@ -477,6 +477,7 @@ pub(crate) fn view_of(
                         notice: notice_about(item),
                         run: super::ci::run_of(item),
                         routine: routine_of(view.id, item),
+                        news: None,
                         offers: places
                             .next()
                             .map_or_else(Vec::new, |at| item_offers(at, item)),
@@ -563,7 +564,7 @@ impl Server {
         } else {
             usize::MAX
         };
-        view_of(
+        let mut seen = view_of(
             audience,
             view,
             holds,
@@ -575,7 +576,13 @@ impl Server {
                     Vec::new()
                 }
             },
-        )
+        );
+        if view.id == crate::mission::inbox_view::ID {
+            let links = self.part::<crate::sources::Sources>().inbox_links();
+            let tz = jiff::tz::TimeZone::system();
+            super::inbox::tell(&mut seen, view, links, crate::util::now_ms(), &tz);
+        }
+        seen
     }
 
     // ── Notifications ───────────────────────────────────────────────────────

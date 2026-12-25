@@ -94,6 +94,8 @@ pub struct CodePlace {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommentReply {
+    /// Its own, none for one of a PR's.
+    pub id: Option<String>,
     pub by: Person,
     pub at: Option<Millis>,
     pub text: String,

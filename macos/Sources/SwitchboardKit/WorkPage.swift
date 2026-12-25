@@ -12,6 +12,7 @@ public struct WorkPage: Equatable {
     }
 
     public struct Reply: Equatable {
+        public let id: String?
         public let name: String
         public let said: String
         public let isBot: Bool
@@ -89,14 +90,16 @@ public struct WorkPage: Equatable {
     public let left: String?
     /// Under the conversation, and beside it.
     public let under: [Part]
-    public let facts: [Part]
+    public internal(set) var facts: [Part]
     public let url: String?
     public let read: Core.Read
+    /// The comment, or the reply, marked new.
+    public internal(set) var new: String?
 
     public static func == (a: WorkPage, b: WorkPage) -> Bool {
         a.name == b.name && a.title == b.title && a.line == b.line && a.chips == b.chips
             && a.why == b.why && a.cards == b.cards && a.left == b.left && a.under == b.under
-            && a.facts == b.facts && a.url == b.url && a.read == b.read
+            && a.facts == b.facts && a.url == b.url && a.read == b.read && a.new == b.new
             && a.lines?.added == b.lines?.added && a.lines?.removed == b.lines?.removed
     }
 
@@ -191,6 +194,7 @@ extension WorkPage {
             earlier: max(0, comment.repliesInAll - comment.replies.count),
             replies: comment.replies.map {
                 Reply(
+                    id: $0.id,
                     name: person($0.by), said: after("replied", ago($0.at, now)), isBot: $0.by.isBot, text: $0.text)
             }, url: comment.url)
     }
@@ -209,7 +213,7 @@ extension WorkPage {
         ]
     }
 
-    private static func row(
+    static func row(
         _ id: String, _ lead: Row.Lead, _ words: String, tone: Tone = .plain,
         end: Row.End = .none, url: String? = nil
     ) -> Row { Row(id: id, lead: lead, words: words, tone: tone, end: end, url: url) }

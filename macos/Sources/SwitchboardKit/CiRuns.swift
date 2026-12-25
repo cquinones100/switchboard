@@ -84,10 +84,7 @@ extension MissionControl {
     private func ciRows(of item: Core.Item, _ run: Core.CiRun) -> [Row] {
         let words = ([item.title, item.detail, item.searchText, run.branch] + run.failed.map(\.name))
             .joined(separator: " ").lowercased()
-        let goes = item.offers.first { $0.action == "go-to-tab" }?.choices["tab"]?.first
-        let tab = goes.flatMap { Int($0.value) }.flatMap { parts.tabs[$0] }
-        let key = tab.map { $0.number < 10 ? "M-\($0.number)" : "Tab \($0.number)" }
-        let place = key ?? (run.landing == nil ? "" : "Merge queue")
+        let place = tab(of: item).map(Self.key) ?? (run.landing == nil ? "" : "Merge queue")
         let target = Core.Target.item(view: Self.ci, item: item.id)
         func row(_ check: Core.FailedCheck?) -> Row {
             let ci = CiRow(item: item.id, run: run, check: check, place: place)
