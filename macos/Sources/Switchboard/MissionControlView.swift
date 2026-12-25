@@ -28,6 +28,10 @@ struct MissionControlView: View {
         case day(Date), month(Int)
         case goTo(Core.TabId)
         case changeReminder, remindOnDay
+        /// A category of Settings', by its first option.
+        case category(String)
+        /// An option of Settings' turned on or off, or its menu opened.
+        case flip(option: String), change(option: String)
     }
 
     @ObservedObject var model: MissionControlModel
@@ -67,6 +71,8 @@ struct MissionControlView: View {
         let reading = control.reading(beside: listing)
         if view == MissionControl.routines, control.says(view) == nil {
             RoutinesView(control: control, listing: listing, act: act)
+        } else if control.showsCategories {
+            SettingsView(control: control, form: control.settingsForm(of: listing), chosen: listing.chosen?.id, act: act)
         } else if control.showsMonth {
             GeometryReader { room in
                 let width = min(control.widths.list(view), max(240, room.size.width - 300))
@@ -150,6 +156,8 @@ struct MissionControlView: View {
                 switch front {
                 case MissionControl.tabs: ["Go to a tab M-1–9"]
                 case MissionControl.reminders where control.showsMonth: ["Day, week h j k l", "Month ⇧H ⇧L"]
+                case MissionControl.settings:
+                    (control.showsCategories ? ["Category h l", "Option j k"] : []) + ["Search every category /"]
                 case MissionControl.routines: ["New routine n", "Pause or resume p", "Run now r"]
                 case MissionControl.landing:
                     ["Move j k"] + (control.isAlone ? ["Repository ⇥"] : [])
@@ -157,7 +165,12 @@ struct MissionControlView: View {
                 default: []
                 }
             }
-        let actions = front == MissionControl.inbox ? "Actions, marks it read ↩" : "Actions ↩"
+        let actions =
+            switch front {
+            case MissionControl.inbox: "Actions, marks it read ↩"
+            case MissionControl.settings: "Its choices ↩"
+            default: "Actions ↩"
+            }
         let keys = [actions] + own + ["The view's menu m", "Keys ?"]
         return Text(
             (control.isChoosingPane ? ["⌃W, then h l w: panes · j k: sections"] : keys)
@@ -296,7 +309,9 @@ private struct ViewBar: View {
 
     private var filter: some View {
         HStack {
-            TypedText(typed: control.filter?.typed, placeholder: "Filter", hasKeys: control.isFiltering)
+            TypedText(
+                typed: control.filter?.typed,
+                placeholder: control.front == MissionControl.settings ? "Search every category" : "Filter", hasKeys: control.isFiltering)
             if control.filter == nil {
                 Text("/").font(.system(size: 11, weight: .medium)).foregroundStyle(.tertiary)
             }

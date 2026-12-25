@@ -264,12 +264,6 @@ final class MissionControlTests: XCTestCase {
         XCTAssertEqual(chosen(control), "New")
     }
 
-    func testASettingsRowShowsItsValueAndActsOnItsSetting() throws {
-        let rows = try control().sections(of: "settings").flatMap(\.rows)
-        XCTAssertEqual(rows.map(\.right), ["off", ""])
-        XCTAssertEqual(rows.map(\.target), [.setting("slack"), .item(view: "settings", item: "file")])
-    }
-
     func testANotificationTheSidebarNoLongerShowsIsDimmedAndSaysWhy() throws {
         let notice = { (sidebar: String, ledTo: String, part: String) in
             #","part":\#(part),"notice":{"sidebar":"\#(sidebar)","led_to":\#(ledTo)}"#

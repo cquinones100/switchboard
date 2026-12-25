@@ -150,7 +150,7 @@ final class ActionsTests: XCTestCase {
         XCTAssertEqual(window.menu?.panel.press(try key(enter)), true)
         XCTAssertEqual(sent.suffix(2), [.viewing(nil), .run("next-needs-you", on: On(tab: 1, pane: nil))])
 
-        // The view's settings, one of them changed in a form.
+        // The view's settings, one of them changed from its menu.
         window.open(Viewing(view: "usage"))
         window.press(Key(.char("m")))
         try wait("the view's menu") { window.menu?.model.menu.options != nil }
@@ -162,11 +162,15 @@ final class ActionsTests: XCTestCase {
         XCTAssertEqual(window.model.control.viewing.filter, window.model.control.title(of: "usage"))
         XCTAssertEqual(sent.last, .viewing(window.model.control.viewing))
         let row = try XCTUnwrap(window.model.control.chosen(in: "settings"))
-        guard case .setting = row.target else { return XCTFail("\(row)") }
+        XCTAssertEqual(row.target, .item(view: "settings", item: row.id))
+        guard case .onOff(let wasOn) = row.option?.control else { return XCTFail("\(row)") }
         window.press(keyed("Enter"))
         try wait("the setting's menu") { window.menu?.model.menu.options?.isEmpty == false }
         XCTAssertEqual(window.menu?.panel.press(try key(enter)), true)
-        XCTAssertEqual(actions.form?.model.form.action, "set")
+        XCTAssertNil(actions.form, "it is turned the other way at once")
+        try wait("the setting") {
+            window.model.control.chosen(in: "settings")?.option?.control == .onOff(!wasOn)
+        }
         window.close()
         XCTAssertEqual(sent.last, .viewing(nil))
         actions.stop()

@@ -18,7 +18,9 @@ use switchboard_protocol::action::{Answer, Asked, Go, Offer, Outcome, Target, na
 use switchboard_protocol::frontend::{Frontend, FrontendMessage, Last, Looking, OnScreen, Wanted};
 use switchboard_protocol::input::{Held, Input, KeyCode};
 use switchboard_protocol::server::{Change, Reply, ServerMessage};
-use switchboard_protocol::state::{Holds, Part, PartKind, RoutineOutcome, View, ViewHolds};
+use switchboard_protocol::state::{
+    Holds, Part, PartKind, RoutineOutcome, SettingControl, View, ViewHolds,
+};
 use switchboard_protocol::{ItemId, PaneId, PrId, PromptId, RequestId, TabId, VERSION, ViewId};
 
 fn wait_until(server: &TestServer, what: &str, done: impl Fn() -> bool) {
@@ -1747,6 +1749,20 @@ fn a_views_own_menu_in_the_app_is_the_terminals_over_what_the_filter_leaves() {
         file[0].choices["act"][0].words,
         "Open settings.json in your editor"
     );
+    // The file of the option chosen there, once one is.
+    native.send(FromNative::Viewing(Some(Viewing {
+        view: "settings".into(),
+        item: Some("own:browser.json:default".into()),
+        filter: None,
+        others: Vec::new(),
+        day: None,
+    })));
+    native.settle();
+    let file = offered(&mut app, &on("settings"));
+    assert_eq!(
+        file[0].choices["act"][0].words,
+        "Open browser.json in your editor"
+    );
     let before = tabs_of(&server).len();
     let done = app.run("act-on-view", on("settings"), &[("act", "edit-file")]);
     assert!(matches!(done, Outcome::Done(_)), "{done:?}");
@@ -2048,6 +2064,84 @@ fn a_setting_of_your_own_files_is_changed_from_the_apps_menu() {
     let done = app.run("change-setting", on, &[]);
     assert!(matches!(done, Outcome::Done(_)), "{done:?}");
     native.wait("what it says", |c| !c.boxes.shown.is_empty());
+}
+
+#[test]
+fn the_apps_settings_say_how_each_is_changed_and_their_menus_change_them() {
+    let server = started();
+    let mut native = NativeClient::attach_drawing_views(&server, 160, 40);
+    native.wait_text("$");
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
+    let settings_in = |views: &[View]| views.iter().find(|v| v.id.0 == "settings").cloned();
+    let told = |m: &ServerMessage| match m {
+        ServerMessage::State { parts, .. } => parts.iter().find_map(|p| match p {
+            Holds::Views { views } => settings_in(views),
+            _ => None,
+        }),
+        ServerMessage::Changed { to, .. } => match &**to {
+            Change::View { view } => settings_in(std::slice::from_ref(view)),
+            _ => None,
+        },
+        _ => None,
+    };
+    let option = |view: &View, id: &str| {
+        let mut items = view.groups.iter().flat_map(|g| &g.items);
+        let item = items.find(|i| i.id.0 == id);
+        item.and_then(|i| i.option.clone())
+    };
+    let view = app.wait("the settings", told);
+    let heading = |title: &str| {
+        let mut groups = view.groups.iter();
+        let group = groups.find(|g| g.title == title).expect(title);
+        group.heading.as_deref()
+    };
+    assert_eq!(heading("Tabs and header"), None);
+    assert_eq!(heading("Autopilot"), Some("Mission control"));
+    assert_eq!(heading("browser.json"), Some("Your files"));
+    assert_eq!(heading("keys.json"), Some("Your files"));
+    let control = |id: &str| option(&view, id).expect(id).control;
+    assert_eq!(control("setting:lone_pane_width"), SettingControl::Menu);
+    assert_eq!(control("setting:new_tab_home"), SettingControl::Field);
+    assert_eq!(control("own:keys.json:"), SettingControl::File);
+    assert_eq!(
+        control("setting:photos"),
+        SettingControl::Switch { on: true }
+    );
+
+    let on = |id: &str| Target::Item {
+        view: ViewId("settings".into()),
+        item: ItemId(id.into()),
+    };
+    let words =
+        |offers: Vec<Offer>| -> Vec<String> { offers.into_iter().map(|o| o.words).collect() };
+    assert_eq!(
+        words(offered(&mut app, &on("setting:diff_beside_share"))),
+        [
+            "the side panel",
+            "50%",
+            "66%",
+            "75% (now)",
+            "Open settings.json in your editor"
+        ]
+    );
+    let done = app.run(
+        "choose-setting",
+        on("setting:diff_beside_share"),
+        &[("value", "50")],
+    );
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    app.wait("the share", |m| {
+        let now = option(&told(m)?, "setting:diff_beside_share")?;
+        (now.value == "50%" && now.changed).then_some(())
+    });
+    let done = app.run("change-setting", on("setting:photos"), &[]);
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    app.wait("the switch", |m| {
+        let now = option(&told(m)?, "setting:photos")?;
+        (now.control == SettingControl::Switch { on: false }).then_some(())
+    });
+    app.run("type-setting", on("setting:new_tab_home"), &[]);
+    native.wait("the folder asked for", |c| !c.boxes.shown.is_empty());
 }
 
 /// Has a pane's shell run a program, its screen cleared first.

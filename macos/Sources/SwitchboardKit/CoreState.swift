@@ -424,6 +424,8 @@ extension Core {
 
     public struct ItemGroup: Codable, Equatable {
         public let title: String
+        /// What it is listed under with others, as Settings' categories are.
+        public let heading: String?
         public let items: [Item]
     }
 
@@ -451,6 +453,8 @@ extension Core {
         public let routine: Routine?
         /// What a notification of the Inbox tells of its ticket.
         public let news: News?
+        /// The option it is, in the Settings view.
+        public let option: SettingOption?
         public let offers: [Offer]
     }
 
@@ -517,6 +521,53 @@ extension Core {
         public let lines: [String]
         /// Which of the lines says why, from 0.
         public let whyAt: Int?
+    }
+
+    /// An option as the Settings view lists it: one of Switchboard's settings,
+    /// a setting in a file of your own, or how a repository lands.
+    public struct SettingOption: Codable, Equatable {
+        public let control: SettingControl
+        /// Its value in words.
+        public let value: String
+        /// Whether that differs from its default, which only Switchboard's
+        /// own settings have.
+        public let changed: Bool
+        /// The file of your own it is in.
+        public let file: String?
+    }
+
+    /// How an option is changed: turned on or off, chosen from a list, typed
+    /// in, or its whole file opened in an editor.
+    public enum SettingControl: Codable, Equatable {
+        case onOff(Bool)
+        case menu, field, file
+
+        private enum Name: String, CodingKey { case type, on }
+
+        public init(from decoder: Decoder) throws {
+            let of = try decoder.container(keyedBy: Name.self)
+            switch try of.decode(String.self, forKey: .type) {
+            case "switch": self = .onOff(try of.decode(Bool.self, forKey: .on))
+            case "menu": self = .menu
+            case "field": self = .field
+            case "file": self = .file
+            default:
+                throw DecodingError.dataCorruptedError(
+                    forKey: .type, in: of, debugDescription: "no such control")
+            }
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var of = encoder.container(keyedBy: Name.self)
+            switch self {
+            case .onOff(let on):
+                try of.encode("switch", forKey: .type)
+                try of.encode(on, forKey: .on)
+            case .menu: try of.encode("menu", forKey: .type)
+            case .field: try of.encode("field", forKey: .type)
+            case .file: try of.encode("file", forKey: .type)
+            }
+        }
     }
 
     /// A prompt of yours run on a schedule. When it runs next is its item's

@@ -676,6 +676,29 @@ final class WorkspaceTests: XCTestCase {
         try XCTUnwrap(window.firstResponder as? TypingView).sendKey(.key(key))
     }
 
+    func testSettingsIsAFormWhoseSwitchTurnsAnOptionOn() throws {
+        let server = try startServer()
+        try open(server)
+        try typed(Key(.char(" "), Mods(alt: true)))
+        try wait("mission control") { self.window.firstResponder === self.mission.content }
+        mission.goTo(Viewing(view: MissionControl.settings))
+        try wait("the options") { self.mission.model.control.showsCategories }
+        mission.act(.category("setting:photos"))
+        try picture("settings")
+        let row = { self.mission.model.control.chosen(in: MissionControl.settings) }
+        guard let option = row(), case .onOff(let wasOn) = option.option?.control else {
+            return XCTFail("\(String(describing: row()))")
+        }
+        mission.act(.flip(option: option.id))
+        try wait("it turned") { row()?.option?.control == .onOff(!wasOn) }
+        mission.act(.change(option: option.id))
+        XCTAssertNotNil(mission.menu)
+        mission.close()
+        try typed(Key(.char(" "), Mods(alt: true)))
+        mission.goTo(Viewing(view: MissionControl.settings, filter: "photo"))
+        try picture("settings-search")
+    }
+
     func testMissionControlOpensOverTheTabAndGivesTheKeysBack() throws {
         let server = try startServer()
         try open(server)

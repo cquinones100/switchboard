@@ -280,7 +280,7 @@ final class MissionControlPresenter {
         }
     }
 
-    private func act(_ act: MissionControlView.Act) {
+    func act(_ act: MissionControlView.Act) {
         switch act {
         case .show(let view): change { $0.show(view) }
         case .press(let row, let view):
@@ -313,6 +313,13 @@ final class MissionControlPresenter {
         case .changeReminder:
             guard let row = model.control.chosen(in: MissionControl.reminders) else { return }
             takeOffer("remind-about-tab", on: row.target)
+        case .category(let option): change { $0.press(category: option) }
+        case .flip(let option):
+            change { $0.press(option, in: MissionControl.settings) }
+            takeOffer("change-setting", on: .item(view: MissionControl.settings, item: option))
+        case .change(let option):
+            change { $0.press(option, in: MissionControl.settings) }
+            openItemMenu(at: NSEvent.mouseLocation)
         case .remindOnDay: takeOffer("act-on-view", on: .view(MissionControl.reminders))
         }
     }
@@ -343,7 +350,6 @@ final class MissionControlPresenter {
             targets = asked.sorted { $0.pane < $1.pane }.map { .prompt($0.id) } + targets
             targets += tab.panes.map(Core.Target.pane)
         }
-        if case .setting = row.target { targets.append(.item(view: control.front, item: row.id)) }
         open(OptionsMenu(row.title), at: place, first, on: targets.filter { $0 != .nothing }) { option in
             if case .action(let offer, _) = option.does, row.ci?.has(offer) == false { return false }
             // Of a pane only what its Claude is told: the rest is the pane's.

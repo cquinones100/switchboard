@@ -86,15 +86,6 @@ extension Core {
     }
 }
 
-extension Core.SettingValue {
-    var words: String {
-        switch self {
-        case .on(let isOn): isOn ? "on" : "off"
-        case .text(let text): text
-        }
-    }
-}
-
 extension Core.Pr {
     /// Where it stands in a word or two, by what is yours to do first.
     var status: (words: String, state: Core.ItemState) {

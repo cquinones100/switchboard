@@ -37,6 +37,7 @@ use crate::ui::Theme;
 use crate::ui::images::SWITCH_COLS;
 use crate::ui::kit::{self, Surface, Tone};
 use crate::usage::own::OWN_FILES;
+use switchboard_protocol::state::SettingControl as Control;
 
 /// How wide the screen must be for the board; narrower, the plain list.
 pub const BOARD_AT: usize = 136;
@@ -190,10 +191,46 @@ impl MissionView for SettingsView {
         if act != EDIT_FILE {
             return;
         }
-        let chosen = s.mission_mut(client).and_then(|m| m.chosen_item().cloned());
+        let drawn = s.mission_mut(client).map(|m| m.chosen_item().cloned());
+        let chosen = drawn.unwrap_or_else(|| {
+            let (view, at) = s.own_view_shown(client)?;
+            view.data.items.get(at?).filter(|_| view.id == ID).cloned()
+        });
         let (dir, file) = super::settings_edit::settings_file_of(chosen.as_ref());
         s.edit_own_file(client, &dir, &file);
     }
+}
+
+/// How an option of the view is changed, for a frontend that draws its own
+/// control for it. None for a heading.
+pub fn control_of(item: &Item) -> Option<Control> {
+    let data = &item.data;
+    if let Some(field) = data.pointer("/repo_setting/field") {
+        let is_chosen = field == "lands" || field == "tickets";
+        return Some(if is_chosen {
+            Control::Menu
+        } else {
+            Control::Field
+        });
+    }
+    if let Some(kind) = data.pointer("/own/kind").and_then(Value::as_str) {
+        return Some(match kind {
+            "file" => Control::File,
+            "profile" | "rules" | "phones" => Control::Menu,
+            _ => Control::Field,
+        });
+    }
+    data.get("setting")?;
+    if data["choice"] != true {
+        let on = item.state == crate::items::State::Active;
+        return Some(Control::Switch { on });
+    }
+    // One whose only choice is its default is typed in.
+    Some(if data["choices"].as_u64() > Some(1) {
+        Control::Menu
+    } else {
+        Control::Field
+    })
 }
 
 /// Whether the view is drawn as its board: with the screen wide enough.

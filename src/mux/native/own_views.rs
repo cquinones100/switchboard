@@ -175,8 +175,9 @@ impl Server {
     }
 
     /// Mission control as a client that draws its own views has it, for the
-    /// options of a view's menu that go by the chosen day.
-    pub(crate) fn own_mission(&self, id: ClientId) -> Mission {
+    /// options of a view's menu that go by the chosen day, or, given the
+    /// view, by its chosen item.
+    pub(crate) fn own_mission(&self, id: ClientId, view: Option<&View>) -> Mission {
         let now = crate::util::local_now();
         let native = self.clients.get(&id).and_then(|c| c.native.as_ref());
         let viewing = native.and_then(|n| n.own_views.viewing.as_ref());
@@ -184,6 +185,13 @@ impl Server {
         mission.snap.now_secs = now.timestamp().as_second();
         mission.snap.tz = now.time_zone().clone();
         mission.reminders_day = viewing.and_then(|v| v.day.as_ref()?.parse().ok());
+        if let Some((view, now)) = view.zip(viewing).filter(|(v, now)| v.key() == now.view) {
+            let mut items = view.data.items.iter();
+            let chosen = items.position(|i| Some(history::own_id(i)) == now.item);
+            mission.cursor = chosen.map_or(-1, |at| at as isize);
+            mission.snap.views = vec![view.clone()];
+            mission.view = 1;
+        }
         mission
     }
 

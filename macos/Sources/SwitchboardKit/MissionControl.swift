@@ -7,7 +7,7 @@ import Foundation
 public struct MissionControl: Equatable {
     /// The view the app makes itself, of the tabs.
     public static let tabs: Core.ViewId = "tabs"
-    static let settings: Core.ViewId = "settings"
+    public static let settings: Core.ViewId = "settings"
     static let notifications: Core.ViewId = "notifications"
     public static let landing: Core.ViewId = "landing"
     public static let reminders: Core.ViewId = "reminders"
@@ -24,11 +24,14 @@ public struct MissionControl: Equatable {
 
     /// The views a terminal draws as columns, whose sections `h` and `l` go
     /// between as they do there.
-    private static let columned: Set<Core.ViewId> = [tabs, "prs", "tickets", "autopilot", "settings", "keys"]
+    private static let columned: Set<Core.ViewId> = [tabs, "prs", "tickets", "autopilot", "keys"]
 
     /// What has the keys; Tab goes round them in this order.
     public enum Focus: Int, CaseIterable {
-        case views, filter, list, beside, menu
+        case views, filter
+        /// Settings' categories, beside the options of the one in front.
+        case categories
+        case list, beside, menu
     }
 
     public enum Effect: Equatable {
@@ -102,6 +105,8 @@ public struct MissionControl: Equatable {
         var time: Core.Millis?
         /// The routine it is, which is read beside the list.
         var routine: Core.Routine?
+        /// The option it is, in Settings.
+        public var option: Core.SettingOption?
         let words: String
         /// What it is in the CI view.
         public var ci: CiRow?
@@ -119,6 +124,8 @@ public struct MissionControl: Equatable {
         public let title: String
         public let state: Core.ItemState
         public let rows: [Row]
+        /// What it is listed under with others.
+        public var heading: String?
 
         /// How many it lists, a run with its failed checks being one.
         public var count: Int { rows.filter { $0.ci?.check == nil }.count }
@@ -301,7 +308,8 @@ public struct MissionControl: Equatable {
         if terms.isEmpty { return all }
         return all.compactMap { section in
             let found = section.rows.filter { row in terms.allSatisfy { row.words.contains($0) } }
-            return found.isEmpty ? nil : Section(title: section.title, state: section.state, rows: found)
+            if found.isEmpty { return nil }
+            return Section(title: section.title, state: section.state, rows: found, heading: section.heading)
         }
     }
 
@@ -365,7 +373,7 @@ public struct MissionControl: Equatable {
         (parts.views[view]?.groups ?? []).filter { !$0.items.isEmpty }.map { group in
             Section(
                 title: group.title, state: group.items[0].state,
-                rows: group.items.map { row(of: $0, in: view) })
+                rows: group.items.map { row(of: $0, in: view) }, heading: group.heading)
         }
     }
 
@@ -376,26 +384,16 @@ public struct MissionControl: Equatable {
         let own = Core.Target.item(view: view, item: item.id)
         // A routine's item holds all that is read beside it.
         let beside = item.routine != nil ? Core.Wanted.offers(on: own) : isReadBeside(view) ? whole : nil
-        // A setting's own actions are on the setting, its row only showing it.
-        let setting = view == Self.settings ? Self.setting(item.id) : nil
-        var value: String?
-        if case .setting(let name) = setting { value = parts.settings[name]?.words }
         let detail = pr.map { "\($0.id.numbered) · \($0.id.repository)" } ?? item.detail
         let stands = [item.notice?.sidebar.rawValue, item.time.map { Core.when($0) }].compactMap { $0 }
         return Row(
             id: item.id, title: pr?.title ?? item.title,
             under: [detail, item.notice?.ledTo ?? ""].filter { !$0.isEmpty },
-            right: pr?.status.words ?? value ?? stands.joined(separator: " · "), rightState: pr?.status.state,
-            state: item.state, number: nil, target: setting ?? own,
+            right: pr?.status.words ?? item.option?.value ?? stands.joined(separator: " · "), rightState: pr?.status.state,
+            state: item.state, number: nil, target: own,
             whole: beside, part: item.part,
             isDimmed: item.notice.map { $0.sidebar != .shown } ?? false, time: item.time,
-            routine: item.routine, words: words)
-    }
-
-    private static func setting(_ id: Core.ItemId) -> Core.Target? {
-        let parts = id.split(separator: ":", maxSplits: 1)
-        guard parts.count == 2, ["setting", "computer"].contains(parts[0]) else { return nil }
-        return .setting(String(parts[1]))
+            routine: item.routine, option: item.option, words: words)
     }
 
     /// What drawing a view takes, its rows built once.
@@ -631,6 +629,7 @@ public struct MissionControl: Equatable {
             switch $0 {
             case .filter: canFilter(front)
             case .beside: hasBeside
+            case .categories: showsCategories
             case .views, .list, .menu: true
             }
         }
@@ -766,7 +765,7 @@ public struct MissionControl: Equatable {
 
     private mutating func enter() -> Effect? {
         switch focus {
-        case .views: focus = .list
+        case .views, .categories: focus = .list
         case .filter: startFilter()
         case .menu: return .viewMenu
         case .list, .beside:
@@ -779,6 +778,7 @@ public struct MissionControl: Equatable {
     private mutating func move(_ by: Int) {
         switch focus {
         case .views: goToView(by, isRound: false, inHeading: false)
+        case .categories: stepCategory(by)
         case .beside: beside.move(by: by)
         case .filter, .list, .menu:
             focus = .list
@@ -826,6 +826,7 @@ public struct MissionControl: Equatable {
 
     private mutating func sideways(_ by: Int) {
         if showsMonth, focus != .views { return moveDay(.day, by) }
+        if front == Self.settings, focus == .list || focus == .categories { return stepCategory(by) }
         guard focus == .list, Self.columned.contains(front), let now = chosen(in: front),
             let at = column(by: 0)?.rows.firstIndex(where: { $0.id == now.id }), let next = column(by: by)
         else { return }
@@ -836,7 +837,7 @@ public struct MissionControl: Equatable {
         switch focus {
         case .views: listed.last.map { show(way > 0 ? $0.id : Self.tabs) }
         case .beside: beside.move(by: way > 0 ? beside.last : -beside.top)
-        case .filter, .list, .menu:
+        case .categories, .filter, .list, .menu:
             let rows = sections(of: front).flatMap(\.rows)
             if let row = way > 0 ? rows.last : rows.first { choose(row.id, in: front) }
         }
@@ -847,6 +848,8 @@ public struct MissionControl: Equatable {
     private mutating func half(_ way: Int) {
         if focus == .views { return }
         if focus == .beside || hasBeside && beside.last > 0 { return beside.moveHalf(way) }
+        // A category's row is half as tall as an option's.
+        if focus == .categories { return stepCategory(way * max(1, shownRows)) }
         // Half of the month's six weeks.
         if showsMonth { return step(3 * way) }
         step(way * max(1, shownRows / 2))
@@ -857,13 +860,13 @@ public struct MissionControl: Equatable {
             return show(several.views[(at + way + several.views.count) % several.views.count])
         }
         // Each section of the list is a stop of its own.
-        if focus == .list, let next = column(by: way), let first = next.rows.first {
+        if focus == .list, !showsOneCategory, let next = column(by: way), let first = next.rows.first {
             return choose(first.id, in: front)
         }
         let at = stops.firstIndex(of: focus) ?? 0
         focus = stops[(at + way + stops.count) % stops.count]
         let sections = sections(of: front)
-        if focus == .list, let row = (way > 0 ? sections.first : sections.last)?.rows.first {
+        if focus == .list, !showsOneCategory, let row = (way > 0 ? sections.first : sections.last)?.rows.first {
             choose(row.id, in: front)
         }
     }
@@ -871,8 +874,8 @@ public struct MissionControl: Equatable {
     /// The second key of `C-w`: whether it was one.
     private mutating func goToPane(_ key: Key) -> Bool {
         guard case .char(let char) = key.code, !key.mods.alt else { return false }
-        let panes = [Focus.views, .list] + (hasBeside ? [.beside] : [])
-        let at = panes.firstIndex(of: focus) ?? 1
+        let panes = [.views] + (showsCategories ? [.categories] : []) + [Focus.list] + (hasBeside ? [.beside] : [])
+        let at = panes.firstIndex(of: focus) ?? panes.firstIndex(of: .list) ?? 0
         switch char {
         case "h": focus = panes[max(at - 1, 0)]
         case "l": focus = panes[min(at + 1, panes.count - 1)]

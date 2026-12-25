@@ -597,6 +597,7 @@ pub(crate) fn settings_items_of(all: &[settings::Setting], own: &[Item]) -> Vec<
                     .unwrap_or_else(|| o.default_words()),
                 "changed": o.changed(),
                 "choice": o.choices.is_some(),
+                "choices": o.choices.as_ref().map_or(0, Vec::len),
                 "computer": o.scope == settings::Scope::Computer,
                 "next": settings::Setting { value: o.next_value(), ..o.clone() }.value_words(),
                 "search": format!("{category} {} {words}", o.key),

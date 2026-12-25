@@ -588,6 +588,9 @@ pub enum Standing {
 pub struct ItemGroup {
     /// Empty for items under no heading.
     pub title: String,
+    /// What the group is listed under with others, as Settings' categories
+    /// are ("Mission control", "Your files").
+    pub heading: Option<String>,
     pub items: Vec<Item>,
 }
 
@@ -619,6 +622,8 @@ pub struct Item {
     pub routine: Option<Routine>,
     /// What a notification of the Inbox tells of its ticket.
     pub news: Option<News>,
+    /// The option it is, in the Settings view.
+    pub option: Option<SettingOption>,
     /// What can be done to it. None for one past the first of a long list
     /// (the notifications), whose offers are asked for (`Wanted::Offers`).
     pub offers: Vec<Offer>,
@@ -723,6 +728,35 @@ pub enum InSidebar {
     Read,
     /// Gone from its source's list by itself.
     Older,
+}
+
+/// An option as the Settings view lists it: one of Switchboard's settings, a
+/// setting in a file of your own, or how a repository lands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SettingOption {
+    pub control: SettingControl,
+    /// Its value in words ("75%", "not set").
+    pub value: String,
+    /// Whether that differs from its default, which only Switchboard's own
+    /// settings have.
+    pub changed: bool,
+    /// The file of your own it is in, none for one of Switchboard's settings.
+    pub file: Option<String>,
+}
+
+/// How an option is changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SettingControl {
+    Switch {
+        on: bool,
+    },
+    /// Chosen from a list.
+    Menu,
+    /// Typed in.
+    Field,
+    /// Its whole file is opened in an editor.
+    File,
 }
 
 /// A prompt of yours run on a schedule. When it runs next is its item's time.
