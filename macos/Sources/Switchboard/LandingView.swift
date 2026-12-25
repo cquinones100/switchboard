@@ -148,9 +148,12 @@ struct LandingPane: View {
             ForEach(Array(whole.checks.enumerated()), id: \.offset) { _, check in
                 Line(mark: check.state.mark, name: check.name, words: check.took.map { Core.took($0) } ?? "")
             }
+            let read = whole.pr.read
             if whole.checks.isEmpty {
-                let read = whole.pr.read
                 Text(read.reading ? "Reading them…" : read.failed ?? "It has none.").foregroundStyle(.secondary)
+            } else if let failed = read.failed {
+                Text("Couldn't be read again: \(failed)").foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true).padding(.top, 6)
             }
         case .refused(let why):
             title("Checks on the PR")

@@ -64,12 +64,16 @@ struct MissionControlView: View {
         if view == MissionControl.routines, control.says(view) == nil {
             RoutinesView(control: control, listing: listing, act: act)
         } else {
-            HStack(spacing: 0) {
-                ViewItems(control: control, view: view, listing: listing, act: act)
-                    .frame(width: reading == nil ? nil : control.widths.list(view))
-                if let reading {
-                    Edge(width: control.widths.list(view)) { act(.list($0)) }
-                    beside(reading, in: listing).id(reading)
+            GeometryReader { room in
+                // A narrow window leaves the pane beside its part.
+                let width = min(control.widths.list(view), max(240, room.size.width - 240))
+                HStack(spacing: 0) {
+                    ViewItems(control: control, view: view, listing: listing, act: act)
+                        .frame(width: reading == nil ? nil : width)
+                    if let reading {
+                        Edge(width: width) { act(.list($0)) }
+                        beside(reading, in: listing).id(reading)
+                    }
                 }
             }
         }
@@ -126,7 +130,8 @@ struct MissionControlView: View {
             case MissionControl.tabs: ["Go to a tab M-1–9"]
             case MissionControl.routines: ["New routine n", "Pause or resume p", "Run now r"]
             case MissionControl.landing:
-                ["Move j k", "Repository ⇥"] + (control.reading == nil ? [] : ["Into the checks ⌃W l"])
+                ["Move j k"] + (control.isAlone ? ["Repository ⇥"] : [])
+                    + (control.reading == nil ? [] : ["Into the checks ⌃W l"])
             default: isLog ? ["Run or check j k", "Scroll the log J K", "Into the log ⌃W l"] : []
             }
         let keys = ["Actions ↩"] + own + ["The view's menu m", "Keys ?"]

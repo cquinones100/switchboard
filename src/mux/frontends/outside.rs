@@ -417,6 +417,9 @@ impl Server {
         }
         if audience == Audience::Full && settings::is_on(Key::GITHUB) {
             self.boards_prs(&mut prs);
+        }
+        // Listed with GitHub off too, whose reads then say so.
+        if audience == Audience::Full {
             self.landings_prs(&mut prs);
         }
         prs

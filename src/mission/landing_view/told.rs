@@ -218,6 +218,8 @@ fn in_our_queue(q: &Value, before: Option<u64>) -> Words {
             format!("Testing on {train}{on_top}. Merges once its CI passes and {on} has merged."),
         );
     }
+    // The fix of a default branch's full tests rides on them alone.
+    let is_full = q["ci"]["full"].as_bool() == Some(true);
     let failures = q["mergeFailures"].as_u64().unwrap_or_default();
     let (stands, says) = if is_so("passed") && failures > 0 {
         let times = if failures == 1 {
@@ -239,6 +241,11 @@ fn in_our_queue(q: &Value, before: Option<u64>) -> Words {
             "Testing again",
             format!("Running the failed jobs of {train} again{on_top}. Merges once they pass."),
         )
+    } else if is_full {
+        (
+            "Testing",
+            format!("Running the full tests on {train}{on_top}. Merges once they pass."),
+        )
     } else {
         (
             "Testing",
@@ -248,6 +255,8 @@ fn in_our_queue(q: &Value, before: Option<u64>) -> Words {
     let waits_on = ahead.unwrap_or_else(|| {
         if is_so("passed") {
             "Its merge"
+        } else if is_full {
+            "The full tests"
         } else {
             "Its train's CI"
         }
@@ -330,8 +339,11 @@ fn steps(item: &Item, now_ms: i64) -> Vec<is::LandingStep> {
     };
     let names = way.map_or(&[][..], Way::columns);
     let cells = stages_of(item, now_ms);
-    let steps = names.iter().zip(&cells).map(|(name, cell)| {
-        let is_queued = *name == "queued" && item.data["landed"].is_null();
+    // One the workspace can't know of says nothing.
+    let known = names.iter().zip(&cells).filter(|(_, c)| c.label != "—");
+    let steps = known.map(|(name, cell)| {
+        let is_done_queuing =
+            *name == "queued" && cell.stage == Stage::Done && item.data["landed"].is_null();
         is::LandingStep {
             name: capital(name),
             state: match cell.stage {
@@ -346,7 +358,7 @@ fn steps(item: &Item, now_ms: i64) -> Vec<is::LandingStep> {
                 "train" => train_line(queued, cell),
                 _ => cell_line(cell),
             },
-            at: item.time.filter(|_| is_queued),
+            at: item.time.filter(|_| is_done_queuing),
         }
     });
     steps.collect()
@@ -365,6 +377,7 @@ fn train_line(queued: &Value, cell: &StageCell) -> String {
         return cell_line(cell);
     };
     let goes = match cell.label.as_str() {
+        "testing" if queued["ci"]["full"] == true => "full tests running",
         "testing" | "next" => "CI running",
         "rerunning" => "its failed jobs again",
         "✓ passed" => "CI passed",
@@ -397,7 +410,7 @@ mod tests {
     }
 
     fn in_queue(number: u64, order: u64, more: Value) -> Item {
-        let mut q = json!({ "number": number, "order": order, "place": 1, "tab": null });
+        let mut q = json!({ "number": number, "order": order, "place": order, "tab": null });
         let more = more.as_object().unwrap().clone();
         q.as_object_mut().unwrap().extend(more);
         let mut item = Item::new(format!("q{number}"), format!("{order}. #{number} work"));
@@ -479,11 +492,44 @@ mod tests {
         );
         assert_eq!(ahead.steps[2].at, Some(7));
         assert_eq!(ahead.title, "work");
+        let waiting = &trains[2].items[0].steps[2];
+        assert_eq!((waiting.line.as_str(), waiting.at), ("4th", None));
         assert_eq!(
             line(&all).as_deref(),
             Some("4 landing · 2 testing on train 3 · 1 testing next on train 4")
         );
         assert_eq!(line(&[]), None);
+    }
+
+    #[test]
+    fn a_full_tests_fix_says_its_train_runs_them() {
+        let ci = json!({ "since": 5, "checks": null, "full": true });
+        let fix = json!({ "train": "ci/train-3", "testing": true, "ci": ci, "under": [] });
+        let items = [
+            header(Way::SwitchboardQueue, "acme/web"),
+            in_queue(40, 1, fix),
+        ];
+        let all = repositories(&items, 0);
+        let told = &all[0].trains[0].items[0];
+        assert_eq!(told.waits_on, "The full tests");
+        assert!(told.says.starts_with("Running the full tests on train 3."));
+        assert_eq!(told.steps[3].line, "3, full tests running");
+    }
+
+    #[test]
+    fn a_step_says_what_it_can_t_do_and_none_is_made_up() {
+        let stuck = Item::new("g1", "1. #41 a PR").data(json!({ "queue": {
+            "number": 41, "position": 1, "state": "UNMERGEABLE", "eta": "" } }));
+        let mut stuck = stuck;
+        stuck.time = Some(7);
+        let all = repositories(&[header(Way::GithubQueue, "acme/app"), stuck], 0);
+        let steps = &all[0].trains[0].items[0].steps;
+        assert!(steps.iter().all(|s| s.name != "Review"), "{steps:?}");
+        let queued = steps.iter().find(|s| s.name == "Queued").unwrap();
+        assert_eq!(
+            (queued.state, queued.line.as_str(), queued.at),
+            (is::StepState::Failed, "can't merge", None)
+        );
     }
 
     #[test]

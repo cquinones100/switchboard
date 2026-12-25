@@ -808,7 +808,7 @@ async fn ride(
         end(None)?;
         return Ok(tell);
     }
-    let mut seen = match &train.full {
+    let (mut seen, mut counted) = match &train.full {
         Some(full) => {
             let (seen, all_ran) = full_seen(at, forge, train, full, now).await?;
             if seen == Seen::Passed && !all_ran {
@@ -818,17 +818,12 @@ async fn ride(
                 )))?;
                 return Ok(tell);
             }
-            seen
+            (seen, None)
         }
         None => {
             let required = forge.required(&at.branch).await?;
             let (seen, counted) = forge.checks(&train.commit, required.as_deref()).await?;
-            super::change(&at.common, |q| {
-                if let Some(t) = q.train.as_mut() {
-                    t.checks = Some(counted);
-                }
-            })?;
-            seen
+            (seen, Some(counted))
         }
     };
     // A failure while the run run again hasn't ended is the first
@@ -838,9 +833,14 @@ async fn ride(
     if let (Seen::Failed { job, .. }, Some(rerun)) = (&seen, &train.rerun) {
         let same_job = job.is_some() && *job == rerun.job;
         if same_job || !forge.run_finished(&rerun.run).await? {
-            seen = Seen::Running;
+            (seen, counted) = (Seen::Running, None);
         }
     }
+    super::change(&at.common, |q| {
+        if let Some(t) = q.train.as_mut() {
+            t.checks = counted;
+        }
+    })?;
     if train.passed && seen != Seen::Passed {
         super::change(&at.common, |q| {
             if let Some(t) = q.train.as_mut() {
@@ -911,7 +911,7 @@ async fn ride(
                 super::change(&at.common, |q| {
                     if let Some(t) = q.train.as_mut() {
                         t.rerun = Some(rerun);
-                        t.passed = false;
+                        (t.passed, t.checks) = (false, None);
                         // The rerun has `TIMEOUT` of its own.
                         t.since = now;
                     }

@@ -916,6 +916,11 @@ fn a_train_that_fails_once_and_passes_on_its_rerun_merges() {
         train.rerun,
         "the first attempt's failure, still showing, is no second failure"
     );
+    assert_eq!(
+        w.queue().train.unwrap().checks,
+        None,
+        "nor is it counted for the rerun"
+    );
     for _ in 0..4 {
         w.step();
     }
