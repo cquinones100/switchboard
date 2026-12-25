@@ -84,11 +84,11 @@ renderVals() {
 // the numbers the views hold now (macos/Sources/Switchboard); A and B are the proposals. What fits is counted from the scale.
 const LOOKS = [
   { name: 'Today', about: 'text of 13 and 11 pt · a tab 44 pt on two lines · rows of 24 to 36 pt · paddings of 8 to 20 pt',
-    text: 13, textline: 17, small: 11, smallline: 14, title: 14, titleline: 18, top: 52, button: 22, field: 28, fieldgap: 6, head: 26, headgap: 6, tab: 44, row: 26, view: 30, foot: 38, header: 84, cap: 30, capbutton: 18, segment: 24, gap: 10, pad: 10, wide: 18, round: 7, corner: 10, pill: 18, inset: 14, insettop: 12, option: 30, choice: 36 },
+    text: 13, textline: 17, small: 11, smallline: 14, title: 14, titleline: 18, top: 52, button: 22, field: 28, fieldgap: 6, head: 26, headgap: 6, tab: 44, row: 26, view: 30, foot: 38, header: 84, cap: 30, capbutton: 18, segment: 24, segtext: 12, gap: 10, pad: 10, wide: 18, round: 7, corner: 10, pill: 18, inset: 14, insettop: 12, option: 30, choice: 36 },
   { name: 'A · near the terminal', about: 'text of 11 pt, 10 at the smallest · a tab 20 pt on one line · rows of 20 pt · paddings of 4 to 8 pt',
-    text: 11, textline: 13, small: 10, smallline: 12, title: 12, titleline: 14, top: 28, button: 20, field: 20, fieldgap: 4, head: 20, headgap: 2, tab: 20, row: 20, view: 20, foot: 20, header: 30, cap: 20, capbutton: 20, segment: 20, gap: 4, pad: 6, wide: 8, round: 4, corner: 6, pill: 14, inset: 6, insettop: 4, option: 20, choice: 20 },
+    text: 11, textline: 13, small: 10, smallline: 12, title: 12, titleline: 14, top: 28, button: 20, field: 20, fieldgap: 4, head: 20, headgap: 2, tab: 20, row: 20, view: 20, foot: 20, header: 30, cap: 20, capbutton: 20, segment: 20, segtext: 11, gap: 4, pad: 6, wide: 8, round: 4, corner: 6, pill: 14, inset: 6, insettop: 4, option: 20, choice: 20 },
   { name: 'B · in between', about: 'text of 12 pt, 11 at the smallest · a tab 30 pt on two lines · rows of 24 pt · paddings of 6 to 10 pt',
-    text: 12, textline: 15, small: 11, smallline: 13, title: 13, titleline: 16, top: 36, button: 22, field: 24, fieldgap: 4, head: 24, headgap: 2, tab: 30, row: 24, view: 24, foot: 24, header: 60, cap: 24, capbutton: 20, segment: 22, gap: 6, pad: 8, wide: 10, round: 5, corner: 8, pill: 16, inset: 10, insettop: 8, option: 24, choice: 24 },
+    text: 12, textline: 15, small: 11, smallline: 13, title: 13, titleline: 16, top: 36, button: 22, field: 24, fieldgap: 4, head: 24, headgap: 2, tab: 30, row: 24, view: 24, foot: 24, header: 60, cap: 24, capbutton: 20, segment: 22, segtext: 12, gap: 6, pad: 8, wide: 10, round: 5, corner: 8, pill: 16, inset: 10, insettop: 8, option: 24, choice: 24 },
 ];
 const [TODAY, A, B] = LOOKS;
 const vars = (look) => Object.entries(look).filter(([, size]) => typeof size === 'number').map(([name, size]) => '--' + name + ':' + size + 'px').join(';');
