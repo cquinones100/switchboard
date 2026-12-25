@@ -52,6 +52,7 @@ mod limits;
 mod looking;
 mod options;
 mod outside;
+mod resources;
 mod restart;
 mod state;
 mod usage;
@@ -518,6 +519,7 @@ impl Server {
                 self.whole_picture(id, audience, request.clone(), picture)
             }
             Wanted::CheckLog { item, check } => self.check_log(audience, &item, &check),
+            Wanted::Process { pid } => self.process_detail(audience, pid),
             Wanted::Offers { on } => self.offers_asked(id, audience, request.clone(), &on),
         };
         match reply {

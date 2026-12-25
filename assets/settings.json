@@ -555,7 +555,7 @@
     "key": "view_resources",
     "category": "Mission control: Resources",
     "label": "Resources",
-    "description": "Mission control's Resources view: the computer's CPU and memory, and a table of the CPU and memory each tab's processes use, sorted by CPU or memory, read from the kernel every few seconds while the view is in front, and otherwise only once a minute while an app on this computer follows the views over the core protocol, as a board of sparklines and each tab's process tree, whose menu can end a process. Off, the view and its readings are gone",
+    "description": "Mission control's Resources view: the computer's CPU and memory, and a table of the CPU and memory each tab's processes use, sorted by CPU or memory (by any column in the macOS app), read from the kernel every few seconds while the view is in front, and otherwise only once a minute while an app on this computer follows the views over the core protocol, as a board of sparklines and each tab's process tree (a table in the macOS app), whose menu can end a process. Off, the view and its readings are gone",
     "default": true
   },
   {

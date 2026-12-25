@@ -218,7 +218,8 @@ impl Usage {
                 self.in_flight.insert(ViewKind::Resources, false);
                 let tabs = self.tab_panes(ctx);
                 let usage = resources::tab_usage(&tabs, &procs);
-                self.history.add(at, &usage, system_cpu);
+                let memory = system.map(|s| s.memory_used);
+                self.history.add(at, &usage, system_cpu.zip(memory));
                 let panes: Vec<u32> = ctx
                     .panes()
                     .values()
@@ -370,6 +371,11 @@ impl Usage {
         self.views.get(&kind).cloned().unwrap_or_default()
     }
 
+    /// More of a process under a tab's panes, as last read.
+    pub(crate) fn process(&self, pid: u32) -> Option<switchboard_protocol::state::ProcessDetail> {
+        resources::told::detail(self.procs.as_deref()?, &self.history, pid)
+    }
+
     /// The phone's panel lists a view: it is worked out again when it
     /// hasn't been within `every`, a slower pace than mission control
     /// showing it keeps, since the phone app follows the server whether or
@@ -457,6 +463,12 @@ impl Usage {
                 let before = self.reading.clone().filter(|(at, _, _)| {
                     at.elapsed() < Duration::from_millis(resources::RESOURCES_MS) * 3
                 });
+                let panes: Vec<u32> = self
+                    .tab_panes(ctx)
+                    .into_iter()
+                    .flat_map(|t| t.pids)
+                    .collect();
+                let known = self.procs.clone().unwrap_or_default();
                 tokio::task::spawn_blocking(move || {
                     use crate::mux::procinfo;
                     let (then, before, system_before) = match before {
@@ -472,7 +484,8 @@ impl Usage {
                     let system = procinfo::system();
                     let list = procinfo::all_usage();
                     let at = Instant::now();
-                    let procs = resources::between(&before, &list, at.duration_since(then));
+                    let mut procs = resources::between(&before, &list, at.duration_since(then));
+                    resources::name_commands(&mut procs, &known, &panes, procinfo::args_of);
                     let system_cpu = system
                         .zip(system_before)
                         .map(|(now, was)| now.cpu_since(&was));

@@ -438,5 +438,31 @@
         "why_at": 1
       }
     }
+  },
+  {
+    "type": "reply",
+    "request": 11,
+    "reply": {
+      "type": "process",
+      "process": {
+        "pid": 48213,
+        "started": 1790000000000,
+        "directory": "~/web",
+        "parent": {
+          "pid": 47120,
+          "name": "claude"
+        },
+        "history": {
+          "cpu": [
+            2.5,
+            96.5
+          ],
+          "memory": [
+            1073741824,
+            1932735283
+          ]
+        }
+      }
+    }
   }
 ]

@@ -1,7 +1,7 @@
 import SwiftUI
 import SwitchboardKit
 
-/// Mission control (boards 249, 250, 256 and 265): the list of views, and the view in
+/// Mission control (boards 249, 250, 256, 265 and 266): the list of views, and the view in
 /// front, or several at once. It says what the mouse does; what is chosen and
 /// what has the keys are the model's.
 struct MissionControlView: View {
@@ -15,6 +15,10 @@ struct MissionControlView: View {
         case newRoutine
         /// Shows Usage's week, or its today.
         case usage(ofWeek: Bool)
+        case sort(ResourceSort.Column)
+        /// Opens a tab of the Resources view to its processes, or closes it.
+        case fold(Core.ItemId)
+        case offer(Core.Offer, on: Core.Target)
         case viewMenu(Core.ViewId)
         case filter, read
         case scroll(Int)
@@ -86,6 +90,8 @@ struct MissionControlView: View {
             }
         } else if view == MissionControl.usage, control.says(view) == nil, let board = UsageBoard(control, listing) {
             UsageView(control: control, board: board, act: act)
+        } else if view == MissionControl.resources, control.says(view) == nil {
+            ResourcesView(control: control, listing: listing, reply: reading.flatMap(model.read), act: act)
         } else {
             GeometryReader { room in
                 // A narrow window leaves the pane beside its part.
@@ -164,6 +170,8 @@ struct MissionControlView: View {
                     (control.showsCategories ? ["Category h l", "Option j k"] : []) + ["Search every category /"]
                 case MissionControl.usage: ["Tab or service j k", "Section ⇥"]
                 case MissionControl.routines: ["New routine n", "Pause or resume p", "Run now r"]
+                case MissionControl.resources:
+                    ["Move j k", "Open or close a tab h l"] + (control.isAlone ? ["Section ⇥"] : [])
                 case MissionControl.landing:
                     ["Move j k"] + (control.isAlone ? ["Repository ⇥"] : [])
                         + (control.reading == nil ? [] : ["Into the checks ⌃W l"])
@@ -366,7 +374,9 @@ private struct ViewItems: View {
                                 .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: 520, alignment: .leading).padding(10)
                         }
-                        if let holds = control.parts.views[view]?.holds, view != MissionControl.landing {
+                        if let holds = control.parts.views[view]?.holds,
+                            ![MissionControl.landing, MissionControl.resources].contains(view)
+                        {
                             HoldsView(holds: holds, tabs: control.parts.tabs)
                         }
                         if sections.isEmpty, view == control.front, control.filter != nil {
@@ -665,7 +675,7 @@ private struct HoldsView: View {
             switch holds {
             case .usage(let usage): show(usage)
             case .autopilot(let run?): show(run)
-            case .autopilot(nil), .landing: EmptyView()
+            case .autopilot(nil), .landing, .resources: EmptyView()
             }
         }
         .padding(10).frame(maxWidth: 620, alignment: .leading)

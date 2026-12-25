@@ -112,6 +112,10 @@ pub enum Wanted {
         item: ItemId,
         check: String,
     },
+    /// More of a process the Resources view lists.
+    Process {
+        pid: u32,
+    },
     /// What can be done to a thing now.
     Offers {
         on: Target,

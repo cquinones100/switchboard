@@ -188,13 +188,16 @@ final class MissionControlPresenter {
     /// another way.
     private func ask() {
         guard let target = model.control.reading else { return asked = nil }
-        // A routine is in its item, and there is nothing more to ask for.
+        // A routine or a tab's use is in its item, with nothing more to ask for.
         if case .offers = target { return asked = nil }
         let (parts, notification) = (model.control.parts, model.control.notification)
         var (pr, ticket, view): (Core.Pr?, Core.Ticket?, Core.View?)
         if case .pr(let id) = target { pr = parts.prs[id] }
         if case .ticket(let id) = target { (ticket, view) = (parts.tickets[id], parts.views[model.control.front]) }
-        if case .checkLog = target { view = parts.views[model.control.front] }
+        switch target {
+        case .checkLog, .process: view = parts.views[model.control.front]
+        default: break
+        }
         let now = Asked(
             target: target, new: notification?.news.comment, pr: pr, ticket: ticket, view: view, connection: outside.actions.connections)
         if now == asked { return }
@@ -295,6 +298,9 @@ final class MissionControlPresenter {
             change { $0.press(row, in: MissionControl.routines) }
             perform(model.control.take(acts, of: row))
         case .usage(let isWeek): change { $0.showUsage(ofWeek: isWeek) }
+        case .sort(let column): change { $0.sort.press(column) }
+        case .fold(let tab): change { $0.fold(tab) }
+        case .offer(let offer, let target): perform(.take(offer, on: target))
         case .newRoutine: perform(MissionControl.newRoutine)
         case .viewMenu(let view):
             change { $0.show(view) }
@@ -390,7 +396,7 @@ final class MissionControlPresenter {
         }
         if control.showsMonth { last.insert(OptionsMenu.Option("Go to today", .today), at: 0) }
         if isTabs { last.insert(OptionsMenu.Option("Go to the next tab that needs you", .nextNeedy), at: 0) }
-        var first: [OptionsMenu.Option] = []
+        var first = view == MissionControl.resources ? control.sort.options : []
         if view == MissionControl.usage {
             let isWeek = control.isUsageOfWeek
             first = [OptionsMenu.Option(isWeek ? "Show today" : "Show this week", .usage(ofWeek: !isWeek))]
@@ -469,6 +475,7 @@ final class MissionControlPresenter {
         case .today: change { $0.chooseToday() }
         case .link(let url): outside.openLink(url)
         case .usage(let isWeek): change { $0.showUsage(ofWeek: isWeek) }
+        case .sort(let sort): change { $0.sort = sort }
         // Only a tab's menu in the sidebar answers.
         case .answer: break
         case .settings:
