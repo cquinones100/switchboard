@@ -207,6 +207,11 @@ public struct MissionControl: Equatable {
         func holds(_ row: Row) -> Bool { row.id == id || lasting != nil && row.lasting == lasting }
     }
 
+    private struct Awaited: Equatable {
+        let view: Core.ViewId
+        let item: Core.ItemId
+    }
+
     /// How far the pane beside is scrolled, in lines, and how far it goes.
     public struct Scroll: Equatable {
         public private(set) var top = 0
@@ -264,6 +269,9 @@ public struct MissionControl: Equatable {
     /// their hundreds of keys take a while to write in the Mac's symbols.
     private(set) var keyRows: [Section] = []
     private var pressedBy: KeyTable?
+    /// The item to choose once its view lists it, until another is chosen: a
+    /// view's sections can load one after another.
+    private var awaited: Awaited?
     private var read: Standing?
     /// The comment of it that is new, two notifications being of one ticket.
     private var readNew: String?
@@ -500,10 +508,10 @@ public struct MissionControl: Equatable {
         let own = Core.Target.item(view: view, item: item.id)
         // A routine's item holds all that is read beside it.
         let beside = item.routine != nil ? Core.Wanted.offers(on: own) : isReadBeside(view) ? whole : nil
-        // A table has the rest of what its line says in columns, and under it.
-        let prompt = isTable(view) ? item.reopens?.prompt : nil
+        // A table has the rest of what a row's line says in columns, and under it.
+        let isOfTable = isTable(view) && item.reopens.map { $0.kind != .mergedWorktrees } ?? false
+        let prompt = isOfTable ? item.reopens?.prompt ?? "" : nil
         let detail = pr.map { "\($0.id.numbered) · \($0.id.repository)" } ?? prompt ?? item.detail
-
         let stands = [item.notice?.sidebar.rawValue, item.time.map { Core.when($0) }].compactMap { $0 }
         return Row(
             id: item.id, title: pr?.title ?? item.title,
@@ -661,11 +669,17 @@ public struct MissionControl: Equatable {
         let chosenThere = hasReminder ? chosen(in: Self.reminders).flatMap { isOnChosenDay($0) ? $0.id : nil } : nil
         let reminder = hadView ? chosenThere : places[Self.reminders]?.id
         let hasNewKeys = now.views[Self.keys] != parts.views[Self.keys]
+        let left = isTable(front) ? places[front]?.id : nil
         parts = now
         openHeavyTabs()
         makeKeys(isNew: hasNewKeys)
         // A reminder on the chosen day set to another takes the day with it.
-        if let reminder, let row = row(reminder, in: Self.reminders) { choose(row.id, in: Self.reminders) }
+        if let reminder, let row = row(reminder, in: Self.reminders) {
+            place(row.id, in: Self.reminders)
+            if let time = row.time { go(to: Core.date(time)) }
+        }
+        if awaited == nil, let left, !lists(left, in: front) { awaited = Awaited(view: front, item: left) }
+        if let awaited, lists(awaited.item, in: awaited.view) { choose(awaited.item, in: awaited.view) }
         settle()
     }
 
@@ -676,6 +690,10 @@ public struct MissionControl: Equatable {
         guard isNew || pressedBy != KeyTable.current else { return }
         pressedBy = KeyTable.current
         keyRows = Self.keySections(of: parts.views[Self.keys], pressedBy)
+    }
+
+    private func lists(_ item: Core.ItemId, in view: Core.ViewId) -> Bool {
+        sections(of: view).contains { $0.rows.contains { $0.id == item } }
     }
 
     private var shownViews: [Core.ViewId] { several?.views ?? [front] }
@@ -696,14 +714,11 @@ public struct MissionControl: Equatable {
         // that was chosen, and the item it was left on may have another id
         // since.
         let chosen = chosen(in: front)?.item
-        if let item = wanted.item, item != chosen {
-            let rows = sections(of: front).flatMap(\.rows)
-            // One gone since, a session resumed say, leaves its place as it
-            // was; one of a view not loaded yet is chosen as it comes.
-            if rows.isEmpty || rows.contains(where: { $0.id == item }) {
-                choose(item, in: front)
-            }
-        }
+        let item = wanted.item.flatMap { $0 == chosen ? nil : $0 }
+        // One gone since, a session resumed say, leaves its place as it was; one
+        // not loaded yet is chosen as it comes.
+        awaited = item.map { Awaited(view: front, item: $0) }
+        if let item, lists(item, in: front) { choose(item, in: front) }
         leavesMissing()
         settle()
     }
@@ -750,6 +765,7 @@ public struct MissionControl: Equatable {
     }
 
     public mutating func choose(_ row: String, in view: Core.ViewId) {
+        awaited = nil
         place(row, in: view)
         if view == Self.reminders, let time = self.row(row, in: view)?.time { go(to: Core.date(time)) }
         settle()
@@ -767,7 +783,7 @@ public struct MissionControl: Equatable {
     /// Chooses a day of Reminders' month, and its first reminder.
     public mutating func choose(day: Date) {
         go(to: day)
-        places[Self.reminders] = nil
+        (places[Self.reminders], awaited) = (nil, nil)
         (focus, isFiltering) = (.list, false)
         settle()
     }
@@ -817,7 +833,7 @@ public struct MissionControl: Equatable {
 
     public mutating func showReopen(only kind: ReopenKind?) {
         reopenKind = kind
-        places[Self.reopen] = nil
+        (places[Self.reopen], awaited) = (nil, nil)
         settle()
     }
 
@@ -927,7 +943,7 @@ public struct MissionControl: Equatable {
             }
             // What is found is chosen from its top.
             if filter?.text != before {
-                places[front] = nil
+                (places[front], awaited) = (nil, nil)
                 if isTable(front) {
                     places[front] = Place(id: "", at: 0, section: searched, within: 0)
                     if let row = chosen(in: front) { choose(row.id, in: front) }
