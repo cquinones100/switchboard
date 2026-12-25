@@ -40,7 +40,7 @@ Once the PR has merged, take step 4 before queue-and-clean's "Cleanup", whose re
 
 ## 4. Link the boards from the issues that wait on them
 
-The PR's boards are the ones whose source it added or changed (once `git fetch origin main` has brought in the PR's merge commit, `git diff --name-only --diff-filter=AMR <commit>^ <commit> -- 'docs/design/src/*.dc.html'`, but `Index.dc.html`, which has no page, each one's number the start of its title in `canvas.json`), never every page it touched, since a new board rewrites the sidebar of them all. A board's page is `https://cquinones100.github.io/switchboard/design/<number>.html`, the kit's first board's `index.html`. With no board added or changed, skip this step.
+The PR's boards are the ones whose source it added or changed (once `git fetch origin main` has brought in the PR's merge commit, `git diff --name-only --diff-filter=AMR <commit>^ <commit> -- 'docs/design/src/*.dc.html'`, but `Index.dc.html`, which has no page, each one's number the start of its title in the merge commit's own `canvas.json`, `git show <commit>:docs/design/src/canvas.json`, since a checkout may be behind it), never every page it touched, since a new board rewrites the sidebar of them all. A board's page is `https://cquinones100.github.io/switchboard/design/<number>.html`, the kit's first board's `index.html`. With no board added or changed, skip this step.
 
 `/design-docs link <pr>` runs this step alone for a PR that has already merged, as after a landing the site didn't serve in time: it needs no worktree and lands nothing.
 
