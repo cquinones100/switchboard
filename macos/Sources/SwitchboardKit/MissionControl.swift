@@ -678,7 +678,7 @@ public struct MissionControl: Equatable {
             place(row.id, in: Self.reminders)
             if let time = row.time { go(to: Core.date(time)) }
         }
-        if awaited == nil, let left, !lists(left, in: front) { awaited = Awaited(view: front, item: left) }
+        if let left, !left.isEmpty, !lists(left, in: front) { awaited = Awaited(view: front, item: left) }
         if let awaited, lists(awaited.item, in: awaited.view) { choose(awaited.item, in: awaited.view) }
         settle()
     }
