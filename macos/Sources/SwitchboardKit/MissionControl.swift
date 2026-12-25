@@ -696,11 +696,13 @@ public struct MissionControl: Equatable {
         // that was chosen, and the item it was left on may have another id
         // since.
         let chosen = chosen(in: front)?.item
-        // One gone since, a session resumed say, leaves its place as it was.
-        if let item = wanted.item, item != chosen,
-            sections(of: front).contains(where: { $0.rows.contains { $0.id == item } })
-        {
-            choose(item, in: front)
+        if let item = wanted.item, item != chosen {
+            let rows = sections(of: front).flatMap(\.rows)
+            // One gone since, a session resumed say, leaves its place as it
+            // was; one of a view not loaded yet is chosen as it comes.
+            if rows.isEmpty || rows.contains(where: { $0.id == item }) {
+                choose(item, in: front)
+            }
         }
         leavesMissing()
         settle()
