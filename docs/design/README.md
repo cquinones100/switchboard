@@ -479,6 +479,9 @@ The relay's DM, threads and Home tab.
 - [269. Mission control's Work map in the Mac app: each repository joined to its branches, their PRs and the tabs they are open in, on a canvas you pinch to zoom and drag to pan, the chosen node ringed with the line that leads to it, and its details beside](https://cquinones100.github.io/switchboard/design/269.html)
 - [270. Mission control's PRs in the Mac app, in place of the list (250): a column each for Draft, In Review, Changes Asked, Approved and Landing with its count, each PR a card with its number, checks, title and tab, the week's merged ones under them, and the chosen PR's description beside](https://cquinones100.github.io/switchboard/design/270.html)
 - [271. Each tab's color in the Mac app: its number in the sidebar a pill filled with the color, readable over the row in front, the chosen one and the one under the mouse, and the header of the tab in front tinted with it under a band of the color whole; in dark and light, with tab_colors soft and vivid](https://cquinones100.github.io/switchboard/design/271.html)
+- [273. The Mac app's workspace at three densities, one under the other: today's, A near the terminal's with a tab on one line of 20 pt, and B in between with a tab on two lines of 30 pt; the sidebar, the tab's header and two panes, and under each how many tabs and terminal rows fit](https://cquinones100.github.io/switchboard/design/273.html)
+- [274. The Mac app's mission control at the same three densities, a view at a time: Tabs, PRs and Autopilot in front, each as today, as A and as B, and under each how many cards and views fit](https://cquinones100.github.io/switchboard/design/274.html)
+- [275. The Mac app's boxes at the same three densities: the palette, a tab's menu, a question and a message, and under each how many options fit](https://cquinones100.github.io/switchboard/design/275.html)
 
 ## Other boards
 
