@@ -11,8 +11,9 @@
 //! Node version's (`at`, `id`, `index`, `name`, `tabName`, `kind`, `path`,
 //! `session`, `lived`), so a log it wrote reads here; what the Reopen view
 //! added (the last prompt, what became of the work, how many panes, the
-//! worktree a sealed review was of, and the name of its last screen's file,
-//! src/usage/shots.rs) is read with a default where a line has none.
+//! worktree a sealed review was of, its branch, and the name of its last
+//! screen's file, src/usage/shots.rs) is read with a default where a line has
+//! none.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -93,6 +94,9 @@ pub struct Closing {
     /// its menu opens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// The branch it was on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
 }
 
 /// A tab as it is now, to be kept as last seen.
@@ -118,6 +122,7 @@ pub struct TabNow {
     pub sealed: Option<PathBuf>,
     pub sealed_fetch: bool,
     pub note: Option<String>,
+    pub branch: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -195,6 +200,7 @@ impl Closed {
                 now.outcome = was.now.outcome.clone();
             }
             if now.panes == 0 {
+                now.branch = now.branch.or_else(|| was.now.branch.clone());
                 now.panes = was.now.panes;
             }
             if now.opened.is_none() {
@@ -248,6 +254,7 @@ impl Closed {
             sealed_fetch: was.now.sealed_fetch,
             screen,
             note: was.now.note,
+            branch: was.now.branch,
         };
         self.push(state, event);
     }
@@ -481,6 +488,7 @@ mod tests {
             sealed: None,
             sealed_fetch: false,
             note: None,
+            branch: None,
         }
     }
 
@@ -621,6 +629,29 @@ mod tests {
             now - 3_600_000,
             "when it opened, not when first seen"
         );
+        let _ = fs::remove_dir_all(&state);
+    }
+
+    #[test]
+    fn a_closing_has_the_branch_its_tab_was_last_on() {
+        let state = temp("branch");
+        let mut closed = Closed::default();
+        let now = util::now_ms();
+        let on = |n, session, branch: Option<&str>, panes| TabNow {
+            branch: branch.map(str::to_string),
+            panes,
+            ..tab(n, "a tab", "/code/app", Some(session))
+        };
+        // Its panes gone as it closes, it was on the branch last seen; one
+        // that left its branch while it was open was on none.
+        for (n, session, last) in [(1, "1111", 0), (2, "2222", 1)] {
+            closed.seen(on(n, session, Some("billing"), 1), now - 60_000);
+            closed.seen(on(n, session, None, last), now - 1000);
+            closed.closed(&state, TabId(n), now, None);
+        }
+        let mut branch = |session| closed.find(&state, session, &[]).unwrap().branch;
+        assert_eq!(branch("1111").as_deref(), Some("billing"));
+        assert_eq!(branch("2222"), None);
         let _ = fs::remove_dir_all(&state);
     }
 

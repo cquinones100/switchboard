@@ -1734,23 +1734,61 @@ fn an_on_off_setting_offers_both() {
 }
 
 #[test]
+fn a_tab_is_in_the_reopen_view_as_soon_as_it_closes() {
+    let server = started();
+    let dir = server.home.join("work");
+    std::fs::create_dir_all(&dir).unwrap();
+    server.ok(&[
+        "new-tab",
+        "-d",
+        "-n",
+        "Short job",
+        "-c",
+        dir.to_str().unwrap(),
+    ]);
+    let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
+    let (tab, _) = tabs_of(&server).pop().unwrap();
+    // One open under ten seconds isn't listed, counted from when the survey,
+    // some six seconds apart, first saw it.
+    std::thread::sleep(Duration::from_secs(20) * common::patience());
+    server.ok(&["kill-tab", "-t", &format!("@{}", tab.0)]);
+    app.item("reopen", "Short job");
+}
+
+#[test]
 fn a_closed_tab_is_reopened_or_forgotten_from_the_apps_menu() {
     let mut server = started();
     let at = switchboard::util::now_ms() - 60_000;
     let dir = server.home.join("work");
     std::fs::create_dir_all(&dir).unwrap();
     let closing = json!({"at": at, "id": "@9", "index": 3, "name": "Old work", "tabName": "Old work",
-        "kind": "closed", "path": dir, "lived": 60_000});
-    std::fs::write(server.state.join("closed.jsonl"), format!("{closing}\n")).unwrap();
+        "kind": "closed", "path": dir, "lived": 60_000, "screen": "1.json"});
+    let session = "0a1b2c3d-0000-4000-8000-000000000001";
+    let talk = json!({"at": at, "id": "@8", "index": 2, "name": "Old talk", "tabName": "Old talk",
+        "kind": "closed", "path": server.home, "lived": 60_000, "session": session});
+    let log = format!("{closing}\n{talk}\n");
+    std::fs::write(server.state.join("closed.jsonl"), log).unwrap();
+    let screens = server.state.join("closed-screens");
+    std::fs::create_dir_all(&screens).unwrap();
+    let shot = json!({"lines": [{"text": "all done"}, {"text": "────"}]});
+    std::fs::write(screens.join("1.json"), shot.to_string()).unwrap();
     // The server reads them as it starts.
     server.restart();
     server.attach(100, 30).wait_text("$");
     let mut app = TestFrontend::connect(&server, Frontend::Mac, &[Part::Views]);
     let item = app.item("reopen", "Old work");
-    let on = Target::Item {
+    let screen = Wanted::LastScreen { item: item.clone() };
+    let Reply::LastScreen { lines } = app.ask(screen.clone()) else {
+        panic!("its last screen isn't sent");
+    };
+    assert_eq!(lines, ["all done"]);
+    let mut phone = TestFrontend::connect(&server, Frontend::Phone, &[]);
+    assert!(matches!(phone.ask(screen), Reply::Refused { .. }));
+    let row = |item| Target::Item {
         view: ViewId("reopen".into()),
         item,
     };
+    let (on, talk) = (row(item), row(ItemId(session.into())));
     let names =
         |offers: Vec<Offer>| -> Vec<String> { offers.into_iter().map(|o| o.action).collect() };
     // What needs the app's window is offered once it is there.
@@ -1767,9 +1805,25 @@ fn a_closed_tab_is_reopened_or_forgotten_from_the_apps_menu() {
     assert_eq!(question.list, ["Old work"]);
 
     let before = tabs_of(&server).len();
-    let done = app.run("reopen", on, &[]);
-    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
-    assert_eq!(tabs_of(&server).len(), before + 1);
+    // Each leaves the list at once, a conversation's before its Claude runs.
+    for (at, (row, title)) in [(talk, "Old talk"), (on, "Old work")]
+        .into_iter()
+        .enumerate()
+    {
+        let done = app.run("reopen", row, &[]);
+        assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+        assert_eq!(tabs_of(&server).len(), before + at + 1);
+        app.wait("the row gone", |m| {
+            let ServerMessage::Changed { to, .. } = m else {
+                return None;
+            };
+            let Change::View { view } = &**to else {
+                return None;
+            };
+            let mut items = view.groups.iter().flat_map(|g| &g.items);
+            (view.id.0 == "reopen" && !items.any(|i| i.title.contains(title))).then_some(())
+        });
+    }
 }
 
 #[test]

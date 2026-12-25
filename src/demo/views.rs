@@ -136,6 +136,7 @@ fn closed_tabs(home: &Path, state: &Path, now_ms: i64) -> Result<()> {
         outcome: outcome.into(),
         panes: 1,
         opened: at - 2 * HOUR_MS,
+        branch: Some("main".into()),
         ..Closing::default()
     };
     let lines = [

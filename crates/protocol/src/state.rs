@@ -637,6 +637,8 @@ pub struct Item {
     pub key: Option<BoundKey>,
     /// Where one of the PRs view's stands on its board.
     pub board: Option<BoardPr>,
+    /// What a row of the Reopen view brings back.
+    pub reopens: Option<Reopens>,
     /// What can be done to it. None for one past the first of a long list
     /// (the notifications), whose offers are asked for (`Wanted::Offers`).
     pub offers: Vec<Offer>,
@@ -900,6 +902,43 @@ pub struct Blocker {
     /// The tab working it.
     pub tab: Option<TabId>,
     pub plan: Option<NoteId>,
+}
+
+/// A closed tab, a past Claude session or a worktree no tab has open, whose
+/// item's time is when it closed or was last used.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reopens {
+    pub kind: Reopened,
+    /// Where it worked, your home as `~`; empty for the line over the merged
+    /// worktrees.
+    pub directory: String,
+    /// The branch it was on, where that is known.
+    pub branch: Option<String>,
+    /// The last prompt its Claude was given.
+    pub prompt: Option<String>,
+    /// What became of its work ("tests failed"), or where a worktree's
+    /// stands ("PR 41 · approved").
+    pub outcome: Option<String>,
+    pub opened: Option<Millis>,
+    /// How many prompts its Claude had, where they were counted.
+    pub turns: Option<u32>,
+    /// What reopening it brings back ("a tab in ~/web, …"); empty for the
+    /// line over the merged worktrees.
+    pub brings_back: String,
+    /// Whether its last screen was kept, which `Wanted::LastScreen` asks for.
+    pub has_screen: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reopened {
+    Tab,
+    Session,
+    Worktree,
+    /// One whose PR merged, after the line over all of them.
+    MergedWorktree,
+    /// The line over them, which acts on them all.
+    MergedWorktrees,
 }
 
 /// Whether the sidebar still shows a notification, or why not.

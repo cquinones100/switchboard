@@ -10,6 +10,14 @@ final class MissionControlModel: ObservableObject {
     /// The web page beside Autopilot's board.
     @Published fileprivate(set) var page: PageView?
 
+    /// The chosen closed tab's last screen, or why there is none, once it has come.
+    @Published fileprivate(set) var screen: Screen?
+
+    struct Screen: Equatable {
+        let of: Core.ItemId
+        let reply: Core.Reply
+    }
+
     struct Whole: Equatable {
         let of: Core.Wanted
         let reply: Core.Reply
@@ -17,6 +25,7 @@ final class MissionControlModel: ObservableObject {
 
     init(_ control: MissionControl) { self.control = control }
 
+    func screen(of item: Core.ItemId) -> Core.Reply? { screen?.of == item ? screen?.reply : nil }
     func read(of target: Core.Wanted) -> Core.Reply? { whole?.of == target ? whole?.reply : nil }
 }
 
@@ -51,6 +60,15 @@ final class MissionControlPresenter {
     private var told: Viewing?
     /// What was asked for whole, as the list had it then.
     private var asked: Asked?
+
+    private var askedScreen: AskedScreen?
+
+    private struct AskedScreen: Equatable {
+        let item: Core.ItemId
+        /// Closed again, it has another.
+        let closed: Core.Millis?
+        let connection: Int
+    }
 
     private struct Asked: Equatable {
         let target: Core.Wanted
@@ -139,6 +157,7 @@ final class MissionControlPresenter {
     }
 
     private func show(_ viewing: Viewing) {
+        let isOpening = !isOpen
         isOpen = true
         closePanels()
         if pageWatch == nil {
@@ -150,6 +169,7 @@ final class MissionControlPresenter {
         waiting = nil
         change { control in
             if let parts { control.hold(parts) }
+            if isOpening { control.startOver() }
             control.open(viewing)
         }
         workspace.cover(with: content)
@@ -177,7 +197,7 @@ final class MissionControlPresenter {
     /// The server has closed it, or has gone.
     func closed() {
         guard isOpen else { return }
-        (isOpen, told, asked) = (false, nil, nil)
+        (isOpen, told, asked, askedScreen) = (false, nil, nil, nil)
         closePanels()
         pageWatch.map(NSEvent.removeMonitor)
         pageWatch = nil
@@ -211,9 +231,25 @@ final class MissionControlPresenter {
         outside.send(.viewing(now))
     }
 
+    private func ask() {
+        askWhole()
+        askScreen()
+    }
+
+    private func askScreen() {
+        guard let row = model.control.lastScreen else { return askedScreen = nil }
+        let now = AskedScreen(item: row.id, closed: row.time, connection: outside.actions.connections)
+        if now == askedScreen { return }
+        askedScreen = now
+        outside.actions.lastScreen(of: row.id) { [weak self] reply in
+            guard let self, askedScreen == now else { return }
+            model.screen = MissionControlModel.Screen(of: now.item, reply: reply)
+        }
+    }
+
     /// Asks for what is read beside the list, and again once the list has it
     /// another way.
-    private func ask() {
+    private func askWhole() {
         guard let target = model.control.reading else { return asked = nil }
         // It has nothing newer until its item is back.
         if asked?.target == target, model.control.isMissing { return }
@@ -453,6 +489,8 @@ final class MissionControlPresenter {
         case .fold(let tab): change { $0.fold(tab) }
         case .offer(let offer, let target): perform(.take(offer, on: target))
         case .newRoutine: perform(MissionControl.newRoutine)
+        case .section(let title): change { $0.press(section: title) }
+        case .usual: doUsual()
         case .viewMenu(let view):
             change { $0.show(view) }
             openViewMenu(at: NSEvent.mouseLocation)
@@ -499,6 +537,15 @@ final class MissionControlPresenter {
         }
     }
 
+    /// What the menu of what is chosen does first.
+    private func doUsual() {
+        guard let row = model.control.chosen(in: model.control.front) else { return }
+        if row.reopens?.kind == .mergedWorktrees { return change { $0.foldMerged() } }
+        guard let offer = row.usual else { return openItemMenu(at: NSEvent.mouseLocation) }
+        lastTaken = .now
+        outside.actions.take(offer, on: row.target)
+    }
+
     // MARK: Its menus
 
     /// What Return does to the chosen row, its menu beside the click.
@@ -520,6 +567,9 @@ final class MissionControlPresenter {
             let asked = control.parts.prompts.values.filter { tab.panes.contains($0.pane) }
             targets = asked.sorted { $0.pane < $1.pane }.map { .prompt($0.id) } + targets
             targets += tab.panes.map(Core.Target.pane)
+        }
+        if row.reopens?.kind == .mergedWorktrees {
+            first = [OptionsMenu.Option(control.listsMerged ? "Hide them" : "Show them", .foldMerged)]
         }
         open(OptionsMenu(row.title), at: place, first, on: targets.filter { $0 != .nothing }) { option in
             if case .action(let offer, _) = option.does, row.ci?.has(offer) == false { return false }
@@ -552,7 +602,9 @@ final class MissionControlPresenter {
         }
         if control.showsMonth { last.insert(OptionsMenu.Option("Go to today", .today), at: 0) }
         if isTabs { last.insert(OptionsMenu.Option("Go to the next tab that needs you", .nextNeedy), at: 0) }
-        var first = view == MissionControl.resources ? control.sort.options : []
+        var first =
+            view == MissionControl.resources
+            ? control.sort.options : view == MissionControl.reopen ? control.reopenOptions : []
         if view == MissionControl.usage {
             let isWeek = control.isUsageOfWeek
             first = [OptionsMenu.Option(isWeek ? "Show today" : "Show this week", .usage(ofWeek: !isWeek))]
@@ -632,6 +684,8 @@ final class MissionControlPresenter {
         case .link(let url): outside.openLink(url)
         case .usage(let isWeek): change { $0.showUsage(ofWeek: isWeek) }
         case .sort(let sort): change { $0.sort = sort }
+        case .reopenOnly(let kind): change { $0.showReopen(only: kind) }
+        case .foldMerged: change { $0.foldMerged() }
         // Only a tab's menu in the sidebar answers.
         case .answer: break
         case .settings:

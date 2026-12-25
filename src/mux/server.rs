@@ -2258,6 +2258,8 @@ impl Server {
     fn remove_tab(&mut self, tab: TabId) {
         let closed_in = self.tab_path(tab).map(Path::to_path_buf);
         self.take_tab_out(tab);
+        // Only now is the tab no longer an open one.
+        self.notify(|p: &mut crate::usage::Usage, ctx| p.closings_changed(ctx));
         self.with(|s: &mut crate::worktree_sweep::serve::Sweep, ctx| s.after_close(ctx, closed_in));
     }
 

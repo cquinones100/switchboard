@@ -217,6 +217,7 @@ struct MissionKeysView: View {
         ("⎋", "Clear the filter, go back to one view, or close"),
         ("q ⌃C M-Space M-w", "Close"),
         ("M-1 to M-9", "Close, and go to that tab"),
+        ("M-T", "Close, and reopen the last closed tab"),
         ("M-p", "The palette"),
     ]
 

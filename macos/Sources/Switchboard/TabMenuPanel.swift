@@ -91,7 +91,8 @@ final class TabMenuPanel {
         case .answer(let prompt, let number):
             guard let client = outside.client() else { return outside.say(Actions.notAnswering) }
             client.run("answer", on: .prompt(prompt), given: ["choice": [String(number)]])
-        case .nextNeedy, .several, .settings, .today, .link, .usage, .sort: break
+        case .nextNeedy, .several, .settings, .today, .link, .usage, .sort, .reopenOnly, .foldMerged:
+            break
         }
     }
 }

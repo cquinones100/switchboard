@@ -1745,6 +1745,39 @@ fn an_app_behind_the_clients_own_view_has_no_commands_listed() {
 }
 
 #[test]
+fn the_last_closed_tab_reopens_from_a_view_the_client_draws() {
+    let mut server = TestServer::start();
+    let dir = server.home.join("work");
+    std::fs::create_dir_all(&dir).unwrap();
+    let closing = serde_json::json!({
+        "at": jiff::Timestamp::now().as_millisecond(), "id": "@9", "index": 3, "name": "old work",
+        "tabName": "old work", "kind": "closed", "path": dir, "lived": 60_000,
+    });
+    std::fs::write(server.state.join("closed.jsonl"), format!("{closing}\n")).unwrap();
+    // The server reads it as it starts.
+    server.restart();
+    let mut native = NativeClient::attach_drawing_views(&server, 100, 24);
+    native.wait_text("$");
+    let tabs = || {
+        server.list()["sessions"][0]["tabs"]
+            .as_array()
+            .map_or(0, Vec::len)
+    };
+    let had = tabs();
+    native.key("M-Space");
+    native.wait("mission control", |c| c.in_own_views);
+    native.key("M-T");
+    native.wait("mission control closed", |c| c.closed == 1);
+    assert_eq!(tabs(), had + 1);
+    // With none left the view stays, and the message says so.
+    native.key("M-Space");
+    native.wait("mission control again", |c| c.opened.len() == 2);
+    native.key("M-T");
+    native.settle();
+    assert_eq!((native.closed, tabs()), (1, had + 1));
+}
+
+#[test]
 fn a_box_over_the_clients_own_view_passes_nothing_to_the_pane_under_it() {
     let server = TestServer::start();
     let mut native = NativeClient::attach_drawing_views(&server, 100, 24);

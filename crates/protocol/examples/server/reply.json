@@ -464,5 +464,16 @@
         }
       }
     }
+  },
+  {
+    "type": "reply",
+    "request": 12,
+    "reply": {
+      "type": "last_screen",
+      "lines": [
+        "⏺ Bash(cargo test)",
+        "  ⎿  test result: ok. 48 passed; 0 failed"
+      ]
+    }
   }
 ]

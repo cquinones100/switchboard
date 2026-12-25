@@ -9,7 +9,7 @@ import Foundation
 /// there may be left out here, which the crate reads as the same.
 public enum Core {
     /// The version the app speaks (`switchboard_protocol::VERSION`).
-    public static let version = 19
+    public static let version = 20
     /// The first byte of every message's frame.
     static let tag: UInt8 = 4
 
@@ -186,6 +186,8 @@ extension Core {
         case checkLog(item: ItemId, check: String)
         /// More of a process the Resources view lists, by its pid.
         case process(Int)
+        /// A closed tab's, by its item in the Reopen view.
+        case lastScreen(ItemId)
         /// What can be done to a thing now.
         case offers(on: Target)
 
@@ -201,6 +203,7 @@ extension Core {
             case "picture": self = .picture(try of("picture"))
             case "check_log": self = .checkLog(item: try of("item"), check: try of("check"))
             case "process": self = .process(try of("pid"))
+            case "last_screen": self = .lastScreen(try of("item"))
             case "offers": self = .offers(on: try of("on"))
             default: throw of.unknown
             }
@@ -219,6 +222,7 @@ extension Core {
             case .checkLog(let item, let check):
                 try encoder.put("check_log", ("item", item), ("check", check))
             case .process(let pid): try encoder.put("process", ("pid", pid))
+            case .lastScreen(let item): try encoder.put("last_screen", ("item", item))
             case .offers(let on): try encoder.put("offers", ("on", on))
             }
         }
@@ -424,6 +428,8 @@ extension Core {
         case picture(PictureId, media: String, data: String)
         case checkLog(CheckLog)
         case process(ProcessDetail)
+        /// The last lines a closed tab's screen showed.
+        case lastScreen([String])
         case offers([Offer])
         case kept(PictureId)
         case refused(why: String)
@@ -444,6 +450,7 @@ extension Core {
                 self = .picture(try of("picture"), media: try of("media"), data: try of("data"))
             case "check_log": self = .checkLog(try of("log"))
             case "process": self = .process(try of("process"))
+            case "last_screen": self = .lastScreen(try of("lines"))
             case "offers": self = .offers(try of("offers"))
             case "kept": self = .kept(try of("picture"))
             case "refused": self = .refused(why: try of("why"))
@@ -466,6 +473,7 @@ extension Core {
                 try encoder.put("picture", ("picture", picture), ("media", media), ("data", data))
             case .checkLog(let log): try encoder.put("check_log", ("log", log))
             case .process(let process): try encoder.put("process", ("process", process))
+            case .lastScreen(let lines): try encoder.put("last_screen", ("lines", lines))
             case .offers(let offers): try encoder.put("offers", ("offers", offers))
             case .kept(let picture): try encoder.put("kept", ("picture", picture))
             case .refused(let why): try encoder.put("refused", ("why", why))

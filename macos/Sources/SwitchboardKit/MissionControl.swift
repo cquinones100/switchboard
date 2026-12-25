@@ -11,6 +11,7 @@ public struct MissionControl: Equatable {
     public static let settings: Core.ViewId = "settings"
     static let notifications: Core.ViewId = "notifications"
     public static let autopilot: Core.ViewId = "autopilot"
+    public static let reopen: Core.ViewId = "reopen"
     public static let landing: Core.ViewId = "landing"
     public static let reminders: Core.ViewId = "reminders"
     private static let tickets: Core.ViewId = "tickets"
@@ -123,7 +124,7 @@ public struct MissionControl: Equatable {
         public var part: String?
         /// A notification the sidebar no longer shows.
         public var isDimmed = false
-        var time: Core.Millis?
+        public internal(set) var time: Core.Millis?
         /// The routine it is, which is read beside the list.
         var routine: Core.Routine?
         /// The option it is, in Settings.
@@ -142,6 +143,10 @@ public struct MissionControl: Equatable {
         public var key: KeyRow?
         /// Where it stands on the PRs view's board.
         var board: Core.BoardPr?
+        /// What a row of Reopen's brings back.
+        public internal(set) var reopens: Core.Reopens?
+        /// What is done with it first, by its button.
+        public internal(set) var usual: Core.Offer?
     }
 
     /// The rows under one sub-heading, or under none.
@@ -195,8 +200,16 @@ public struct MissionControl: Equatable {
         /// What was beside it, which stays while an update leaves it out.
         var beside: Beside?
         let at: Int
+        /// The section it is in, and where in it: a table shows that one.
+        let section: String?
+        let within: Int
 
         func holds(_ row: Row) -> Bool { row.id == id || lasting != nil && row.lasting == lasting }
+    }
+
+    private struct Awaited: Equatable {
+        let view: Core.ViewId
+        let item: Core.ItemId
     }
 
     /// How far the pane beside is scrolled, in lines, and how far it goes.
@@ -246,11 +259,19 @@ public struct MissionControl: Equatable {
     /// their processes or closed.
     public var sort = ResourceSort()
     var folds: [Core.ItemId: Bool] = [:]
+    /// Which rows Reopen has, every kind's with none.
+    public private(set) var reopenKind: ReopenKind?
+    public private(set) var showsMerged = false
+    /// Reopen's section searched, which what is found is chosen in first.
+    private var searched: String?
     private var places: [Core.ViewId: Place] = [:]
     /// The Keys view's rows, made as it or how the keys are pressed changes:
     /// their hundreds of keys take a while to write in the Mac's symbols.
     private(set) var keyRows: [Section] = []
     private var pressedBy: KeyTable?
+    /// The item to choose once its view lists it, until another is chosen: a
+    /// view's sections can load one after another.
+    private var awaited: Awaited?
     private var read: Standing?
     /// The comment of it that is new, two notifications being of one ticket.
     private var readNew: String?
@@ -348,6 +369,8 @@ public struct MissionControl: Equatable {
         [Self.tabs, Self.autopilot].contains(view) && several == nil
     }
     public var isAlone: Bool { several == nil }
+    /// Whether a view shows one of its sections at a time, as a table.
+    public func isTable(_ view: Core.ViewId) -> Bool { view == Self.reopen && several == nil }
     /// Not the tickets, as in a terminal.
     public func canFilter(_ view: Core.ViewId) -> Bool { view != Self.tickets }
     public func isReadBeside(_ view: Core.ViewId) -> Bool { Self.readBeside.contains(view) }
@@ -400,8 +423,59 @@ public struct MissionControl: Equatable {
         case Self.inbox: inboxSections()
         case Self.resources: resourceSections(keeping: places[view]?.id)
         case Self.keys: keyRows
+        case Self.reopen: reopenSections
         default: grouped(view)
         }
+    }
+
+    /// Whether Reopen lists its merged worktrees, unfolded or searched.
+    public var listsMerged: Bool {
+        let isSearched = front == Self.reopen && filter?.text.contains { !$0.isWhitespace } == true
+        return showsMerged || isSearched
+    }
+
+    /// Reopen's rows of the kinds shown, the merged worktrees with them once
+    /// they are, or while a filter may find one.
+    private var reopenSections: [Section] {
+        let hasMerged = listsMerged
+        return grouped(Self.reopen).compactMap { section in
+            let rows = section.rows.filter { row in
+                guard let kind = row.reopens?.kind else { return true }
+                let isFolded = kind == .mergedWorktree && !hasMerged
+                return !isFolded && reopenKind?.has(kind) != false
+            }
+            return rows.isEmpty ? nil : Section(title: section.title, state: section.state, rows: rows)
+        }
+    }
+
+    /// Every section Reopen has, those a filter finds nothing in too, and how
+    /// many it finds in each.
+    public func shelves(of listing: Listing) -> [Shelf] {
+        reopenSections.map { section in
+            let found = listing.sections.first { $0.title == section.title }?.rows ?? []
+            return Shelf(
+                title: section.title, count: found.filter { $0.reopens?.kind != .mergedWorktrees }.count,
+                rows: found, isChosen: found.contains { $0.id == listing.chosen?.id })
+        }
+    }
+
+    /// What the filter of the view in front is for.
+    public var filterWords: String {
+        guard isTable(front) else {
+            return switch front {
+            case Self.settings: "Search every category"
+            case Self.keys: "Filter keys, words, tags"
+            default: "Filter"
+            }
+        }
+        let section = isFiltering ? searched : column(by: 0)?.title
+        return section.map { "Search \($0.lowercased())" } ?? "Search"
+    }
+
+    /// The closed tab chosen whose last screen is drawn under the table.
+    public var lastScreen: Row? {
+        guard isTable(front), let row = chosen(in: front), row.reopens?.hasScreen == true else { return nil }
+        return row
     }
 
     private func grouped(_ view: Core.ViewId) -> [Section] {
@@ -434,7 +508,10 @@ public struct MissionControl: Equatable {
         let own = Core.Target.item(view: view, item: item.id)
         // A routine's item holds all that is read beside it.
         let beside = item.routine != nil ? Core.Wanted.offers(on: own) : isReadBeside(view) ? whole : nil
-        let detail = pr.map { "\($0.id.numbered) · \($0.id.repository)" } ?? item.detail
+        // A table has the rest of what a row's line says in columns, and under it.
+        let isOfTable = isTable(view) && item.reopens.map { $0.kind != .mergedWorktrees } ?? false
+        let prompt = isOfTable ? item.reopens?.prompt ?? "" : nil
+        let detail = pr.map { "\($0.id.numbered) · \($0.id.repository)" } ?? prompt ?? item.detail
         let stands = [item.notice?.sidebar.rawValue, item.time.map { Core.when($0) }].compactMap { $0 }
         return Row(
             id: item.id, title: pr?.title ?? item.title,
@@ -443,8 +520,11 @@ public struct MissionControl: Equatable {
             state: item.state, number: nil, target: own,
             beside: beside.map(Beside.whole), part: item.part,
             isDimmed: item.notice.map { $0.sidebar != .shown } ?? false, time: item.time,
-            routine: item.routine, option: item.option, words: words, board: item.board)
+            routine: item.routine, option: item.option, words: words, board: item.board,
+            reopens: item.reopens, usual: item.offers.first { Self.reopening.contains($0.action) && $0.allowed })
     }
+
+    private static let reopening: Set<String> = ["reopen", "resume-session", "open-tab-here"]
 
     /// An item of autopilot's: beside it its issue's page, its plan note, or
     /// its ticket as the server has it.
@@ -462,12 +542,13 @@ public struct MissionControl: Equatable {
     /// What drawing a view takes, its rows built once.
     public func listing(of view: Core.ViewId) -> Listing {
         let sections = sections(of: view)
-        return Listing(sections: sections, chosen: chosen(of: sections.flatMap(\.rows), in: view))
+        return Listing(sections: sections, chosen: chosen(of: sections, in: view))
     }
 
     public func chosen(in view: Core.ViewId) -> Row? { listing(of: view).chosen }
 
-    private func chosen(of rows: [Row], in view: Core.ViewId) -> Row? {
+    private func chosen(of sections: [Section], in view: Core.ViewId) -> Row? {
+        let rows = sections.flatMap(\.rows)
         if view == Self.reminders, showsMonth {
             let onDay = rows.filter { isOnChosenDay($0) }
             return onDay.first { $0.id == places[view]?.id } ?? onDay.first
@@ -476,12 +557,16 @@ public struct MissionControl: Equatable {
             // A split source lists its parts first, which may hold older ones.
             return view == Self.notifications ? Self.newest(of: rows) : rows.first
         }
-        // One that has gone leaves its place to what came there, a check that
-        // fails no longer to its run, and a process that has ended to its tab.
         let run = { (row: Row) in row.ci != nil && place.id.hasPrefix(row.id + Self.checkMark) }
         let tab = { (row: Row) in row.resource != nil && place.id.hasPrefix(row.id + Self.processMark) }
-        return rows.first { $0.id == place.id } ?? rows.first(where: place.holds) ?? rows.first(where: run) ?? rows.first(where: tab)
-            ?? (rows.isEmpty || place.lasting != nil ? nil : rows[min(place.at, rows.count - 1)])
+        let itself = rows.first { $0.id == place.id } ?? rows.first(where: place.holds)
+        if let row = itself ?? rows.first(where: run) ?? rows.first(where: tab) { return row }
+        if place.lasting != nil { return nil }
+        // One that has gone leaves its place to what came there, a check that
+        // fails no longer to its run, and a process that has ended to its tab.
+        let section = isTable(view) ? sections.first { $0.title == place.section } : nil
+        if let left = section?.rows, !left.isEmpty { return left[min(place.within, left.count - 1)] }
+        return rows.isEmpty ? nil : rows[min(place.at, rows.count - 1)]
     }
 
     /// The newest row, the first listed of equal ones.
@@ -584,11 +669,17 @@ public struct MissionControl: Equatable {
         let chosenThere = hasReminder ? chosen(in: Self.reminders).flatMap { isOnChosenDay($0) ? $0.id : nil } : nil
         let reminder = hadView ? chosenThere : places[Self.reminders]?.id
         let hasNewKeys = now.views[Self.keys] != parts.views[Self.keys]
+        let left = isTable(front) ? places[front]?.id : nil
         parts = now
         openHeavyTabs()
         makeKeys(isNew: hasNewKeys)
         // A reminder on the chosen day set to another takes the day with it.
-        if let reminder, let row = row(reminder, in: Self.reminders) { choose(row.id, in: Self.reminders) }
+        if let reminder, let row = row(reminder, in: Self.reminders) {
+            place(row.id, in: Self.reminders)
+            if let time = row.time { go(to: Core.date(time)) }
+        }
+        if let left, !left.isEmpty, !lists(left, in: front) { awaited = Awaited(view: front, item: left) }
+        if let awaited, lists(awaited.item, in: awaited.view) { choose(awaited.item, in: awaited.view) }
         settle()
     }
 
@@ -599,6 +690,10 @@ public struct MissionControl: Equatable {
         guard isNew || pressedBy != KeyTable.current else { return }
         pressedBy = KeyTable.current
         keyRows = Self.keySections(of: parts.views[Self.keys], pressedBy)
+    }
+
+    private func lists(_ item: Core.ItemId, in view: Core.ViewId) -> Bool {
+        sections(of: view).contains { $0.rows.contains { $0.id == item } }
     }
 
     private var shownViews: [Core.ViewId] { several?.views ?? [front] }
@@ -619,7 +714,11 @@ public struct MissionControl: Equatable {
         // that was chosen, and the item it was left on may have another id
         // since.
         let chosen = chosen(in: front)?.item
-        if let item = wanted.item, item != chosen, places[front]?.id != item { choose(item, in: front) }
+        let item = wanted.item.flatMap { $0 == chosen ? nil : $0 }
+        // One gone since, a session resumed say, leaves its place as it was; one
+        // not loaded yet is chosen as it comes.
+        awaited = item.map { Awaited(view: front, item: $0) }
+        if let item, lists(item, in: front) { choose(item, in: front) }
         leavesMissing()
         settle()
     }
@@ -662,11 +761,11 @@ public struct MissionControl: Equatable {
     }
 
     private mutating func place(_ row: String, in view: Core.ViewId) {
-        let its = self.row(row, in: view)
-        places[view] = Place(id: row, lasting: its?.lasting, beside: its?.beside, at: place(of: row, in: view))
+        places[view] = place(of: row, in: view)
     }
 
     public mutating func choose(_ row: String, in view: Core.ViewId) {
+        awaited = nil
         place(row, in: view)
         if view == Self.reminders, let time = self.row(row, in: view)?.time { go(to: Core.date(time)) }
         settle()
@@ -684,7 +783,7 @@ public struct MissionControl: Equatable {
     /// Chooses a day of Reminders' month, and its first reminder.
     public mutating func choose(day: Date) {
         go(to: day)
-        places[Self.reminders] = nil
+        (places[Self.reminders], awaited) = (nil, nil)
         (focus, isFiltering) = (.list, false)
         settle()
     }
@@ -724,8 +823,32 @@ public struct MissionControl: Equatable {
         settle()
     }
 
+    /// One of Reopen's sections pressed: its first row is chosen.
+    public mutating func press(section title: String) {
+        (focus, isFiltering) = (.list, false)
+        guard column(by: 0)?.title != title else { return }
+        let section = sections(of: front).first { $0.title == title }
+        if let row = section?.rows.first { choose(row.id, in: front) }
+    }
+
+    public mutating func showReopen(only kind: ReopenKind?) {
+        reopenKind = kind
+        (places[Self.reopen], awaited) = (nil, nil)
+        settle()
+    }
+
+    /// On the row chosen as it was, not one left on that is listed again.
+    public mutating func foldMerged() {
+        if let row = chosen(in: Self.reopen) { choose(row.id, in: Self.reopen) }
+        showsMerged = !listsMerged
+    }
+
+    /// Mission control opened again: what Reopen lists is as it first was.
+    public mutating func startOver() { (reopenKind, showsMerged) = (nil, false) }
+
     public mutating func startFilter() {
         guard canFilter(front) else { return }
+        searched = column(by: 0)?.title ?? searched
         filter = filter ?? TypedLine()
         (isFiltering, focus, naming) = (true, .list, nil)
     }
@@ -739,8 +862,14 @@ public struct MissionControl: Equatable {
     public mutating func resizeViews(to width: Double) { widths.resizeViews(to: width) }
     public mutating func resizeList(to width: Double) { widths.resizeList(of: front, to: width) }
 
-    private func place(of row: String, in view: Core.ViewId? = nil) -> Int {
-        sections(of: view ?? front).flatMap(\.rows).firstIndex { $0.id == row } ?? 0
+    private func place(of row: String, in view: Core.ViewId) -> Place {
+        let sections = sections(of: view)
+        let section = sections.first { $0.rows.contains { $0.id == row } }
+        let its = section?.rows.first { $0.id == row }
+        return Place(
+            id: row, lasting: its?.lasting, beside: its?.beside,
+            at: sections.flatMap(\.rows).firstIndex { $0.id == row } ?? 0, section: section?.title,
+            within: section?.rows.firstIndex { $0.id == row } ?? 0)
     }
 
     private mutating func settle() {
@@ -818,7 +947,11 @@ public struct MissionControl: Equatable {
             }
             // What is found is chosen from its top.
             if filter?.text != before {
-                places[front] = nil
+                (places[front], awaited) = (nil, nil)
+                if isTable(front) {
+                    places[front] = Place(id: "", at: 0, section: searched, within: 0)
+                    if let row = chosen(in: front) { choose(row.id, in: front) }
+                }
                 if showsMonth, let found = sections(of: front).first?.rows.first { choose(found.id, in: front) }
             }
         }
@@ -941,11 +1074,12 @@ public struct MissionControl: Equatable {
         if showsMonth { moveDay(.day, 7 * by) } else { stepRow(by) }
     }
 
-    /// Chooses the row this many on, a board's within its column and one of
-    /// Keys within its group unless it `crossesGroups`.
+    /// Chooses the row this many on, a board's within its column, a table's
+    /// within its section and one of Keys within its group unless it
+    /// `crossesGroups`.
     private mutating func stepRow(_ by: Int, crossesGroups: Bool = false) {
         if takesPlace() { return }
-        let staysInSection = isBoard(front) || front == Self.keys && isAlone && !crossesGroups
+        let staysInSection = isBoard(front) || isTable(front) || front == Self.keys && isAlone && !crossesGroups
         let rows = staysInSection ? column(by: 0)?.rows : sections(of: front).flatMap(\.rows)
         if showsMonth, chosen(in: front) == nil {
             // From a day with none, the nearest that way.
@@ -998,7 +1132,8 @@ public struct MissionControl: Equatable {
         case .views: listed.last.map { show(way > 0 ? $0.id : Self.tabs) }
         case .beside: beside.move(by: way > 0 ? beside.last : -beside.top)
         case .categories, .filter, .list, .menu:
-            let rows = sections(of: front).flatMap(\.rows)
+            let all = sections(of: front).flatMap(\.rows)
+            let rows = isTable(front) ? column(by: 0)?.rows ?? [] : all
             if let row = way > 0 ? rows.last : rows.first { choose(row.id, in: front) }
         }
     }
