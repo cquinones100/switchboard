@@ -385,7 +385,7 @@ impl Server {
         let navigating = self.part::<crate::extras::Extras>().nav.contains(&id);
         // A key may have moved the focus since the last draw.
         self.pictures_focus(id);
-        if self.pictures_take_boxs_place(id, &parsed.input) {
+        if self.takes_pictures_key(id, &parsed.input) {
             return Handed::Took { only_itself: false };
         }
         loop {

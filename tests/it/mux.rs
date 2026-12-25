@@ -1935,6 +1935,12 @@ fn m_g_and_the_top_bars_pictures_take_the_side_panel_from_the_tabs_note() {
     client.send(click.as_bytes());
     client.wait_text("h Esc M-g keys back to the tab");
     assert_eq!(widths(&server.list()), [80], "the note closed");
+    // Another gives the keys back, the picture staying up.
+    client.send(click.as_bytes());
+    client.wait_for("the keys back, the picture up", |s| {
+        cell_of(s, "h Esc M-g keys back to the tab").is_none()
+            && cell_of(s, "tab-1 shot.png").is_some()
+    });
     // With every kept file gone, it says so and the note stays.
     note_beside(&server, &mut client);
     std::fs::remove_file(&shot).unwrap();

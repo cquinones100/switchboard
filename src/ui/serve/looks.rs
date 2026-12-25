@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use super::*;
+use crate::mux::header::Button;
 use crate::mux::keys::Action;
 use crate::mux::server::Client;
 
@@ -230,17 +231,36 @@ impl Server {
         self.overlays_changed(client);
     }
 
-    /// M-g pressed in a box about the tab that stands in the side panel,
-    /// which takes every other key: the pictures take its place. Whether it
-    /// was.
-    pub(super) fn pictures_take_boxs_place(&mut self, client: ClientId, input: &Input) -> bool {
-        let Input::Key(key) = input else {
+    /// M-g where the overlay on top would keep it from `choose_picture`:
+    /// pressed in a box about the tab in the side panel, which takes every
+    /// other key, or clicked in the tab's header while the pictures have
+    /// the keys, which they give up at any click past them, so the click
+    /// would have them take the keys again. Whether it was.
+    pub(super) fn takes_pictures_key(&mut self, client: ClientId, input: &Input) -> bool {
+        let Some(c) = self.clients.get(&client) else {
             return false;
         };
-        let is_theirs = self.bindings.root.get(key) == Some(&Action::ChoosePicture)
-            && self.clients.get(&client).is_some_and(|c| {
-                !c.prefix && c.overlays.layers.last().is_some_and(is_in_side_panel)
-            });
+        let Some(top) = c.overlays.layers.last() else {
+            return false;
+        };
+        let is_theirs = match input {
+            Input::Key(key) => {
+                !c.prefix
+                    && is_in_side_panel(top)
+                    && self.bindings.root.get(key) == Some(&Action::ChoosePicture)
+            }
+            Input::Mouse(m) => {
+                m.kind == MouseKind::Press
+                    && m.button == MouseButton::Left
+                    && pictures_of(top).is_some_and(|p| p.chosen_file().is_some())
+                    && c.header_keys.iter().any(|(r, button)| {
+                        *button == Button::Pictures
+                            && m.row == r.y
+                            && (r.x..r.right()).contains(&m.col)
+                    })
+            }
+            _ => false,
+        };
         if is_theirs {
             self.choose_picture(client);
         }
