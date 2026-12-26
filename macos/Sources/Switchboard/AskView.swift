@@ -54,9 +54,9 @@ struct AskView: View {
     private static let most = 3
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Scale.wide) {
             Text(model.question.words.withMacKeys)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: Scale.title, weight: .semibold))
                 .fixedSize(horizontal: false, vertical: true)
             if !model.question.list.isEmpty { list }
             if model.takesWords {
@@ -67,16 +67,16 @@ struct AskView: View {
                     .accessibilityLabel(model.question.words)
             }
             if model.choices.count > Self.most {
-                VStack(alignment: .leading, spacing: 4) { buttons }
+                VStack(alignment: .leading, spacing: Scale.lead) { buttons }
             } else {
-                HStack(spacing: 8) {
+                HStack(spacing: Scale.space) {
                     Spacer()
                     buttons
                 }
             }
         }
-        .font(.system(size: 13))
-        .padding(20)
+        .font(.system(size: Scale.text))
+        .padding(Scale.wide)
         .frame(width: 420)
         .onAppear { isTyping = model.takesWords }
         .onChange(of: model.focus) { _, now in isTyping = model.takesWords && now == 0 }
@@ -85,14 +85,14 @@ struct AskView: View {
 
     private var list: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Scale.lead) {
                 ForEach(Array(model.question.list.enumerated()), id: \.offset) { Text($0.element) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(10)
+            .padding(Scale.pad)
         }
-        .frame(height: min(CGFloat(model.question.list.count) * 20 + 20, 180))
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+        .frame(height: min(CGFloat(model.question.list.count) * Scale.row + 2 * Scale.pad, 180))
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: Scale.round))
     }
 
     @ViewBuilder private var buttons: some View {

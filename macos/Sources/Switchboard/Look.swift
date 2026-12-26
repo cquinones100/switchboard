@@ -41,6 +41,73 @@ struct Look: Equatable {
     func color(_ cell: CellColor) -> Color { Color(theme.rgb(cell, standard: theme.text)) }
 }
 
+/// The sizes every view takes its own from, in points, the ones boards 273 to
+/// 275 state for their look in between.
+enum Scale {
+    // Text.
+    static let text = 12.5
+    static let title = 13.0
+    /// What stands beside the text: a button's words, a fact.
+    static let plain = 12.0
+    /// The smallest words there are.
+    static let small = 11.0
+    /// A chevron or a mark beside words.
+    static let glyph = 9.0
+    /// How tall a line of the text is.
+    static let textLine = 16.0
+
+    // Heights.
+    /// The top of a window: its buttons, its title and what is typed in one.
+    static let top = 36.0
+    static let header = 58.0
+    static let caption = 24.0
+    static let foot = 24.0
+    /// A heading over rows.
+    static let head = 22.0
+    static let row = 22.0
+    /// A row of two lines.
+    static let tab = 38.0
+    /// A tab's card.
+    static let card = 72.0
+    static let field = 24.0
+    /// The smallest thing pressed.
+    static let button = 20.0
+    /// What is only read: a chip, a tab's number, a key.
+    static let pill = 16.0
+    static let pillWidth = 28.0
+    /// The picture of a person or a source, over two lines.
+    static let face = 28.0
+    static let dot = 8.0
+    static let meter = 4.0
+    static let band = 3.0
+
+    // Paddings and gaps.
+    /// Between two lines of one row.
+    static let lead = 3.0
+    /// Within a row.
+    static let space = 6.0
+    static let pad = 8.0
+    /// Between parts, and a page's own margin.
+    static let wide = 10.0
+    /// Between cards, columns and panes.
+    static let gap = Arrangement.gap
+    static let cardPad = 6.0
+    static let headGap = 2.0
+    static let fieldGap = 4.0
+    /// Around buttons that stand in one track, and between them.
+    static let track = 2.0
+    /// What shows between two views side by side.
+    static let hairline = 1.0
+    /// Between two lines of words read at length.
+    static let leading = 3.0
+    /// Around a pane's screen.
+    static let inset = CGSize(width: 10, height: 8)
+
+    // Corners.
+    static let round = 5.0
+    static let corner = 8.0
+}
+
 /// The colors of the workspace's window (boards 242 and 243), the system's
 /// rather than the terminal's.
 extension Look {
@@ -151,7 +218,7 @@ struct TypedText: View {
             Text(parts.before).foregroundStyle(look.text)
             if typed != nil, hasKeys {
                 Text(composed).underline().foregroundStyle(look.text)
-                Rectangle().fill(look.accent).frame(width: 1.5, height: 16)
+                Rectangle().fill(look.accent).frame(width: 1.5, height: Scale.textLine)
                     .background(
                         GeometryReader { place in
                             let at = place.frame(in: .global)

@@ -120,6 +120,15 @@ final class CalendarDayTests: XCTestCase {
         XCTAssertEqual(
             timeline.blocks[1].line, "3:00–4:00 · Meet · 15 minutes left · moved from 2:00 · not answered")
 
+        // Each is drawn tall enough to press, so two short ones in a row don't
+        // share a lane.
+        let short = try XCTUnwrap(
+            try control([("2026-11-06", [event("one", (9, 0), (9, 15)), event("two", (9, 15), (9, 30)), event("three", (9, 30), (10, 0))])])
+                .shownDay)
+        let row = DayTimeline(short.events, on: short.date, isToday: true, now: at(8), clock: clock)
+        XCTAssertEqual(row.blocks.map(\.lane), [0, 1, 0])
+        XCTAssertEqual(row.blocks.map(\.bottom), [555, 570, 600])
+
         // Whatever calendar the Mac is set to.
         var buddhist = Calendar(identifier: .buddhist)
         buddhist.timeZone = TimeZone(identifier: "America/New_York")!

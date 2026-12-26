@@ -215,6 +215,9 @@ public struct DayTimeline {
 
     /// An event is drawn as long as this at least, in minutes.
     private static let shortest = 15
+    /// The minutes one keeps its lane for at least, so that two short ones, each
+    /// drawn tall enough to press, are side by side rather than over each other.
+    public static let roomed = 30
 
     /// The hours drawn: from 8 to 7, and those of any event or now outside.
     public let hours: ClosedRange<Int>
@@ -261,21 +264,22 @@ public struct DayTimeline {
     /// Blocks that overlap share the width, each in the first lane free.
     private static func inLanes(_ sorted: [Block]) -> [Block] {
         var placed = sorted
+        let end = { (its: Block) in max(its.bottom, its.top + roomed) }
         var start = 0
         while start < placed.count {
-            var end = start
-            var bottom = placed[start].bottom
+            var next = start
+            var bottom = end(placed[start])
             var lanes: [Int] = []
-            while end < placed.count, end == start || placed[end].top < bottom {
-                bottom = max(bottom, placed[end].bottom)
-                let lane = lanes.firstIndex { $0 <= placed[end].top } ?? lanes.count
+            while next < placed.count, next == start || placed[next].top < bottom {
+                bottom = max(bottom, end(placed[next]))
+                let lane = lanes.firstIndex { $0 <= placed[next].top } ?? lanes.count
                 if lane == lanes.count { lanes.append(0) }
-                lanes[lane] = placed[end].bottom
-                placed[end].lane = lane
-                end += 1
+                lanes[lane] = end(placed[next])
+                placed[next].lane = lane
+                next += 1
             }
-            for at in start..<end { placed[at].lanes = lanes.count }
-            start = end
+            for at in start..<next { placed[at].lanes = lanes.count }
+            start = next
         }
         return placed
     }

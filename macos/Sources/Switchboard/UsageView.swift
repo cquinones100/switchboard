@@ -19,16 +19,16 @@ struct UsageView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
                             chart.id(Self.top)
-                            limits.padding(.top, 18)
+                            limits.padding(.top, Scale.wide)
                             if let services = board.services {
                                 ServicesView(
                                     services: services, chosen: chosen, isNarrow: room.size.width - width < 480,
                                     press: press, menu: menu
                                 )
-                                .padding(.top, 20)
+                                .padding(.top, Scale.wide)
                             }
                         }
-                        .padding(.horizontal, 20).padding(.vertical, 16)
+                        .padding(.horizontal, Scale.wide).padding(.vertical, Scale.wide)
                         .frame(minHeight: room.size.height, alignment: .topLeading)
                         .background(RightClick { act(.viewMenu(MissionControl.usage)) })
                     }
@@ -37,7 +37,7 @@ struct UsageView: View {
                         scroll.scrollTo(now)
                     }
                 }
-                .frame(width: max(0, room.size.width - width - 5))
+                .frame(width: max(0, room.size.width - width - Scale.hairline - 2 * Scale.track))
                 Edge(width: width, isAtRight: true) { act(.list($0)) }
                 SectionPane(board: board, control: control, chosen: chosen, press: press, menu: menu, act: act)
                     .frame(width: width)
@@ -57,8 +57,8 @@ struct UsageView: View {
         let all = UsageBoard.Section.allCases.filter { section in sections.contains { $0.title == section.rawValue } }
         return VStack(alignment: .leading, spacing: 0) {
             let title = VStack(alignment: .leading, spacing: 0) {
-                Text(board.chart.title).font(.system(size: 15, weight: .semibold))
-                Text(board.chart.about).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(board.chart.title).font(.system(size: Scale.title, weight: .semibold))
+                Text(board.chart.about).font(.system(size: Scale.plain)).foregroundStyle(.secondary)
             }.lineLimit(1)
             let choice = Segments(all: all, chosen: board.section) { $0.rawValue } choose: { section in
                 let first = sections.first { $0.title == section.rawValue }?.rows.first
@@ -67,36 +67,36 @@ struct UsageView: View {
             ViewThatFits(in: .horizontal) {
                 HStack {
                     title
-                    Spacer(minLength: 12)
+                    Spacer(minLength: Scale.wide)
                     choice
                 }
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: Scale.pad) {
                     title
                     choice
                 }
             }
             if board.chart.series.count > 1 {
-                Flow(gap: 6) {
+                Flow {
                     ForEach(board.chart.series) { series in
-                        HStack(spacing: 6) {
+                        HStack(spacing: Scale.space) {
                             Swatch(color: series.color)
                             Text(series.name).lineLimit(1).truncationMode(.tail).frame(maxWidth: 160, alignment: .leading)
                                 .fixedSize(horizontal: true, vertical: false)
                         }
-                        .padding(.trailing, 10)
+                        .padding(.trailing, Scale.pad)
                     }
                 }
-                .font(.system(size: 11.5)).padding(.top, 12)
+                .font(.system(size: Scale.small)).padding(.top, Scale.pad)
             }
             // A bar only chooses: a press on a row already chosen opens its menu.
             UseChart(chart: board.chart, chosen: chosen, press: press)
-                .frame(height: 230).padding(.top, 10)
+                .frame(height: 230).padding(.top, Scale.pad)
         }
     }
 
     @ViewBuilder private var limits: some View {
         if !board.limits.isEmpty {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12)], spacing: 12) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: Scale.wide)], spacing: Scale.wide) {
                 ForEach(board.limits) { LimitCard(limit: $0) }
             }
         }
@@ -126,7 +126,7 @@ private struct Swatch: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 2).fill(Palette.color(color, scheme)).frame(width: 9, height: 9)
+        RoundedRectangle(cornerRadius: 2).fill(Palette.color(color, scheme)).frame(width: Scale.dot, height: Scale.dot)
     }
 }
 
@@ -142,18 +142,18 @@ struct Segments<Choice: Hashable>: View {
             ForEach(all, id: \.self) { choice in
                 let isChosen = choice == chosen
                 Button { choose(choice) } label: {
-                    Text(words(choice)).font(.system(size: 12, weight: .medium))
+                    Text(words(choice)).font(.system(size: Scale.plain, weight: .medium))
                         .foregroundStyle(isChosen ? .primary : .secondary)
-                        .padding(.horizontal, 12).frame(height: 22)
+                        .padding(.horizontal, Scale.pad).frame(height: Scale.button)
                         .background(
                             isChosen ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.clear),
-                            in: RoundedRectangle(cornerRadius: 6))
+                            in: RoundedRectangle(cornerRadius: Scale.round))
                 }
                 .buttonStyle(Bare()).focusable(false).lit().pointed(isChosen ? .arrow : .pointingHand)
                 .accessibilityAddTraits(isChosen ? .isSelected : [])
             }
         }
-        .padding(2).background(.quaternary, in: RoundedRectangle(cornerRadius: 8)).fixedSize()
+        .padding(Scale.track).background(.quaternary, in: RoundedRectangle(cornerRadius: Scale.round)).fixedSize()
     }
 }
 
@@ -203,14 +203,14 @@ private struct UseChart: View {
         .chartXAxis {
             AxisMarks(values: chart.ticks.map(\.at)) { value in
                 let words = chart.ticks.indices.contains(value.index) ? chart.ticks[value.index].words : ""
-                AxisValueLabel(anchor: isDaily ? .top : .topLeading) { Text(words).font(.system(size: 10.5)) }
+                AxisValueLabel(anchor: isDaily ? .top : .topLeading) { Text(words).font(.system(size: Scale.small)) }
             }
         }
         .chartYAxis {
             AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
                 AxisGridLine(stroke: StrokeStyle(lineWidth: 1)).foregroundStyle(Color(nsColor: .separatorColor))
                 AxisValueLabel {
-                    if let amount = value.as(Double.self) { Text(chart.words(amount)).font(.system(size: 10.5)) }
+                    if let amount = value.as(Double.self) { Text(chart.words(amount)).font(.system(size: Scale.small)) }
                 }
             }
         }
@@ -226,13 +226,13 @@ private struct UseChart: View {
                         }
                         .pointed(when: row(of: pointed) != nil)
                     if let bar = chart.bars.first(where: { $0.id == pointed }), let x = proxy.position(forX: bar.end) {
-                        let isRight = x < frame.width / 2
+                        let isRight = x < frame.width / 2, space = CGFloat(Scale.space)
                         BarBox(bar: bar, chart: chart)
                             .frame(width: frame.width / 2, alignment: isRight ? .topLeading : .topTrailing)
                             .offset(
                                 x: isRight
-                                    ? frame.minX + x + 6
-                                    : frame.minX + (proxy.position(forX: bar.start) ?? x) - 6 - frame.width / 2)
+                                    ? frame.minX + x + space
+                                    : frame.minX + (proxy.position(forX: bar.start) ?? x) - space - frame.width / 2)
                             .allowsHitTesting(false)
                     }
                 }
@@ -258,25 +258,25 @@ private struct BarBox: View {
     let chart: UsageBoard.Chart
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Scale.lead) {
             line(Text(bar.words).fontWeight(.semibold), bar.total)
             ForEach(bar.parts.reversed(), id: \.series.id) { part in
                 line(
-                    HStack(spacing: 6) {
+                    HStack(spacing: Scale.space) {
                         Swatch(color: part.series.color)
                         Text(part.series.name).foregroundStyle(.secondary)
                     }, part.to - part.from)
             }
         }
-        .font(.system(size: 11.5)).padding(10).frame(maxWidth: 230)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.separator) }
+        .font(.system(size: Scale.small)).padding(Scale.pad).frame(maxWidth: 230)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Scale.round))
+        .overlay { RoundedRectangle(cornerRadius: Scale.round).strokeBorder(.separator) }
     }
 
     private func line(_ name: some View, _ amount: Double) -> some View {
         HStack {
             name.lineLimit(1)
-            Spacer(minLength: 12)
+            Spacer(minLength: Scale.wide)
             Text(chart.words(amount)).monospacedDigit().fixedSize()
         }
     }
@@ -288,10 +288,10 @@ private struct LimitCard: View {
     let limit: UsageBoard.Limit
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: Scale.space) {
             HStack {
                 Text(limit.name).lineLimit(1)
-                Spacer(minLength: 8)
+                Spacer(minLength: Scale.space)
                 Text("\(Int(limit.used.rounded()))%").monospacedDigit()
             }
             .fontWeight(.semibold)
@@ -301,10 +301,10 @@ private struct LimitCard: View {
                     Capsule().fill(color).frame(width: room.size.width * min(max(limit.used / 100, 0), 1))
                 }
             }
-            .frame(height: 6)
-            Text(limit.line).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).help(limit.line)
+            .frame(height: Scale.meter)
+            Text(limit.line).font(.system(size: Scale.small)).foregroundStyle(.secondary).lineLimit(1).help(limit.line)
         }
-        .padding(.horizontal, 14).padding(.vertical, 11).modifier(Boxed())
+        .padding(.horizontal, Scale.wide).padding(.vertical, Scale.pad).modifier(Boxed())
         .accessibilityElement(children: .combine)
     }
 
@@ -328,19 +328,19 @@ private struct ServicesView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HeadLine(title: "Requests", right: services.about).padding(.bottom, 6)
+            HeadLine(title: "Requests", right: services.about).padding(.bottom, Scale.space)
             line(Text("Service"), Text("How"), Text(services.columns[0]), Text(services.columns[1]))
-                .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary).frame(height: 26)
+                .font(.system(size: Scale.small, weight: .medium)).foregroundStyle(.secondary).frame(height: Scale.row)
             Divider()
             ForEach(Array(services.rows.enumerated()), id: \.element.id) { at, row in
                 let isChosen = row.id == chosen
                 line(
                     Text(row.name), Text(row.how).foregroundStyle(.secondary).help(row.how), steps(row.steps),
                     Text(row.count))
-                .font(.system(size: 12.5)).monospacedDigit().frame(height: 30)
+                .font(.system(size: Scale.text)).monospacedDigit().frame(height: Scale.row)
                 .background(
                     isChosen ? AnyShapeStyle(.quaternary) : at % 2 == 1 ? AnyShapeStyle(.quinary) : AnyShapeStyle(.clear),
-                    in: RoundedRectangle(cornerRadius: 7))
+                    in: RoundedRectangle(cornerRadius: Scale.round))
                 .modifier(
                     ItemMouse(id: row.id, isChosen: isChosen, press: { press(row.id) }, menu: { menu(row.id) }))
             }
@@ -355,19 +355,19 @@ private struct ServicesView: View {
                 steps.frame(width: isNarrow ? 80 : 130, alignment: .leading)
                 count.frame(width: 50, alignment: .trailing)
             }
-            .lineLimit(1).padding(.horizontal, 10)
+            .lineLimit(1).padding(.horizontal, Scale.pad)
         }
     }
 
     private func steps(_ shares: [Double]) -> some View {
-        let gap = shares.count > 12 ? 1.0 : 4.0
+        let gap = shares.count > 12 ? Scale.hairline : Scale.lead
         return HStack(alignment: .bottom, spacing: gap) {
             ForEach(Array(shares.enumerated()), id: \.offset) { _, share in
                 RoundedRectangle(cornerRadius: gap / 2).fill(Palette.color(0, scheme))
-                    .frame(maxWidth: 16).frame(height: share > 0 ? max(2, share * 19) : 0)
+                    .frame(maxWidth: Scale.pill).frame(height: share > 0 ? max(2, share * Scale.pill) : 0)
             }
         }
-        .frame(height: 19, alignment: .bottom).accessibilityHidden(true)
+        .frame(height: Scale.pill, alignment: .bottom).accessibilityHidden(true)
     }
 }
 
@@ -383,28 +383,27 @@ private struct SectionPane: View {
     let act: (MissionControlView.Act) -> Void
 
     @Environment(\.look) private var look
-    private static let row = 30.0
 
     var body: some View {
         GeometryReader { room in
             VStack(alignment: .leading, spacing: 0) {
-                Text(board.section.rawValue).font(.system(size: 15, weight: .semibold)).padding(.horizontal, 10)
+                Text(board.section.rawValue).font(.system(size: Scale.title, weight: .semibold)).padding(.horizontal, Scale.pad)
                 let columns = board.table.columns
                 line(Text(columns[0]), Text("\(columns[1]) \(Image(systemName: "chevron.down"))"), Text("Share"))
-                    .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-                    .frame(height: 26).padding(.top, 8)
+                    .font(.system(size: Scale.small, weight: .medium)).foregroundStyle(.secondary)
+                    .frame(height: Scale.row).padding(.top, Scale.space)
                 Divider()
                 table(atMost: room.size.height * 0.55)
                 Divider()
                 line(Text("Total"), Text(board.table.total), Text(""))
-                    .font(.system(size: 12.5, weight: .semibold)).monospacedDigit().frame(height: Self.row)
+                    .font(.system(size: Scale.text, weight: .semibold)).monospacedDigit().frame(height: Scale.row)
                 if let detail = board.detail {
-                    details(detail, room.size.width - 24).id(chosen)
+                    details(detail, room.size.width - 2 * Scale.pad).id(chosen)
                 }
             }
-            .padding(.horizontal, 12).padding(.top, 16)
+            .padding(.horizontal, Scale.pad).padding(.top, Scale.wide)
             .frame(width: room.size.width, height: room.size.height, alignment: .topLeading)
-            .onChange(of: max(1, Int(room.size.height * 0.55 / Self.row)), initial: true) { _, now in act(.rows(now)) }
+            .onChange(of: max(1, Int(room.size.height * 0.55 / Scale.row)), initial: true) { _, now in act(.rows(now)) }
         }
     }
 
@@ -413,7 +412,7 @@ private struct SectionPane: View {
             top: control.beside.top, last: control.beside.last, moved: { act(.scroll($0)) },
             fits: { act(.fits(last: $0, rows: $1)) }
         ) {
-            DetailView(detail: detail).padding(.horizontal, 10).frame(width: width, alignment: .topLeading)
+            DetailView(detail: detail).padding(.horizontal, Scale.pad).frame(width: width, alignment: .topLeading)
                 // A hosting view of its own, which takes none of it.
                 .environment(\.look, look)
         }
@@ -424,7 +423,7 @@ private struct SectionPane: View {
     @ViewBuilder private func table(atMost height: Double) -> some View {
         if board.table.rows.isEmpty {
             Text(control.filter == nil ? board.chart.empty : "Nothing matches")
-                .foregroundStyle(.secondary).padding(10)
+                .foregroundStyle(.secondary).padding(Scale.pad)
         } else {
             ScrollViewReader { scroll in
                 ScrollView {
@@ -434,7 +433,7 @@ private struct SectionPane: View {
                         }
                     }
                 }
-                .frame(height: min(Double(board.table.rows.count) * Self.row, height))
+                .frame(height: min(Double(board.table.rows.count) * Scale.row, height))
                 .onChange(of: chosen, initial: true) { _, now in if let now { scroll.scrollTo(now) } }
             }
         }
@@ -443,17 +442,17 @@ private struct SectionPane: View {
     private func entry(_ row: UsageBoard.Row, isStriped: Bool) -> some View {
         let isChosen = row.id == chosen
         return line(
-            HStack(spacing: 8) {
+            HStack(spacing: Scale.space) {
                 Swatch(color: row.color)
                 Text(row.name).help(row.name)
             },
             Text(row.amount), Text(row.share).foregroundStyle(.secondary)
         )
-        .font(.system(size: 12.5)).monospacedDigit().frame(height: Self.row)
+        .font(.system(size: Scale.text)).monospacedDigit().frame(height: Scale.row)
         .background(
             isChosen ? AnyShapeStyle(.quaternary) : isStriped ? AnyShapeStyle(.quinary) : AnyShapeStyle(.clear),
-            in: RoundedRectangle(cornerRadius: 7))
-        .modifier(Ring(isOn: isChosen, radius: 7))
+            in: RoundedRectangle(cornerRadius: Scale.round))
+        .modifier(Ring(isOn: isChosen, radius: Scale.round))
         .modifier(ItemMouse(id: row.id, isChosen: isChosen, press: { press(row.id) }, menu: { menu(row.id) }))
     }
 
@@ -463,7 +462,7 @@ private struct SectionPane: View {
             amount.frame(width: 80, alignment: .trailing)
             share.frame(width: 52, alignment: .trailing)
         }
-        .lineLimit(1).padding(.horizontal, 10)
+        .lineLimit(1).padding(.horizontal, Scale.pad)
     }
 }
 
@@ -473,27 +472,27 @@ private struct DetailView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             let key = detail.number.map { $0 < 10 ? "M-\($0)".withMacKeys : "\($0)" }
-            HeadLine(title: detail.name, right: key ?? "").padding(.top, 16).padding(.bottom, 6)
+            HeadLine(title: detail.name, right: key ?? "").padding(.top, Scale.wide).padding(.bottom, Scale.space)
             ForEach(detail.facts, id: \.name) { fact in
-                HStack(spacing: 7) {
+                HStack(spacing: Scale.space) {
                     Text(fact.name).foregroundStyle(.secondary).frame(width: 66, alignment: .leading)
                     Text(fact.words).help(fact.words)
                     Spacer(minLength: 0)
                 }
-                .frame(height: 24)
+                .frame(height: Scale.row)
             }
             if !detail.list.isEmpty {
-                HeadLine(title: detail.listTitle, right: "\(detail.list.count)").padding(.top, 16).padding(.bottom, 6)
+                HeadLine(title: detail.listTitle, right: "\(detail.list.count)").padding(.top, Scale.wide).padding(.bottom, Scale.space)
                 ForEach(Array(detail.list.enumerated()), id: \.offset) { _, one in
-                    HStack(spacing: 7) {
+                    HStack(spacing: Scale.space) {
                         Text(one.name).help(one.name)
-                        Spacer(minLength: 8)
+                        Spacer(minLength: Scale.space)
                         Text(one.words).foregroundStyle(.secondary).fixedSize()
                     }
-                    .frame(height: 24)
+                    .frame(height: Scale.row)
                 }
             }
         }
-        .font(.system(size: 13)).lineLimit(1).monospacedDigit().padding(.bottom, 16)
+        .font(.system(size: Scale.text)).lineLimit(1).monospacedDigit().padding(.bottom, Scale.wide)
     }
 }

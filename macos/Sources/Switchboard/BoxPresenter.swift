@@ -231,7 +231,7 @@ final class BoxPresenter {
     private func center(_ view: NSView, _ size: NSSize) {
         let room = container.bounds
         let size = NSSize(
-            width: min(size.width, room.width - 24), height: min(size.height, room.height - 24))
+            width: min(size.width, room.width - 2 * Scale.wide), height: min(size.height, room.height - 2 * Scale.wide))
         view.frame = NSRect(
             x: ((room.width - size.width) / 2).rounded(), y: ((room.height - size.height) / 2).rounded(),
             width: size.width, height: size.height)
@@ -277,7 +277,7 @@ private final class Card: NSView {
     init(_ content: NSView) {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 12
+        layer?.cornerRadius = Scale.corner
         layer?.borderWidth = 1
         layer?.borderColor = NSColor.separatorColor.cgColor
         layer?.masksToBounds = true

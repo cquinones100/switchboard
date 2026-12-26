@@ -5,9 +5,7 @@ import SwitchboardKit
 /// A pane on the app's screen (board 242): its caption, its screen or its
 /// page under that, ringed in the accent while it has the keys.
 final class PaneView: NSView {
-    static let caption = 30.0
     private static let ring = 2.5
-    private static let margin = NSSize(width: 14, height: 12)
 
     let pane: Core.PaneId
     let grid: PaneGridView
@@ -20,7 +18,7 @@ final class PaneView: NSView {
         grid = PaneGridView(pane: pane, host: host)
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 10
+        layer?.cornerRadius = Scale.corner
         layer?.masksToBounds = true
         bar.sizingOptions = []
         bar.safeAreaRegions = []
@@ -52,12 +50,12 @@ final class PaneView: NSView {
     override func layout() {
         super.layout()
         edge.frame = bounds
-        bar.frame = NSRect(x: 0, y: 0, width: bounds.width, height: Self.caption)
+        bar.frame = NSRect(x: 0, y: 0, width: bounds.width, height: Scale.caption)
         let under = NSRect(
-            x: 0, y: Self.caption, width: bounds.width, height: max(0, bounds.height - Self.caption))
+            x: 0, y: Scale.caption, width: bounds.width, height: max(0, bounds.height - Scale.caption))
         page?.frame = under.insetBy(dx: Self.ring, dy: 0)
         grid.frame = under.insetBy(
-            dx: min(Self.margin.width, under.width / 2), dy: min(Self.margin.height, under.height / 2))
+            dx: min(Scale.inset.width, under.width / 2), dy: min(Scale.inset.height, under.height / 2))
     }
 
     /// Its ring or its line, over all in it but taking none of its mouse.
@@ -71,7 +69,7 @@ final class PaneView: NSView {
             let width = isRing ? PaneView.ring : 1
             let line = NSBezierPath(
                 roundedRect: bounds.insetBy(dx: width / 2, dy: width / 2),
-                xRadius: 10 - width / 2, yRadius: 10 - width / 2)
+                xRadius: Scale.corner - width / 2, yRadius: Scale.corner - width / 2)
             line.lineWidth = width
             color.setStroke()
             line.stroke()
@@ -86,12 +84,22 @@ struct KeyChip: View {
 
     var body: some View {
         if !key.isEmpty {
-            Text(key).font(.system(size: 11, weight: .semibold))
+            Text(key).font(.system(size: Scale.small, weight: .semibold))
                 .foregroundStyle(look.theme.isLight ? .white : .black)
-                .padding(.horizontal, 6).frame(height: 18)
-                .background(look.theme.isLight ? Color(white: 0.2) : Color(white: 0.92), in: RoundedRectangle(cornerRadius: 5))
+                .padding(.horizontal, Scale.space).frame(height: Scale.pill)
+                .background(look.theme.isLight ? Color(white: 0.2) : Color(white: 0.92), in: RoundedRectangle(cornerRadius: Scale.round))
                 .fixedSize().allowsHitTesting(false).accessibilityHidden(true)
         }
+    }
+}
+
+/// The keys of buttons too close together for each to have its own under it, in
+/// the buttons' order.
+struct KeyChips: View {
+    let keys: [String]
+
+    var body: some View {
+        HStack(spacing: Scale.lead) { ForEach(Array(keys.enumerated()), id: \.offset) { KeyChip(key: $1) } }.fixedSize()
     }
 }
 
@@ -111,7 +119,7 @@ struct PaneCaption: View {
     let menu: (NSView) -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Scale.space) {
             Text(name).foregroundStyle(look.text)
             Text(detail).foregroundStyle(look.quiet).truncationMode(.head)
             Spacer(minLength: 0)
@@ -122,18 +130,18 @@ struct PaneCaption: View {
                     .overlay { KeyChip(key: zoomKey) }
             }
             if isBeside { icon("minus", "Take off the screen, left running", takeOff) }
-            MenuButton(says: "What to do with this pane", open: menu).frame(width: 18, height: 18)
+            MenuButton(says: "What to do with this pane", open: menu).frame(width: Scale.button, height: Scale.button)
         }
-        .font(.system(size: 11, weight: .medium)).lineLimit(1)
-        .padding(.horizontal, 14).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .font(.system(size: Scale.small, weight: .medium)).lineLimit(1)
+        .padding(.horizontal, Scale.pad).frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle()).onTapGesture(perform: press)
         .overlay(alignment: .bottom) { Rectangle().fill(look.edge).frame(height: 1) }
     }
 
     private func icon(_ name: String, _ says: String, _ press: @escaping () -> Void) -> some View {
         Button(action: press) {
-            Image(systemName: name).font(.system(size: 10)).foregroundStyle(look.quiet)
-                .frame(width: 18, height: 18)
+            Image(systemName: name).font(.system(size: Scale.small)).foregroundStyle(look.quiet)
+                .frame(width: Scale.button, height: Scale.button)
         }
         .buttonStyle(Bare()).focusable(false).lit().help(says).accessibilityLabel(says)
     }

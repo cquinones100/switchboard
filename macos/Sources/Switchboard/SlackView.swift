@@ -46,9 +46,9 @@ private struct NewChip: View {
     var isTold = false
 
     var body: some View {
-        Text(words).font(.system(size: 11, weight: .semibold)).monospacedDigit()
+        Text(words).font(.system(size: Scale.small, weight: .semibold)).monospacedDigit()
             .foregroundStyle(isLit ? AnyShapeStyle(.white) : isTold ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
-            .padding(.horizontal, 6).frame(minWidth: 18, minHeight: 17)
+            .padding(.horizontal, Scale.space).frame(minWidth: Scale.pill, minHeight: Scale.pill)
             .background(
                 isLit ? AnyShapeStyle(Color.accentColor) : isTold
                     ? AnyShapeStyle(Color.accentColor.opacity(0.18)) : AnyShapeStyle(.quaternary), in: Capsule())
@@ -80,14 +80,14 @@ private struct SlackSections: View {
         GeometryReader { room in
             ScrollViewReader { scroll in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 1) {
+                    VStack(alignment: .leading, spacing: Scale.lead) {
                         ForEach(all.filter { ![.channel, .direct].contains($0.of.kind) }) { row($0) }
                         heading("Channels", all.filter { $0.of.kind == .channel })
                         heading("Direct Messages", all.filter { $0.of.kind == .direct })
-                        Text("Older messages stay in Slack.").font(.system(size: 11)).foregroundStyle(.secondary)
-                            .padding(.horizontal, 10).padding(.top, 12)
+                        Text("Older messages stay in Slack.").font(.system(size: Scale.small)).foregroundStyle(.secondary)
+                            .padding(.horizontal, Scale.pad).padding(.top, Scale.pad)
                     }
-                    .padding(.horizontal, 8).padding(.vertical, 10)
+                    .padding(.horizontal, Scale.pad).padding(.vertical, Scale.pad)
                     .frame(width: room.size.width, alignment: .topLeading)
                     .frame(minHeight: room.size.height, alignment: .topLeading)
                     .background(RightClick { act(.viewMenu(MissionControl.slack)) })
@@ -99,32 +99,32 @@ private struct SlackSections: View {
 
     @ViewBuilder private func heading(_ title: String, _ sections: [Named]) -> some View {
         if !sections.isEmpty {
-            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                .padding(.horizontal, 10).frame(height: 26).padding(.top, 8)
+            Text(title).font(.system(size: Scale.small, weight: .semibold)).foregroundStyle(.secondary)
+                .padding(.horizontal, Scale.pad).frame(height: Scale.row).padding(.top, Scale.space)
             ForEach(sections) { row($0) }
         }
     }
 
     private func row(_ section: Named) -> some View {
         let isChosen = section.id == chosen
-        return HStack(spacing: 8) {
+        return HStack(spacing: Scale.space) {
             switch section.of.kind {
             case .mentions: Text("@").foregroundStyle(.secondary)
-            case .threads: Image(systemName: "line.3.horizontal").font(.system(size: 11)).foregroundStyle(.secondary)
-            case .reminders: Image(systemName: "clock").font(.system(size: 11)).foregroundStyle(.secondary)
+            case .threads: Image(systemName: "line.3.horizontal").font(.system(size: Scale.small)).foregroundStyle(.secondary)
+            case .reminders: Image(systemName: "clock").font(.system(size: Scale.small)).foregroundStyle(.secondary)
             case .direct:
-                Face(name: section.of.title, size: 16, photo: section.of.person?.photo.flatMap { pictures[$0] })
+                Face(name: section.of.title, size: Scale.pill, photo: section.of.person?.photo.flatMap { pictures[$0] })
             case .channel: EmptyView()
             }
             Text(section.of.name).fontWeight(section.new > 0 ? .bold : .regular).lineLimit(1)
-            Spacer(minLength: 6)
+            Spacer(minLength: Scale.space)
             if section.new > 0 {
                 NewChip(words: "\(section.new)", isLit: isChosen).accessibilityLabel("\(section.new) new")
             }
         }
-        .padding(.horizontal, 10).frame(height: 27)
-        .background(isChosen ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 7))
-        .modifier(Ring(isOn: isChosen && hasKeys, radius: 7))
+        .padding(.horizontal, Scale.pad).frame(height: Scale.row)
+        .background(isChosen ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: Scale.round))
+        .modifier(Ring(isOn: isChosen && hasKeys, radius: Scale.round))
         .modifier(
             ItemMouse(
                 id: section.id, isChosen: isChosen, press: { act(.slackSection(section.id)) },
@@ -139,26 +139,26 @@ private struct SlackRows: View {
     let pictures: [Core.PictureId: CGImage]
     let act: (MissionControlView.Act) -> Void
 
-    private static let row = 74.0
+    private static let row = Scale.card
 
     var body: some View {
         let chosen = listing.chosen
         let section = listing.sections.first { $0.rows.contains { $0.id == chosen?.id } }
         VStack(alignment: .leading, spacing: 0) {
             if let says = control.says(MissionControl.slack) {
-                Text(says.withMacKeys).font(.system(size: 12)).foregroundStyle(.secondary).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 20).padding(.top, 12)
+                Text(says.withMacKeys).font(.system(size: Scale.plain)).foregroundStyle(.secondary).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, Scale.wide).padding(.top, Scale.pad)
             }
             if let section {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(section.title).font(.system(size: 15, weight: .bold)).lineLimit(1)
-                    Spacer(minLength: 8)
-                    Text("Oldest first").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(section.title).font(.system(size: Scale.title, weight: .bold)).lineLimit(1)
+                    Spacer(minLength: Scale.space)
+                    Text("Oldest first").font(.system(size: Scale.small)).foregroundStyle(.secondary)
                 }
-                .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 8)
+                .padding(.horizontal, Scale.wide).padding(.top, Scale.pad).padding(.bottom, Scale.space)
                 list(section, chosen: chosen?.id)
             } else {
-                Text("Nothing matches").foregroundStyle(.secondary).padding(20)
+                Text("Nothing matches").foregroundStyle(.secondary).padding(Scale.wide)
                 Spacer(minLength: 0)
             }
         }
@@ -169,7 +169,7 @@ private struct SlackRows: View {
         GeometryReader { room in
             ScrollViewReader { scroll in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: Scale.lead) {
                         ForEach(section.rows) { row in
                             if let slack = row.slack {
                                 let isChosen = row.id == chosen
@@ -185,7 +185,7 @@ private struct SlackRows: View {
                             }
                         }
                     }
-                    .padding(.horizontal, 10).padding(.bottom, 10)
+                    .padding(.horizontal, Scale.pad).padding(.bottom, Scale.pad)
                     .frame(width: room.size.width, alignment: .topLeading)
                     .frame(minHeight: room.size.height, alignment: .topLeading)
                     .background(RightClick { act(.viewMenu(MissionControl.slack)) })
@@ -207,43 +207,43 @@ private struct SlackThreadRow: View {
     private static let mostFaces = 5
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Face(name: slack.by.name, size: 32, photo: slack.by.photo.flatMap { pictures[$0] })
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .top, spacing: Scale.pad) {
+            Face(name: slack.by.name, size: Scale.face, photo: slack.by.photo.flatMap { pictures[$0] })
+            VStack(alignment: .leading, spacing: Scale.lead) {
+                HStack(alignment: .firstTextBaseline, spacing: Scale.space) {
                     Text(slack.by.name).fontWeight(.semibold).lineLimit(1)
-                    Text(slack.facts().joined(separator: " · ")).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(slack.facts().joined(separator: " · ")).font(.system(size: Scale.small)).foregroundStyle(.secondary)
                         .lineLimit(1)
-                    Spacer(minLength: 6)
-                    Text(row.time.map { Core.age($0) } ?? "").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Spacer(minLength: Scale.space)
+                    Text(row.time.map { Core.age($0) } ?? "").font(.system(size: Scale.small)).foregroundStyle(.secondary)
                         .monospacedDigit().fixedSize()
                 }
                 Text(SlackWords.marked(slack.text)).lineLimit(2).multilineTextAlignment(.leading)
-                if slack.replies > 0 || slack.new > 0 { replies.padding(.top, 4) }
+                if slack.replies > 0 || slack.new > 0 { replies.padding(.top, Scale.lead) }
             }
         }
-        .padding(.horizontal, 10).padding(.vertical, 9)
+        .padding(.horizontal, Scale.pad).padding(.vertical, Scale.space)
         .frame(maxWidth: .infinity, alignment: .leading)
         .opacity(slack.mine ? 0.6 : 1)
-        .background(isChosen ? AnyShapeStyle(.quinary) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 8))
+        .background(isChosen ? AnyShapeStyle(.quinary) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: Scale.round))
         .overlay {
-            RoundedRectangle(cornerRadius: 8)
+            RoundedRectangle(cornerRadius: Scale.round)
                 .strokeBorder(Color.accentColor.opacity(hasKeys ? 1 : isChosen ? 0.45 : 0), lineWidth: hasKeys ? 2.5 : 1.5)
         }
     }
 
     private var replies: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Scale.lead) {
             if slack.replies > 0 {
                 ForEach(Array(slack.people.prefix(Self.mostFaces).enumerated()), id: \.offset) { _, person in
-                    Face(name: person.name, size: 16, photo: person.photo.flatMap { pictures[$0] })
+                    Face(name: person.name, size: Scale.pill, photo: person.photo.flatMap { pictures[$0] })
                 }
-                Text(slack.repliesLine).font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.accentColor)
-                    .padding(.leading, 3)
+                Text(slack.repliesLine).font(.system(size: Scale.small, weight: .semibold)).foregroundStyle(Color.accentColor)
+                    .padding(.leading, Scale.lead)
             }
             if slack.new > 0 { NewChip(words: "\(slack.new) new", isLit: false, isTold: true) }
             if slack.answered, slack.replies > 0 {
-                Text("↩ replied").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text("↩ replied").font(.system(size: Scale.small)).foregroundStyle(.secondary)
             }
         }
     }
@@ -292,11 +292,11 @@ private struct SlackThreadPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(title).font(.system(size: 15, weight: .bold))
-                Text(thread?.line ?? "").font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+            HStack(alignment: .firstTextBaseline, spacing: Scale.space) {
+                Text(title).font(.system(size: Scale.title, weight: .bold))
+                Text(thread?.line ?? "").font(.system(size: Scale.plain)).foregroundStyle(.secondary).lineLimit(1)
             }
-            .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 10)
+            .padding(.horizontal, Scale.wide).padding(.top, Scale.pad).padding(.bottom, Scale.pad)
             Divider()
             messages.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             if let offer = control.slackReply { box(offer) }
@@ -321,42 +321,42 @@ private struct SlackThreadPane: View {
                     SlackMessages(
                         thread: thread, markFailed: row.slack?.markFailed, tabs: control.parts.tabs, pictures: pictures
                     ) { act(.play(file: $0)) }
-                        .padding(.horizontal, 18).padding(.vertical, 14)
+                        .padding(.horizontal, Scale.wide).padding(.vertical, Scale.wide)
                         .frame(width: room.size.width, alignment: .topLeading)
                 }
             }
         } else if case .refused(let why) = reply {
-            Text(why).foregroundStyle(.secondary).textSelection(.enabled).padding(18)
+            Text(why).foregroundStyle(.secondary).textSelection(.enabled).padding(Scale.wide)
         } else {
-            Text("Loading…").foregroundStyle(.secondary).padding(18)
+            Text("Loading…").foregroundStyle(.secondary).padding(Scale.wide)
         }
     }
 
     /// Opens the box the reply is written in, over the thread.
     private func box(_ offer: Core.Offer) -> some View {
         Button { act(.slackReply) } label: {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: Scale.space) {
                 Text(offer.words).foregroundStyle(.tertiary)
                 HStack {
                     Text("As you, in \(row.slack?.section.kind == .direct ? row.slack?.section.name ?? "" : place)")
                         .foregroundStyle(.secondary).lineLimit(1)
-                    Spacer(minLength: 8)
-                    HStack(spacing: 6) {
+                    Spacer(minLength: Scale.space)
+                    HStack(spacing: Scale.space) {
                         Text("Write…").fontWeight(.medium)
                         Text(control.focus == .reply ? "↩" : "⇥").opacity(0.7)
                     }
-                    .foregroundStyle(.white).padding(.horizontal, 12).frame(height: 24)
-                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 6))
+                    .foregroundStyle(.white).padding(.horizontal, Scale.pad).frame(height: Scale.row)
+                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: Scale.round))
                 }
-                .font(.system(size: 12))
+                .font(.system(size: Scale.plain))
             }
-            .padding(.horizontal, 12).padding(.vertical, 9)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
-            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.separator) }
-            .modifier(Ring(isOn: control.focus == .reply, radius: 10))
+            .padding(.horizontal, Scale.pad).padding(.vertical, Scale.space)
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: Scale.corner))
+            .overlay { RoundedRectangle(cornerRadius: Scale.corner).strokeBorder(.separator) }
+            .modifier(Ring(isOn: control.focus == .reply, radius: Scale.corner))
         }
         .buttonStyle(Bare()).focusable(false).lit()
-        .padding(.horizontal, 18).padding(.bottom, 16).padding(.top, 8)
+        .padding(.horizontal, Scale.wide).padding(.bottom, Scale.wide).padding(.top, Scale.space)
     }
 
     private var place: String { thread?.line.components(separatedBy: " · ").first ?? row.slack?.section.name ?? "" }
@@ -375,7 +375,7 @@ struct SlackMessages: View {
     var body: some View {
         // How long ago each was goes on by itself, in a hosting view of its own.
         TimelineView(.everyMinute) { _ in
-            VStack(alignment: .leading, spacing: 13) {
+            VStack(alignment: .leading, spacing: Scale.wide) {
                 let firstNew = thread.firstNew
                 ForEach(Array(thread.messages.enumerated()), id: \.offset) { at, message in
                     if at == firstNew { divider }
@@ -388,7 +388,7 @@ struct SlackMessages: View {
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .font(.system(size: 13))
+        .font(.system(size: Scale.text))
     }
 
     private func wrong(_ words: String) -> some View {
@@ -397,23 +397,23 @@ struct SlackMessages: View {
     }
 
     private var divider: some View {
-        HStack(spacing: 8) {
-            Text("New").font(.system(size: 11, weight: .semibold))
+        HStack(spacing: Scale.space) {
+            Text("New").font(.system(size: Scale.small, weight: .semibold))
             Rectangle().frame(height: 1).opacity(0.5)
         }
         .foregroundStyle(Core.ItemState.failed.color)
     }
 
     private func show(_ message: Core.SlackMessage) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Face(name: message.by.name, size: 32, photo: message.by.photo.flatMap { pictures[$0] })
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .top, spacing: Scale.pad) {
+            Face(name: message.by.name, size: Scale.face, photo: message.by.photo.flatMap { pictures[$0] })
+            VStack(alignment: .leading, spacing: Scale.lead) {
+                HStack(alignment: .firstTextBaseline, spacing: Scale.space) {
                     Text(message.by.name).fontWeight(.semibold)
-                    Text(Core.age(message.at)).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(Core.age(message.at)).font(.system(size: Scale.small)).foregroundStyle(.secondary)
                 }
                 if !message.text.isEmpty {
-                    Text(SlackWords.marked(message.text)).lineSpacing(3).textSelection(.enabled)
+                    Text(SlackWords.marked(message.text)).lineSpacing(Scale.leading).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(Array(message.files.enumerated()), id: \.offset) { _, file in show(file) }
@@ -423,24 +423,24 @@ struct SlackMessages: View {
     }
 
     private func show(_ reactions: [Core.SlackReactions]) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: Scale.space) {
             ForEach(reactions, id: \.emoji) { one in
-                Text("\(one.emoji) \(one.count)").font(.system(size: 11)).monospacedDigit()
-                    .padding(.horizontal, 7).frame(height: 20)
+                Text("\(one.emoji) \(one.count)").font(.system(size: Scale.small)).monospacedDigit()
+                    .padding(.horizontal, Scale.space).frame(height: Scale.button)
                     .background(
                         one.mine ? AnyShapeStyle(Color.accentColor.opacity(0.28)) : AnyShapeStyle(.quaternary), in: Capsule())
             }
         }
-        .padding(.top, 4)
+        .padding(.top, Scale.lead)
     }
 
     private func show(_ file: Core.SlackFile) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: Scale.lead) {
             if let id = file.picture, let picture = pictures[id] {
                 Button { play?(file.id) } label: {
                     Image(decorative: picture, scale: 1).resizable().scaledToFit()
                         .frame(maxWidth: 250, maxHeight: 190, alignment: .leading)
-                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                        .clipShape(RoundedRectangle(cornerRadius: Scale.corner))
                         .overlay(alignment: .bottomTrailing) { if file.isVideo { playMark } }
                 }
                 .buttonStyle(Bare()).focusable(false).lit().disabled(play == nil)
@@ -448,20 +448,20 @@ struct SlackMessages: View {
             } else if file.kept, let play {
                 Button { play(file.id) } label: {
                     Label(file.isVideo ? "Play" : "Show", systemImage: file.isVideo ? "play.fill" : "photo")
-                        .font(.system(size: 12)).padding(.horizontal, 10).frame(height: 24)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                        .font(.system(size: Scale.plain)).padding(.horizontal, Scale.pad).frame(height: Scale.row)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: Scale.round))
                 }
                 .buttonStyle(Bare()).focusable(false).lit()
             }
             Text(file.failed.map { "\(file.name) · couldn't read it: \($0)" } ?? file.name)
-                .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(.system(size: Scale.small)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.top, 6)
+        .padding(.top, Scale.space)
     }
 
     private var playMark: some View {
-        Image(systemName: "play.fill").font(.system(size: 12)).foregroundStyle(.white)
-            .frame(width: 32, height: 32).background(.black.opacity(0.55), in: Circle()).padding(12)
+        Image(systemName: "play.fill").font(.system(size: Scale.plain)).foregroundStyle(.white)
+            .frame(width: Scale.face, height: Scale.face).background(.black.opacity(0.55), in: Circle()).padding(Scale.pad)
     }
 }
 
@@ -474,8 +474,8 @@ struct SlackWork: View {
     @ViewBuilder var body: some View {
         let events = self.events.filter { !$0.isOver() }
         if !tickets.isEmpty || !events.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("From Your Work").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: Scale.space) {
+                Text("From Your Work").font(.system(size: Scale.small, weight: .semibold)).foregroundStyle(.secondary)
                 ForEach(Array(tickets.enumerated()), id: \.offset) { _, ticket in
                     let tab = ticket.tab.map { tab in tabs[tab].map { "Tab \($0.number)" } ?? "In a tab" }
                     line(
@@ -486,15 +486,15 @@ struct SlackWork: View {
                     line("calendar", event.title, event.soon())
                 }
             }
-            .padding(.top, 4)
+            .padding(.top, Scale.lead)
         }
     }
 
     private func line(_ symbol: String, _ words: String, _ right: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: symbol).font(.system(size: 11)).foregroundStyle(.secondary)
+        HStack(spacing: Scale.space) {
+            Image(systemName: symbol).font(.system(size: Scale.small)).foregroundStyle(.secondary)
             Text(words).lineLimit(1)
-            Spacer(minLength: 8)
+            Spacer(minLength: Scale.space)
             Text(right).foregroundStyle(.secondary).fixedSize()
         }
         .accessibilityElement(children: .combine)

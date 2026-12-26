@@ -17,8 +17,8 @@ final class PaletteModel: ObservableObject {
     /// The row chosen before the server said what can be done to its thing.
     var waiting: Palette.Row.ID?
 
-    /// How many rows a page is.
-    static let page = 9
+    /// How many rows a page is, one fewer than it shows.
+    static let page = Int((PaletteView.height - Scale.top - PaletteView.footer - Scale.gap) / Scale.row) - 1
 
     init(_ palette: Palette) {
         self.palette = palette
@@ -47,6 +47,9 @@ final class PaletteModel: ObservableObject {
 
 /// Board 246.
 struct PaletteView: View {
+    static let height = 494.0
+    fileprivate static let footer = 2 * Scale.textLine + Scale.pad
+
     @ObservedObject var model: PaletteModel
     let choose: (Palette.Row) -> Void
     @FocusState private var isTyping: Bool
@@ -57,19 +60,19 @@ struct PaletteView: View {
         VStack(spacing: 0) {
             TextField("What do you want to do?", text: $model.typed)
                 .textFieldStyle(.plain)
-                .font(.system(size: 19))
+                .font(.system(size: Scale.title))
                 .focused($isTyping)
-                .padding(.horizontal, 18)
-                .frame(height: 56)
+                .padding(.horizontal, Scale.wide)
+                .frame(height: Scale.top)
             Divider()
             rows
             Divider()
             footer
         }
-        .frame(width: 620, height: 494)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.separator))
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .frame(width: 620, height: Self.height)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Scale.corner))
+        .overlay(RoundedRectangle(cornerRadius: Scale.corner).strokeBorder(.separator))
+        .clipShape(RoundedRectangle(cornerRadius: Scale.corner))
         .onAppear { isTyping = true }
     }
 
@@ -87,7 +90,7 @@ struct PaletteView: View {
                             }
                     }
                 }
-                .padding(6)
+                .padding(Scale.gap)
             }
             .overlay {
                 if model.rows.isEmpty { Text("Nothing matches").foregroundStyle(.secondary) }
@@ -98,12 +101,12 @@ struct PaletteView: View {
 
     private var footer: some View {
         Text((model.chosen?.about ?? "").withMacKeys)
-            .font(.system(size: 12))
+            .font(.system(size: Scale.plain))
             .foregroundStyle(.secondary)
             .lineLimit(2)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 18)
-            .frame(height: 58)
+            .padding(.horizontal, Scale.wide)
+            .frame(height: Self.footer)
     }
 }
 
@@ -112,19 +115,19 @@ private struct PaletteRow: View {
     let isChosen: Bool
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Scale.pad) {
             Text(row.title.withMacKeys).lineLimit(1)
-            Text(row.group).font(.system(size: 12)).italic().foregroundStyle(.secondary)
-            Spacer(minLength: 8)
+            Text(row.group).font(.system(size: Scale.plain)).italic().foregroundStyle(.secondary)
+            Spacer(minLength: Scale.space)
             if !row.key.isEmpty { KeyMark(key: row.key) }
         }
-        .font(.system(size: 13))
+        .font(.system(size: Scale.text))
         .opacity(row.whyNot == nil ? 1 : 0.45)
-        .padding(.horizontal, 12)
-        .frame(height: 36)
+        .padding(.horizontal, Scale.pad)
+        .frame(height: Scale.row)
         .background(
             isChosen ? AnyShapeStyle(Color.accentColor.opacity(0.25)) : AnyShapeStyle(.clear),
-            in: RoundedRectangle(cornerRadius: 8))
+            in: RoundedRectangle(cornerRadius: Scale.round))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isChosen ? [.isButton, .isSelected] : .isButton)

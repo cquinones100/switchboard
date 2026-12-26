@@ -20,9 +20,9 @@ struct SaidView: View {
     let dismiss: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Scale.space) {
             ForEach(said.jobs) { job in
-                HStack(spacing: 8) {
+                HStack(spacing: Scale.space) {
                     if let progress = job.progress, progress.of > 0 {
                         ProgressView(value: Double(min(progress.done, progress.of)), total: Double(progress.of))
                             .frame(width: 60)
@@ -34,7 +34,7 @@ struct SaidView: View {
                 }
             }
             if let line = said.line {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: Scale.space) {
                     if line.isWrong {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundStyle(Color(nsColor: .systemRed))
@@ -43,12 +43,12 @@ struct SaidView: View {
                 }
             }
         }
-        .font(.system(size: 13))
-        .padding(.horizontal, 16)
-        .padding(.vertical, 11)
+        .font(.system(size: Scale.text))
+        .padding(.horizontal, Scale.wide)
+        .padding(.vertical, Scale.pad)
         .frame(maxWidth: 460)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 11))
-        .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(.separator))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Scale.corner))
+        .overlay(RoundedRectangle(cornerRadius: Scale.corner).strokeBorder(.separator))
         .contentShape(Rectangle()).onTapGesture(perform: dismiss)
         // The jobs stay until they are done.
         .pointed(when: said.line != nil)

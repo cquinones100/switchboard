@@ -654,7 +654,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     /// On the screen, at the sidebar's edge, level with the row lit. SwiftUI
     /// says where it drew that from its window's top left.
     private var besideLitRow: NSPoint? {
-        window.map { $0.convertPoint(toScreen: NSPoint(x: listWidth + 6, y: $0.frame.height - litRow.rect.minY)) }
+        window.map { $0.convertPoint(toScreen: NSPoint(x: listWidth + Scale.gap, y: $0.frame.height - litRow.rect.minY)) }
     }
 
     // MARK: Its places
@@ -678,7 +678,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     /// Where the panes go.
     private var room: CGRect {
         let gap = Arrangement.gap
-        let (left, top) = (listWidth + gap, TabHeader.height + gap)
+        let (left, top) = (listWidth + gap, Scale.header + gap)
         let whole = CGRect(
             x: left, y: top, width: max(0, bounds.width - left - gap), height: max(0, bounds.height - top - gap))
         guard let beside = seated.first(where: { $0.seat.pane == nil }) else { return whole }
@@ -884,7 +884,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         header.isHidden = cover != nil
         sidebarView.frame = NSRect(x: 0, y: 0, width: width, height: bounds.height)
         listEdge.frame = NSRect(x: width - 3, y: 0, width: 6, height: bounds.height)
-        header.frame = NSRect(x: width, y: 0, width: max(0, bounds.width - width), height: TabHeader.height)
+        header.frame = NSRect(x: width, y: 0, width: max(0, bounds.width - width), height: Scale.header)
         let tabs = client?.inOrder ?? []
         let front = tabs.first { $0.id == desk.front }
         window?.title = front?.name ?? "Switchboard"
@@ -988,7 +988,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             },
             takeOff: { [weak self] in self?.arrange { $0.takeOff(pane) } },
             menu: { [weak self] view in
-                self?.menu(for: pane).popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.maxY + 4), in: view)
+                self?.menu(for: pane).popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.maxY + Scale.fieldGap), in: view)
             })
     }
 
@@ -1048,7 +1048,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     }
 
     private func placeSeated(_ places: [Core.PaneId: CGRect]) {
-        let (gap, top) = (Arrangement.gap, TabHeader.height + Arrangement.gap)
+        let (gap, top) = (Arrangement.gap, Scale.header + Arrangement.gap)
         for (_, seat, view) in seated {
             view.painter = painter
             let wanted = view.wanted
@@ -1101,7 +1101,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         if looksView == nil {
             view.fills()
             view.wantsLayer = true
-            view.layer?.cornerRadius = 10
+            view.layer?.cornerRadius = Scale.corner
             view.layer?.masksToBounds = true
             // Over the panes, under the boxes.
             addSubview(view, positioned: .below, relativeTo: sidebarView)

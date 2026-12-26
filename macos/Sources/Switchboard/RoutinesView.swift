@@ -8,7 +8,6 @@ struct RoutinesView: View {
     let listing: MissionControl.Listing
     let act: (MissionControlView.Act) -> Void
 
-    private static let row = 30.0
     private static let week = "this week"
 
     var body: some View {
@@ -37,31 +36,31 @@ struct RoutinesView: View {
         let table = RoutinesTable(listing)
         let last = table.sections.last?.rows.last?.id
         return GeometryReader { room in
-            let columns = Columns(room.size.width - 24)
+            let columns = Columns(room.size.width - 2 * Scale.pad)
             ScrollViewReader { scroll in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         if table.sections.isEmpty {
-                            Text("Nothing matches").foregroundStyle(.secondary).padding(10)
+                            Text("Nothing matches").foregroundStyle(.secondary).padding(Scale.pad)
                         } else {
                             columns.line(
                                 Text("Name"), Text("Schedule"), Text("Last Run"), Text("Next Run"), Text("On")
                             )
-                            .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary).frame(height: 26)
+                            .font(.system(size: Scale.small, weight: .medium)).foregroundStyle(.secondary).frame(height: Scale.row)
                             Divider()
                             ForEach(table.sections, id: \.title) { section in
-                                Text(section.title).font(.system(size: 11, weight: .semibold))
+                                Text(section.title).font(.system(size: Scale.small, weight: .semibold))
                                     .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 10).padding(.bottom, 4)
-                                    .frame(height: 34, alignment: .bottomLeading)
+                                    .padding(.horizontal, Scale.pad).padding(.bottom, Scale.lead)
+                                    .frame(height: Scale.head + Scale.space, alignment: .bottomLeading)
                                 ForEach(Array(section.rows.enumerated()), id: \.element.id) { at, row in
                                     line(row, isStriped: at % 2 == 1, in: columns)
                                 }
                             }
-                            WeekView(week: table.week).padding(.top, 26).id(Self.week)
+                            WeekView(week: table.week).padding(.top, Scale.wide).id(Self.week)
                         }
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .padding(.horizontal, Scale.pad).padding(.vertical, Scale.space)
                     .frame(minHeight: room.size.height, alignment: .topLeading)
                     .background(RightClick { act(.viewMenu(MissionControl.routines)) })
                 }
@@ -71,7 +70,7 @@ struct RoutinesView: View {
                     if now == last { scroll.scrollTo(Self.week, anchor: .bottom) } else { scroll.scrollTo(now) }
                 }
             }
-            .onChange(of: max(1, Int(room.size.height / Self.row)), initial: true) { _, now in act(.rows(now)) }
+            .onChange(of: max(1, Int(room.size.height / Scale.row)), initial: true) { _, now in act(.rows(now)) }
         }
     }
 
@@ -80,28 +79,32 @@ struct RoutinesView: View {
         let fill: AnyShapeStyle =
             isChosen ? AnyShapeStyle(.quaternary) : isStriped ? AnyShapeStyle(.quinary) : AnyShapeStyle(.clear)
         return columns.line(
-            HStack(spacing: 8) {
-                MarkView(mark: row.mark).frame(width: 14)
+            HStack(spacing: Scale.space) {
+                MarkView(mark: row.mark).frame(width: Scale.pill)
                 Text(row.name).fontWeight(.medium).foregroundStyle(row.isOn ? .primary : .secondary)
             },
             Text(row.schedule).foregroundStyle(.secondary),
-            HStack(spacing: 5) {
+            HStack(spacing: Scale.space) {
                 if let last = row.last { OutcomeMark(outcome: last) }
                 Text(row.lastWords).foregroundStyle(row.last == nil ? .secondary : .primary)
             },
             Text(row.next).foregroundStyle(.secondary),
-            Toggle("On", isOn: Binding { row.isOn } set: { _ in act(.take(["pause", "resume"], routine: row.id)) })
+            Toggle("On", isOn: Binding { row.isOn } set: { _ in flip(row) })
                 .labelsHidden().toggleStyle(.switch).controlSize(.mini).tint(.green).focusable(false)
+                // A click on it or just past it is the frame's, not the row's.
+                .allowsHitTesting(false).frame(height: Scale.button).onClick { flip(row) }
         )
-        .font(.system(size: 12.5)).monospacedDigit().frame(height: Self.row)
-        .background(fill, in: RoundedRectangle(cornerRadius: 7))
-        .modifier(Ring(isOn: isChosen, radius: 7))
+        .font(.system(size: Scale.text)).monospacedDigit().frame(height: Scale.row)
+        .background(fill, in: RoundedRectangle(cornerRadius: Scale.round))
+        .modifier(Ring(isOn: isChosen, radius: Scale.round))
         .modifier(
             ItemMouse(
                 id: row.id, isChosen: isChosen,
                 press: { act(.press(row: row.id, in: MissionControl.routines)) },
                 menu: { act(.rowMenu(row: row.id, in: MissionControl.routines)) }))
     }
+
+    private func flip(_ row: RoutinesTable.Row) { act(.take(["pause", "resume"], routine: row.id)) }
 }
 
 /// The table's columns, each a share of its width.
@@ -123,7 +126,7 @@ private struct Columns {
     }
 
     private func cell(_ content: some View, _ share: Double, _ side: Alignment = .leading) -> some View {
-        content.lineLimit(1).padding(.horizontal, 10).frame(width: width * share, alignment: side)
+        content.lineLimit(1).padding(.horizontal, Scale.pad).frame(width: width * share, alignment: side)
     }
 }
 
@@ -134,7 +137,7 @@ private struct MarkView: View {
         if mark == .running {
             ProgressView().controlSize(.mini)
         } else {
-            Image(systemName: symbol).font(.system(size: 10, weight: .bold))
+            Image(systemName: symbol).font(.system(size: Scale.small, weight: .bold))
                 .foregroundStyle(mark == .failed ? Core.ItemState.failed.color : .secondary)
         }
     }
@@ -162,7 +165,7 @@ private struct OutcomeMark: View {
             case .skipped: ("minus", "Skipped", .secondary)
             case .failed: ("xmark", "Failed", Core.ItemState.failed.color)
             }
-        Image(systemName: symbol).font(.system(size: 10, weight: .bold)).foregroundStyle(color)
+        Image(systemName: symbol).font(.system(size: Scale.small, weight: .bold)).foregroundStyle(color)
             .accessibilityLabel(words)
     }
 }
@@ -171,8 +174,8 @@ private struct WeekView: View {
     let week: RoutinesTable.Week
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HeadLine(title: "This Week", right: week.range).padding(.horizontal, 10)
+        VStack(alignment: .leading, spacing: Scale.space) {
+            HeadLine(title: "This Week", right: week.range).padding(.horizontal, Scale.pad)
             Grid(horizontalSpacing: 0, verticalSpacing: 0) {
                 GridRow {
                     Text("")
@@ -181,7 +184,7 @@ private struct WeekView: View {
                             .frame(maxWidth: .infinity)
                     }
                 }
-                .font(.system(size: 11, weight: .medium)).frame(height: 26)
+                .font(.system(size: Scale.small, weight: .medium)).frame(height: Scale.row)
                 Divider()
                 ForEach(week.rows) { row in
                     GridRow {
@@ -190,18 +193,18 @@ private struct WeekView: View {
                             runs(of: row, at, day).frame(maxWidth: .infinity)
                         }
                     }
-                    .frame(height: 30)
+                    .frame(height: Scale.row)
                 }
             }
-            .font(.system(size: 12.5)).monospacedDigit().padding(.horizontal, 14).padding(.vertical, 5)
+            .font(.system(size: Scale.text)).monospacedDigit().padding(.horizontal, Scale.wide).padding(.vertical, Scale.space)
             .modifier(Boxed())
-            legend.font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.top, 3)
+            legend.font(.system(size: Scale.small)).foregroundStyle(.secondary).padding(.horizontal, Scale.pad).padding(.top, Scale.lead)
         }
     }
 
     @ViewBuilder private func runs(of row: RoutinesTable.Week.Row, _ at: Int, _ day: RoutinesTable.Day) -> some View {
         let runs = row.days.indices.contains(at) ? row.days[at] : []
-        HStack(spacing: 4) {
+        HStack(spacing: Scale.lead) {
             ForEach(runs, id: \.outcome) { run in
                 if run.count > 1 { Text("\(run.count)") }
                 OutcomeMark(outcome: run.outcome)
@@ -212,7 +215,7 @@ private struct WeekView: View {
     }
 
     private var legend: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: Scale.wide) {
             if week.has(.late) { key(OutcomeMark(outcome: .late), "Ran late, on waking") }
             if week.has(.skipped) { key(OutcomeMark(outcome: .skipped), "Missed, or still running") }
             if week.rows.contains(where: \.isPaused) { key(MarkView(mark: .paused), "Paused") }
@@ -220,7 +223,7 @@ private struct WeekView: View {
     }
 
     private func key(_ mark: some View, _ words: String) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: Scale.space) {
             mark.accessibilityHidden(true)
             Text(words)
         }
@@ -234,18 +237,18 @@ struct HeadLine: View {
     var body: some View {
         HStack {
             Text(title).fontWeight(.semibold)
-            Spacer(minLength: 8)
+            Spacer(minLength: Scale.space)
             Text(right).fontWeight(.medium).lineLimit(1)
         }
-        .font(.system(size: 11)).foregroundStyle(.secondary)
+        .font(.system(size: Scale.small)).foregroundStyle(.secondary)
     }
 }
 
 struct Boxed: ViewModifier {
     func body(content: Content) -> some View {
         content.frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
-            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.separator) }
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: Scale.corner))
+            .overlay { RoundedRectangle(cornerRadius: Scale.corner).strokeBorder(.separator) }
     }
 }
 
@@ -267,10 +270,10 @@ private struct RoutinePane: View {
                 top: scroll.top, last: scroll.last, moved: { act(.scroll($0)) },
                 fits: { act(.fits(last: $0, rows: $1)) }
             ) {
-                whole.padding(.horizontal, 20).padding(.vertical, 18)
+                whole.padding(.horizontal, Scale.wide).padding(.vertical, Scale.wide)
                     .frame(width: room.size.width, alignment: .topLeading)
                     // A hosting view of its own, which takes none of it.
-                    .environment(\.look, look).font(.system(size: 13))
+                    .environment(\.look, look).font(.system(size: Scale.text))
             }
         }
         .modifier(Ring(isOn: hasKeys, radius: 0))
@@ -279,19 +282,19 @@ private struct RoutinePane: View {
 
     private var whole: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(detail.name).font(.system(size: 19, weight: .bold)).textSelection(.enabled)
-            Text(detail.about).foregroundStyle(.secondary).padding(.top, 4)
+            Text(detail.name).font(.system(size: Scale.title, weight: .bold)).textSelection(.enabled)
+            Text(detail.about).foregroundStyle(.secondary).padding(.top, Scale.lead)
             if let offer {
                 Button { take(offer) } label: {
                     Text(offer.words).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
-                        .foregroundStyle(.white).padding(.horizontal, 12).frame(height: 28)
-                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 7))
+                        .foregroundStyle(.white).padding(.horizontal, Scale.pad).frame(height: Scale.field)
+                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: Scale.round))
                 }
-                .buttonStyle(Bare()).focusable(false).lit().padding(.top, 14)
+                .buttonStyle(Bare()).focusable(false).lit().padding(.top, Scale.wide)
             }
             part("Prompt") {
                 Text(detail.prompt).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 14).padding(.vertical, 11).modifier(Boxed())
+                    .padding(.horizontal, Scale.wide).padding(.vertical, Scale.pad).modifier(Boxed())
             }
             part("Allowed Tools") {
                 if detail.tools.isEmpty { Text("None").foregroundStyle(.secondary) }
@@ -303,13 +306,13 @@ private struct RoutinePane: View {
             part("Runs", detail.runsThisWeek > 0 ? "\(detail.runsThisWeek) this week" : "") {
                 if detail.runs.isEmpty { Text("None yet").foregroundStyle(.secondary) }
                 ForEach(Array(detail.runs.enumerated()), id: \.offset) { _, run in
-                    HStack(spacing: 7) {
+                    HStack(spacing: Scale.space) {
                         OutcomeMark(outcome: run.outcome).frame(width: 12)
                         Text(run.words).lineLimit(1).help(run.words)
-                        Spacer(minLength: 8)
+                        Spacer(minLength: Scale.space)
                         Text(run.took).foregroundStyle(.secondary).fixedSize()
                     }
-                    .font(.system(size: 12)).monospacedDigit().frame(height: 24)
+                    .font(.system(size: Scale.plain)).monospacedDigit().frame(height: Scale.row)
                 }
             }
         }
@@ -317,23 +320,23 @@ private struct RoutinePane: View {
 
     private func part(_ title: String, _ right: String = "", @ViewBuilder _ content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HeadLine(title: title, right: right).padding(.bottom, 6)
+            HeadLine(title: title, right: right).padding(.bottom, Scale.space)
             content()
         }
-        .padding(.top, 16)
+        .padding(.top, Scale.wide)
     }
 
     private func said(_ output: RoutineDetail.Output) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Scale.wide) {
             if let text = output.text { Text(text) }
             if let failed = output.failed {
                 Text("✕ failed: \(failed)").foregroundStyle(Core.ItemState.failed.color)
             }
             if output.text == nil, output.failed == nil { Text("No reply was kept.").foregroundStyle(.secondary) }
         }
-        .font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled)
+        .font(.system(size: Scale.small, design: .monospaced)).textSelection(.enabled)
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, 14).padding(.vertical, 11).modifier(Boxed())
+        .padding(.horizontal, Scale.wide).padding(.vertical, Scale.pad).modifier(Boxed())
     }
 }
 
@@ -341,14 +344,14 @@ private struct Chip: View {
     let words: String
 
     var body: some View {
-        Text(words).font(.system(size: 11, weight: .semibold)).lineLimit(1).truncationMode(.middle)
-            .padding(.horizontal, 8).frame(height: 20).background(.quaternary, in: Capsule()).help(words)
+        Text(words).font(.system(size: Scale.small, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+            .padding(.horizontal, Scale.pad).frame(height: Scale.pill).background(.quaternary, in: Capsule()).help(words)
     }
 }
 
 /// Its views one after another, on as many lines as they take.
 struct Flow: Layout {
-    var gap = 6.0
+    var gap = Scale.space
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? .infinity

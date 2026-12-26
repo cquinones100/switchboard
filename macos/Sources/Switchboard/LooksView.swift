@@ -39,19 +39,19 @@ struct LooksView: View {
     }
 
     private var bar: some View {
-        HStack(spacing: 10) {
-            Text(looks.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(look.text)
-            Text(subtitle).font(.system(size: 12)).foregroundStyle(look.dim)
+        HStack(spacing: Scale.pad) {
+            Text(looks.title).font(.system(size: Scale.text, weight: .semibold)).foregroundStyle(look.text)
+            Text(subtitle).font(.system(size: Scale.plain)).foregroundStyle(look.dim)
             Spacer(minLength: 0)
             icon("ellipsis", "What to do with it") { act(.take(looks.chosen ?? looks.first)) }
             icon("xmark", "Close") { act(.close) }
         }
-        .lineLimit(1).padding(.horizontal, 12).frame(height: 34).background(look.list)
+        .lineLimit(1).padding(.horizontal, Scale.pad).frame(height: Scale.row).background(look.list)
     }
 
     private func icon(_ name: String, _ says: String, _ press: @escaping () -> Void) -> some View {
         Button(action: press) {
-            Image(systemName: name).foregroundStyle(look.dim).frame(width: 22, height: 22)
+            Image(systemName: name).foregroundStyle(look.dim).frame(width: Scale.button, height: Scale.button)
         }
         .buttonStyle(Bare()).focusable(false).lit().help(says).accessibilityLabel(says)
     }
@@ -59,12 +59,12 @@ struct LooksView: View {
     private var cards: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: Scale.wide) {
                     ForEach(Array(looks.items.enumerated()), id: \.offset) { at, item in
                         card(item, at).id(at)
                     }
                 }
-                .padding(14)
+                .padding(Scale.wide)
             }
             .onChange(of: looks.chosen ?? looks.first) {
                 withAnimation(.easeOut(duration: 0.15)) { scroll.scrollTo(looks.chosen ?? looks.first) }
@@ -74,11 +74,11 @@ struct LooksView: View {
 
     private func card(_ item: Looks.Item, _ at: Int) -> some View {
         let isChosen = at == looks.chosen
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Text(item.title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(look.text)
+        return VStack(alignment: .leading, spacing: Scale.space) {
+            HStack(spacing: Scale.space) {
+                Text(item.title).font(.system(size: Scale.text, weight: .medium)).foregroundStyle(look.text)
                 if !item.pdf {
-                    Text(verbatim: "\(item.width) × \(item.height)").font(.system(size: 11.5))
+                    Text(verbatim: "\(item.width) × \(item.height)").font(.system(size: Scale.small))
                         .foregroundStyle(look.dim)
                 }
             }
@@ -95,10 +95,10 @@ struct LooksView: View {
                     Color.clear.frame(height: 120)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 6)).padding(6)
-            .background(look.card, in: RoundedRectangle(cornerRadius: 10))
+            .clipShape(RoundedRectangle(cornerRadius: Scale.round)).padding(Scale.space)
+            .background(look.card, in: RoundedRectangle(cornerRadius: Scale.corner))
             .overlay {
-                RoundedRectangle(cornerRadius: 10)
+                RoundedRectangle(cornerRadius: Scale.corner)
                     .stroke(isChosen ? look.accent : look.line, lineWidth: isChosen ? 2 : 1)
             }
             .accessibilityLabel(item.title)
@@ -112,7 +112,7 @@ struct LooksView: View {
 
     @ViewBuilder private func pdf(_ item: Looks.Item, _ at: Int) -> some View {
         if let why = pictures.unreadable[item.key] {
-            Text(why).font(.system(size: 13)).foregroundStyle(look.dim)
+            Text(why).font(.system(size: Scale.text)).foregroundStyle(look.dim)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             PDFPages(

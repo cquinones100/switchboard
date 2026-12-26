@@ -26,13 +26,6 @@ struct WindowDrag: NSViewRepresentable {
 /// stands, the views of it, and what can be done to it, tinted with its color
 /// under a band of it (board 271).
 struct TabHeader: View {
-    static let height = 84.0
-    /// The middle of its first row, which the buttons over the sidebar line up
-    /// with.
-    static let firstRowMiddle = 26.0
-    private static let firstRow = 36.0
-    private static let band = 4.0
-
     struct Segment: Identifiable, Equatable {
         let title: String
         /// The server's command that opens it.
@@ -70,18 +63,19 @@ struct TabHeader: View {
     let openPalette: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 14) {
+        VStack(alignment: .leading, spacing: Scale.lead) {
+            HStack(spacing: Scale.space) {
                 title
                 Spacer(minLength: 0)
                 HealthLight(stopped: stopped) { run("health") }
-                MenuButton(says: "What to do with this tab", open: menu).frame(width: 22, height: 22)
-                icon("sidebar.left", "Show or hide the tabs", toggleList)
-                    .overlay(alignment: .bottom) { KeyChip(key: listKey).offset(y: 14) }
-                icon("command", "Command palette", openPalette)
-                    .overlay(alignment: .bottom) { KeyChip(key: paletteKey).offset(y: 14) }
+                MenuButton(says: "What to do with this tab", open: menu).frame(width: Scale.button, height: Scale.button)
+                HStack(spacing: Scale.space) {
+                    icon("sidebar.left", "Show or hide the tabs", toggleList)
+                    icon("command", "Command palette", openPalette)
+                }
+                .overlay(alignment: .bottomTrailing) { KeyChips(keys: [listKey, paletteKey]).offset(y: Scale.pill) }
             }
-            .padding(.leading, leading).frame(height: Self.firstRow)
+            .padding(.leading, leading).frame(height: Scale.button)
             // Its keys hang over the second row.
             .zIndex(1)
             ViewThatFits(in: .horizontal) {
@@ -90,12 +84,13 @@ struct TabHeader: View {
                 SegmentRow(segments: segments, fit: .keysAlone, run: run)
             }
         }
-        .padding(.top, Self.firstRowMiddle - Self.firstRow / 2).padding(.leading, 18).padding(.trailing, 14)
+        // The buttons in its first row line up with the ones over the sidebar.
+        .padding(.top, (Scale.top - Scale.button) / 2).padding(.horizontal, Scale.wide)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(WindowDrag())
         .background {
             if let color {
-                look.tint(color).overlay(alignment: .top) { Color(color.rgb).frame(height: Self.band) }
+                look.tint(color).overlay(alignment: .top) { Color(color.rgb).frame(height: Scale.band) }
             }
         }
         .overlay(alignment: .bottom) { Rectangle().fill(look.edge).frame(height: 1) }
@@ -103,16 +98,18 @@ struct TabHeader: View {
 
     /// The name and the place give way to the links, which stay whole.
     private var title: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(name).font(.system(size: 14, weight: .semibold)).foregroundStyle(look.text).help(name)
-            HStack(spacing: 4) {
+        HStack(alignment: .firstTextBaseline, spacing: Scale.space) {
+            Text(name).font(.system(size: Scale.title, weight: .semibold)).foregroundStyle(look.text).help(name)
+            HStack(spacing: Scale.lead) {
                 Text(place).foregroundStyle(look.text.opacity(0.72)).help(place)
-                HStack(spacing: 4) {
+                HStack(spacing: Scale.lead) {
                     ForEach(links) { link in
                         if !(place.isEmpty && link == links.first) { Text("·").foregroundStyle(look.text.opacity(0.72)) }
                         if let url = link.url {
-                            Button { openLink(url) } label: { Text(link.words).foregroundStyle(look.ring) }
-                                .buttonStyle(Bare()).focusable(false).help(url.absoluteString)
+                            Button { openLink(url) } label: {
+                                Text(link.words).foregroundStyle(look.ring).frame(height: Scale.button)
+                            }
+                            .buttonStyle(Bare()).focusable(false).help(url.absoluteString)
                         } else {
                             Text(link.words).foregroundStyle(look.text.opacity(0.72))
                         }
@@ -120,15 +117,15 @@ struct TabHeader: View {
                 }
                 .fixedSize()
             }
-            .font(.system(size: 11))
+            .font(.system(size: Scale.small))
         }
         .lineLimit(1)
     }
 
     private func icon(_ name: String, _ says: String, _ press: @escaping () -> Void) -> some View {
         Button(action: press) {
-            Image(systemName: name).font(.system(size: 13)).foregroundStyle(look.quiet)
-                .frame(width: 22, height: 22)
+            Image(systemName: name).font(.system(size: Scale.text)).foregroundStyle(look.quiet)
+                .frame(width: Scale.button, height: Scale.button)
         }
         .buttonStyle(Bare()).focusable(false).lit().help(says).accessibilityLabel(says)
     }
@@ -148,24 +145,24 @@ private struct SegmentRow: View {
     let run: (String) -> Void
 
     var body: some View {
-        HStack(spacing: fit == .roomy ? 2 : 0) { ForEach(segments) { segment($0) } }
-            .padding(2).background(look.lit.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+        HStack(spacing: fit == .roomy ? Scale.track : 0) { ForEach(segments) { segment($0) } }
+            .padding(Scale.track).background(look.lit.opacity(0.6), in: RoundedRectangle(cornerRadius: Scale.round))
     }
 
     private func segment(_ its: TabHeader.Segment) -> some View {
         Button { run(its.command) } label: {
-            HStack(spacing: fit == .roomy ? 5 : 2) {
+            HStack(spacing: fit == .roomy ? Scale.space : Scale.track) {
                 if !its.key.isEmpty { cap(its) }
                 if fit != .keysAlone || its.key.isEmpty {
-                    Text(its.title).font(.system(size: fit == .roomy ? 12 : 10, weight: .medium))
+                    Text(its.title).font(.system(size: fit == .roomy ? Scale.plain : Scale.small, weight: .medium))
                 }
             }
             .lineLimit(1).fixedSize()
             .foregroundStyle(look.text)
-            .padding(.horizontal, fit == .roomy ? 8 : fit == .tight ? 3.5 : 2).frame(height: 24)
+            .padding(.horizontal, fit == .roomy ? Scale.space : Scale.track).frame(height: Scale.button)
             .background {
                 if its.isLit {
-                    RoundedRectangle(cornerRadius: 6).fill(look.segment).shadow(color: .black.opacity(0.22), radius: 1, y: 1)
+                    RoundedRectangle(cornerRadius: Scale.round).fill(look.segment).shadow(color: .black.opacity(0.22), radius: 1, y: 1)
                 }
             }
         }
@@ -175,10 +172,10 @@ private struct SegmentRow: View {
     }
 
     private func cap(_ its: TabHeader.Segment) -> some View {
-        Text(its.key).font(.system(size: fit == .roomy ? 11 : 10, weight: .semibold))
+        Text(its.key).font(.system(size: Scale.small, weight: .semibold))
             .foregroundStyle(its.isLit ? .white : look.quiet)
-            .padding(.horizontal, fit == .roomy ? 4 : 2).frame(height: 16)
-            .background(its.isLit ? look.ring : look.lit, in: RoundedRectangle(cornerRadius: 4))
+            .padding(.horizontal, fit == .roomy ? Scale.space : Scale.track).frame(height: Scale.pill)
+            .background(its.isLit ? look.ring : look.lit, in: RoundedRectangle(cornerRadius: Scale.round))
     }
 }
 
@@ -191,11 +188,11 @@ struct HealthLight: View {
     var body: some View {
         if !stopped.isEmpty {
             Button(action: open) {
-                HStack(spacing: 4) {
-                    Circle().fill(look.red).frame(width: 8, height: 8)
-                    Text("\(stopped.count)").font(.system(size: 11)).foregroundStyle(look.quiet)
+                HStack(spacing: Scale.lead) {
+                    Circle().fill(look.red).frame(width: Scale.dot, height: Scale.dot)
+                    Text("\(stopped.count)").font(.system(size: Scale.small)).foregroundStyle(look.quiet)
                 }
-                .frame(height: 22)
+                .frame(height: Scale.button)
             }
             .buttonStyle(Bare()).focusable(false).lit().fixedSize()
             .help(stopped.joined(separator: ", "))

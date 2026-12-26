@@ -9,7 +9,6 @@ struct KeysView: View {
     let listing: MissionControl.Listing
     let act: (MissionControlView.Act) -> Void
 
-    private static let row = 30.0
     private static let view = MissionControl.keys
 
     var body: some View {
@@ -35,7 +34,7 @@ struct KeysView: View {
                             .frame(width: width).id(row.id).onRightClick { act(.viewMenu(Self.view)) }
                         }
                     } else {
-                        Text("Nothing matches").foregroundStyle(.secondary).padding(20)
+                        Text("Nothing matches").foregroundStyle(.secondary).padding(Scale.wide)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                             .background(RightClick { act(.viewMenu(Self.view)) })
                     }
@@ -59,24 +58,24 @@ struct KeysView: View {
 
     private func table(_ section: MissionControl.Section) -> some View {
         GeometryReader { room in
-            let columns = Columns(room.size.width - 20 - Bar.width, keys: section.rows.compactMap(\.key))
+            let columns = Columns(room.size.width - 2 * Scale.pad - Bar.width, keys: section.rows.compactMap(\.key))
             ScrollViewReader { scroll in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         columns.line(Text("Key"), Text("What It Does"), Text("Tags"), Text("Part"), Text("From"))
-                            .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary).frame(height: 26)
+                            .font(.system(size: Scale.small, weight: .medium)).foregroundStyle(.secondary).frame(height: Scale.row)
                         Divider()
                         ForEach(Array(section.parts.enumerated()), id: \.offset) { _, part in
                             if let title = part.title {
-                                HeadLine(title: title, right: "\(part.rows.count)").padding(.horizontal, 10)
-                                    .padding(.bottom, 4).frame(height: 34, alignment: .bottom)
+                                HeadLine(title: title, right: "\(part.rows.count)").padding(.horizontal, Scale.pad)
+                                    .padding(.bottom, Scale.lead).frame(height: Scale.head + Scale.space, alignment: .bottom)
                             }
                             ForEach(Array(part.rows.enumerated()), id: \.element.id) { at, row in
                                 if let key = row.key { line(row, key, isStriped: at % 2 == 1, in: columns) }
                             }
                         }
                     }
-                    .padding(.horizontal, 10).padding(.vertical, 6).padding(.trailing, Bar.width)
+                    .padding(.horizontal, Scale.pad).padding(.vertical, Scale.space).padding(.trailing, Bar.width)
                     .frame(minHeight: room.size.height, alignment: .topLeading)
                     .background(RightClick { act(.viewMenu(Self.view)) })
                 }
@@ -84,7 +83,7 @@ struct KeysView: View {
                     if let now { scroll.scrollTo(now) }
                 }
             }
-            .onChange(of: max(1, Int(room.size.height / Self.row)), initial: true) { _, now in act(.rows(now)) }
+            .onChange(of: max(1, Int(room.size.height / Scale.row)), initial: true) { _, now in act(.rows(now)) }
         }
     }
 
@@ -95,17 +94,17 @@ struct KeysView: View {
         let fill: AnyShapeStyle =
             isChosen ? AnyShapeStyle(.quaternary) : isStriped ? AnyShapeStyle(.quinary) : AnyShapeStyle(.clear)
         return columns.line(
-            HStack(spacing: 4) { ForEach(Array(key.caps.enumerated()), id: \.offset) { _, cap in CapView(cap: cap) } },
+            HStack(spacing: Scale.lead) { ForEach(Array(key.caps.enumerated()), id: \.offset) { _, cap in CapView(cap: cap) } },
             Text(row.title.withMacKeys).help(row.title.withMacKeys),
-            Text(key.tags).font(.system(size: 11.5)).foregroundStyle(.secondary),
+            Text(key.tags).font(.system(size: Scale.small)).foregroundStyle(.secondary),
             Text(key.part).foregroundStyle(.secondary),
             Group {
                 if key.key.yours { YoursChip() } else { Text(key.from).foregroundStyle(.secondary) }
             }
         )
-        .font(.system(size: 12.5)).frame(height: Self.row)
-        .background(fill, in: RoundedRectangle(cornerRadius: 7))
-        .modifier(Ring(isOn: isChosen, radius: 7))
+        .font(.system(size: Scale.text)).frame(height: Scale.row)
+        .background(fill, in: RoundedRectangle(cornerRadius: Scale.round))
+        .modifier(Ring(isOn: isChosen, radius: Scale.round))
         .modifier(
             ItemMouse(
                 id: row.id, isChosen: isChosen, press: { act(.press(row: row.id, in: Self.view)) },
@@ -130,7 +129,7 @@ private struct Columns {
 
     init(_ width: Double, keys: [KeyRow]) {
         let width = max(0, width)
-        let widest = keys.map { row in row.caps.reduce(20) { $0 + CapView.width(of: $1) + 4 } }.max() ?? 0
+        let widest = keys.map { row in row.caps.reduce(2 * Scale.pad) { $0 + CapView.width(of: $1) + Scale.lead } }.max() ?? 0
         self.keys = min(max(widest, 90), width * 0.4)
         rest = width - self.keys
     }
@@ -148,7 +147,7 @@ private struct Columns {
     }
 
     private func cell(_ content: some View, _ width: Double) -> some View {
-        content.lineLimit(1).padding(.horizontal, 10).frame(width: width, alignment: .leading)
+        content.lineLimit(1).padding(.horizontal, Scale.pad).frame(width: width, alignment: .leading)
     }
 }
 
@@ -159,17 +158,17 @@ private struct CapView: View {
     /// About as wide as it is drawn in the table.
     static func width(of cap: KeyRow.Cap) -> Double {
         let text = Double(cap.words.count) * 8.5
-        return cap.isKey ? max(22, text + 12) : text
+        return cap.isKey ? max(Scale.button, text + 2 * Scale.space) : text
     }
 
     var body: some View {
         if cap.isKey {
-            Text(cap.words).font(.system(size: isLarge ? 21 : 12, weight: .medium)).fixedSize()
-                .padding(.horizontal, isLarge ? 12 : 6)
-                .frame(minWidth: isLarge ? 52 : 22, minHeight: isLarge ? 50 : 21)
+            Text(cap.words).font(.system(size: isLarge ? Scale.title : Scale.plain, weight: .medium)).fixedSize()
+                .padding(.horizontal, isLarge ? Scale.pad : Scale.space)
+                .frame(minWidth: isLarge ? Scale.tab : Scale.button, minHeight: isLarge ? Scale.top : Scale.pill)
                 .background(
                     Color(nsColor: .controlColor).shadow(.drop(color: .black.opacity(0.35), radius: 0.5, y: 1)),
-                    in: RoundedRectangle(cornerRadius: isLarge ? 9 : 5))
+                    in: RoundedRectangle(cornerRadius: isLarge ? Scale.corner : Scale.round))
         } else {
             Text(cap.words).foregroundStyle(.secondary).fixedSize()
         }
@@ -178,8 +177,8 @@ private struct CapView: View {
 
 private struct YoursChip: View {
     var body: some View {
-        Text("Yours").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.accentColor)
-            .padding(.horizontal, 8).frame(height: 17).background(.quaternary, in: Capsule())
+        Text("Yours").font(.system(size: Scale.small, weight: .semibold)).foregroundStyle(Color.accentColor)
+            .padding(.horizontal, Scale.pad).frame(height: Scale.pill).background(.quaternary, in: Capsule())
     }
 }
 
@@ -196,12 +195,12 @@ private struct GroupList: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(headings, id: \.title) { heading in
-                            Text(heading.title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                                .padding(.horizontal, 10).frame(height: 26).padding(.top, 6)
+                            Text(heading.title).font(.system(size: Scale.small, weight: .semibold)).foregroundStyle(.secondary)
+                                .padding(.horizontal, Scale.pad).frame(height: Scale.row).padding(.top, Scale.space)
                             ForEach(heading.groups) { row($0) }
                         }
                     }
-                    .padding(.horizontal, 10).padding(.vertical, 4).padding(.trailing, Bar.width)
+                    .padding(.horizontal, Scale.pad).padding(.vertical, Scale.lead).padding(.trailing, Bar.width)
                     .frame(maxWidth: .infinity, minHeight: room.size.height, alignment: .topLeading)
                     .background(RightClick(act: viewMenu))
                 }
@@ -213,12 +212,12 @@ private struct GroupList: View {
     private func row(_ group: KeysBoard.Group) -> some View {
         HStack {
             Text(group.title).fontWeight(group.isFront ? .semibold : .regular).lineLimit(1)
-            Spacer(minLength: 6)
-            Text("\(group.count)").font(.system(size: 11)).foregroundStyle(.secondary)
+            Spacer(minLength: Scale.space)
+            Text("\(group.count)").font(.system(size: Scale.small)).foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 10).frame(height: 28)
+        .padding(.horizontal, Scale.pad).frame(height: Scale.row)
         .background(
-            group.isFront ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 7))
+            group.isFront ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: Scale.round))
         .contentShape(Rectangle()).lit().onClick { choose(group.id) }.onRightClick { menu(group.id) }
         .id(group.id)
         .accessibilityElement(children: .combine)
@@ -237,21 +236,21 @@ private struct KeyboardView: View {
     private static let starts = [0.0, 12, 19, 34]
 
     var body: some View {
-        HStack(spacing: 30) {
+        HStack(spacing: Scale.wide) {
             if let lines {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: Scale.space) {
                     ForEach(Array(zip(Self.starts, lines).enumerated()), id: \.offset) { _, line in
-                        HStack(spacing: 4) { ForEach(line.1, id: \.letter) { key($0) } }.padding(.leading, line.0)
+                        HStack(spacing: Scale.lead) { ForEach(line.1, id: \.letter) { key($0) } }.padding(.leading, line.0)
                     }
                 }
             }
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: Scale.lead) {
                 Text("\(KeyTable.current?.meta == .cmd ? "Command" : "Option") keys this week").fontWeight(.semibold)
                 Text(words).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: 380, alignment: .leading)
         }
-        .padding(.horizontal, 20).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Scale.wide).padding(.vertical, Scale.pad).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var words: String {
@@ -266,12 +265,12 @@ private struct KeyboardView: View {
         let isDeep = key.share > 0.4
         let fill =
             key.share > 0 ? AnyShapeStyle(Color.accentColor.opacity(0.25 + 0.75 * key.share)) : AnyShapeStyle(.quinary)
-        return Text(String(key.letter)).font(.system(size: 11))
+        return Text(String(key.letter)).font(.system(size: Scale.small))
             .foregroundStyle(isDeep ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
-            .frame(width: 26, height: 24)
-            .background(fill, in: RoundedRectangle(cornerRadius: 5))
+            .frame(width: Scale.field, height: Scale.row)
+            .background(fill, in: RoundedRectangle(cornerRadius: Scale.round))
             .overlay {
-                if key.isOutlined { RoundedRectangle(cornerRadius: 5).strokeBorder(.secondary) }
+                if key.isOutlined { RoundedRectangle(cornerRadius: Scale.round).strokeBorder(.secondary) }
             }
             .contentShape(Rectangle()).lit().onTapGesture { key.row.map(choose) }
             .pointed(when: key.row != nil && key.row != chosen)
@@ -296,10 +295,10 @@ private struct KeyPane: View {
                 top: scroll.top, last: scroll.last, moved: { act(.scroll($0)) },
                 fits: { act(.fits(last: $0, rows: $1)) }
             ) {
-                whole.padding(.horizontal, 18).padding(.vertical, 22)
+                whole.padding(.horizontal, Scale.wide).padding(.vertical, Scale.wide)
                     .frame(width: room.size.width, alignment: .topLeading)
                     // A hosting view of its own, which takes none of it.
-                    .environment(\.look, look).font(.system(size: 13))
+                    .environment(\.look, look).font(.system(size: Scale.text))
             }
         }
         .modifier(Ring(isOn: hasKeys, radius: 0))
@@ -311,11 +310,11 @@ private struct KeyPane: View {
             Flow {
                 ForEach(Array(key.large.enumerated()), id: \.offset) { _, cap in CapView(cap: cap, isLarge: true) }
             }
-            Text(title.withMacKeys).font(.system(size: 16, weight: .semibold)).textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true).padding(.top, 16)
+            Text(title.withMacKeys).font(.system(size: Scale.title, weight: .semibold)).textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true).padding(.top, Scale.wide)
             if !about.isEmpty {
                 Text(about.withMacKeys).foregroundStyle(.secondary).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true).padding(.top, 7)
+                    .fixedSize(horizontal: false, vertical: true).padding(.top, Scale.space)
             }
             if let pressed = key.key.pressed {
                 part("This Week") {
@@ -337,11 +336,11 @@ private struct KeyPane: View {
     }
 
     private func part(_ title: String, @ViewBuilder _ facts: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HeadLine(title: title).padding(.bottom, 2)
+        VStack(alignment: .leading, spacing: Scale.space) {
+            HeadLine(title: title).padding(.bottom, Scale.lead)
             facts()
         }
-        .padding(.top, 18)
+        .padding(.top, Scale.wide)
     }
 
     private func fact(_ name: String, _ words: String) -> some View {

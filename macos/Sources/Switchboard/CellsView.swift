@@ -16,7 +16,7 @@ final class CellsView: NSView, ComposingBox {
         cells = Cells(box)
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 8
+        layer?.cornerRadius = Scale.corner
         layer?.masksToBounds = true
         addTrackingArea(
             NSTrackingArea(

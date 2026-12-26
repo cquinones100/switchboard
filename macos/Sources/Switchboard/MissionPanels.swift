@@ -14,9 +14,9 @@ final class ViewsPickerModel: ObservableObject {
 private struct PanelLook: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.separator))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Scale.corner))
+            .overlay(RoundedRectangle(cornerRadius: Scale.corner).strokeBorder(.separator))
+            .clipShape(RoundedRectangle(cornerRadius: Scale.corner))
     }
 }
 
@@ -25,28 +25,29 @@ struct OptionsView: View {
     @ObservedObject var model: OptionsModel
     let take: (OptionsMenu.Outcome) -> Void
 
-    private static let most = 14
+    /// As many as fit in a menu of 420 points.
+    static let most = Int(420 / Scale.row)
 
     var body: some View {
         let menu = model.menu
         // What is answered here is shown whole.
         let hasAnswers = menu.options?.contains(where: \.isAnswer) == true
-        VStack(alignment: .leading, spacing: 4) {
-            Text(menu.title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: Scale.lead) {
+            Text(menu.title).font(.system(size: Scale.small, weight: .semibold)).foregroundStyle(.secondary)
                 .lineLimit(hasAnswers ? nil : menu.note.isEmpty ? 1 : 3).fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 10).padding(.top, 4)
+                .padding(.horizontal, Scale.pad).padding(.top, Scale.lead)
             if !menu.detail.isEmpty {
-                Text(menu.detail).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
+                Text(menu.detail).font(.system(size: Scale.plain, design: .monospaced)).foregroundStyle(.secondary)
                     .lineLimit(menu.note.isEmpty ? nil : 10).fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 10).padding(.bottom, 4)
+                    .padding(.horizontal, Scale.pad).padding(.bottom, Scale.lead)
             }
             if !menu.note.isEmpty {
-                Text(menu.note).font(.system(size: 11)).foregroundStyle(.secondary)
-                    .padding(.horizontal, 10).padding(.bottom, 4)
+                Text(menu.note).font(.system(size: Scale.small)).foregroundStyle(.secondary)
+                    .padding(.horizontal, Scale.pad).padding(.bottom, Scale.lead)
             }
             if let filter = menu.filter {
                 TypedText(typed: filter.typed, placeholder: "Filter", hasKeys: menu.isFiltering)
-                    .font(.system(size: 13)).padding(.horizontal, 10).frame(height: 26).pointed(.iBeam)
+                    .font(.system(size: Scale.text)).padding(.horizontal, Scale.pad).frame(height: Scale.row).pointed(.iBeam)
             }
             if menu.options == nil {
                 line("Looking…")
@@ -57,17 +58,17 @@ struct OptionsView: View {
             }
             if menu.options?.contains(where: { $0.whyNot != nil }) == true {
                 Text(menu.shown.isEmpty ? " " : menu.shown[menu.chosen].whyNot ?? " ")
-                    .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2, reservesSpace: true)
-                    .padding(.horizontal, 10)
+                    .font(.system(size: Scale.small)).foregroundStyle(.secondary).lineLimit(2, reservesSpace: true)
+                    .padding(.horizontal, Scale.pad)
             }
         }
-        .padding(6).frame(width: 340, alignment: .leading)
+        .padding(Scale.space).frame(width: 340, alignment: .leading)
         .modifier(PanelLook())
     }
 
     private func line(_ words: String) -> some View {
-        Text(words).font(.system(size: 13)).foregroundStyle(.secondary)
-            .padding(.horizontal, 10).frame(height: 30)
+        Text(words).font(.system(size: Scale.text)).foregroundStyle(.secondary)
+            .padding(.horizontal, Scale.pad).frame(height: Scale.row)
     }
 
     private func options(_ menu: OptionsMenu) -> some View {
@@ -76,35 +77,37 @@ struct OptionsView: View {
         let answers = shown.filter { $0.element.isAnswer }, rest = shown.filter { !$0.element.isAnswer }
         return VStack(spacing: 0) {
             ForEach(answers, id: \.offset) { row($1, $0, isChosen: $0 == menu.chosen) }
-            if !answers.isEmpty, !rest.isEmpty { Divider().padding(.horizontal, 10).padding(.vertical, 4) }
+            if !answers.isEmpty, !rest.isEmpty { Divider().padding(.horizontal, Scale.pad).padding(.vertical, Scale.lead) }
             ScrollViewReader { scroll in
                 ScrollView {
                     VStack(spacing: 0) {
                         ForEach(rest, id: \.offset) { row($1, $0, isChosen: $0 == menu.chosen).id($0) }
                     }
                 }
-                .frame(height: CGFloat(min(rest.count, Self.most)) * 30)
+                .frame(height: min(rest.reduce(0) { $0 + height($1.element) }, Double(Self.most) * Scale.row))
                 .onChange(of: menu.chosen) { _, now in scroll.scrollTo(now) }
             }
         }
     }
 
+    private func height(_ option: OptionsMenu.Option) -> Double { option.detail.isEmpty ? Scale.row : Scale.tab }
+
     private func row(_ option: OptionsMenu.Option, _ at: Int, isChosen: Bool) -> some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
+        HStack(spacing: Scale.space) {
+            VStack(alignment: .leading, spacing: Scale.lead) {
                 Text(option.isAnswer ? option.words : option.words.withMacKeys)
-                if !option.detail.isEmpty { Text(option.detail).font(.system(size: 11)).opacity(0.75) }
+                if !option.detail.isEmpty { Text(option.detail).font(.system(size: Scale.small)).opacity(0.75) }
             }
             .lineLimit(option.isAnswer ? nil : 1).fixedSize(horizontal: false, vertical: option.isAnswer)
-            Spacer(minLength: 8)
+            Spacer(minLength: Scale.space)
             let key = model.menu.isNumbered && at < 9 ? "\(at + 1)" : option.key
-            Text(key).font(.system(size: 11)).opacity(0.6)
+            Text(key).font(.system(size: Scale.small)).opacity(0.6)
         }
-        .font(.system(size: 13)).padding(.horizontal, 10).padding(.vertical, option.isAnswer ? 5 : 0)
-        .frame(minHeight: 30, maxHeight: option.isAnswer ? nil : 30)
+        .font(.system(size: Scale.text)).padding(.horizontal, Scale.pad).padding(.vertical, option.isAnswer ? Scale.lead : 0)
+        .frame(minHeight: height(option), maxHeight: option.isAnswer ? nil : height(option))
         .opacity(option.whyNot == nil ? 1 : 0.5)
         .foregroundStyle(isChosen ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-        .background(isChosen ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 7))
+        .background(isChosen ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: Scale.round))
         .contentShape(Rectangle())
         .onHover { if $0 { model.menu.light(at) } }
         .onTapGesture { take(.take(option)) }.pointed(when: option.whyNot == nil)
@@ -120,23 +123,23 @@ struct ViewsPickerView: View {
 
     var body: some View {
         let picker = model.picker
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Views at once").font(.system(size: 15, weight: .semibold))
-            HStack(alignment: .top, spacing: 18) {
+        VStack(alignment: .leading, spacing: Scale.wide) {
+            Text("Views at once").font(.system(size: Scale.title, weight: .semibold))
+            HStack(alignment: .top, spacing: Scale.wide) {
                 let half = (picker.headings.count + 1) / 2
                 column(Array(picker.headings.prefix(half)))
                 column(Array(picker.headings.dropFirst(half)))
             }
-            HStack(spacing: 6) {
+            HStack(spacing: Scale.space) {
                 ForEach(Array(MissionControl.Several.Layout.allCases.enumerated()), id: \.offset) { at, layout in
                     let isPicked = picker.picked.layout == layout
-                    Text("\(layout.words)  \(at + 1)").font(.system(size: 12, weight: .medium))
-                        .padding(.horizontal, 12).frame(height: 26)
+                    Text("\(layout.words)  \(at + 1)").font(.system(size: Scale.plain, weight: .medium))
+                        .padding(.horizontal, Scale.pad).frame(height: Scale.row)
                         .background(
                             isPicked ? AnyShapeStyle(Color.accentColor.opacity(0.3)) : AnyShapeStyle(.quaternary),
-                            in: RoundedRectangle(cornerRadius: 6))
+                            in: RoundedRectangle(cornerRadius: Scale.round))
                         .overlay {
-                            RoundedRectangle(cornerRadius: 6).strokeBorder(
+                            RoundedRectangle(cornerRadius: Scale.round).strokeBorder(
                                 Color.accentColor.opacity(isPicked && picker.focus == .layout ? 0.9 : 0),
                                 lineWidth: 2)
                         }
@@ -144,10 +147,10 @@ struct ViewsPickerView: View {
                         .accessibilityAddTraits(isPicked ? [.isButton, .isSelected] : .isButton)
                 }
             }
-            HStack(spacing: 8) {
-                Text(picker.wrong ?? "Space picks · J K reorder").font(.system(size: 12))
+            HStack(spacing: Scale.space) {
+                Text(picker.wrong ?? "Space picks · J K reorder").font(.system(size: Scale.plain))
                     .foregroundStyle(picker.wrong == nil ? .secondary : Color(nsColor: .systemRed))
-                Spacer(minLength: 8)
+                Spacer(minLength: Scale.space)
                 PanelButton(words: "Cancel", key: "esc", isMain: false, hasKeys: picker.focus == .cancel) {
                     take(.close)
                 }
@@ -156,15 +159,15 @@ struct ViewsPickerView: View {
                 }
             }
         }
-        .padding(18).frame(width: 460)
+        .padding(Scale.wide).frame(width: 460)
         .modifier(PanelLook())
     }
 
     private func column(_ headings: [MissionControl.Heading]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(headings, id: \.title) { heading in
-                Text(heading.title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                    .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 3)
+                Text(heading.title).font(.system(size: Scale.small, weight: .semibold)).foregroundStyle(.secondary)
+                    .padding(.horizontal, Scale.pad).padding(.top, Scale.space).padding(.bottom, Scale.lead)
                 ForEach(heading.views) { row($0) }
             }
         }
@@ -176,11 +179,11 @@ struct ViewsPickerView: View {
         let isChosen = model.picker.focus == .views && model.picker.chosen == view.id
         return HStack {
             Text(view.title).lineLimit(1)
-            Spacer(minLength: 6)
+            Spacer(minLength: Scale.space)
             if let place { Text("\(place + 1)").fontWeight(.semibold).foregroundStyle(Color.accentColor) }
         }
-        .font(.system(size: 13)).padding(.horizontal, 8).frame(height: 26)
-        .background(Color.accentColor.opacity(isChosen ? 0.25 : 0), in: RoundedRectangle(cornerRadius: 6))
+        .font(.system(size: Scale.text)).padding(.horizontal, Scale.pad).frame(height: Scale.row)
+        .background(Color.accentColor.opacity(isChosen ? 0.25 : 0), in: RoundedRectangle(cornerRadius: Scale.round))
         .onClick { model.picker.pick(view.id) }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(place == nil ? .isButton : [.isButton, .isSelected])
@@ -226,9 +229,9 @@ struct MissionKeysView: View {
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Mission control's keys").font(.system(size: 15, weight: .semibold))
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 18, verticalSpacing: 5) {
+        VStack(alignment: .leading, spacing: Scale.pad) {
+            Text("Mission control's keys").font(.system(size: Scale.title, weight: .semibold))
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Scale.wide, verticalSpacing: Scale.space) {
                 ForEach(Self.keys, id: \.1) { key, what in
                     GridRow {
                         Text(key.withMacKeys).foregroundStyle(.secondary)
@@ -236,9 +239,9 @@ struct MissionKeysView: View {
                     }
                 }
             }
-            .font(.system(size: 13))
+            .font(.system(size: Scale.text))
         }
-        .padding(20).fixedSize()
+        .padding(Scale.wide).fixedSize()
         .modifier(PanelLook())
     }
 }

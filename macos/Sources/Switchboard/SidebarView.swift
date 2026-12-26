@@ -47,9 +47,9 @@ private struct NumberPill: View {
     let isLit: Bool
 
     var body: some View {
-        Text(number).font(.system(size: 11, weight: .semibold))
+        Text(number).font(.system(size: Scale.small, weight: .semibold))
             .foregroundStyle(color.takesDarkWords ? .black.opacity(0.86) : .white)
-            .padding(.horizontal, 6).frame(minWidth: 30).frame(height: 18)
+            .padding(.horizontal, Scale.space).frame(minWidth: Scale.pillWidth).frame(height: Scale.pill)
             .background(Color(color.rgb), in: Capsule())
             .overlay {
                 if isLit {
@@ -115,14 +115,16 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                WindowDrag()
+            HStack(spacing: Scale.space) {
+                // Under the buttons they would cover the one of Find a tab.
+                WindowDrag().overlay(alignment: .trailing) {
+                    KeyChips(keys: [unread == nil ? "" : keys.notifications, keys.newTab])
+                }
                 HealthLight(stopped: stopped) { act(.run("health")) }
                 if let unread { bell(unread) }
                 icon("plus", "New tab") { act(.run("new-claude-tab")) }
-                    .overlay(alignment: .bottom) { KeyChip(key: keys.newTab).offset(y: 14) }
             }
-            .padding(.trailing, 14).frame(height: TabHeader.firstRowMiddle * 2)
+            .padding(.trailing, Scale.pad).frame(height: Scale.top)
             find
             if let name = sidebar.repositoryName { repository(name) }
             if let restart = sidebar.restart {
@@ -140,11 +142,11 @@ struct SidebarView: View {
                             if !section.isFolded { ForEach(section.tabs) { rows($0, in: section) } }
                         }
                         if sidebar.filter != nil, sidebar.sections.isEmpty {
-                            Text("Nothing matches").font(.system(size: 12)).foregroundStyle(look.quiet)
-                                .padding(.top, 14)
+                            Text("Nothing matches").font(.system(size: Scale.plain)).foregroundStyle(look.quiet)
+                                .padding(.top, Scale.wide)
                         }
                     }
-                    .padding(.horizontal, 10).padding(.bottom, 10)
+                    .padding(.horizontal, Scale.pad).padding(.bottom, Scale.pad)
                 }
                 .onChange(of: sidebar.chosen) { sidebar.chosen.map { scroll.scrollTo($0) } }
                 .onChange(of: front) { front.map { scroll.scrollTo(Sidebar.Row.tab($0)) } }
@@ -152,69 +154,68 @@ struct SidebarView: View {
             if !sidebar.notices.isEmpty { notices }
             Divider()
             Button { act(.run("mission-control")) } label: {
-                Text("Mission Control").font(.system(size: 11)).foregroundStyle(look.quiet)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).frame(height: 38)
+                Text("Mission Control").font(.system(size: Scale.small)).foregroundStyle(look.quiet)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Scale.wide).frame(height: Scale.foot)
             }
             .buttonStyle(Bare()).focusable(false).lit()
-            .overlay(alignment: .trailing) { KeyChip(key: keys.mission).padding(.trailing, 14) }
+            .overlay(alignment: .trailing) { KeyChip(key: keys.mission).padding(.trailing, Scale.wide) }
         }
         .background(look.side)
     }
 
     private func bell(_ unread: Int) -> some View {
         Button { act(.run("notifications")) } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "bell").font(.system(size: 13)).foregroundStyle(look.quiet)
+            HStack(spacing: Scale.lead) {
+                Image(systemName: "bell").font(.system(size: Scale.text)).foregroundStyle(look.quiet)
                 if unread > 0 {
-                    Text("\(unread)").font(.system(size: 11, weight: .medium)).foregroundStyle(.orange)
+                    Text("\(unread)").font(.system(size: Scale.small, weight: .medium)).foregroundStyle(.orange)
                 }
             }
-            .frame(minWidth: 22).frame(height: 22)
+            .frame(minWidth: Scale.button).frame(height: Scale.button)
         }
         .buttonStyle(Bare()).focusable(false).lit().fixedSize().help("Notifications")
         .accessibilityLabel(unread > 0 ? "Notifications, \(unread) unread" : "Notifications")
-        .overlay(alignment: .bottom) { KeyChip(key: keys.notifications).offset(y: 14) }
     }
 
     private func icon(_ name: String, _ says: String, _ press: @escaping () -> Void) -> some View {
         Button(action: press) {
-            Image(systemName: name).font(.system(size: 13)).foregroundStyle(look.quiet)
-                .frame(width: 22, height: 22)
+            Image(systemName: name).font(.system(size: Scale.text)).foregroundStyle(look.quiet)
+                .frame(width: Scale.button, height: Scale.button)
         }
         .buttonStyle(Bare()).focusable(false).lit().help(says).accessibilityLabel(says)
     }
 
     private var find: some View {
-        HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(look.quiet)
+        HStack(spacing: Scale.space) {
+            Image(systemName: "magnifyingglass").font(.system(size: Scale.small)).foregroundStyle(look.quiet)
             TypedText(typed: sidebar.filter?.typed, placeholder: "Find a tab")
             if sidebar.filter == nil, !keys.find.isEmpty { KeyChip(key: keys.find) }
         }
-        .font(.system(size: 12)).padding(.horizontal, 9).frame(height: 28)
-        .background(look.lit.opacity(0.6), in: RoundedRectangle(cornerRadius: 7))
+        .font(.system(size: Scale.plain)).padding(.horizontal, Scale.pad).frame(height: Scale.field)
+        .background(look.lit.opacity(0.6), in: RoundedRectangle(cornerRadius: Scale.round))
         .overlay {
-            if sidebar.filter != nil { RoundedRectangle(cornerRadius: 7).strokeBorder(look.ring, lineWidth: 2) }
+            if sidebar.filter != nil { RoundedRectangle(cornerRadius: Scale.round).strokeBorder(look.ring, lineWidth: 2) }
         }
         .contentShape(Rectangle()).onTapGesture { act(.find) }.pointed(.iBeam)
-        .padding(.horizontal, 14).padding(.bottom, 6)
+        .padding(.horizontal, Scale.wide).padding(.bottom, Scale.fieldGap)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
     }
 
     private func repository(_ name: String) -> some View {
         Button { act(.everyRepository) } label: {
-            HStack(spacing: 7) {
-                Text(name).font(.system(size: 12, weight: .medium)).foregroundStyle(look.text).truncationMode(.middle)
-                Text("\(sidebar.share.its) of \(sidebar.share.all)").font(.system(size: 11)).foregroundStyle(look.quiet)
+            HStack(spacing: Scale.space) {
+                Text(name).font(.system(size: Scale.plain, weight: .medium)).foregroundStyle(look.text).truncationMode(.middle)
+                Text("\(sidebar.share.its) of \(sidebar.share.all)").font(.system(size: Scale.small)).foregroundStyle(look.quiet)
                     .layoutPriority(1)
                 Spacer(minLength: 0)
                 KeyChip(key: keys.repository)
-                Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).foregroundStyle(look.quiet)
+                Image(systemName: "xmark").font(.system(size: Scale.glyph, weight: .semibold)).foregroundStyle(look.quiet)
             }
-            .lineLimit(1).padding(.horizontal, 9).frame(height: 26)
-            .background(look.lit, in: RoundedRectangle(cornerRadius: 7))
+            .lineLimit(1).padding(.horizontal, Scale.pad).frame(height: Scale.field)
+            .background(look.lit, in: RoundedRectangle(cornerRadius: Scale.round))
         }
         .buttonStyle(Bare()).focusable(false).lit().help("Show every repository's tabs")
-        .padding(.horizontal, 14).padding(.bottom, 6)
+        .padding(.horizontal, Scale.wide).padding(.bottom, Scale.fieldGap)
         .accessibilityLabel("Filtered to \(name), \(sidebar.share.its) of \(sidebar.share.all) tabs")
     }
 
@@ -222,18 +223,18 @@ struct SidebarView: View {
         let words = sidebar.leftOut == 1 ? "1 reminder" : "\(sidebar.leftOut) reminders"
         return HStack {
             Button { act(.reminders) } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: Core.Badge.later.mark.symbol).font(.system(size: 11))
-                    Text("\(sidebar.leftOut)").font(.system(size: 11, weight: .medium))
+                HStack(spacing: Scale.space) {
+                    Image(systemName: Core.Badge.later.mark.symbol).font(.system(size: Scale.small))
+                    Text("\(sidebar.leftOut)").font(.system(size: Scale.small, weight: .medium))
                 }
-                .foregroundStyle(look.quiet).padding(.horizontal, 9).frame(height: 22)
+                .foregroundStyle(look.quiet).padding(.horizontal, Scale.pad).frame(height: Scale.button)
                 .background(look.lit.opacity(0.6), in: Capsule())
             }
             .buttonStyle(Bare()).focusable(false).lit().help("\(words) to come, left out of the sidebar")
             .accessibilityLabel("\(words) to come")
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 4).padding(.top, 6)
+        .padding(.horizontal, Scale.lead).padding(.top, Scale.headGap)
     }
 
     private func heading(_ section: Sidebar.Section) -> some View {
@@ -242,31 +243,31 @@ struct SidebarView: View {
         let names = section.isFolded ? section.repositories.joined(separator: " · ") : ""
         return Button { act(.fold(section.id)) } label: {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 6) {
-                    Text(section.group.name).font(.system(size: 11, weight: .semibold))
+                HStack(spacing: Scale.space) {
+                    Text(section.group.name).font(.system(size: Scale.small, weight: .semibold))
                         .foregroundStyle(isLit ? .white : section.needsYou ? .orange : look.quiet)
                     Image(systemName: section.isFolded ? "chevron.right" : "chevron.down")
-                        .font(.system(size: 8, weight: .semibold)).foregroundStyle(quiet)
+                        .font(.system(size: Scale.glyph, weight: .semibold)).foregroundStyle(quiet)
                     Spacer(minLength: 0)
                     // Folded, one waiting on you still shows.
                     if section.isFolded {
-                        HStack(spacing: 4) {
-                            ForEach(section.tabs.prefix(8)) { tab in mark(tab, isLit: isLit).font(.system(size: 10)) }
+                        HStack(spacing: Scale.lead) {
+                            ForEach(section.tabs.prefix(8)) { tab in mark(tab, isLit: isLit).font(.system(size: Scale.small)) }
                         }
                     }
-                    Text("\(section.tabs.count)").font(.system(size: 11)).foregroundStyle(quiet)
+                    Text("\(section.tabs.count)").font(.system(size: Scale.small)).foregroundStyle(quiet)
                 }
-                .frame(height: 26)
+                .frame(height: Scale.head)
                 if !names.isEmpty {
-                    Text(names).font(.system(size: 11)).foregroundStyle(quiet).padding(.bottom, 6)
+                    Text(names).font(.system(size: Scale.small)).foregroundStyle(quiet).padding(.bottom, Scale.space)
                 }
             }
-            .lineLimit(1).padding(.horizontal, 10)
-            .background(isLit ? look.ring : isChosen ? look.lit : .clear, in: RoundedRectangle(cornerRadius: 7))
+            .lineLimit(1).padding(.horizontal, Scale.pad)
+            .background(isLit ? look.ring : isChosen ? look.lit : .clear, in: RoundedRectangle(cornerRadius: Scale.round))
         }
         .buttonStyle(Bare()).focusable(false).lit()
         // While finding, every group stays unfolded.
-        .pointed(sidebar.filter == nil ? .pointingHand : .arrow).padding(.top, 6)
+        .pointed(sidebar.filter == nil ? .pointingHand : .arrow).padding(.top, Scale.headGap)
         .accessibilityLabel("\(section.group.name), \(section.tabs.count)\(names.isEmpty ? "" : ", \(names)")")
         .accessibilityValue(section.isFolded ? "Folded" : "Unfolded")
     }
@@ -275,29 +276,29 @@ struct SidebarView: View {
         VStack(spacing: 0) {
             Divider()
             HStack {
-                Text("Notifications").font(.system(size: 11, weight: .semibold))
+                Text("Notifications").font(.system(size: Scale.small, weight: .semibold))
                 Spacer(minLength: 0)
-                Text("\(sidebar.notices.map(\.count).reduce(0, +))").font(.system(size: 11))
+                Text("\(sidebar.notices.map(\.count).reduce(0, +))").font(.system(size: Scale.small))
             }
-            .foregroundStyle(look.quiet).padding(.horizontal, 10).frame(height: 26).padding(.top, 6)
+            .foregroundStyle(look.quiet).padding(.horizontal, Scale.pad).frame(height: Scale.head).padding(.top, Scale.headGap)
             ForEach(sidebar.notices) { row($0) }
         }
-        .padding(.horizontal, 10).padding(.bottom, 8)
+        .padding(.horizontal, Scale.pad).padding(.bottom, Scale.space)
     }
 
     private func row(_ line: Core.Parts.NoticeLine) -> some View {
         let isChosen = sidebar.chosen == .notices(line.id), isLit = isChosen && isWindowKey
         let quiet = isLit ? .white.opacity(0.8) : look.quiet
         return Button { act(.does(sidebar.go(.notices(line.id)))) } label: {
-            HStack(spacing: 6) {
-                Text(line.title).font(.system(size: 12, weight: .medium))
+            HStack(spacing: Scale.space) {
+                Text(line.title).font(.system(size: Scale.plain, weight: .medium))
                     .foregroundStyle(isLit ? .white : look.text).layoutPriority(1)
-                Text("\(line.count)").font(.system(size: 11)).foregroundStyle(isLit ? .white : .orange).layoutPriority(1)
-                Text(line.words).font(.system(size: 11)).foregroundStyle(quiet)
+                Text("\(line.count)").font(.system(size: Scale.small)).foregroundStyle(isLit ? .white : .orange).layoutPriority(1)
+                Text(line.words).font(.system(size: Scale.small)).foregroundStyle(quiet)
                 Spacer(minLength: 0)
             }
-            .lineLimit(1).padding(.horizontal, 10).frame(height: 26)
-            .background(isLit ? look.ring : isChosen ? look.lit : .clear, in: RoundedRectangle(cornerRadius: 7))
+            .lineLimit(1).padding(.horizontal, Scale.pad).frame(height: Scale.row)
+            .background(isLit ? look.ring : isChosen ? look.lit : .clear, in: RoundedRectangle(cornerRadius: Scale.round))
         }
         .buttonStyle(Bare()).focusable(false).lit().help(line.words)
         .accessibilityLabel("\(line.title), \(line.count), \(line.words)")
@@ -312,26 +313,26 @@ struct SidebarView: View {
         let isChosen = sidebar.chosen == .tab(tab.id), isLit = isChosen && isWindowKey
         let quiet = isLit ? .white.opacity(0.8) : look.quiet
         return Button { act(.does(sidebar.go(.tab(tab.id)))) } label: {
-            HStack(spacing: 10) {
-                mark(tab, isLit: isLit).frame(width: 16)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(tab.name).font(.system(size: 13, weight: .medium))
+            HStack(spacing: Scale.pad) {
+                mark(tab, isLit: isLit).frame(width: Scale.pill)
+                VStack(alignment: .leading, spacing: Scale.lead) {
+                    Text(tab.name).font(.system(size: Scale.text, weight: .medium))
                         .foregroundStyle(isLit ? .white : look.text)
                     let its = tab.says.isEmpty ? tab.waitsOn ?? tab.branch ?? "" : tab.says
                     let under = [repository ?? "", its].filter { !$0.isEmpty }.joined(separator: " · ")
-                    if !under.isEmpty { Text(under).font(.system(size: 11)).foregroundStyle(quiet) }
+                    if !under.isEmpty { Text(under).font(.system(size: Scale.small)).foregroundStyle(quiet) }
                 }
                 Spacer(minLength: 0)
                 let number = keys.tabs[tab.number] ?? "\(tab.number)"
                 if let color = tab.color {
                     NumberPill(number: number, color: color, isLit: isLit)
                 } else {
-                    Text(number).font(.system(size: 11)).foregroundStyle(quiet)
+                    Text(number).font(.system(size: Scale.small)).foregroundStyle(quiet)
                 }
             }
-            .lineLimit(1).padding(.horizontal, 10).frame(height: 44)
+            .lineLimit(1).padding(.horizontal, Scale.pad).frame(height: Scale.tab)
             .background(
-                isLit ? look.ring : isChosen || tab.id == front ? look.lit : .clear, in: RoundedRectangle(cornerRadius: 7))
+                isLit ? look.ring : isChosen || tab.id == front ? look.lit : .clear, in: RoundedRectangle(cornerRadius: Scale.round))
             .background { if isChosen { place } }
         }
         .buttonStyle(Bare()).focusable(false).lit()
@@ -350,14 +351,15 @@ struct SidebarView: View {
     private func row(_ pane: Core.PaneId, of tab: Core.TabId) -> some View {
         let isShown = shown.contains(pane)
         let isChosen = sidebar.chosen == .pane(pane, of: tab), isLit = isChosen && isWindowKey
-        return HStack(spacing: 8) {
+        return HStack(spacing: Scale.space) {
             Button { act(.does(sidebar.go(.pane(pane, of: tab)))) } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: isShown ? "rectangle.fill" : "rectangle").font(.system(size: 9))
-                    Text(panes[pane] ?? "").font(.system(size: 12))
+                HStack(spacing: Scale.space) {
+                    Image(systemName: isShown ? "rectangle.fill" : "rectangle").font(.system(size: Scale.glyph))
+                    Text(panes[pane] ?? "").font(.system(size: Scale.plain))
                     Spacer(minLength: 0)
                 }
                 .foregroundStyle(isLit ? .white : isShown ? look.text : look.quiet)
+                .frame(height: Scale.row)
             }
             .buttonStyle(Bare()).focusable(false)
             .help(isShown ? "On the screen" : "Put it on the screen")
@@ -365,8 +367,8 @@ struct SidebarView: View {
                 icon("minus", "Take off the screen, left running") { act(.does(.takeOff(pane))) }
             }
         }
-        .lineLimit(1).padding(.leading, 36).padding(.trailing, 6).frame(height: 24)
-        .background(isLit ? look.ring : isChosen ? look.lit : .clear, in: RoundedRectangle(cornerRadius: 7))
+        .lineLimit(1).padding(.leading, Scale.pill + 2 * Scale.pad).padding(.trailing, Scale.space).frame(height: Scale.row)
+        .background(isLit ? look.ring : isChosen ? look.lit : .clear, in: RoundedRectangle(cornerRadius: Scale.round))
         .background { if isChosen { place } }
     }
 

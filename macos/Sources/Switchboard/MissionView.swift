@@ -29,9 +29,9 @@ struct MissionView: View {
                     views(mission)
                     if let note = mission.note {
                         Divider()
-                        Text(note.withMacKeys).font(.system(size: 12)).foregroundStyle(model.look.dim)
+                        Text(note.withMacKeys).font(.system(size: Scale.plain)).foregroundStyle(model.look.dim)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 18).padding(.vertical, 7)
+                            .padding(.horizontal, Scale.wide).padding(.vertical, Scale.space)
                     }
                 }
             }
@@ -52,9 +52,9 @@ struct MissionView: View {
         let rows = stride(from: 0, to: mission.views.count, by: across).map {
             Array(mission.views[$0..<min($0 + across, mission.views.count)])
         }
-        VStack(spacing: 1) {
+        VStack(spacing: Scale.hairline) {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                HStack(spacing: 1) {
+                HStack(spacing: Scale.hairline) {
                     ForEach(row, id: \.cell) { view in
                         OneView(
                             view: view, isAlone: isAlone,
@@ -121,12 +121,12 @@ struct WordsView: View {
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
+        HStack(alignment: .firstTextBaseline, spacing: Scale.space) {
             ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
                 if part.chip != nil {
-                    part.text.font(.system(size: 10.5, weight: .medium)).foregroundStyle(look.text)
+                    part.text.font(.system(size: Scale.small, weight: .medium)).foregroundStyle(look.text)
                         .lineLimit(1).fixedSize()
-                        .padding(.horizontal, 6).padding(.vertical, 1.5)
+                        .padding(.horizontal, Scale.space).padding(.vertical, Scale.lead)
                         .background(look.line, in: Capsule())
                 } else {
                     part.text.lineLimit(lines)
@@ -142,7 +142,7 @@ private struct Lead: View {
     let lines: Int
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: Scale.space) {
             ForEach(Array(words.enumerated()), id: \.offset) { _, one in
                 WordsView(words: [one], lines: lines)
             }
@@ -159,24 +159,24 @@ private struct ViewsList: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: Scale.lead) {
                 if let filter = mission.nav_filter {
                     TypedText(
                         typed: filter, placeholder: "Filter", hasKeys: mission.keys == .viewsFilter
                     )
-                    .padding(.horizontal, 8).frame(height: 26)
-                    .background(look.field, in: RoundedRectangle(cornerRadius: 6)).pointed(.iBeam)
+                    .padding(.horizontal, Scale.pad).frame(height: Scale.row)
+                    .background(look.field, in: RoundedRectangle(cornerRadius: Scale.round)).pointed(.iBeam)
                 }
                 ForEach(Array(mission.groups.enumerated()), id: \.offset) { _, group in
-                    Text(group.name).font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(look.dim).padding(.horizontal, 8).padding(.top, 12)
-                        .padding(.bottom, 3)
+                    Text(group.name).font(.system(size: Scale.small, weight: .semibold))
+                        .foregroundStyle(look.dim).padding(.horizontal, Scale.pad).padding(.top, Scale.pad)
+                        .padding(.bottom, Scale.lead)
                     ForEach(group.views, id: \.place) { row($0) }
                 }
             }
-            .padding(10).padding(.top, 34)
+            .padding(Scale.pad).padding(.top, Scale.top)
         }
-        .font(.system(size: 13))
+        .font(.system(size: Scale.text))
         .opacity(hasKeys ? 1 : 0.62)
         .background(look.list)
     }
@@ -186,11 +186,11 @@ private struct ViewsList: View {
         return Button { act(.view(view.place)) } label: {
             HStack {
                 Text(view.title).foregroundStyle(look.text).lineLimit(1)
-                Spacer(minLength: 6)
-                if let count = view.count { WordsView(words: [count]).font(.system(size: 12)) }
+                Spacer(minLength: Scale.space)
+                if let count = view.count { WordsView(words: [count]).font(.system(size: Scale.plain)) }
             }
-            .padding(.horizontal, 8).frame(height: 26)
-            .background(isFront ? look.chosen : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .padding(.horizontal, Scale.pad).frame(height: Scale.row)
+            .background(isFront ? look.chosen : .clear, in: RoundedRectangle(cornerRadius: Scale.round))
         }
         .buttonStyle(Bare()).focusable(false).lit()
         .onRightClick { act(.viewMenu(view.place)) }
@@ -204,17 +204,17 @@ private struct MissionBar: View {
     let act: (MissionAct) -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(mission.title).font(.system(size: 14, weight: .semibold))
+        HStack(spacing: Scale.wide) {
+            VStack(alignment: .leading, spacing: Scale.lead) {
+                Text(mission.title).font(.system(size: Scale.title, weight: .semibold))
                     .foregroundStyle(look.text)
                 if !mission.subtitle.isEmpty {
-                    WordsView(words: mission.subtitle).font(.system(size: 11.5))
+                    WordsView(words: mission.subtitle).font(.system(size: Scale.small))
                 }
             }
             Spacer()
             if let naming = mission.naming {
-                Text("Go to: \(naming)").font(.system(size: 12.5)).foregroundStyle(look.accent).pointed(.iBeam)
+                Text("Go to: \(naming)").font(.system(size: Scale.text)).foregroundStyle(look.accent).pointed(.iBeam)
             }
             if mission.filters {
                 Button { act(.filter) } label: {
@@ -226,11 +226,11 @@ private struct MissionBar: View {
                             Text("/").foregroundStyle(look.dim)
                         }
                     }
-                    .font(.system(size: 12.5)).padding(.horizontal, 9)
-                    .frame(width: 200, height: 26)
-                    .background(look.card, in: RoundedRectangle(cornerRadius: 6))
+                    .font(.system(size: Scale.text)).padding(.horizontal, Scale.pad)
+                    .frame(width: 200, height: Scale.field)
+                    .background(look.card, in: RoundedRectangle(cornerRadius: Scale.round))
                     .overlay {
-                        RoundedRectangle(cornerRadius: 6)
+                        RoundedRectangle(cornerRadius: Scale.round)
                             .stroke(mission.keys == .filter ? look.accent : .clear)
                     }
                 }
@@ -239,13 +239,13 @@ private struct MissionBar: View {
             if let front = mission.views.first(where: \.front) {
                 Button { act(.viewMenu(front.place)) } label: {
                     Image(systemName: "ellipsis").foregroundStyle(look.dim)
-                        .frame(width: 26, height: 26)
+                        .frame(width: Scale.field, height: Scale.field)
                 }
                 .buttonStyle(Bare()).focusable(false).lit().help("What to do with this view (m)")
                 .accessibilityLabel("What to do with this view")
             }
         }
-        .padding(.horizontal, 18).frame(height: 52)
+        .padding(.horizontal, Scale.wide).frame(height: Scale.top)
     }
 }
 
@@ -263,16 +263,16 @@ private struct OneView: View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 if !isAlone {
-                    Text(view.title).font(.system(size: 13, weight: .semibold))
+                    Text(view.title).font(.system(size: Scale.text, weight: .semibold))
                         .foregroundStyle(view.front ? look.accent : look.dim)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 14).padding(.top, 10)
+                        .padding(.horizontal, Scale.wide).padding(.top, Scale.pad)
                         // It only gives the view the keys, so the arrow stays.
                         .contentShape(Rectangle()).onTapGesture { act(.cell(view.cell)) }
                 }
                 ForEach(Array(view.says.enumerated()), id: \.offset) { _, said in
-                    WordsView(words: [said], lines: nil).font(.system(size: 13))
-                        .textSelection(.enabled).padding(.horizontal, 18).padding(.top, 12)
+                    WordsView(words: [said], lines: nil).font(.system(size: Scale.text))
+                        .textSelection(.enabled).padding(.horizontal, Scale.wide).padding(.top, Scale.pad)
                         .environment(\.namesKeys, true)
                 }
                 if !view.sections.isEmpty { items }
@@ -294,7 +294,7 @@ private struct OneView: View {
     private var items: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: Scale.wide) {
                     if view.board { board }
                     ForEach(Array(listed.enumerated()), id: \.offset) { _, section in
                         SectionView(section: section, view: view, press: press, menu: menu)
@@ -304,7 +304,7 @@ private struct OneView: View {
                         CellsRow(cells: view.totals, view: view).fontWeight(.semibold)
                     }
                 }
-                .padding(14)
+                .padding(Scale.wide)
             }
             .onChange(of: view.chosen, initial: true) { scroll.scrollTo(Item.id(view.chosen)) }
         }
@@ -323,9 +323,9 @@ private struct OneView: View {
     }
 
     private var board: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: Scale.wide) {
             ForEach(Array(view.sections.filter { !$0.under }.enumerated()), id: \.offset) { _, column in
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: Scale.space) {
                     SectionTitle(section: column, view: view, press: press)
                     ForEach(column.items, id: \.at) { entry in
                         CardView(entry: entry, isChosen: entry.at == view.chosen && view.front)
@@ -374,19 +374,19 @@ private struct SectionTitle: View {
 
     var body: some View {
         if !section.title.isEmpty {
-            let title = HStack(spacing: 7) {
+            let title = HStack(spacing: Scale.space) {
                 Lead(words: section.title, lines: 1)
                 if let count = section.count {
                     Text("\(count)").foregroundStyle(look.dim).fontWeight(.regular)
                 }
                 Spacer(minLength: 0)
             }
-            .font(.system(size: 12.5, weight: .semibold)).padding(.vertical, 3)
+            .font(.system(size: Scale.text, weight: .semibold)).padding(.vertical, Scale.lead)
             if let at = section.at {
                 // One the choice rests on, opened by it.
-                title.padding(.horizontal, 8)
+                title.padding(.horizontal, Scale.pad)
                     .background(
-                        at == view.chosen ? look.chosen : .clear, in: RoundedRectangle(cornerRadius: 6))
+                        at == view.chosen ? look.chosen : .clear, in: RoundedRectangle(cornerRadius: Scale.round))
                     .modifier(Item(at: at, view: view, press: press, menu: press))
             } else {
                 title
@@ -402,7 +402,7 @@ private struct SectionView: View {
     let menu: (Int) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: section.cards && !section.under ? 9 : 2) {
+        VStack(alignment: .leading, spacing: section.cards && !section.under ? Scale.gap : Scale.lead) {
             SectionTitle(section: section, view: view, press: press)
             if section.cards && !section.under {
                 cards
@@ -419,8 +419,8 @@ private struct SectionView: View {
     private var cards: some View {
         let across = max(1, view.across)
         let columns = Array(
-            repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: across)
-        return LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+            repeating: GridItem(.flexible(), spacing: Scale.gap, alignment: .top), count: across)
+        return LazyVGrid(columns: columns, alignment: .leading, spacing: Scale.gap) {
             ForEach(section.items, id: \.at) { entry in
                 CardView(entry: entry, isChosen: entry.at == view.chosen && view.front)
                     .modifier(Item(at: entry.at, view: view, press: press, menu: menu))
@@ -435,27 +435,27 @@ private struct CardView: View {
     let isChosen: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Lead(words: entry.lead, lines: 2).font(.system(size: 13, weight: .medium))
-                Spacer(minLength: 4)
-                WordsView(words: entry.right).font(.system(size: 11.5)).layoutPriority(1)
+        VStack(alignment: .leading, spacing: Scale.space) {
+            HStack(alignment: .firstTextBaseline, spacing: Scale.space) {
+                Lead(words: entry.lead, lines: 2).font(.system(size: Scale.text, weight: .medium))
+                Spacer(minLength: Scale.lead)
+                WordsView(words: entry.right).font(.system(size: Scale.small)).layoutPriority(1)
             }
             ForEach(Array(entry.body.enumerated()), id: \.offset) { _, paragraph in
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: Scale.lead) {
                     if let label = paragraph.label {
-                        WordsView(words: [label]).font(.system(size: 11))
+                        WordsView(words: [label]).font(.system(size: Scale.small))
                     }
-                    WordsView(words: paragraph.words, lines: 3).font(.system(size: 12.5))
+                    WordsView(words: paragraph.words, lines: 3).font(.system(size: Scale.text))
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            if !entry.foot.isEmpty { WordsView(words: entry.foot).font(.system(size: 11.5)) }
+            if !entry.foot.isEmpty { WordsView(words: entry.foot).font(.system(size: Scale.small)) }
         }
-        .padding(11).frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(isChosen ? look.chosen : look.card, in: RoundedRectangle(cornerRadius: 9))
+        .padding(Scale.pad).frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(isChosen ? look.chosen : look.card, in: RoundedRectangle(cornerRadius: Scale.corner))
         .overlay {
-            RoundedRectangle(cornerRadius: 9)
+            RoundedRectangle(cornerRadius: Scale.corner)
                 .stroke(isChosen ? look.accent : look.line, lineWidth: isChosen ? 1.5 : 1)
         }
     }
@@ -471,32 +471,32 @@ private struct RowView: View {
         let isChosen = entry.at == view.chosen && view.front
         // A row of a board's week says all it does on its one line.
         let under = isOneLine ? [] : entry.body
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Scale.lead) {
             if entry.cells.isEmpty {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: Scale.pad) {
                     Lead(words: entry.lead, lines: 1)
                     if isOneLine { WordsView(words: entry.body.flatMap(\.words)) }
-                    Spacer(minLength: 6)
-                    WordsView(words: entry.foot).font(.system(size: 12)).layoutPriority(1)
-                    WordsView(words: entry.right).font(.system(size: 12)).layoutPriority(1)
+                    Spacer(minLength: Scale.space)
+                    WordsView(words: entry.foot).font(.system(size: Scale.plain)).layoutPriority(1)
+                    WordsView(words: entry.right).font(.system(size: Scale.plain)).layoutPriority(1)
                 }
             } else {
                 CellsRow(cells: entry.cells, view: view)
             }
             ForEach(Array(under.enumerated()), id: \.offset) { _, paragraph in
                 let label = paragraph.label.map { [$0] } ?? []
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: Scale.space) {
                     WordsView(words: label)
                     WordsView(words: paragraph.words, lines: isChosen ? 8 : 2)
                 }
-                .font(.system(size: 12)).padding(.leading, 18)
+                .font(.system(size: Scale.plain)).padding(.leading, 2 * Scale.pad)
             }
         }
-        .font(.system(size: 13)).padding(.horizontal, 8).padding(.vertical, 4)
+        .font(.system(size: Scale.text)).padding(.horizontal, Scale.pad).padding(.vertical, Scale.lead)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(isChosen ? look.chosen : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .background(isChosen ? look.chosen : .clear, in: RoundedRectangle(cornerRadius: Scale.round))
         .overlay {
-            RoundedRectangle(cornerRadius: 6).stroke(isChosen ? look.accent : .clear)
+            RoundedRectangle(cornerRadius: Scale.round).stroke(isChosen ? look.accent : .clear)
         }
     }
 }
@@ -517,10 +517,10 @@ private struct CellsRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Scale.wide) {
             ForEach(Array(cells.enumerated()), id: \.offset) { column, cell in
                 let isRight = view.columns.indices.contains(column) && view.columns[column].right
-                let text = Text(cell).lineLimit(1).font(.system(size: 12.5).monospacedDigit())
+                let text = Text(cell).lineLimit(1).font(.system(size: Scale.text).monospacedDigit())
                     .foregroundStyle(look.text)
                 if column == 0 {
                     text.frame(maxWidth: .infinity, alignment: .leading)
@@ -550,6 +550,7 @@ private struct BesideView: View {
 
     /// A column of the server's, in points.
     private static let column = 7.0
+    private static let edge = Scale.hairline + 2 * Scale.lead
     private var width: CGFloat { CGFloat(beside.cols ?? usual) * Self.column }
 
     /// As wide as the lines a view drew, which don't wrap.
@@ -560,12 +561,12 @@ private struct BesideView: View {
     }
 
     /// What the edge and the padding leave of it.
-    private var inside: CGFloat { width - 19 }
+    private var inside: CGFloat { width - Self.edge - Scale.pad }
 
     var body: some View {
         HStack(spacing: 0) {
             Rectangle().fill(hasKeys ? look.accent : look.line).frame(width: 1)
-                .padding(.horizontal, 3).contentShape(Rectangle())
+                .padding(.horizontal, Scale.lead).contentShape(Rectangle())
                 .onHover { ($0 ? NSCursor.resizeLeftRight : .arrow).set() }
                 .gesture(
                     DragGesture(minimumDistance: 1, coordinateSpace: .global)
@@ -576,16 +577,16 @@ private struct BesideView: View {
                             if to != beside.cols { act(.resize(to)) }
                         }
                         .onEnded { _ in dragged = nil })
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: Scale.space) {
                 if !beside.title.isEmpty {
-                    Text(beside.title).font(.system(size: 14, weight: .semibold))
+                    Text(beside.title).font(.system(size: Scale.title, weight: .semibold))
                         .foregroundStyle(look.text).fixedSize(horizontal: false, vertical: true)
                 }
-                if !beside.facts.isEmpty { WordsView(words: beside.facts).font(.system(size: 12)) }
+                if !beside.facts.isEmpty { WordsView(words: beside.facts).font(.system(size: Scale.plain)) }
                 // Another item's starts anew, at its own place.
                 text.id(beside.of)
             }
-            .padding(.leading, 12).padding(.top, 14)
+            .padding(.leading, Scale.pad).padding(.top, Scale.wide)
         }
         .frame(width: width)
     }
@@ -599,7 +600,7 @@ private struct BesideView: View {
                 MarkdownView(text: text, diagrams: diagrams, pictures: pictures)
                     // A hosting view of its own, which takes none of these.
                     .environment(\.look, look).environment(\.openURL, openURL)
-                    .padding(.trailing, 12).padding(.bottom, 16)
+                    .padding(.trailing, Scale.pad).padding(.bottom, Scale.wide)
                     // Its height is what the text takes at this width.
                     .frame(width: inside, alignment: .topLeading)
             }
@@ -621,7 +622,7 @@ private struct LinesView: View {
     let moved: (Int) -> Void
     let fits: (_ last: Int, _ rows: Int) -> Void
 
-    static let line = 17.0
+    static let line = Scale.textLine
 
     var body: some View {
         GeometryReader { room in
@@ -631,7 +632,7 @@ private struct LinesView: View {
                     WordsView(words: line).fixedSize().frame(height: Self.line)
                 }
             }
-            .font(.system(size: 11.5, design: .monospaced))
+            .font(.system(size: Scale.small, design: .monospaced))
             .offset(y: -CGFloat(max(0, top)) * Self.line)
             .frame(width: room.size.width, height: room.size.height, alignment: .topLeading)
             .clipped()
@@ -693,8 +694,8 @@ struct ScrolledText<Content: View>: NSViewRepresentable {
         func laidOut(_ scroll: NSScrollView) {
             let shows = scroll.contentView.bounds.height
             guard shows > 0, scroll.documentView?.frame.height ?? 0 > 0 else { return }
-            let over = Int((max(0, Keeper.room(scroll)) / 17).rounded(.up))
-            let now = [over, max(1, Int(shows / 17))]
+            let over = Int((max(0, Keeper.room(scroll)) / Scale.textLine).rounded(.up))
+            let now = [over, max(1, Int(shows / Scale.textLine))]
             if now != told {
                 told = now
                 fits(now[0], now[1])

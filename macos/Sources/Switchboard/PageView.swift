@@ -13,7 +13,6 @@ final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
     /// The pages' cookies and sign-ins, kept apart from any browser's.
     private static let store = WKWebsiteDataStore(
         forIdentifier: UUID(uuidString: "5B1B8A52-7C0E-4F0B-9E43-2D6C1F7A90C4")!)
-    private static let barHeight = 36.0
     private static let blank = "about:blank"
 
     /// None for one beside an item of mission control's.
@@ -116,17 +115,18 @@ final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
         find.isHidden = true
         find.setContentHuggingPriority(.defaultLow, for: .horizontal)
         find.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        aside.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        aside.font = .systemFont(ofSize: Scale.small)
         aside.textColor = .secondaryLabelColor
         aside.isHidden = true
         zoom.bezelStyle = .inline
+        zoom.heightAnchor.constraint(equalToConstant: Scale.button).isActive = true
         zoom.isHidden = true
         shut.isHidden = !isClosable
         for view in [back, forward, again, field, find, aside, zoom, more, shut] {
             bar.addArrangedSubview(view)
         }
-        bar.spacing = 6
-        bar.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+        bar.spacing = Scale.space
+        bar.edgeInsets = NSEdgeInsets(top: 0, left: Scale.wide, bottom: 0, right: Scale.wide)
         failure.isHidden = true
         failure.alignment = .center
         failure.textColor = .labelColor
@@ -159,13 +159,14 @@ final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
 
     override func layout() {
         super.layout()
-        bar.frame = NSRect(x: 0, y: 0, width: bounds.width, height: Self.barHeight)
+        bar.frame = NSRect(x: 0, y: 0, width: bounds.width, height: Scale.top)
         web.frame = NSRect(
-            x: 0, y: Self.barHeight, width: bounds.width,
-            height: max(0, bounds.height - Self.barHeight))
+            x: 0, y: Scale.top, width: bounds.width,
+            height: max(0, bounds.height - Scale.top))
         if hintsView.frame != web.frame { putHintsAway() }
         hintsView.frame = web.frame
-        failure.frame = web.frame.insetBy(dx: 40, dy: max(0, web.frame.height / 2 - 40))
+        let margin = CGFloat(4 * Scale.wide)
+        failure.frame = web.frame.insetBy(dx: margin, dy: max(0, web.frame.height / 2 - margin))
     }
 
     /// Where the server has its page, which it is told of as it goes there by
@@ -540,7 +541,7 @@ final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
     private func drawButton(_ before: NSView?) {
         before?.layer?.borderWidth = 0
         button?.wantsLayer = true
-        button?.layer?.cornerRadius = 5
+        button?.layer?.cornerRadius = Scale.round
         button?.layer?.borderWidth = 2
         button?.layer?.borderColor = NSColor.controlAccentColor.cgColor
     }
@@ -729,7 +730,8 @@ final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
         button.isBordered = false
         button.toolTip = says
         button.contentTintColor = .secondaryLabelColor
-        button.widthAnchor.constraint(equalToConstant: 22).isActive = true
+        button.widthAnchor.constraint(equalToConstant: Scale.button).isActive = true
+        button.heightAnchor.constraint(equalToConstant: Scale.button).isActive = true
         return button
     }
 
@@ -787,7 +789,7 @@ final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
         item("Zoom In", #selector(makeTextLarger))
         item("Zoom Out", #selector(makeTextSmaller))
         item("Usual Size", #selector(makeTextUsualSize))
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: more.bounds.maxY + 4), in: more)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: more.bounds.maxY + Scale.fieldGap), in: more)
     }
 
     // The View menu's, which come here while the page has the keys.

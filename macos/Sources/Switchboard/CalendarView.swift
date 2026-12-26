@@ -51,18 +51,18 @@ struct DaySwitch: View {
         HStack(spacing: 0) {
             step("chevron.left", "The day before") { act(.calendarDay(by: -1)) }
             Button { act(.calendarToday) } label: {
-                Text("Today").fontWeight(.medium).padding(.horizontal, 9).frame(height: 24)
+                Text("Today").fontWeight(.medium).padding(.horizontal, Scale.pad).frame(height: Scale.row)
             }
             .buttonStyle(Bare()).focusable(false).lit()
             step("chevron.right", "The day after") { act(.calendarDay(by: 1)) }
         }
-        .padding(2).background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
+        .padding(Scale.track).background(.quaternary, in: RoundedRectangle(cornerRadius: Scale.round))
     }
 
     private func step(_ symbol: String, _ words: String, _ move: @escaping () -> Void) -> some View {
         Button(action: move) {
-            Image(systemName: symbol).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-                .frame(width: 26, height: 24)
+            Image(systemName: symbol).font(.system(size: Scale.small, weight: .medium)).foregroundStyle(.secondary)
+                .frame(width: Scale.field, height: Scale.row)
         }
         .buttonStyle(Bare()).focusable(false).lit().accessibilityLabel(words)
     }
@@ -91,7 +91,9 @@ struct DayView: View {
     @Environment(\.minute) private var minute
 
     private static let gutter = 58.0
-    private static let top = 8.0
+    private static let top = Scale.pad
+    /// The least an hour is, where the shortest events in one lane don't meet.
+    private static let least = Double(60 / DayTimeline.roomed) * (Scale.button + Scale.lead)
 
     var body: some View {
         // Those a filter leaves.
@@ -101,14 +103,14 @@ struct DayView: View {
             day.events.filter { rows.contains($0.item) }, on: day.date, isToday: control.isOnToday,
             now: minute.millis, clock: clock)
         VStack(alignment: .leading, spacing: 0) {
-            if let says { Text(says.withMacKeys).foregroundStyle(.secondary).textSelection(.enabled).padding(12) }
+            if let says { Text(says.withMacKeys).foregroundStyle(.secondary).textSelection(.enabled).padding(Scale.pad) }
             if rows.isEmpty, isInFront, control.filter != nil {
-                Text("Nothing matches").foregroundStyle(.secondary).padding(12)
+                Text("Nothing matches").foregroundStyle(.secondary).padding(Scale.pad)
             }
             if !timeline.allDay.isEmpty { allDay(timeline.allDay, isOver: timeline.isOver) }
             GeometryReader { room in
                 let hours = Double(timeline.hours.count - 1)
-                let hour = min(max((room.size.height - 2 * Self.top) / hours, 46), 80)
+                let hour = min(max((room.size.height - 2 * Self.top) / hours, Self.least), 80)
                 ScrollViewReader { scroll in
                     ScrollView {
                         grid(timeline, hour: hour, width: room.size.width, clock: clock)
@@ -125,7 +127,7 @@ struct DayView: View {
                 }
             }
         }
-        .padding(.top, 6)
+        .padding(.top, Scale.space)
     }
 
     private var isInFront: Bool { control.front == MissionControl.calendar }
@@ -148,48 +150,49 @@ struct DayView: View {
 
     private func allDay(_ events: [Core.Event], isOver: Bool) -> some View {
         HStack(alignment: .top, spacing: 0) {
-            Text("all day").font(.system(size: 11)).foregroundStyle(.secondary)
-                .frame(width: Self.gutter - 10, height: 22, alignment: .trailing).padding(.trailing, 14)
-            VStack(spacing: 3) {
+            Text("all day").font(.system(size: Scale.small)).foregroundStyle(.secondary)
+                .frame(width: Self.gutter - Scale.wide, height: Scale.button, alignment: .trailing)
+                .padding(.trailing, Scale.wide + Scale.fieldGap)
+            VStack(spacing: Scale.lead) {
                 ForEach(events, id: \.item) { event in
-                    Text(event.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                        .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+                    Text(event.title).font(.system(size: Scale.plain, weight: .semibold)).lineLimit(1)
+                        .padding(.horizontal, Scale.pad).frame(maxWidth: .infinity, minHeight: Scale.button, alignment: .leading)
                         .modifier(EventFill(event: event))
                         .opacity(isOver && !isChosen(event) ? 0.5 : 1)
-                        .modifier(Ring(isOn: isChosen(event), radius: 6))
+                        .modifier(Ring(isOn: isChosen(event), radius: Scale.round))
                         .modifier(mouse(event))
                 }
             }
         }
-        .padding(.trailing, 14).padding(.bottom, 6)
+        .padding(.trailing, Scale.wide).padding(.bottom, Scale.space)
     }
 
     private func grid(_ timeline: DayTimeline, hour: Double, width: Double, clock: DayClock) -> some View {
         let first = timeline.hours.lowerBound
         let place = { (minute: Int) in Self.top + (Double(minute) / 60 - Double(first)) * hour }
-        let area = max(0, width - Self.gutter - 4 - 14)
+        let area = max(0, width - Self.gutter - Scale.fieldGap - Scale.wide)
         return ZStack(alignment: .topLeading) {
             ForEach(Array(timeline.hours), id: \.self) { at in
-                HStack(spacing: 10) {
-                    Text(clock.hour(at)).font(.system(size: 11)).foregroundStyle(.secondary)
-                        .frame(width: Self.gutter - 10, alignment: .trailing)
+                HStack(spacing: Scale.pad) {
+                    Text(clock.hour(at)).font(.system(size: Scale.small)).foregroundStyle(.secondary)
+                        .frame(width: Self.gutter - Scale.wide, alignment: .trailing)
                     Rectangle().fill(.separator).frame(height: 1)
                 }
-                .frame(height: 16).padding(.top, place(at * 60) - 8)
+                .frame(height: Scale.pill).padding(.top, place(at * 60) - Scale.pill / 2)
                 .accessibilityHidden(true)
             }
             ForEach(timeline.blocks) { block in
                 let lane = area / Double(block.lanes)
-                let height = max(12, place(block.bottom) - place(block.top) - 3)
+                let height = max(Scale.button, place(block.bottom) - place(block.top) - Scale.lead)
                 EventBlock(block: block, isChosen: isChosen(block.event), height: height)
-                    .frame(width: max(0, lane - (block.lanes > 1 ? 3 : 0)), height: height)
+                    .frame(width: max(0, lane - (block.lanes > 1 ? Scale.lead : 0)), height: height)
                     .modifier(mouse(block.event))
-                    .padding(.top, place(block.top) + 1)
-                    .padding(.leading, Self.gutter + 4 + Double(block.lane) * lane)
+                    .padding(.top, place(block.top) + Scale.hairline)
+                    .padding(.leading, Self.gutter + Scale.fieldGap + Double(block.lane) * lane)
             }
             if let now = timeline.now {
                 NowLine(time: clock.time(minute.millis), gutter: Self.gutter)
-                    .padding(.top, place(now) - 8).allowsHitTesting(false)
+                    .padding(.top, place(now) - Scale.pill / 2).allowsHitTesting(false)
             }
         }
     }
@@ -200,7 +203,7 @@ private struct EventFill: ViewModifier {
     let event: Core.Event
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 6)
+        let shape = RoundedRectangle(cornerRadius: Scale.round)
         content
             .background(event.isUnanswered ? .clear : event.color.opacity(0.22))
             // The hours' lines stay out of it.
@@ -224,27 +227,27 @@ private struct EventBlock: View {
         let title = Text(event.title).fontWeight(.semibold)
         let line = Text(block.line).foregroundStyle(.secondary)
         Group {
-            if height >= 38 {
-                VStack(alignment: .leading, spacing: 1) {
+            if height >= Scale.tab {
+                VStack(alignment: .leading, spacing: Scale.lead) {
                     title.lineLimit(1)
-                    line.lineLimit(height >= 54 ? 2 : 1)
+                    line.lineLimit(height >= Scale.tab + Scale.textLine ? 2 : 1)
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, Scale.lead)
             } else {
-                HStack(spacing: 5) {
+                HStack(spacing: Scale.space) {
                     title
                     line
                 }
                 .lineLimit(1)
             }
         }
-        .font(.system(size: height < 16 ? 10 : 12))
-        .padding(.leading, 14).padding(.trailing, 10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: height >= 38 ? .topLeading : .leading)
+        .font(.system(size: Scale.plain))
+        .padding(.leading, Scale.wide).padding(.trailing, Scale.pad)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: height >= Scale.tab ? .topLeading : .leading)
         .overlay(alignment: .leading) { event.color.frame(width: 4) }
         .modifier(EventFill(event: event))
         .opacity(block.isPast && !isChosen ? 0.5 : 1)
-        .modifier(Ring(isOn: isChosen, radius: 6))
+        .modifier(Ring(isOn: isChosen, radius: Scale.round))
     }
 }
 
@@ -255,13 +258,13 @@ private struct NowLine: View {
     var body: some View {
         let red = Color(nsColor: .systemRed)
         HStack(spacing: 0) {
-            Text(time).font(.system(size: 11, weight: .bold)).foregroundStyle(red)
-                .padding(.leading, 4).background(Color(nsColor: .windowBackgroundColor))
-                .frame(width: gutter - 9, alignment: .trailing).padding(.trailing, 5)
-            Circle().fill(red).frame(width: 10, height: 10)
-            Rectangle().fill(red).frame(height: 2).padding(.trailing, 14)
+            Text(time).font(.system(size: Scale.small, weight: .bold)).foregroundStyle(red)
+                .padding(.leading, Scale.lead).background(Color(nsColor: .windowBackgroundColor))
+                .frame(width: gutter - Scale.wide, alignment: .trailing).padding(.trailing, Scale.space)
+            Circle().fill(red).frame(width: Scale.dot, height: Scale.dot)
+            Rectangle().fill(red).frame(height: 2).padding(.trailing, Scale.wide)
         }
-        .frame(height: 16)
+        .frame(height: Scale.pill)
         .accessibilityElement(children: .ignore).accessibilityLabel("Now, \(time)")
     }
 }
@@ -287,7 +290,7 @@ struct EventPane: View {
                 EventDetail(event: event, day: day, control: control, now: minute.millis, pending: pending, act: act)
                     // A hosting view of its own, which takes none of these.
                     .environment(\.look, look).environment(\.colorScheme, scheme)
-                    .padding(.horizontal, 24).padding(.vertical, 20)
+                    .padding(.horizontal, Scale.wide).padding(.vertical, Scale.wide)
                     .frame(width: room.size.width, alignment: .topLeading)
             }
         }
@@ -307,11 +310,11 @@ private struct EventDetail: View {
     var body: some View {
         let clock = DayClock()
         VStack(alignment: .leading, spacing: 0) {
-            Text(event.title).font(.system(size: 19, weight: .bold)).textSelection(.enabled)
+            Text(event.title).font(.system(size: Scale.title, weight: .bold)).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(event.when(on: day.date, now: now, clock: clock)).foregroundStyle(.secondary).padding(.top, 4)
+            Text(event.when(on: day.date, now: now, clock: clock)).foregroundStyle(.secondary).padding(.top, Scale.lead)
             if let moved = event.moved(clock: clock) {
-                Text(moved).foregroundStyle(Color(nsColor: .systemOrange)).padding(.top, 4)
+                Text(moved).foregroundStyle(Color(nsColor: .systemOrange)).padding(.top, Scale.lead)
             }
             links
             Heading(title: "Your Reply", right: pending.isOfThisOne ? "Answering…" : event.you.words)
@@ -320,10 +323,10 @@ private struct EventDetail: View {
             if !event.agenda.isEmpty {
                 Heading(title: "Agenda")
                 Text(event.agenda).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 14).padding(.vertical, 11)
+                    .padding(.horizontal, Scale.wide).padding(.vertical, Scale.pad)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
-                    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.separator) }
+                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: Scale.corner))
+                    .overlay { RoundedRectangle(cornerRadius: Scale.corner).strokeBorder(.separator) }
             }
             if !event.work.isEmpty {
                 Heading(title: "From Your Work")
@@ -331,12 +334,12 @@ private struct EventDetail: View {
             }
             if let next = day.next { NextDayRows(next: next, day: control.calendarDays?.day(next.date), clock: clock) }
         }
-        .font(.system(size: 13))
+        .font(.system(size: Scale.text))
     }
 
     @ViewBuilder private var links: some View {
         if event.call != nil || event.link != nil {
-            HStack(spacing: 8) {
+            HStack(spacing: Scale.space) {
                 if let call = event.call {
                     PaneButton(words: call.joins, isMain: true) { act(.option("open-link", call.link)) }
                 }
@@ -344,7 +347,7 @@ private struct EventDetail: View {
                     PaneButton(words: "Open in Google Calendar", isMain: false) { act(.option("open-link", link)) }
                 }
             }
-            .padding(.top, 14)
+            .padding(.top, Scale.wide)
         }
     }
 
@@ -366,10 +369,10 @@ private struct Heading: View {
     var body: some View {
         HStack {
             Text(title).fontWeight(.semibold)
-            Spacer(minLength: 8)
+            Spacer(minLength: Scale.space)
             Text(right).fontWeight(.medium)
         }
-        .font(.system(size: 11)).foregroundStyle(.secondary).padding(.top, 16).padding(.bottom, 6)
+        .font(.system(size: Scale.small)).foregroundStyle(.secondary).padding(.top, Scale.wide).padding(.bottom, Scale.space)
     }
 }
 
@@ -380,11 +383,11 @@ private struct PaneButton: View {
 
     var body: some View {
         Button(action: press) {
-            Text(words).fontWeight(.medium).lineLimit(1).padding(.horizontal, 16).frame(height: 28)
+            Text(words).fontWeight(.medium).lineLimit(1).padding(.horizontal, Scale.wide).frame(height: Scale.field)
                 .foregroundStyle(isMain ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
                 .background(
                     isMain ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary),
-                    in: RoundedRectangle(cornerRadius: 7))
+                    in: RoundedRectangle(cornerRadius: Scale.round))
         }
         .buttonStyle(Bare()).focusable(false).lit()
     }
@@ -414,19 +417,19 @@ struct ReplySwitch: View {
     ]
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: Scale.lead) {
             ForEach(Self.answers, id: \.reply) { answer in
                 let isGiven = pending.isOfThisOne ? pending == .thisOne(answer.reply) : answer.reply == reply
                 Button { if !isGiven { act(.reply(answer.reply)) } } label: {
-                    Text(answer.words).fontWeight(.medium).frame(maxWidth: .infinity, minHeight: 24)
+                    Text(answer.words).fontWeight(.medium).frame(maxWidth: .infinity, minHeight: Scale.row)
                         .foregroundStyle(isGiven ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-                        .background(isGiven ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 6))
+                        .background(isGiven ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: Scale.round))
                 }
                 .buttonStyle(Bare()).focusable(false).lit().pointed(isGiven ? .arrow : .pointingHand)
                 .accessibilityAddTraits(isGiven ? .isSelected : [])
             }
         }
-        .padding(2).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+        .padding(Scale.track).background(.quaternary, in: RoundedRectangle(cornerRadius: Scale.round))
         .disabled(pending != .none).opacity(pending == .none ? 1 : 0.6)
     }
 }
@@ -443,7 +446,7 @@ private struct AttendeeRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: Scale.space) {
             PersonRow(name: attendee.name, isYou: attendee.isYou, organizes: attendee.organizes)
             Text(mark.sign).fontWeight(.bold).foregroundStyle(Color(nsColor: mark.color))
                 .accessibilityLabel(attendee.reply.words)
@@ -460,15 +463,15 @@ private struct PersonRow: View {
     var body: some View {
         let colors: [NSColor] = [.systemPurple, .systemBrown, .systemPink, .systemGreen, .systemBlue, .systemTeal]
         let color = colors[name.unicodeScalars.reduce(0) { $0 + Int($1.value) } % colors.count]
-        HStack(spacing: 7) {
-            Text(name.prefix(1).uppercased()).font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
-                .frame(width: 22, height: 22).background(Color(nsColor: color), in: Circle())
+        HStack(spacing: Scale.space) {
+            Text(name.prefix(1).uppercased()).font(.system(size: Scale.small, weight: .bold)).foregroundStyle(.white)
+                .frame(width: Scale.button, height: Scale.button).background(Color(nsColor: color), in: Circle())
                 .accessibilityHidden(true)
             Text(isYou ? "You" : name).lineLimit(1)
-            if organizes { Text("Organizer").font(.system(size: 11)).foregroundStyle(.secondary) }
-            Spacer(minLength: 8)
+            if organizes { Text("Organizer").font(.system(size: Scale.small)).foregroundStyle(.secondary) }
+            Spacer(minLength: Scale.space)
         }
-        .frame(height: 28).accessibilityElement(children: .combine)
+        .frame(height: Scale.field).accessibilityElement(children: .combine)
     }
 }
 
@@ -484,14 +487,14 @@ private struct WorkRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 7) {
-            Text(work.state == .passed ? "✓" : "●").font(.system(size: 11, weight: .bold)).foregroundStyle(color)
+        HStack(spacing: Scale.space) {
+            Text(work.state == .passed ? "✓" : "●").font(.system(size: Scale.small, weight: .bold)).foregroundStyle(color)
                 .frame(width: 12).accessibilityHidden(true)
             Text([work.id, work.title].compactMap { $0 }.joined(separator: " ")).lineLimit(1)
-            Spacer(minLength: 8)
+            Spacer(minLength: Scale.space)
             Text(work.stands).foregroundStyle(.secondary).lineLimit(1)
         }
-        .font(.system(size: 12)).frame(height: 24).accessibilityElement(children: .combine)
+        .font(.system(size: Scale.plain)).frame(height: Scale.row).accessibilityElement(children: .combine)
     }
 }
 
@@ -505,14 +508,14 @@ private struct NextDayRows: View {
         let events = (day?.events ?? []).filter { !$0.allDay }.prefix(3)
         Heading(
             title: "Next: \(clock.weekday(next.date))", right: next.passesWeekend ? "Nothing this weekend" : "")
-        if events.isEmpty { Text("Nothing on it").font(.system(size: 12)).foregroundStyle(.secondary) }
+        if events.isEmpty { Text("Nothing on it").font(.system(size: Scale.plain)).foregroundStyle(.secondary) }
         ForEach(events, id: \.item) { event in
-            HStack(spacing: 7) {
+            HStack(spacing: Scale.space) {
                 Text(event.starts.map(clock.time) ?? "").foregroundStyle(.secondary).monospacedDigit()
                     .frame(width: 66, alignment: .leading)
                 Text(event.title).lineLimit(1)
             }
-            .font(.system(size: 12)).frame(height: 24).accessibilityElement(children: .combine)
+            .font(.system(size: Scale.plain)).frame(height: Scale.row).accessibilityElement(children: .combine)
         }
     }
 }

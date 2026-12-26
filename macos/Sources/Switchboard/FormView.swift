@@ -28,16 +28,16 @@ struct FormView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(model.form.title).font(.system(size: 15, weight: .semibold)).padding(.bottom, 10)
+            Text(model.form.title).font(.system(size: Scale.title, weight: .semibold)).padding(.bottom, Scale.pad)
             ForEach(Array(model.form.fields.enumerated()), id: \.element.id) { at, field in
                 row(field, at)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: Scale.space) {
                 Text(model.wrong ?? "")
-                    .font(.system(size: 12))
+                    .font(.system(size: Scale.plain))
                     .foregroundStyle(Color(nsColor: .systemRed))
                     .lineLimit(2)
-                Spacer(minLength: 8)
+                Spacer(minLength: Scale.space)
                 PanelButton(
                     words: "Cancel", key: "esc", isMain: false,
                     hasKeys: model.form.focus == .cancel, act: cancel)
@@ -45,9 +45,9 @@ struct FormView: View {
                     words: model.isRunning || model.runsOnceKept ? "Running…" : "Run", key: "⌘↩", isMain: true, hasKeys: model.form.focus == .run,
                     takesClicks: !model.isRunning && !model.runsOnceKept, act: run)
             }
-            .padding(.top, 14)
+            .padding(.top, Scale.wide)
         }
-        .padding(20)
+        .padding(Scale.wide)
         .frame(width: 500)
         .onAppear { typing = model.form.focus }
         .onChange(of: model.form.focus) { _, now in typing = now }
@@ -58,13 +58,13 @@ struct FormView: View {
 
     private func row(_ field: ActionForm.Field, _ at: Int) -> some View {
         let hasKeys = model.form.focus == .field(at)
-        return HStack(alignment: .top, spacing: 12) {
+        return HStack(alignment: .top, spacing: Scale.wide) {
             Text(field.need.words)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.trailing)
                 .frame(width: 86, alignment: .trailing)
-                .padding(.top, 7)
-            VStack(alignment: .leading, spacing: 4) {
+                .padding(.top, Scale.fieldGap)
+            VStack(alignment: .leading, spacing: Scale.lead) {
                 if field.need.takes == .pictures {
                     pictures(field, at, hasKeys)
                 } else {
@@ -78,8 +78,8 @@ struct FormView: View {
                 if hasKeys, field.isList, !field.shown.isEmpty { choices(field, at) }
             }
         }
-        .font(.system(size: 13))
-        .padding(.vertical, 7)
+        .font(.system(size: Scale.text))
+        .padding(.vertical, Scale.space)
     }
 
     /// What it is given with nothing typed, or that it can be left out.
@@ -112,10 +112,10 @@ struct FormView: View {
                         .onClick { model.form.pick(index, in: at) }
                     }
                 }
-                .padding(4)
+                .padding(Scale.lead)
             }
-            .frame(height: min(CGFloat(field.shown.count) * 26 + 8, 164))
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 7))
+            .frame(height: min(CGFloat(field.shown.count) * Scale.row + 2 * Scale.lead, 164))
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: Scale.round))
             .onAppear { scroll.scrollTo(field.chosen) }
             .onChange(of: field.chosen) { _, now in scroll.scrollTo(now) }
         }
@@ -129,18 +129,18 @@ private struct ChoiceRow: View {
     @State private var isUnderMouse = false
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Scale.space) {
             if isTicked { Image(systemName: "checkmark") }
             Text(choice.words).lineLimit(1).truncationMode(.middle)
-            Spacer(minLength: 8)
+            Spacer(minLength: Scale.space)
             Text(choice.detail.isEmpty ? choice.group ?? "" : choice.detail)
-                .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                .font(.system(size: Scale.plain)).foregroundStyle(.secondary).lineLimit(1)
         }
-        .padding(.horizontal, 8)
-        .frame(height: 26)
+        .padding(.horizontal, Scale.pad)
+        .frame(height: Scale.row)
         .background(
             Color.accentColor.opacity(isChosen ? 0.25 : isUnderMouse ? 0.1 : 0),
-            in: RoundedRectangle(cornerRadius: 5))
+            in: RoundedRectangle(cornerRadius: Scale.round))
         .contentShape(Rectangle())
         .onHover { isUnderMouse = $0 }
         .accessibilityElement(children: .combine)
@@ -154,12 +154,12 @@ struct FieldLook: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
+            .padding(.horizontal, Scale.pad)
+            .padding(.vertical, Scale.lead)
+            .frame(maxWidth: .infinity, minHeight: Scale.field, alignment: .leading)
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: Scale.round))
             .overlay(
-                RoundedRectangle(cornerRadius: 7)
+                RoundedRectangle(cornerRadius: Scale.round)
                     .strokeBorder(Color.accentColor.opacity(hasKeys ? 0.9 : 0), lineWidth: 2))
             .contentShape(Rectangle())
     }

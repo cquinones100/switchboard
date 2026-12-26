@@ -524,7 +524,7 @@ final class Actions {
                     item.toolTip = row.about
                     menu.addItem(item)
                 }
-                menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.maxY + 4), in: view)
+                menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.maxY + Scale.fieldGap), in: view)
             }
         }
     }

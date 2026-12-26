@@ -91,7 +91,7 @@ struct MissionControlView: View {
                         cells(several)
                     } else {
                         if let note = control.note(of: control.front) {
-                            told(note).padding(.horizontal, 16).padding(.vertical, 6)
+                            told(note).padding(.horizontal, Scale.wide).padding(.vertical, Scale.space)
                             Divider()
                         }
                         alone
@@ -102,7 +102,7 @@ struct MissionControlView: View {
             }
             .environment(\.minute, .now)
         }
-        .font(.system(size: 13))
+        .font(.system(size: Scale.text))
         .background(Color(nsColor: .windowBackgroundColor))
         .environment(\.look, Look(theme: scheme == .dark ? .dark : .light))
         .environment(\.openURL, OpenURLAction { url in
@@ -225,7 +225,7 @@ struct MissionControlView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity).modifier(Ring(isOn: hasKeys, radius: 0))
         case .nothing(let words):
-            Text(words).foregroundStyle(.secondary).padding(.horizontal, 28).padding(.vertical, 22)
+            Text(words).foregroundStyle(.secondary).padding(.horizontal, Scale.wide).padding(.vertical, Scale.wide)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .modifier(Ring(isOn: hasKeys, radius: 0))
                 .contentShape(Rectangle()).onTapGesture { act(.read) }
@@ -296,9 +296,9 @@ struct MissionControlView: View {
     }
 
     private func cells(_ several: MissionControl.Several) -> some View {
-        HStack(spacing: 1) {
+        HStack(spacing: Scale.hairline) {
             ForEach(several.columns, id: \.self) { column in
-                VStack(spacing: 1) { ForEach(column, id: \.self) { cell($0) } }
+                VStack(spacing: Scale.hairline) { ForEach(column, id: \.self) { cell($0) } }
             }
         }
         .background(.separator)
@@ -311,13 +311,13 @@ struct MissionControlView: View {
             HStack {
                 Text(control.title(of: view)).fontWeight(.semibold)
                     .foregroundStyle(isFront ? Color.accentColor : .primary)
-                Spacer(minLength: 8)
+                Spacer(minLength: Scale.space)
                 ViewLine(control: control, view: view)
             }
-            .padding(.horizontal, 16).padding(.top, 10)
+            .padding(.horizontal, Scale.wide).padding(.top, Scale.pad)
             // It only gives the view the keys, so the arrow stays.
             .contentShape(Rectangle()).onTapGesture { act(.show(view)) }
-            if let note = control.note(of: view) { told(note).padding(.horizontal, 16).padding(.top, 2) }
+            if let note = control.note(of: view) { told(note).padding(.horizontal, Scale.wide).padding(.top, Scale.lead) }
             if view == MissionControl.calendar, let day = control.shownDay {
                 DayView(control: control, day: day, listing: control.listing(of: view), act: act)
             } else {
@@ -329,7 +329,7 @@ struct MissionControlView: View {
     }
 
     private func told(_ note: String) -> some View {
-        Text(note).font(.system(size: 11)).foregroundStyle(.secondary).textSelection(.enabled)
+        Text(note).font(.system(size: Scale.small)).foregroundStyle(.secondary).textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -384,8 +384,8 @@ struct MissionControlView: View {
             (control.isChoosingPane ? panes : keys)
                 .joined(separator: " · ").replacingOccurrences(of: "M-1", with: "M-1".withMacKeys)
         )
-        .font(.system(size: 11)).foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18).frame(height: 30)
+        .font(.system(size: Scale.small)).foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Scale.wide).frame(height: Scale.foot)
     }
 }
 
@@ -411,7 +411,7 @@ struct Edge: View {
     @State private var from: Double?
 
     var body: some View {
-        Rectangle().fill(.separator).frame(width: 1).padding(.horizontal, 2).contentShape(Rectangle())
+        Rectangle().fill(.separator).frame(width: 1).padding(.horizontal, Scale.track).contentShape(Rectangle())
             .onHover { ($0 ? NSCursor.resizeLeftRight : .arrow).set() }
             .gesture(
                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
@@ -433,13 +433,13 @@ private struct SourceList: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(control.headings, id: \.title) { heading in
-                        Text(heading.title).font(.system(size: 11, weight: .semibold))
+                        Text(heading.title).font(.system(size: Scale.small, weight: .semibold))
                             .foregroundStyle(.secondary)
-                            .padding(.horizontal, 10).frame(height: 26).padding(.top, 8)
+                            .padding(.horizontal, Scale.pad).frame(height: Scale.head).padding(.top, Scale.headGap)
                         ForEach(heading.views) { row($0) }
                     }
                 }
-                .padding(.horizontal, 10).padding(.top, 44).padding(.bottom, 10)
+                .padding(.horizontal, Scale.pad).padding(.top, Scale.top).padding(.bottom, Scale.pad)
             }
             .onChange(of: control.front) { _, now in scroll.scrollTo(now) }
         }
@@ -452,16 +452,16 @@ private struct SourceList: View {
         let count: Color = view.hasFailed ? Core.ItemState.failed.color : Core.ItemState.needsYou.color
         return HStack {
             Text(view.title).fontWeight(.medium).lineLimit(1)
-            Spacer(minLength: 6)
+            Spacer(minLength: Scale.space)
             if view.needsYou > 0 {
-                Text("\(view.needsYou)").font(.system(size: 12)).foregroundStyle(hasKeys ? .white : count)
+                Text("\(view.needsYou)").font(.system(size: Scale.plain)).foregroundStyle(hasKeys ? .white : count)
             }
         }
         .foregroundStyle(hasKeys ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-        .padding(.horizontal, 10).frame(height: 30)
+        .padding(.horizontal, Scale.pad).frame(height: Scale.row)
         .background(
             hasKeys ? AnyShapeStyle(Color.accentColor) : isLit ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear),
-            in: RoundedRectangle(cornerRadius: 8))
+            in: RoundedRectangle(cornerRadius: Scale.round))
         .contentShape(Rectangle()).lit()
         .onClick { act(.show(view.id)) }
         .onRightClick { act(.viewMenu(view.id)) }
@@ -477,7 +477,7 @@ private struct ViewLine: View {
     @Environment(\.minute) private var minute
 
     var body: some View {
-        Text(control.line(of: view, now: minute)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+        Text(control.line(of: view, now: minute)).font(.system(size: Scale.small)).foregroundStyle(.secondary).lineLimit(1)
     }
 }
 
@@ -488,16 +488,16 @@ private struct ViewBar: View {
     let act: (MissionControlView.Act) -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Scale.pad) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(control.barTitle).font(.system(size: 14, weight: .semibold))
+                Text(control.barTitle).font(.system(size: Scale.title, weight: .semibold))
                 if !line.isEmpty, line != control.says(control.front) {
-                    Text(line).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).help(line)
+                    Text(line).font(.system(size: Scale.small)).foregroundStyle(.secondary).lineLimit(1).help(line)
                 }
             }
-            Spacer(minLength: 12)
+            Spacer(minLength: Scale.wide)
             if let naming = control.naming {
-                HStack(spacing: 6) {
+                HStack(spacing: Scale.space) {
                     Text("Go to").foregroundStyle(.secondary)
                     TypedText(typed: naming.typed, placeholder: "a view's name")
                 }
@@ -505,12 +505,12 @@ private struct ViewBar: View {
             }
             if control.front == MissionControl.routines {
                 Button { act(.newRoutine) } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: Scale.space) {
                         Text("New Routine…").fontWeight(.medium)
-                        Text("n").font(.system(size: 11, weight: .medium)).foregroundStyle(.tertiary)
+                        Text("n").font(.system(size: Scale.small, weight: .medium)).foregroundStyle(.tertiary)
                     }
-                    .padding(.horizontal, 12).frame(height: 28)
-                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
+                    .padding(.horizontal, Scale.pad).frame(height: Scale.field)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: Scale.round))
                 }
                 .buttonStyle(Bare()).focusable(false).lit()
             }
@@ -522,31 +522,31 @@ private struct ViewBar: View {
             if control.front == MissionControl.calendar, control.calendarDays != nil { DaySwitch(act: act) }
             filter
             Button { act(.viewMenu(control.front)) } label: {
-                HStack(spacing: 7) {
+                HStack(spacing: Scale.space) {
                     Image(systemName: "ellipsis")
-                    Text("m").font(.system(size: 11, weight: .medium)).opacity(0.7)
+                    Text("m").font(.system(size: Scale.small, weight: .medium)).opacity(0.7)
                 }
-                .foregroundStyle(.secondary).padding(.horizontal, 8).frame(height: 28)
-                .modifier(Ring(isOn: control.focus == .menu, radius: 7))
+                .foregroundStyle(.secondary).padding(.horizontal, Scale.pad).frame(height: Scale.field)
+                .modifier(Ring(isOn: control.focus == .menu, radius: Scale.round))
             }
             .buttonStyle(Bare()).focusable(false).lit().accessibilityLabel("What to do with this view")
         }
-        .padding(.leading, 18).padding(.trailing, 12).frame(height: 52)
+        .padding(.leading, Scale.wide).padding(.trailing, Scale.pad).frame(height: Scale.top)
     }
 
     private var filter: some View {
         HStack {
             if control.isTable(control.front) {
-                Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.secondary)
+                Image(systemName: "magnifyingglass").font(.system(size: Scale.small)).foregroundStyle(.secondary)
             }
             TypedText(typed: control.filter?.typed, placeholder: control.filterWords, hasKeys: control.isFiltering)
             if control.filter == nil {
-                Text("/").font(.system(size: 11, weight: .medium)).foregroundStyle(.tertiary)
+                Text("/").font(.system(size: Scale.small, weight: .medium)).foregroundStyle(.tertiary)
             }
         }
-        .padding(.horizontal, 9).frame(width: control.isTable(control.front) ? 240 : 220, height: 28)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
-        .modifier(Ring(isOn: control.isFiltering || control.focus == .filter, radius: 7))
+        .padding(.horizontal, Scale.pad).frame(width: control.isTable(control.front) ? 240 : 220, height: Scale.field)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: Scale.round))
+        .modifier(Ring(isOn: control.isFiltering || control.focus == .filter, radius: Scale.round))
         .contentShape(Rectangle()).onTapGesture { act(.filter) }.pointed(.iBeam)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
     }
@@ -582,11 +582,11 @@ private struct ViewItems: View {
         GeometryReader { room in
             ScrollViewReader { scroll in
                 ScrollView(isBoard ? [.horizontal, .vertical] : .vertical) {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: Scale.pad) {
                         if let says = control.says(view) {
                             Text(says.withMacKeys).foregroundStyle(.secondary).textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: 520, alignment: .leading).padding(10)
+                                .frame(maxWidth: 520, alignment: .leading).padding(Scale.pad)
                         }
                         if let holds = control.parts.views[view]?.holds,
                             ![MissionControl.landing, MissionControl.resources, MissionControl.keys].contains(view)
@@ -594,14 +594,14 @@ private struct ViewItems: View {
                             HoldsView(holds: holds, tabs: control.parts.tabs)
                         }
                         if sections.isEmpty, view == control.front, control.filter != nil {
-                            Text("Nothing matches").foregroundStyle(.secondary).padding(10)
+                            Text("Nothing matches").foregroundStyle(.secondary).padding(Scale.pad)
                         }
                         if let prs {
                             PrsBoardView(
-                                board: prs, chosen: listing.chosen?.id, room: room.size.width - 36, mouse: mouse)
+                                board: prs, chosen: listing.chosen?.id, room: room.size.width - 2 * Scale.pad, mouse: mouse)
                         } else if let tickets {
                             TicketsBoardView(
-                                board: tickets, chosen: listing.chosen?.id, room: room.size.width - 36, mouse: mouse)
+                                board: tickets, chosen: listing.chosen?.id, room: room.size.width - 2 * Scale.pad, mouse: mouse)
                         } else if isBoard {
                             board(sections, in: room.size.width)
                         } else if let landing = control.landing(of: listing, in: view) {
@@ -614,7 +614,7 @@ private struct ViewItems: View {
                             list(sections)
                         }
                     }
-                    .padding(isBoard ? 18 : 10)
+                    .padding(Scale.pad)
                     .frame(
                         minWidth: room.size.width, minHeight: room.size.height, alignment: .topLeading)
                     .background(RightClick { act(.viewMenu(view)) })
@@ -630,16 +630,16 @@ private struct ViewItems: View {
     }
 
     private func rows(_ height: Double, _ isBoard: Bool) -> Int {
-        max(1, Int(height / (isBoard ? 98 : view == MissionControl.notifications ? 62 : 46)))
+        max(1, Int(height / (isBoard ? Scale.card + Scale.gap : view == MissionControl.notifications ? Scale.tab + Scale.wide : Scale.tab)))
     }
 
     private func board(_ sections: [MissionControl.Section], in room: Double) -> some View {
         let count = Double(max(1, sections.count))
-        let width = max(210, (room - 36 - 18 * (count - 1)) / count)
-        return HStack(alignment: .top, spacing: 18) {
+        let width = max(210, (room - 2 * Scale.pad - Scale.gap * (count - 1)) / count)
+        return HStack(alignment: .top, spacing: Scale.gap) {
             ForEach(sections, id: \.title) { section in
-                VStack(alignment: .leading, spacing: 10) {
-                    SectionTitle(section: section).padding(.horizontal, 4)
+                VStack(alignment: .leading, spacing: Scale.gap) {
+                    SectionTitle(section: section).padding(.horizontal, Scale.space)
                     ForEach(section.rows) { row in
                         TabCard(row: row, isChosen: isChosen(row)).modifier(item(row))
                     }
@@ -653,7 +653,7 @@ private struct ViewItems: View {
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
                 if !section.title.isEmpty, view != MissionControl.notifications {
-                    SectionTitle(section: section).padding(.horizontal, 10).frame(height: 26).padding(.top, 8)
+                    SectionTitle(section: section).padding(.horizontal, Scale.pad).frame(height: Scale.head).padding(.top, Scale.headGap)
                 }
                 ForEach(Array(section.parts.enumerated()), id: \.offset) { _, part in
                     if let title = part.title { PartTitle(title: title, count: part.rows.count) }
@@ -678,7 +678,7 @@ private struct ViewItems: View {
                 }
             }
             if view == MissionControl.inbox, !sections.isEmpty {
-                Text(MissionControl.inboxFoot).font(.system(size: 11)).foregroundStyle(.secondary).padding(12)
+                Text(MissionControl.inboxFoot).font(.system(size: Scale.small)).foregroundStyle(.secondary).padding(Scale.pad)
             }
         }
     }
@@ -687,8 +687,8 @@ private struct ViewItems: View {
         if !sections.isEmpty { RemindersTitle(count: sections.reduce(0) { $0 + $1.rows.count }) }
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(sections, id: \.title) { section in
-                SectionTitle(section: section).font(.system(size: 11)).padding(.horizontal, 12).frame(height: 26)
-                    .padding(.top, 8)
+                SectionTitle(section: section).font(.system(size: Scale.small)).padding(.horizontal, Scale.pad).frame(height: Scale.head)
+                    .padding(.top, Scale.headGap)
                 ForEach(section.rows) { row in
                     ReminderRow(row: row, isChosen: isChosen(row), hasKeys: hasKeys).modifier(item(row))
                 }
@@ -730,7 +730,7 @@ private struct SectionTitle: View {
     var body: some View {
         HStack {
             Text(section.title).fontWeight(.semibold)
-            Spacer(minLength: 6)
+            Spacer(minLength: Scale.space)
             Text("\(section.count)").fontWeight(.medium)
         }
         .foregroundStyle(section.state.color)
@@ -744,11 +744,11 @@ private struct PartTitle: View {
     var body: some View {
         HStack {
             Text(title).lineLimit(1)
-            Spacer(minLength: 6)
+            Spacer(minLength: Scale.space)
             Text("\(count)")
         }
-        .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-        .padding(.horizontal, 10).frame(height: 24)
+        .font(.system(size: Scale.small, weight: .medium)).foregroundStyle(.secondary)
+        .padding(.horizontal, Scale.pad).frame(height: Scale.row)
     }
 }
 
@@ -757,24 +757,24 @@ private struct TabCard: View {
     let isChosen: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: Scale.lead) {
             HStack(alignment: .firstTextBaseline) {
                 Text(row.title).fontWeight(.semibold).lineLimit(1)
-                Spacer(minLength: 6)
+                Spacer(minLength: Scale.space)
                 if let number = row.number {
                     Text(number < 10 ? "M-\(number)".withMacKeys : "\(number)")
-                        .font(.system(size: 11, weight: .medium)).foregroundStyle(.tertiary)
+                        .font(.system(size: Scale.small, weight: .medium)).foregroundStyle(.tertiary)
                 }
             }
             ForEach(Array(row.under.enumerated()), id: \.offset) { _, line in
-                Text(line).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                Text(line).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14).padding(.vertical, 12).frame(height: 88)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 11))
-        .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(.separator) }
-        .modifier(Ring(isOn: isChosen, radius: 11))
+        .padding(Scale.cardPad).frame(height: Scale.card)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: Scale.corner))
+        .overlay { RoundedRectangle(cornerRadius: Scale.corner).strokeBorder(.separator) }
+        .modifier(Ring(isOn: isChosen, radius: Scale.corner))
     }
 }
 
@@ -785,25 +785,25 @@ private struct ItemRow: View {
 
     var body: some View {
         let isLit = isChosen && hasKeys
-        HStack(spacing: 10) {
+        HStack(spacing: Scale.pad) {
             if let number = row.number { Text("\(number)").monospacedDigit().opacity(0.6) }
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: Scale.lead) {
                 Text(row.title.withMacKeys).fontWeight(.medium).lineLimit(1)
                 ForEach(row.under, id: \.self) { line in
-                    Text(line.withMacKeys).font(.system(size: 11)).opacity(isLit ? 0.85 : 0.6)
+                    Text(line.withMacKeys).font(.system(size: Scale.small)).opacity(isLit ? 0.85 : 0.6)
                         .lineLimit(isChosen ? 6 : 1).fixedSize(horizontal: false, vertical: isChosen)
                 }
             }
-            Spacer(minLength: 8)
-            Text(row.right).font(.system(size: 11, weight: .medium)).monospacedDigit()
+            Spacer(minLength: Scale.space)
+            Text(row.right).font(.system(size: Scale.small, weight: .medium)).monospacedDigit()
                 .foregroundStyle(isLit ? .white : row.rightState?.color ?? .secondary)
         }
         .foregroundStyle(isLit ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
         .opacity(row.isDimmed ? (isLit ? 0.75 : 0.5) : 1)
-        .padding(.horizontal, 10).padding(.vertical, 5).frame(minHeight: row.under.isEmpty ? 32 : 46)
+        .padding(.horizontal, Scale.pad).padding(.vertical, Scale.track).frame(minHeight: row.under.isEmpty ? Scale.row : Scale.tab)
         .background(
             isLit ? AnyShapeStyle(Color.accentColor) : isChosen ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear),
-            in: RoundedRectangle(cornerRadius: 8))
+            in: RoundedRectangle(cornerRadius: Scale.round))
     }
 }
 
@@ -828,27 +828,27 @@ private struct ReadingPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let shown {
-                Text(shown.title).font(.system(size: 20, weight: .bold)).textSelection(.enabled)
+                Text(shown.title).font(.system(size: Scale.title, weight: .bold)).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(shown.facts).foregroundStyle(.secondary).padding(.top, shown.facts.isEmpty ? 0 : 4).padding(.bottom, 14)
-                if let failing { Text(failing).foregroundStyle(Core.ItemState.failed.color).padding(.bottom, 14) }
+                Text(shown.facts).foregroundStyle(.secondary).padding(.top, shown.facts.isEmpty ? 0 : Scale.lead).padding(.bottom, Scale.wide)
+                if let failing { Text(failing).foregroundStyle(Core.ItemState.failed.color).padding(.bottom, Scale.wide) }
                 text(shown.text)
                 Button { act(.itemMenu) } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: Scale.space) {
                         Text("Actions…").fontWeight(.medium)
                         Text("↩").opacity(0.7)
                     }
-                    .padding(.horizontal, 16).frame(height: 28)
-                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
+                    .padding(.horizontal, Scale.wide).frame(height: Scale.field)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: Scale.round))
                 }
-                .buttonStyle(Bare()).focusable(false).lit().padding(.top, 14)
+                .buttonStyle(Bare()).focusable(false).lit().padding(.top, Scale.wide)
             } else if case .refused(let why) = reply {
                 Text(why).foregroundStyle(.secondary).textSelection(.enabled)
             } else {
                 Text("Loading…").foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 28).padding(.vertical, 22)
+        .padding(.horizontal, Scale.wide).padding(.vertical, Scale.wide)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .modifier(Ring(isOn: hasKeys, radius: 0))
         .contentShape(Rectangle()).onTapGesture { act(.read) }
@@ -878,7 +878,7 @@ private struct ReadingPane: View {
                     MarkdownView(text: text, diagrams: [], pictures: pictures)
                         // A hosting view of its own, which takes none of these.
                         .environment(\.look, look).environment(\.openURL, openURL)
-                        .padding(.trailing, 12)
+                        .padding(.trailing, Scale.pad)
                         .frame(width: room.size.width, alignment: .topLeading)
                 }
             }
@@ -896,14 +896,14 @@ private struct HoldsView: View {
     let tabs: [Core.TabId: Core.Tab]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Scale.wide) {
             switch holds {
             case .usage(let usage): show(usage)
             case .autopilot(let run?): show(run)
             case .autopilot(nil), .landing, .resources, .calendar, .keys, .workMap: EmptyView()
             }
         }
-        .padding(10).frame(maxWidth: 620, alignment: .leading)
+        .padding(Scale.pad).frame(maxWidth: 620, alignment: .leading)
     }
 
     @ViewBuilder private func show(_ usage: Core.Usage) -> some View {
@@ -955,7 +955,7 @@ private struct HoldsView: View {
             let name = tabs[one.tab].map { "\($0.number) \($0.name)" } ?? "A tab"
             let started = one.started.map { Core.when($0) }
             Fact(name: name, words: [one.group, started].compactMap { $0 }.joined(separator: " · "))
-                .padding(.leading, 14).font(.system(size: 12))
+                .padding(.leading, Scale.wide).font(.system(size: Scale.plain))
         }
     }
 }
@@ -967,7 +967,7 @@ private struct Fact: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             Text(name).fontWeight(.medium).lineLimit(1)
-            Spacer(minLength: 12)
+            Spacer(minLength: Scale.wide)
             Text(words).foregroundStyle(.secondary).monospacedDigit().lineLimit(2)
         }
         .accessibilityElement(children: .combine)
@@ -982,7 +982,7 @@ private struct Meter: View {
     let line: [String?]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: Scale.space) {
             Fact(name: name, words: line.compactMap { $0 }.joined(separator: " · "))
             GeometryReader { room in
                 ZStack(alignment: .leading) {
@@ -990,7 +990,7 @@ private struct Meter: View {
                     Capsule().fill(color).frame(width: room.size.width * min(max(used / 100, 0), 1))
                 }
             }
-            .frame(height: 6)
+            .frame(height: Scale.meter)
         }
     }
 }

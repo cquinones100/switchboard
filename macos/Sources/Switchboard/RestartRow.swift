@@ -16,24 +16,24 @@ struct RestartRow: View {
 
     var body: some View {
         Button(action: press) {
-            HStack(spacing: 8) {
-                mark.frame(width: 16)
-                Text(restart.words).font(.system(size: 12, weight: .medium)).foregroundStyle(color).layoutPriority(1)
+            HStack(spacing: Scale.space) {
+                mark.frame(width: Scale.pill)
+                Text(restart.words).font(.system(size: Scale.plain, weight: .medium)).foregroundStyle(color).layoutPriority(1)
                 if let note = restart.note {
-                    Text(note).font(.system(size: 11)).foregroundStyle(isLit ? .white.opacity(0.8) : look.quiet)
+                    Text(note).font(.system(size: Scale.small)).foregroundStyle(isLit ? .white.opacity(0.8) : look.quiet)
                 }
                 if let portion = restart.portion { ProgressView(value: portion).controlSize(.small) }
                 Spacer(minLength: 0)
                 TimelineView(.periodic(from: .now, by: 1)) { now in
                     if let taken = restart.taken(by: now.date) {
-                        Text(taken).font(.system(size: 11).monospacedDigit())
+                        Text(taken).font(.system(size: Scale.small).monospacedDigit())
                             .foregroundStyle(isLit ? .white.opacity(0.8) : look.quiet)
                     }
                 }
                 .layoutPriority(1)
             }
-            .lineLimit(1).padding(.horizontal, 10).frame(height: 28)
-            .background(isLit ? look.ring : isChosen ? look.lit : .clear, in: RoundedRectangle(cornerRadius: 7))
+            .lineLimit(1).padding(.horizontal, Scale.pad).frame(height: Scale.row)
+            .background(isLit ? look.ring : isChosen ? look.lit : .clear, in: RoundedRectangle(cornerRadius: Scale.round))
             .background {
                 GeometryReader { room in
                     let at = room.frame(in: .global)
@@ -42,7 +42,7 @@ struct RestartRow: View {
             }
         }
         .buttonStyle(Bare()).focusable(false).lit()
-        .padding(.horizontal, 10).padding(.bottom, 6)
+        .padding(.horizontal, Scale.pad).padding(.bottom, Scale.fieldGap)
         .accessibilityLabel([restart.words, restart.note].compactMap { $0 }.joined(separator: ", "))
     }
 
@@ -70,14 +70,14 @@ struct RestartStepsView: View {
     let restart: Core.Restart
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(restart.hasFailed ? restart.words : "Restarting Switchboard").font(.system(size: 13, weight: .semibold))
-            if let head = restart.head { Text(head).font(.system(size: 11)).foregroundStyle(look.quiet) }
+        VStack(alignment: .leading, spacing: Scale.space) {
+            Text(restart.hasFailed ? restart.words : "Restarting Switchboard").font(.system(size: Scale.text, weight: .semibold))
+            if let head = restart.head { Text(head).font(.system(size: Scale.small)).foregroundStyle(look.quiet) }
             TimelineView(.periodic(from: .now, by: 1)) { now in
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: Scale.space) {
                     ForEach(restart.steps, id: \.stage) { step in
-                        HStack(spacing: 8) {
-                            mark(step.state).frame(width: 16)
+                        HStack(spacing: Scale.space) {
+                            mark(step.state).frame(width: Scale.pill)
                             Text(step.words).foregroundStyle(step.state == .toCome ? look.quiet : look.text)
                             Text(step.note(by: now.date)).foregroundStyle(look.quiet).monospacedDigit()
                         }
@@ -87,12 +87,12 @@ struct RestartStepsView: View {
             }
             if let portion = restart.portion { ProgressView(value: portion) }
             if let failure = restart.failure {
-                Text(failure).font(.system(size: 11, design: .monospaced)).foregroundStyle(.red)
+                Text(failure).font(.system(size: Scale.small, design: .monospaced)).foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .font(.system(size: 12)).foregroundStyle(look.text)
-        .padding(14).frame(width: restart.hasFailed ? 520 : 320, alignment: .leading)
+        .font(.system(size: Scale.plain)).foregroundStyle(look.text)
+        .padding(Scale.wide).frame(width: restart.hasFailed ? 520 : 320, alignment: .leading)
     }
 
     @ViewBuilder private func mark(_ state: Core.Restart.Step.State) -> some View {

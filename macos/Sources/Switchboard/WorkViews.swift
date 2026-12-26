@@ -48,7 +48,7 @@ final class WorkViews {
             host.fills()
             host.isHidden = true
             host.wantsLayer = true
-            host.layer?.cornerRadius = 10
+            host.layer?.cornerRadius = Scale.corner
             host.layer?.masksToBounds = true
         }
     }
@@ -61,7 +61,7 @@ final class WorkViews {
     /// How long a link's picture asked for may take before it is asked for again.
     static let late: TimeInterval = 60
     /// How far a line's key scrolls.
-    private static let line = 40.0
+    private static let line = 2.5 * Scale.textLine
 
     typealias Answer = (Result<WorkView.Whole, CoreClient.Refusal>) -> Void
     /// Asks for what one shows, and for that to be read again.
