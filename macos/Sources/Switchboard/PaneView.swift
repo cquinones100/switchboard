@@ -93,6 +93,16 @@ struct KeyChip: View {
     }
 }
 
+/// The keys of buttons too close together for each to have its own under it, in
+/// the buttons' order.
+struct KeyChips: View {
+    let keys: [String]
+
+    var body: some View {
+        HStack(spacing: Scale.lead) { ForEach(Array(keys.enumerated()), id: \.offset) { KeyChip(key: $1) } }.fixedSize()
+    }
+}
+
 struct PaneCaption: View {
     @Environment(\.look) private var look
     let name: String

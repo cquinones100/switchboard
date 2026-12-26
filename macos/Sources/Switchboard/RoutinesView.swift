@@ -91,8 +91,8 @@ struct RoutinesView: View {
             Text(row.next).foregroundStyle(.secondary),
             Toggle("On", isOn: Binding { row.isOn } set: { _ in flip(row) })
                 .labelsHidden().toggleStyle(.switch).controlSize(.mini).tint(.green).focusable(false)
-                // Just past the switch is it too, not the row.
-                .frame(height: Scale.button).onClick { flip(row) }
+                // A click on it or just past it is the frame's, not the row's.
+                .allowsHitTesting(false).frame(height: Scale.button).onClick { flip(row) }
         )
         .font(.system(size: Scale.text)).monospacedDigit().frame(height: Scale.row)
         .background(fill, in: RoundedRectangle(cornerRadius: Scale.round))

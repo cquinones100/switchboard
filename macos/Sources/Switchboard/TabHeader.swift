@@ -69,10 +69,11 @@ struct TabHeader: View {
                 Spacer(minLength: 0)
                 HealthLight(stopped: stopped) { run("health") }
                 MenuButton(says: "What to do with this tab", open: menu).frame(width: Scale.button, height: Scale.button)
-                icon("sidebar.left", "Show or hide the tabs", toggleList)
-                    .overlay(alignment: .bottom) { KeyChip(key: listKey).offset(y: Scale.pill) }
-                icon("command", "Command palette", openPalette)
-                    .overlay(alignment: .bottom) { KeyChip(key: paletteKey).offset(y: Scale.pill) }
+                HStack(spacing: Scale.space) {
+                    icon("sidebar.left", "Show or hide the tabs", toggleList)
+                    icon("command", "Command palette", openPalette)
+                }
+                .overlay(alignment: .bottomTrailing) { KeyChips(keys: [listKey, paletteKey]).offset(y: Scale.pill) }
             }
             .padding(.leading, leading).frame(height: Scale.button)
             // Its keys hang over the second row.

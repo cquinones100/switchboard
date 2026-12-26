@@ -116,11 +116,13 @@ struct SidebarView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: Scale.space) {
-                WindowDrag()
+                // Under the buttons they would cover the one of Find a tab.
+                WindowDrag().overlay(alignment: .trailing) {
+                    KeyChips(keys: [unread == nil ? "" : keys.notifications, keys.newTab])
+                }
                 HealthLight(stopped: stopped) { act(.run("health")) }
                 if let unread { bell(unread) }
                 icon("plus", "New tab") { act(.run("new-claude-tab")) }
-                    .overlay(alignment: .bottom) { KeyChip(key: keys.newTab).offset(y: Scale.pill) }
             }
             .padding(.trailing, Scale.pad).frame(height: Scale.top)
             find
@@ -173,7 +175,6 @@ struct SidebarView: View {
         }
         .buttonStyle(Bare()).focusable(false).lit().fixedSize().help("Notifications")
         .accessibilityLabel(unread > 0 ? "Notifications, \(unread) unread" : "Notifications")
-        .overlay(alignment: .bottom) { KeyChip(key: keys.notifications).offset(y: Scale.pill) }
     }
 
     private func icon(_ name: String, _ says: String, _ press: @escaping () -> Void) -> some View {
