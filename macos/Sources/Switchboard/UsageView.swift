@@ -76,7 +76,7 @@ struct UsageView: View {
                 }
             }
             if board.chart.series.count > 1 {
-                Flow(gap: 6) {
+                Flow {
                     ForEach(board.chart.series) { series in
                         HStack(spacing: Scale.space) {
                             Swatch(color: series.color)
@@ -360,7 +360,7 @@ private struct ServicesView: View {
     }
 
     private func steps(_ shares: [Double]) -> some View {
-        let gap = shares.count > 12 ? 1.0 : 4.0
+        let gap = shares.count > 12 ? Scale.hairline : Scale.lead
         return HStack(alignment: .bottom, spacing: gap) {
             ForEach(Array(shares.enumerated()), id: \.offset) { _, share in
                 RoundedRectangle(cornerRadius: gap / 2).fill(Palette.color(0, scheme))

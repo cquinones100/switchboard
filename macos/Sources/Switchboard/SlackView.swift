@@ -413,7 +413,7 @@ struct SlackMessages: View {
                     Text(Core.age(message.at)).font(.system(size: Scale.small)).foregroundStyle(.secondary)
                 }
                 if !message.text.isEmpty {
-                    Text(SlackWords.marked(message.text)).lineSpacing(3).textSelection(.enabled)
+                    Text(SlackWords.marked(message.text)).lineSpacing(Scale.leading).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(Array(message.files.enumerated()), id: \.offset) { _, file in show(file) }

@@ -52,9 +52,9 @@ struct MissionView: View {
         let rows = stride(from: 0, to: mission.views.count, by: across).map {
             Array(mission.views[$0..<min($0 + across, mission.views.count)])
         }
-        VStack(spacing: Scale.lead) {
+        VStack(spacing: Scale.hairline) {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                HStack(spacing: Scale.lead) {
+                HStack(spacing: Scale.hairline) {
                     ForEach(row, id: \.cell) { view in
                         OneView(
                             view: view, isAlone: isAlone,

@@ -208,7 +208,7 @@ private struct Panel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Scale.space) {
             Text(title).font(.system(size: Scale.small, weight: .semibold)).foregroundStyle(.secondary)
-            LinkedText(words).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+            LinkedText(words).lineSpacing(Scale.leading).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Scale.wide).padding(.vertical, Scale.pad)
                 .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: Scale.corner))
                 .overlay { RoundedRectangle(cornerRadius: Scale.corner).strokeBorder(.separator) }

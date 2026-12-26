@@ -182,7 +182,7 @@ struct NoticePane: View {
                             thread: thread, markFailed: nil, tabs: control.parts.tabs, pictures: faces,
                             play: control.isListed(thread) ? { show($0, of: thread) } : nil)
                     }
-                    if !whole.text.isEmpty { LinkedText(linked(whole.text.withMacKeys)).lineSpacing(3) }
+                    if !whole.text.isEmpty { LinkedText(linked(whole.text.withMacKeys)).lineSpacing(Scale.leading) }
                     SlackWork(tickets: whole.tickets, events: [], tabs: control.parts.tabs)
                 }
                 .textSelection(.enabled)

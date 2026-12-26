@@ -84,7 +84,7 @@ struct ResourcesView: View {
                         .font(.system(size: Scale.glyph, weight: .bold))
                 }
             }
-            .foregroundStyle(isSorted ? .primary : .secondary)
+            .foregroundStyle(isSorted ? .primary : .secondary).frame(height: Scale.row)
             .contentShape(Rectangle()).lit().onClick { act(.sort(column)) }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(isSorted ? [.isButton, .isSelected] : .isButton)
@@ -245,7 +245,7 @@ private struct Totals: View {
                 }
                 .frame(height: Scale.button)
                 ForEach(kind.uses.dropFirst()) { one in
-                    use(one).frame(maxWidth: .infinity, alignment: .trailing).frame(height: Scale.button)
+                    use(one).frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
             if let own = table.own {
@@ -261,6 +261,7 @@ private struct Totals: View {
 
     private func use(_ one: ResourcesTable.Slots.Use) -> some View {
         Text(one.words.withMacKeys).foregroundStyle(.secondary).padding(.horizontal, Scale.lead)
+            .frame(height: Scale.button)
             .background(
                 isChosen(one.id) ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear),
                 in: RoundedRectangle(cornerRadius: Scale.round))

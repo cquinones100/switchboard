@@ -296,9 +296,9 @@ struct MissionControlView: View {
     }
 
     private func cells(_ several: MissionControl.Several) -> some View {
-        HStack(spacing: Scale.lead) {
+        HStack(spacing: Scale.hairline) {
             ForEach(several.columns, id: \.self) { column in
-                VStack(spacing: Scale.lead) { ForEach(column, id: \.self) { cell($0) } }
+                VStack(spacing: Scale.hairline) { ForEach(column, id: \.self) { cell($0) } }
             }
         }
         .background(.separator)

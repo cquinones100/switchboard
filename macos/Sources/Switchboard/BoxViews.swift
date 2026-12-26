@@ -276,7 +276,7 @@ struct ListBoxView: View {
         let lines = list.preview.withMacKeys.split(separator: "\n", maxSplits: 1)
         let name = Text(lines.first ?? "").fontWeight(.semibold).foregroundStyle(look.text)
         let rest = Text(lines.count > 1 ? "\n" + lines[1] : "").foregroundStyle(look.dim)
-        return Text("\(name)\(rest)").font(.system(size: Scale.plain)).lineSpacing(Scale.track)
+        return Text("\(name)\(rest)").font(.system(size: Scale.plain)).lineSpacing(Scale.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
     }

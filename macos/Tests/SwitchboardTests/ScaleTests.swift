@@ -49,7 +49,8 @@ final class ScaleTests: XCTestCase {
             #"\.system\(size: ([^),]*[?:] )?"# + number + #"(?! \?)"#,
             #"(ystemFont|Font)\(ofSize: "# + number,
             #"\.padding\(([^()]*[,?:] )?"# + number,
-            #"\b[sS]pacing: "# + number,
+            #"\b[sS]pacing(: |\()"# + number,
+            #"\b[gG]ap( =|:) ([^,)]*[?:] )?"# + number,
             #"cornerRadius( =|:) -?([4-9]|[1-9][0-9])\b"#,
             // A line and a picture's room are no row's height, nor a bar's end a corner.
             #"\.frame\([^()]*\b(minH|h)eight: ([4-9]|[1-5][0-9])(\.[0-9]+)?\b"#,

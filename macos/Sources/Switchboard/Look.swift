@@ -96,6 +96,10 @@ enum Scale {
     static let fieldGap = 4.0
     /// Around buttons that stand in one track, and between them.
     static let track = 2.0
+    /// What shows between two views side by side.
+    static let hairline = 1.0
+    /// Between two lines of words read at length.
+    static let leading = 3.0
     /// Around a pane's screen.
     static let inset = CGSize(width: 10, height: 8)
 

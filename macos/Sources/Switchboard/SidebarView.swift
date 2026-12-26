@@ -358,6 +358,7 @@ struct SidebarView: View {
                     Spacer(minLength: 0)
                 }
                 .foregroundStyle(isLit ? .white : isShown ? look.text : look.quiet)
+                .frame(height: Scale.row)
             }
             .buttonStyle(Bare()).focusable(false)
             .help(isShown ? "On the screen" : "Put it on the screen")

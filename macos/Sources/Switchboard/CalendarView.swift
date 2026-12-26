@@ -92,6 +92,8 @@ struct DayView: View {
 
     private static let gutter = 58.0
     private static let top = Scale.pad
+    /// The least an hour is, where the shortest events in one lane don't meet.
+    private static let least = Double(60 / DayTimeline.roomed) * (Scale.button + Scale.lead)
 
     var body: some View {
         // Those a filter leaves.
@@ -108,7 +110,7 @@ struct DayView: View {
             if !timeline.allDay.isEmpty { allDay(timeline.allDay, isOver: timeline.isOver) }
             GeometryReader { room in
                 let hours = Double(timeline.hours.count - 1)
-                let hour = min(max((room.size.height - 2 * Self.top) / hours, 2 * Scale.row), 80)
+                let hour = min(max((room.size.height - 2 * Self.top) / hours, Self.least), 80)
                 ScrollViewReader { scroll in
                     ScrollView {
                         grid(timeline, hour: hour, width: room.size.width, clock: clock)
@@ -172,7 +174,7 @@ struct DayView: View {
             ForEach(Array(timeline.hours), id: \.self) { at in
                 HStack(spacing: Scale.pad) {
                     Text(clock.hour(at)).font(.system(size: Scale.small)).foregroundStyle(.secondary)
-                        .frame(width: Self.gutter - 10, alignment: .trailing)
+                        .frame(width: Self.gutter - Scale.wide, alignment: .trailing)
                     Rectangle().fill(.separator).frame(height: 1)
                 }
                 .frame(height: Scale.pill).padding(.top, place(at * 60) - Scale.pill / 2)
@@ -180,12 +182,12 @@ struct DayView: View {
             }
             ForEach(timeline.blocks) { block in
                 let lane = area / Double(block.lanes)
-                let height = max(Scale.pill - Scale.track, place(block.bottom) - place(block.top) - Scale.lead)
+                let height = max(Scale.button, place(block.bottom) - place(block.top) - Scale.lead)
                 EventBlock(block: block, isChosen: isChosen(block.event), height: height)
                     .frame(width: max(0, lane - (block.lanes > 1 ? Scale.lead : 0)), height: height)
                     .modifier(mouse(block.event))
-                    .padding(.top, place(block.top) + 1)
-                    .padding(.leading, Self.gutter + 4 + Double(block.lane) * lane)
+                    .padding(.top, place(block.top) + Scale.hairline)
+                    .padding(.leading, Self.gutter + Scale.fieldGap + Double(block.lane) * lane)
             }
             if let now = timeline.now {
                 NowLine(time: clock.time(minute.millis), gutter: Self.gutter)
@@ -238,7 +240,7 @@ private struct EventBlock: View {
                 .lineLimit(1)
             }
         }
-        .font(.system(size: height < Scale.textLine ? Scale.small : Scale.plain))
+        .font(.system(size: Scale.plain))
         .padding(.leading, Scale.wide).padding(.trailing, Scale.pad)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: height >= Scale.tab ? .topLeading : .leading)
         .overlay(alignment: .leading) { event.color.frame(width: 4) }
@@ -261,7 +263,7 @@ private struct NowLine: View {
             Circle().fill(red).frame(width: Scale.dot, height: Scale.dot)
             Rectangle().fill(red).frame(height: 2).padding(.trailing, Scale.wide)
         }
-        .frame(height: Scale.button)
+        .frame(height: Scale.pill)
         .accessibilityElement(children: .ignore).accessibilityLabel("Now, \(time)")
     }
 }

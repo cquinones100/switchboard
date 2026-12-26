@@ -131,7 +131,7 @@ struct LandingPane: View {
                 }
             }
             .padding(.top, Scale.pad)
-            Text(pr.says).lineSpacing(4).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            Text(pr.says).lineSpacing(Scale.leading).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 .padding(.top, Scale.wide)
             if !pr.steps.isEmpty {
                 title("Steps")

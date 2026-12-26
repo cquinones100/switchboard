@@ -143,7 +143,7 @@ private struct LogLines: View {
                         .textSelection(.enabled)
                     Spacer(minLength: 0)
                 }
-                .frame(minHeight: Scale.button)
+                .frame(minHeight: Scale.textLine)
                 .padding(.horizontal, Scale.wide)
                 .background(isWhy ? Core.ItemState.failed.color.opacity(0.18) : .clear)
                 .background { if at == why.first { place } }
