@@ -37,7 +37,7 @@ struct UsageView: View {
                         scroll.scrollTo(now)
                     }
                 }
-                .frame(width: max(0, room.size.width - width - 5))
+                .frame(width: max(0, room.size.width - width - Scale.hairline - 2 * Scale.track))
                 Edge(width: width, isAtRight: true) { act(.list($0)) }
                 SectionPane(board: board, control: control, chosen: chosen, press: press, menu: menu, act: act)
                     .frame(width: width)
@@ -226,13 +226,13 @@ private struct UseChart: View {
                         }
                         .pointed(when: row(of: pointed) != nil)
                     if let bar = chart.bars.first(where: { $0.id == pointed }), let x = proxy.position(forX: bar.end) {
-                        let isRight = x < frame.width / 2
+                        let isRight = x < frame.width / 2, space = CGFloat(Scale.space)
                         BarBox(bar: bar, chart: chart)
                             .frame(width: frame.width / 2, alignment: isRight ? .topLeading : .topTrailing)
                             .offset(
                                 x: isRight
-                                    ? frame.minX + x + 6
-                                    : frame.minX + (proxy.position(forX: bar.start) ?? x) - 6 - frame.width / 2)
+                                    ? frame.minX + x + space
+                                    : frame.minX + (proxy.position(forX: bar.start) ?? x) - space - frame.width / 2)
                             .allowsHitTesting(false)
                     }
                 }

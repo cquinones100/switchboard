@@ -143,7 +143,7 @@ private struct Columns<Name: View, Place: View, Time: View>: View {
     @ViewBuilder let time: Time
 
     var body: some View {
-        let room = max(0, width - 20)
+        let room = max(0, width - 2 * Scale.pad)
         HStack(spacing: 0) {
             name.padding(.trailing, Scale.pad).frame(width: room * 0.56, alignment: .leading)
             place.padding(.trailing, Scale.pad).frame(width: room * 0.28, alignment: .leading)

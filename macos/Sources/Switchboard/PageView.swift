@@ -165,7 +165,8 @@ final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
             height: max(0, bounds.height - Scale.top))
         if hintsView.frame != web.frame { putHintsAway() }
         hintsView.frame = web.frame
-        failure.frame = web.frame.insetBy(dx: 40, dy: max(0, web.frame.height / 2 - 40))
+        let margin = CGFloat(4 * Scale.wide)
+        failure.frame = web.frame.insetBy(dx: margin, dy: max(0, web.frame.height / 2 - margin))
     }
 
     /// Where the server has its page, which it is told of as it goes there by
@@ -788,7 +789,7 @@ final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
         item("Zoom In", #selector(makeTextLarger))
         item("Zoom Out", #selector(makeTextSmaller))
         item("Usual Size", #selector(makeTextUsualSize))
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: more.bounds.maxY + 4), in: more)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: more.bounds.maxY + Scale.fieldGap), in: more)
     }
 
     // The View menu's, which come here while the page has the keys.

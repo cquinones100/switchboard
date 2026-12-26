@@ -90,7 +90,7 @@ private struct MapCanvas: View {
 
     /// Those the window shows, at the map's own size and then zoomed.
     private var nodes: some View {
-        let shown = camera.shown.insetBy(dx: -20, dy: -20)
+        let shown = camera.shown.insetBy(dx: -2 * Scale.wide, dy: -2 * Scale.wide)
         return ZStack(alignment: .topLeading) {
             Path(along: map.links.filter { $0.to != chosen }).stroke(.tertiary, lineWidth: 1.5)
             Path(along: map.links.filter { $0.to == chosen }).stroke(Color.accentColor, lineWidth: 1.5)
@@ -214,7 +214,7 @@ private struct Overview: View {
 
     var body: some View {
         Canvas { context, size in
-            let scale = min((size.width - 12) / map.size.width, (size.height - 12) / max(map.size.height, 1))
+            let scale = min((size.width - 2 * Scale.space) / map.size.width, (size.height - 2 * Scale.space) / max(map.size.height, 1))
             let place = { (frame: CGRect) in
                 CGRect(
                     x: 6 + frame.minX * scale, y: 6 + frame.minY * scale, width: frame.width * scale,

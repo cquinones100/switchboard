@@ -550,6 +550,7 @@ private struct BesideView: View {
 
     /// A column of the server's, in points.
     private static let column = 7.0
+    private static let edge = Scale.hairline + 2 * Scale.lead
     private var width: CGFloat { CGFloat(beside.cols ?? usual) * Self.column }
 
     /// As wide as the lines a view drew, which don't wrap.
@@ -560,7 +561,7 @@ private struct BesideView: View {
     }
 
     /// What the edge and the padding leave of it.
-    private var inside: CGFloat { width - 19 }
+    private var inside: CGFloat { width - Self.edge - Scale.pad }
 
     var body: some View {
         HStack(spacing: 0) {

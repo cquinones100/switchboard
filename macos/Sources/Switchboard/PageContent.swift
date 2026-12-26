@@ -219,15 +219,15 @@ final class PageHintsView: NSView {
             let text = NSAttributedString(
                 string: label.text.uppercased(), attributes: [.font: Self.font, .foregroundColor: NSColor.black])
             let size = text.size()
-            var chip = NSRect(x: label.corner.x, y: label.corner.y, width: size.width + 6, height: size.height + 2)
+            var chip = NSRect(x: label.corner.x, y: label.corner.y, width: size.width + 2 * Scale.lead, height: size.height + Scale.track)
             chip.origin.x = max(0, min(chip.minX, bounds.maxX - chip.width))
             chip.origin.y = max(0, min(chip.minY, bounds.maxY - chip.height))
-            let shape = NSBezierPath(roundedRect: chip.insetBy(dx: 0.5, dy: 0.5), xRadius: 3, yRadius: 3)
+            let shape = NSBezierPath(roundedRect: chip.insetBy(dx: 0.5, dy: 0.5), xRadius: Scale.round, yRadius: Scale.round)
             NSColor.systemYellow.setFill()
             shape.fill()
             NSColor.black.withAlphaComponent(0.4).setStroke()
             shape.stroke()
-            text.draw(at: NSPoint(x: chip.minX + 3, y: chip.minY + 1))
+            text.draw(at: NSPoint(x: chip.minX + Scale.lead, y: chip.minY + Scale.track / 2))
         }
     }
 }

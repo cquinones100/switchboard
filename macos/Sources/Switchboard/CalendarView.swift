@@ -151,7 +151,8 @@ struct DayView: View {
     private func allDay(_ events: [Core.Event], isOver: Bool) -> some View {
         HStack(alignment: .top, spacing: 0) {
             Text("all day").font(.system(size: Scale.small)).foregroundStyle(.secondary)
-                .frame(width: Self.gutter - 10, height: Scale.button, alignment: .trailing).padding(.trailing, Scale.wide)
+                .frame(width: Self.gutter - Scale.wide, height: Scale.button, alignment: .trailing)
+                .padding(.trailing, Scale.wide + Scale.fieldGap)
             VStack(spacing: Scale.lead) {
                 ForEach(events, id: \.item) { event in
                     Text(event.title).font(.system(size: Scale.plain, weight: .semibold)).lineLimit(1)
@@ -169,7 +170,7 @@ struct DayView: View {
     private func grid(_ timeline: DayTimeline, hour: Double, width: Double, clock: DayClock) -> some View {
         let first = timeline.hours.lowerBound
         let place = { (minute: Int) in Self.top + (Double(minute) / 60 - Double(first)) * hour }
-        let area = max(0, width - Self.gutter - 4 - 14)
+        let area = max(0, width - Self.gutter - Scale.fieldGap - Scale.wide)
         return ZStack(alignment: .topLeading) {
             ForEach(Array(timeline.hours), id: \.self) { at in
                 HStack(spacing: Scale.pad) {
@@ -259,7 +260,7 @@ private struct NowLine: View {
         HStack(spacing: 0) {
             Text(time).font(.system(size: Scale.small, weight: .bold)).foregroundStyle(red)
                 .padding(.leading, Scale.lead).background(Color(nsColor: .windowBackgroundColor))
-                .frame(width: gutter - 9, alignment: .trailing).padding(.trailing, Scale.space)
+                .frame(width: gutter - Scale.wide, alignment: .trailing).padding(.trailing, Scale.space)
             Circle().fill(red).frame(width: Scale.dot, height: Scale.dot)
             Rectangle().fill(red).frame(height: 2).padding(.trailing, Scale.wide)
         }

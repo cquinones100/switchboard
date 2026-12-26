@@ -654,7 +654,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
     /// On the screen, at the sidebar's edge, level with the row lit. SwiftUI
     /// says where it drew that from its window's top left.
     private var besideLitRow: NSPoint? {
-        window.map { $0.convertPoint(toScreen: NSPoint(x: listWidth + 6, y: $0.frame.height - litRow.rect.minY)) }
+        window.map { $0.convertPoint(toScreen: NSPoint(x: listWidth + Scale.gap, y: $0.frame.height - litRow.rect.minY)) }
     }
 
     // MARK: Its places
@@ -988,7 +988,7 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             },
             takeOff: { [weak self] in self?.arrange { $0.takeOff(pane) } },
             menu: { [weak self] view in
-                self?.menu(for: pane).popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.maxY + 4), in: view)
+                self?.menu(for: pane).popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.maxY + Scale.fieldGap), in: view)
             })
     }
 

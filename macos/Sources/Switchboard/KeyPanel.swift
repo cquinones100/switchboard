@@ -79,8 +79,8 @@ extension KeyPanel {
             ?? NSPoint(x: over.midX - size.width / 2, y: over.midY - size.height / 2)
         setFrameOrigin(
             NSPoint(
-                x: max(over.minX + 8, min(wanted.x, over.maxX - size.width - 8)),
-                y: max(over.minY + 8, min(wanted.y, over.maxY - size.height - 8))))
+                x: max(over.minX + Scale.pad, min(wanted.x, over.maxX - size.width - Scale.pad)),
+                y: max(over.minY + Scale.pad, min(wanted.y, over.maxY - size.height - Scale.pad))))
     }
 
     /// Has a click elsewhere in the app close it; going to another app leaves
