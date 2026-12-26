@@ -119,6 +119,7 @@ final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
         aside.textColor = .secondaryLabelColor
         aside.isHidden = true
         zoom.bezelStyle = .inline
+        zoom.heightAnchor.constraint(equalToConstant: Scale.button).isActive = true
         zoom.isHidden = true
         shut.isHidden = !isClosable
         for view in [back, forward, again, field, find, aside, zoom, more, shut] {
@@ -728,7 +729,8 @@ final class PageView: NSView, WKNavigationDelegate, NSSearchFieldDelegate {
         button.isBordered = false
         button.toolTip = says
         button.contentTintColor = .secondaryLabelColor
-        button.widthAnchor.constraint(equalToConstant: 22).isActive = true
+        button.widthAnchor.constraint(equalToConstant: Scale.button).isActive = true
+        button.heightAnchor.constraint(equalToConstant: Scale.button).isActive = true
         return button
     }
 

@@ -147,7 +147,8 @@ private struct OptionRow: View {
         switch option.control {
         case .onOff(let isOn):
             Toggle(option.title, isOn: Binding { isOn } set: { _ in act(.flip(option: option.id)) })
-                .labelsHidden().toggleStyle(.switch).controlSize(.small).tint(.green).focusable(false).pointed()
+                .labelsHidden().toggleStyle(.switch).controlSize(.small).tint(.green).focusable(false)
+                .frame(height: Scale.button).onClick { act(.flip(option: option.id)) }
         case .menu:
             button {
                 HStack(spacing: Scale.space) {

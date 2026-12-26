@@ -89,8 +89,10 @@ struct RoutinesView: View {
                 Text(row.lastWords).foregroundStyle(row.last == nil ? .secondary : .primary)
             },
             Text(row.next).foregroundStyle(.secondary),
-            Toggle("On", isOn: Binding { row.isOn } set: { _ in act(.take(["pause", "resume"], routine: row.id)) })
+            Toggle("On", isOn: Binding { row.isOn } set: { _ in flip(row) })
                 .labelsHidden().toggleStyle(.switch).controlSize(.mini).tint(.green).focusable(false)
+                // Just past the switch is it too, not the row.
+                .frame(height: Scale.button).onClick { flip(row) }
         )
         .font(.system(size: Scale.text)).monospacedDigit().frame(height: Scale.row)
         .background(fill, in: RoundedRectangle(cornerRadius: Scale.round))
@@ -101,6 +103,8 @@ struct RoutinesView: View {
                 press: { act(.press(row: row.id, in: MissionControl.routines)) },
                 menu: { act(.rowMenu(row: row.id, in: MissionControl.routines)) }))
     }
+
+    private func flip(_ row: RoutinesTable.Row) { act(.take(["pause", "resume"], routine: row.id)) }
 }
 
 /// The table's columns, each a share of its width.
