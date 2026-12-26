@@ -37,7 +37,7 @@ final class PageDialogs: NSObject, WKUIDelegate {
         let alert = alert(prompt, frame)
         alert.addButton(withTitle: "Cancel")
         let field = NSTextField(string: defaultText ?? "")
-        field.frame = NSRect(x: 0, y: 0, width: 240, height: 24)
+        field.frame = NSRect(x: 0, y: 0, width: 240, height: Scale.field)
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
         ask(webView, alert) { completionHandler($0 ? field.stringValue : nil) }

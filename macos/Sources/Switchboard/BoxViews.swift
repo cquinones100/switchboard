@@ -25,7 +25,7 @@ private struct KeyLabel: View {
 
     var body: some View {
         Text(key.withMacKeys)
-            .font(.system(size: 11.5, design: .monospaced))
+            .font(.system(size: Scale.small, design: .monospaced))
             .foregroundStyle(isOnAccent ? look.onAccent : look.dim)
     }
 }
@@ -35,19 +35,19 @@ private struct Facts: View {
     let facts: [Fact]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: Scale.lead) {
             ForEach(Array(facts.enumerated()), id: \.offset) { _, fact in
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: Scale.space) {
                     if !fact.label.isEmpty {
                         Text(fact.label).foregroundStyle(look.yellow)
-                            .font(.system(size: 11.5, design: .monospaced))
+                            .font(.system(size: Scale.small, design: .monospaced))
                     }
                     Text(fact.words.withMacKeys).foregroundStyle(look.dim)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
-        .font(.system(size: 12))
+        .font(.system(size: Scale.plain))
     }
 }
 
@@ -57,13 +57,11 @@ struct MenuBoxView: View {
     let menu: MenuBox
     let act: (BoxAct) -> Void
 
-    private static let row = 26.0, heading = 24.0
-
     /// The options scroll in what a long request above them leaves, never
     /// the request, which an option may approve.
     private var most: CGFloat {
         let lines = menu.body.split(separator: "\n", omittingEmptySubsequences: false).count
-        return max(140, 420 - CGFloat(max(0, lines - 6)) * 15)
+        return max(140, 420 - CGFloat(max(0, lines - 6)) * Scale.pill)
     }
 
     /// Room for the server's 72 columns where a line needs it.
@@ -74,21 +72,21 @@ struct MenuBoxView: View {
     }
 
     private func height(_ option: MenuBox.Option) -> CGFloat {
-        Self.row + (option.detail.isEmpty ? 0 : 16)
+        option.detail.isEmpty ? Scale.row : Scale.tab
     }
 
     private var height: CGFloat {
         let headed = menu.options.filter { $0.heading != nil }.count
-        return menu.options.reduce(0) { $0 + height($1) } + CGFloat(headed) * Self.heading
+        return menu.options.reduce(0) { $0 + height($1) } + CGFloat(headed) * Scale.head
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Scale.space) {
             if !menu.title.isEmpty {
-                Text(menu.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(look.text)
+                Text(menu.title).font(.system(size: Scale.text, weight: .semibold)).foregroundStyle(look.text)
             }
             if !menu.body.isEmpty {
-                Text(menu.body).font(.system(size: 11.5, design: .monospaced))
+                Text(menu.body).font(.system(size: Scale.small, design: .monospaced))
                     .foregroundStyle(look.dim)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -98,9 +96,9 @@ struct MenuBoxView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(menu.options.enumerated()), id: \.offset) { at, option in
                             if let heading = option.heading {
-                                Text(heading).font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(look.dim).padding(.horizontal, 8)
-                                    .frame(height: Self.heading, alignment: .bottomLeading)
+                                Text(heading).font(.system(size: Scale.small, weight: .semibold))
+                                    .foregroundStyle(look.dim).padding(.horizontal, Scale.pad)
+                                    .frame(height: Scale.head, alignment: .bottomLeading)
                             }
                             row(option, at).id(at)
                         }
@@ -111,52 +109,52 @@ struct MenuBoxView: View {
             }
             if let about = menu.about {
                 Divider()
-                Text(about.heading).font(.system(size: 12, weight: .semibold))
+                Text(about.heading).font(.system(size: Scale.plain, weight: .semibold))
                     .foregroundStyle(look.text)
                 Facts(facts: about.facts)
             }
             if !menu.under.isEmpty { Facts(facts: menu.under) }
             if let foot = menu.foot { Facts(facts: [foot]) }
         }
-        .padding(12)
+        .padding(Scale.pad)
         .frame(width: width)
     }
 
     private var search: some View {
         HStack {
-            TypedText(typed: menu.search, placeholder: "Filter").font(.system(size: 12.5))
+            TypedText(typed: menu.search, placeholder: "Filter").font(.system(size: Scale.text))
             if menu.search == nil {
                 KeyLabel(key: "/")
             } else {
-                Text("\(menu.options.count)/\(menu.of)").font(.system(size: 11))
+                Text("\(menu.options.count)/\(menu.of)").font(.system(size: Scale.small))
                     .foregroundStyle(look.dim)
             }
         }
-        .padding(.horizontal, 8).frame(height: 26)
-        .background(look.field, in: RoundedRectangle(cornerRadius: 6)).pointed(.iBeam)
+        .padding(.horizontal, Scale.pad).frame(height: Scale.field)
+        .background(look.field, in: RoundedRectangle(cornerRadius: Scale.round)).pointed(.iBeam)
     }
 
     private func row(_ option: MenuBox.Option, _ at: Int) -> some View {
         let isChosen = at == menu.chosen
         return Button { act(.take(at)) } label: {
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: Scale.lead) {
+                HStack(spacing: Scale.space) {
                     Text(option.label.withMacKeys).fontWeight(isChosen ? .semibold : .regular)
                         .lineLimit(1).minimumScaleFactor(0.6).layoutPriority(1)
                         .foregroundStyle(isChosen ? look.onAccent : look.text)
                     Spacer(minLength: 0)
-                    Text(option.aside).font(.system(size: 11.5)).lineLimit(1)
+                    Text(option.aside).font(.system(size: Scale.small)).lineLimit(1)
                         .foregroundStyle(isChosen ? look.onAccent : look.dim)
                     if let key = option.key { KeyLabel(key: key, isOnAccent: isChosen) }
                 }
                 if !option.detail.isEmpty {
-                    Text(option.detail).font(.system(size: 11)).lineLimit(1)
+                    Text(option.detail).font(.system(size: Scale.small)).lineLimit(1)
                         .foregroundStyle(isChosen ? look.onAccent : look.dim)
                 }
             }
-            .font(.system(size: 13)).padding(.horizontal, 8)
+            .font(.system(size: Scale.text)).padding(.horizontal, Scale.pad)
             .frame(maxWidth: .infinity, minHeight: height(option), maxHeight: height(option))
-            .background(isChosen ? look.accent : .clear, in: RoundedRectangle(cornerRadius: 5))
+            .background(isChosen ? look.accent : .clear, in: RoundedRectangle(cornerRadius: Scale.round))
         }
         .buttonStyle(Bare()).focusable(false)
         .modifier(Follows(isChosen: isChosen) { act(.go(at)) })
@@ -171,12 +169,12 @@ struct QuestionView: View {
     let act: (BoxAct) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(question.text).font(.system(size: 14, weight: .semibold))
+        VStack(alignment: .leading, spacing: Scale.wide) {
+            Text(question.text).font(.system(size: Scale.title, weight: .semibold))
                 .foregroundStyle(look.text).fixedSize(horizontal: false, vertical: true)
             if !question.list.isEmpty {
                 let isLong = question.list.count > 12
-                let lines = VStack(alignment: .leading, spacing: 4) {
+                let lines = VStack(alignment: .leading, spacing: Scale.lead) {
                     ForEach(Array(question.list.enumerated()), id: \.offset) { _, line in
                         Text(line).fixedSize(horizontal: false, vertical: true)
                     }
@@ -185,32 +183,32 @@ struct QuestionView: View {
                 Group {
                     if isLong { ScrollView { lines }.frame(height: 260) } else { lines }
                 }
-                .font(.system(size: 12.5)).foregroundStyle(look.text).padding(10)
+                .font(.system(size: Scale.text)).foregroundStyle(look.text).padding(Scale.pad)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(look.field, in: RoundedRectangle(cornerRadius: 8))
+                .background(look.field, in: RoundedRectangle(cornerRadius: Scale.round))
             }
-            HStack(spacing: 10) {
+            HStack(spacing: Scale.pad) {
                 let pages = question.list.count > 12 ? "   page down for the rest of \(question.list.count)" : ""
-                Text("↵ or y Yes   esc or n No" + pages).font(.system(size: 11.5))
+                Text("↵ or y Yes   esc or n No" + pages).font(.system(size: Scale.small))
                     .foregroundStyle(look.dim)
                 Spacer()
                 button("No", .no, isChosen: question.chosen != .yes, fill: look.line, look.text)
                 button("Yes", .yes, isChosen: question.chosen == .yes, fill: look.accent, look.onAccent)
             }
         }
-        .padding(20).frame(width: 460).background(look.box)
+        .padding(Scale.wide).frame(width: 460).background(look.box)
     }
 
     private func button(
         _ name: String, _ answer: BoxAct, isChosen: Bool, fill: Color, _ text: Color
     ) -> some View {
         Button { act(answer) } label: {
-            Text(name).font(.system(size: 13, weight: .medium)).foregroundStyle(text)
-                .frame(width: 76, height: 28)
-                .background(fill, in: RoundedRectangle(cornerRadius: 7))
+            Text(name).font(.system(size: Scale.text, weight: .medium)).foregroundStyle(text)
+                .frame(width: 76, height: Scale.field)
+                .background(fill, in: RoundedRectangle(cornerRadius: Scale.round))
                 .overlay {
                     // What Enter takes.
-                    RoundedRectangle(cornerRadius: 7).inset(by: -3)
+                    RoundedRectangle(cornerRadius: Scale.round).inset(by: -3)
                         .stroke(look.accent.opacity(isChosen ? 0.5 : 0), lineWidth: 2)
                 }
         }
@@ -224,54 +222,53 @@ struct ListBoxView: View {
     let list: ListBox
     let act: (BoxAct) -> Void
 
-    private static let row = 28.0
     private var width: CGFloat { list.beside ? 940 : 780 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             field
             ForEach(Array(list.header.enumerated()), id: \.offset) { _, line in
-                Text(line).font(.system(size: 12)).foregroundStyle(look.dim).lineLimit(1)
-                    .padding(.horizontal, 18).padding(.bottom, 6)
+                Text(line).font(.system(size: Scale.plain)).foregroundStyle(look.dim).lineLimit(1)
+                    .padding(.horizontal, Scale.wide).padding(.bottom, Scale.space)
             }
             Divider()
             if list.beside {
                 HStack(spacing: 0) {
                     rows.frame(width: 440)
                     Divider()
-                    ScrollView { preview.padding(14) }.frame(maxWidth: .infinity)
+                    ScrollView { preview.padding(Scale.wide) }.frame(maxWidth: .infinity)
                 }
                 .frame(height: 420)
             } else {
-                rows.frame(height: min(max(CGFloat(list.rows.count), 1) * Self.row + 12, 420))
+                rows.frame(height: min(max(CGFloat(list.rows.count), 1) * Scale.row + 2 * Scale.gap, 420))
                 if !list.preview.isEmpty {
                     Divider()
-                    preview.lineLimit(6).padding(.horizontal, 18).padding(.vertical, 12)
+                    preview.lineLimit(6).padding(.horizontal, Scale.wide).padding(.vertical, Scale.pad)
                 }
             }
             if !list.keys.isEmpty {
-                HStack(spacing: 14) {
+                HStack(spacing: Scale.wide) {
                     ForEach(Array(list.keys.enumerated()), id: \.offset) { _, fact in
-                        HStack(spacing: 5) {
+                        HStack(spacing: Scale.space) {
                             KeyLabel(key: fact.label)
-                            Text(fact.words.withMacKeys).font(.system(size: 11.5)).foregroundStyle(look.dim)
+                            Text(fact.words.withMacKeys).font(.system(size: Scale.small)).foregroundStyle(look.dim)
                         }
                     }
                 }
-                .padding(.horizontal, 18).padding(.bottom, 10).padding(.top, list.beside ? 10 : 0)
+                .padding(.horizontal, Scale.wide).padding(.bottom, Scale.pad).padding(.top, list.beside ? Scale.pad : 0)
             }
         }
         .frame(width: width)
     }
 
     private var field: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Scale.wide) {
             // The palette's prompt is a shell's; the boards ask in words.
             let asks = list.title == "Actions" ? "What do you want to do?" : list.title
-            TypedText(typed: list.typed, placeholder: asks).font(.system(size: 18))
-            Text("\(list.matched)/\(list.of)").font(.system(size: 12)).foregroundStyle(look.dim)
+            TypedText(typed: list.typed, placeholder: asks).font(.system(size: Scale.title))
+            Text("\(list.matched)/\(list.of)").font(.system(size: Scale.plain)).foregroundStyle(look.dim)
         }
-        .padding(.horizontal, 18).frame(height: 50).pointed(.iBeam)
+        .padding(.horizontal, Scale.wide).frame(height: Scale.top).pointed(.iBeam)
     }
 
     private var preview: some View {
@@ -279,7 +276,7 @@ struct ListBoxView: View {
         let lines = list.preview.withMacKeys.split(separator: "\n", maxSplits: 1)
         let name = Text(lines.first ?? "").fontWeight(.semibold).foregroundStyle(look.text)
         let rest = Text(lines.count > 1 ? "\n" + lines[1] : "").foregroundStyle(look.dim)
-        return Text("\(name)\(rest)").font(.system(size: 12)).lineSpacing(2)
+        return Text("\(name)\(rest)").font(.system(size: Scale.plain)).lineSpacing(Scale.track)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -289,14 +286,14 @@ struct ListBoxView: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     if list.rows.isEmpty {
-                        Text("Nothing matches").font(.system(size: 13)).foregroundStyle(look.dim)
-                            .frame(height: Self.row)
+                        Text("Nothing matches").font(.system(size: Scale.text)).foregroundStyle(look.dim)
+                            .frame(height: Scale.row)
                     }
                     ForEach(Array(list.rows.enumerated()), id: \.offset) { offset, one in
                         row(one, list.first + offset).id("row \(list.first + offset)")
                     }
                 }
-                .padding(6)
+                .padding(Scale.gap)
             }
             .onChange(of: list.chosen, initial: true) { scroll.scrollTo("row \(list.chosen)") }
         }
@@ -304,26 +301,26 @@ struct ListBoxView: View {
 
     @ViewBuilder private func row(_ row: ListBox.Row, _ at: Int) -> some View {
         if row.heading {
-            Text(row.text).font(.system(size: 11, weight: .semibold)).foregroundStyle(look.dim)
-                .frame(maxWidth: .infinity, minHeight: Self.row, alignment: .bottomLeading)
-                .padding(.horizontal, 12)
+            Text(row.text).font(.system(size: Scale.small, weight: .semibold)).foregroundStyle(look.dim)
+                .frame(maxWidth: .infinity, minHeight: Scale.row, alignment: .bottomLeading)
+                .padding(.horizontal, Scale.pad)
         } else {
             let isChosen = at == list.chosen
             let button = Button { act(.take(at)) } label: {
-                HStack(spacing: 10) {
-                    if row.marked { Image(systemName: "checkmark").font(.system(size: 10)) }
+                HStack(spacing: Scale.pad) {
+                    if row.marked { Image(systemName: "checkmark").font(.system(size: Scale.small)) }
                     matched(row, isChosen).lineLimit(1)
-                    Spacer(minLength: 8)
-                    Text(row.tags).font(.system(size: 11.5)).lineLimit(1)
+                    Spacer(minLength: Scale.space)
+                    Text(row.tags).font(.system(size: Scale.small)).lineLimit(1)
                         .foregroundStyle(isChosen ? look.onAccent : look.dim)
                     if !row.key.isEmpty {
                         KeyLabel(key: row.key, isOnAccent: isChosen)
                             .frame(minWidth: 48, alignment: .trailing)
                     }
                 }
-                .font(.system(size: 13)).padding(.horizontal, 12).frame(height: Self.row)
+                .font(.system(size: Scale.text)).padding(.horizontal, Scale.pad).frame(height: Scale.row)
                 .foregroundStyle(isChosen ? look.onAccent : look.text)
-                .background(isChosen ? look.accent : .clear, in: RoundedRectangle(cornerRadius: 6))
+                .background(isChosen ? look.accent : .clear, in: RoundedRectangle(cornerRadius: Scale.round))
             }
             button.buttonStyle(Bare()).focusable(false).disabled(row.off)
                 .opacity(row.off ? 0.55 : 1)
@@ -359,18 +356,18 @@ struct NoticeView: View {
             ScrolledText(top: notice.top, last: notice.last, moved: { act(.go(notice.top + $0)) }) {
                 words.environment(\.look, look)
             }
-            .frame(width: Self.width, height: nil).frame(minHeight: 60, idealHeight: 4000)
+            .frame(width: Self.width, height: nil).frame(minHeight: Scale.header, idealHeight: 4000)
         } else {
             words
         }
     }
 
     private var words: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(notice.text.withMacKeys).font(.system(size: 13)).foregroundStyle(look.text)
+        VStack(alignment: .leading, spacing: Scale.pad) {
+            Text(notice.text.withMacKeys).font(.system(size: Scale.text)).foregroundStyle(look.text)
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             if !notice.list.isEmpty { Facts(facts: notice.list) }
         }
-        .padding(18).frame(width: Self.width, alignment: .leading)
+        .padding(Scale.wide).frame(width: Self.width, alignment: .leading)
     }
 }

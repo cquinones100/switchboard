@@ -20,7 +20,7 @@ public struct WorkMap: Equatable {
         /// Where its nodes stand, in the map's own points.
         public var left: Double { [18, 192, 370, 546][rawValue] }
         var width: Double { [150, 152, 150, 158][rawValue] }
-        var height: Double { self == .repository ? 52 : 44 }
+        var height: Double { self == .repository ? 44 : 38 }
     }
 
     public enum Tone: Equatable { case plain, repository, needsYou, working, passed, landing, failed }
@@ -47,11 +47,11 @@ public struct WorkMap: Equatable {
     }
 
     static let width = 722.0
-    private static let top = 44.0
-    private static let pitch = 60.0
-    private static let between = 14.0
+    private static let top = 36.0
+    private static let pitch = 48.0
+    private static let between = 10.0
     /// Kept under the last, for the zoom's buttons to stand in.
-    private static let foot = 60.0
+    private static let foot = 48.0
 
     public private(set) var nodes: [Node] = []
     public private(set) var links: [Link] = []

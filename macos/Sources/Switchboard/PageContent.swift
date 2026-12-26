@@ -208,7 +208,7 @@ final class PageContent {
 
 /// The labels over what can be clicked, which take no clicks themselves.
 final class PageHintsView: NSView {
-    private static let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .bold)
+    private static let font = NSFont.monospacedSystemFont(ofSize: Scale.small, weight: .bold)
     var labels: [(text: String, corner: CGPoint)] = [] { didSet { needsDisplay = true } }
 
     override var isFlipped: Bool { true }

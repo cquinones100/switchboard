@@ -14,7 +14,7 @@ struct MarkdownView: View {
     @Environment(\.sought) private var sought
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: Scale.pad) {
             ForEach(Array(MarkdownBlock.parse(text).enumerated()), id: \.offset) { at, block in
                 if let place {
                     draw(block).id(WorkPage.block(place, at))
@@ -23,7 +23,7 @@ struct MarkdownView: View {
                 }
             }
         }
-        .font(.system(size: 13)).foregroundStyle(look.text).textSelection(.enabled)
+        .font(.system(size: Scale.text)).foregroundStyle(look.text).textSelection(.enabled)
         .tint(look.accent)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -49,18 +49,18 @@ struct MarkdownView: View {
     @ViewBuilder private func draw(_ block: MarkdownBlock) -> some View {
         switch block {
         case .heading(let level, let words):
-            inline(words).font(.system(size: [18, 16, 14.5][min(level, 3) - 1], weight: .semibold))
-                .padding(.top, 4)
+            inline(words).font(.system(size: level < 3 ? Scale.title : Scale.text, weight: level == 1 ? .bold : .semibold))
+                .padding(.top, Scale.lead)
         case .paragraph(let words):
             inline(words).fixedSize(horizontal: false, vertical: true)
         case .item(let depth, let mark, let words):
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: Scale.space) {
                 Text(mark).foregroundStyle(look.dim)
                 inline(words).fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.leading, CGFloat(depth) * 14)
+            .padding(.leading, Double(depth) * 2 * Scale.space)
         case .quote(let words):
-            inline(words).foregroundStyle(look.dim).padding(.leading, 10)
+            inline(words).foregroundStyle(look.dim).padding(.leading, Scale.pad)
                 .overlay(alignment: .leading) { Rectangle().fill(look.line).frame(width: 3) }
         case .code(_, let code):
             if let image = diagram(code) {
@@ -69,13 +69,13 @@ struct MarkdownView: View {
                     .frame(maxWidth: CGFloat(image.width) / 2)
                     .accessibilityLabel("Diagram")
             } else {
-                Text(marked(AttributedString(code))).font(.system(size: 11.5, design: .monospaced))
-                    .fixedSize(horizontal: false, vertical: true).padding(8)
+                Text(marked(AttributedString(code))).font(.system(size: Scale.small, design: .monospaced))
+                    .fixedSize(horizontal: false, vertical: true).padding(Scale.pad)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(look.list, in: RoundedRectangle(cornerRadius: 6))
+                    .background(look.list, in: RoundedRectangle(cornerRadius: Scale.round))
             }
         case .table(let rows):
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 5) {
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Scale.wide, verticalSpacing: Scale.space) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { at, row in
                     GridRow {
                         ForEach(Array(row.enumerated()), id: \.offset) { _, cell in

@@ -63,7 +63,7 @@ private struct MapCanvas: View {
                     .background(RightClick { act(.viewMenu(MissionControl.workMap)) })
                 nodes
                 titles
-                if map.nodes.isEmpty, isFiltered { Text("Nothing matches").foregroundStyle(.secondary).padding(18) }
+                if map.nodes.isEmpty, isFiltered { Text("Nothing matches").foregroundStyle(.secondary).padding(Scale.wide) }
             }
             .frame(width: room.size.width, height: room.size.height, alignment: .topLeading)
             .clipped().contentShape(Rectangle())
@@ -71,8 +71,8 @@ private struct MapCanvas: View {
             .overlay(
                 Wheel(
                     pan: { act(.pan($0)) }, pinch: { act(.pinch($0, at: $1)) }))
-            .overlay(alignment: .bottomLeading) { ZoomButtons(percent: camera.percent, act: act).padding(14) }
-            .overlay(alignment: .bottomTrailing) { Overview(map: map, camera: camera).padding(14) }
+            .overlay(alignment: .bottomLeading) { ZoomButtons(percent: camera.percent, act: act).padding(Scale.wide) }
+            .overlay(alignment: .bottomTrailing) { Overview(map: map, camera: camera).padding(Scale.wide) }
             .onChange(of: room.size, initial: true) { _, now in act(.mapWindow(now)) }
         }
         .background(Color(nsColor: .textBackgroundColor))
@@ -112,10 +112,10 @@ private struct MapCanvas: View {
 
     private var titles: some View {
         ForEach(WorkMap.Column.allCases, id: \.self) { column in
-            Text(column.title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+            Text(column.title).font(.system(size: Scale.small, weight: .semibold)).foregroundStyle(.secondary)
                 .fixedSize()
-                .padding(.horizontal, 4).background(Color(nsColor: .textBackgroundColor).opacity(0.85))
-                .offset(x: column.left * camera.zoom - camera.offset.x, y: 12)
+                .padding(.horizontal, Scale.lead).background(Color(nsColor: .textBackgroundColor).opacity(0.85))
+                .offset(x: column.left * camera.zoom - camera.offset.x, y: Scale.pad)
         }
         .allowsHitTesting(false)
     }
@@ -140,13 +140,13 @@ private struct NodeCard: View {
     let hasKeys: Bool
 
     var body: some View {
-        let radius = node.column == .tab ? 12.0 : 9.0
-        VStack(alignment: .leading, spacing: 1) {
+        let radius = Scale.corner
+        VStack(alignment: .leading, spacing: Scale.lead) {
             Text(node.title).fontWeight(.semibold)
-            Text(node.under).font(.system(size: 11)).foregroundStyle(.secondary)
+            Text(node.under).font(.system(size: Scale.small)).foregroundStyle(.secondary)
         }
-        .font(.system(size: 12)).lineLimit(1)
-        .padding(.leading, 13).padding(.trailing, 10)
+        .font(.system(size: Scale.plain)).lineLimit(1)
+        .padding(.leading, Scale.pad).padding(.trailing, Scale.pad)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background(alignment: .leading) { Rectangle().fill(node.tone.color).frame(width: 3) }
         .background(node.column == .repository ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear))
@@ -195,13 +195,13 @@ private struct ZoomButtons: View {
             Divider()
             button("Fit", "Fit the window") { act(.fitMap) }
         }
-        .font(.system(size: 12)).frame(height: 26)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.separator) }
+        .font(.system(size: Scale.plain)).frame(height: Scale.row)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Scale.round))
+        .overlay { RoundedRectangle(cornerRadius: Scale.round).strokeBorder(.separator) }
     }
 
     private func button(_ words: String, _ what: String, _ does: @escaping () -> Void) -> some View {
-        Button(action: does) { Text(words).padding(.horizontal, 11).frame(height: 26).contentShape(Rectangle()) }
+        Button(action: does) { Text(words).padding(.horizontal, Scale.pad).frame(height: Scale.row).contentShape(Rectangle()) }
             .buttonStyle(Bare()).focusable(false).lit().help(what).accessibilityLabel(what)
     }
 }
@@ -228,8 +228,8 @@ private struct Overview: View {
             context.stroke(Path(roundedRect: shown, cornerRadius: 2), with: .color(.accentColor), lineWidth: 1.5)
         }
         .frame(width: Self.size.width, height: Self.size.height)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.separator) }
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Scale.round))
+        .overlay { RoundedRectangle(cornerRadius: Scale.round).strokeBorder(.separator) }
         .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
@@ -277,10 +277,10 @@ private struct WorkPane: View {
                 top: scroll.top, last: scroll.last, moved: { act(.scroll($0)) },
                 fits: { act(.fits(last: $0, rows: $1)) }
             ) {
-                whole.padding(.horizontal, 20).padding(.vertical, 18)
+                whole.padding(.horizontal, Scale.wide).padding(.vertical, Scale.wide)
                     .frame(width: room.size.width, alignment: .topLeading)
                     // A hosting view of its own, which takes none of it.
-                    .environment(\.look, look).font(.system(size: 13))
+                    .environment(\.look, look).font(.system(size: Scale.text))
             }
         }
         .modifier(Ring(isOn: hasKeys, radius: 0))
@@ -289,22 +289,22 @@ private struct WorkPane: View {
 
     private var whole: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(facts.title).font(.system(size: 19, weight: .bold)).textSelection(.enabled)
+            Text(facts.title).font(.system(size: Scale.title, weight: .bold)).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(facts.about).foregroundStyle(.secondary).padding(.top, 4)
+            Text(facts.about).foregroundStyle(.secondary).padding(.top, Scale.lead)
             if let state = facts.state {
-                Text(state).font(.system(size: 11, weight: .semibold))
+                Text(state).font(.system(size: Scale.small, weight: .semibold))
                     .foregroundStyle(facts.tone == .plain ? AnyShapeStyle(.secondary) : AnyShapeStyle(facts.tone.color))
-                    .padding(.horizontal, 8).frame(height: 20).background(.quaternary, in: Capsule())
-                    .padding(.top, 12)
+                    .padding(.horizontal, Scale.pad).frame(height: Scale.pill).background(.quaternary, in: Capsule())
+                    .padding(.top, Scale.pad)
             }
             if !facts.prompt.isEmpty {
                 part("Last Prompt") {
                     Text(facts.prompt).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 14).padding(.vertical, 11)
-                        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
-                        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.separator) }
+                        .padding(.horizontal, Scale.wide).padding(.vertical, Scale.pad)
+                        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: Scale.corner))
+                        .overlay { RoundedRectangle(cornerRadius: Scale.corner).strokeBorder(.separator) }
                 }
             }
             ForEach(facts.parts, id: \.title) { shown in
@@ -313,15 +313,15 @@ private struct WorkPane: View {
                     ForEach(shown.lines, id: \.name) { line($0) }
                 }
             }
-            buttons.padding(.top, 14)
+            buttons.padding(.top, Scale.wide)
             if let foot = facts.foot {
-                Text(foot).font(.system(size: 11)).foregroundStyle(.secondary).padding(.top, 20)
+                Text(foot).font(.system(size: Scale.small)).foregroundStyle(.secondary).padding(.top, Scale.wide)
             }
         }
     }
 
     private var buttons: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Scale.space) {
             ForEach(Array(facts.offers.enumerated()), id: \.offset) { at, offer in
                 button(offer.words.withMacKeys, isFirst: at == 0) { act(.offered(offer)) }
             }
@@ -333,28 +333,28 @@ private struct WorkPane: View {
         Button(action: does) {
             Text(words).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
                 .foregroundStyle(isFirst ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-                .padding(.horizontal, 12).frame(height: 28)
+                .padding(.horizontal, Scale.pad).frame(height: Scale.field)
                 .background(
                     isFirst ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary),
-                    in: RoundedRectangle(cornerRadius: 7))
+                    in: RoundedRectangle(cornerRadius: Scale.round))
         }
         .buttonStyle(Bare()).focusable(false).lit()
     }
 
     private func part(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).padding(.bottom, 6)
+            Text(title).font(.system(size: Scale.small, weight: .semibold)).foregroundStyle(.secondary).padding(.bottom, Scale.space)
             content()
         }
-        .padding(.top, 16)
+        .padding(.top, Scale.wide)
     }
 
     private func line(_ line: MissionControl.WorkFacts.Line) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 7) {
+        HStack(alignment: .firstTextBaseline, spacing: Scale.space) {
             Text(line.name).foregroundStyle(line.words.isEmpty ? .primary : .secondary)
                 .frame(minWidth: 66, alignment: .leading).fixedSize()
             Text(line.words).lineLimit(2).truncationMode(.head).textSelection(.enabled).help(line.words)
         }
-        .frame(minHeight: 24)
+        .frame(minHeight: Scale.row)
     }
 }

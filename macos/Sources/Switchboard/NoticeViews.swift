@@ -7,7 +7,7 @@ import SwitchboardKit
 private struct SourceIcon: View {
     let source: String
     let kind: MissionControl.NoticeRow.Kind
-    var side = 28.0
+    var side = Scale.face
 
     var body: some View {
         look.frame(width: side, height: side)
@@ -69,62 +69,62 @@ struct NoticeRowView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
                     Text(notice.source)
-                    Spacer(minLength: 6)
+                    Spacer(minLength: Scale.space)
                     Text("\(heading.count)")
                 }
-                .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                .padding(.horizontal, 12).frame(height: 26)
+                .font(.system(size: Scale.small, weight: .semibold)).foregroundStyle(.secondary)
+                .padding(.horizontal, Scale.pad).frame(height: Scale.head)
                 .background {
-                    if isChosen, !heading.isFolded { RoundedRectangle(cornerRadius: 7).fill(.quaternary) }
+                    if isChosen, !heading.isFolded { RoundedRectangle(cornerRadius: Scale.round).fill(.quaternary) }
                 }
-                .modifier(Ring(isOn: isChosen && hasKeys && !heading.isFolded, radius: 7))
+                .modifier(Ring(isOn: isChosen && hasKeys && !heading.isFolded, radius: Scale.round))
                 if heading.isFolded { stack(heading) }
             }
-            .padding(.top, 8).padding(.bottom, heading.isFolded ? 6 : 2)
+            .padding(.top, Scale.headGap).padding(.bottom, heading.isFolded ? Scale.gap : Scale.headGap)
         } else {
             card(title: row.title, kind: notice.kind, says: row.right)
                 .opacity(row.isDimmed ? 0.6 : 1)
-                .padding(.bottom, 6)
+                .padding(.bottom, Scale.space)
         }
     }
 
     private func stack(_ heading: MissionControl.NoticeRow.Heading) -> some View {
         card(title: heading.newest.title, kind: heading.newest.kind, says: heading.newest.says)
             .opacity(heading.newest.isDimmed ? 0.6 : 1)
-            .padding(.bottom, heading.count > 1 ? 6 : 0)
+            .padding(.bottom, heading.count > 1 ? Scale.gap : 0)
             .background {
                 if heading.count > 1 {
                     // The edge of the one under it.
-                    RoundedRectangle(cornerRadius: 11).fill(Color(nsColor: .controlBackgroundColor))
-                        .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(.separator) }
-                        .padding(.horizontal, 10).padding(.top, 12)
+                    RoundedRectangle(cornerRadius: Scale.corner).fill(Color(nsColor: .controlBackgroundColor))
+                        .overlay { RoundedRectangle(cornerRadius: Scale.corner).strokeBorder(.separator) }
+                        .padding(.horizontal, Scale.pad).padding(.top, Scale.pad)
                 }
             }
     }
 
     private func card(title: String, kind: MissionControl.NoticeRow.Kind, says: String) -> some View {
-        HStack(alignment: .top, spacing: 11) {
-            SourceIcon(source: notice.source, kind: kind).padding(.top, 2)
-            VStack(alignment: .leading, spacing: 1) {
+        HStack(alignment: .top, spacing: Scale.pad) {
+            SourceIcon(source: notice.source, kind: kind).padding(.top, Scale.lead)
+            VStack(alignment: .leading, spacing: Scale.lead) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(title.withMacKeys).fontWeight(.semibold).lineLimit(1)
-                    Spacer(minLength: 8)
+                    Spacer(minLength: Scale.space)
                     Text([says, age].filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                        .font(.system(size: Scale.small)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
                 }
                 ForEach(row.under, id: \.self) { line in
-                    Text(line.withMacKeys).font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text(line.withMacKeys).font(.system(size: Scale.plain)).foregroundStyle(.secondary)
                         .lineLimit(isOpen ? 6 : 2).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
+        .padding(.horizontal, Scale.pad).padding(.vertical, Scale.space)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(isChosen ? AnyShapeStyle(Color.accentColor.opacity(0.14)) : AnyShapeStyle(.clear))
         .background(Color(nsColor: .controlBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 11))
-        .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(.separator) }
-        .modifier(Ring(isOn: isChosen && hasKeys, radius: 11))
+        .clipShape(RoundedRectangle(cornerRadius: Scale.corner))
+        .overlay { RoundedRectangle(cornerRadius: Scale.corner).strokeBorder(.separator) }
+        .modifier(Ring(isOn: isChosen && hasKeys, radius: Scale.corner))
     }
 }
 
@@ -142,27 +142,27 @@ struct NoticePane: View {
             switch reply {
             case .notice(let whole):
                 head(whole)
-                Divider().padding(.vertical, 14)
+                Divider().padding(.vertical, Scale.wide)
                 text(whole)
-                NoticeButtons(buttons: whole.buttons, target: whole.target, act: act).padding(.top, 14)
+                NoticeButtons(buttons: whole.buttons, target: whole.target, act: act).padding(.top, Scale.wide)
             case .refused(let why): Text(why).foregroundStyle(.secondary).textSelection(.enabled)
             default: Text("Loading…").foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 28).padding(.vertical, 22)
+        .padding(.horizontal, Scale.wide).padding(.vertical, Scale.wide)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .modifier(Ring(isOn: control.focus == .beside, radius: 0))
         .contentShape(Rectangle()).onTapGesture { act(.read) }
     }
 
     private func head(_ whole: Core.WholeNotice) -> some View {
-        HStack(spacing: 11) {
+        HStack(spacing: Scale.pad) {
             SourceIcon(
                 source: source.source, kind: source.heading?.newest.kind ?? source.kind, side: 34)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(whole.place.withMacKeys).font(.system(size: 17, weight: .bold)).lineLimit(2)
+            VStack(alignment: .leading, spacing: Scale.lead) {
+                Text(whole.place.withMacKeys).font(.system(size: Scale.title, weight: .bold)).lineLimit(2)
                 if !whole.facts.isEmpty {
-                    Text(whole.facts).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(whole.facts).font(.system(size: Scale.plain)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
         }
@@ -176,7 +176,7 @@ struct NoticePane: View {
                 top: scroll.top, last: scroll.last, moved: { act(.scroll($0)) },
                 fits: { act(.fits(last: $0, rows: $1)) }
             ) {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: Scale.wide) {
                     if let thread = whole.thread {
                         SlackMessages(
                             thread: thread, markFailed: nil, tabs: control.parts.tabs, pictures: faces,
@@ -191,7 +191,7 @@ struct NoticePane: View {
                     act(whole.offer(opening: url).map { .offer($0, on: whole.target) } ?? .open(url))
                     return .handled
                 })
-                .font(.system(size: 13)).padding(.trailing, 12)
+                .font(.system(size: Scale.text)).padding(.trailing, Scale.pad)
                 .frame(width: room.size.width, alignment: .topLeading)
             }
         }
@@ -209,16 +209,16 @@ struct NoticeButtons: View {
     let act: (MissionControlView.Act) -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Scale.pad) {
             ForEach(Array(buttons.enumerated()), id: \.offset) { at, button in
                 let isFirst = at == 0 && button.offer.action != "dismiss"
                 Button { act(.offer(button.offer, on: target)) } label: {
                     Text(button.words).fontWeight(.medium)
                         .foregroundStyle(isFirst ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-                        .padding(.horizontal, 16).frame(height: 28)
+                        .padding(.horizontal, Scale.wide).frame(height: Scale.field)
                         .background(
                             isFirst ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary),
-                            in: RoundedRectangle(cornerRadius: 7))
+                            in: RoundedRectangle(cornerRadius: Scale.round))
                 }
                 .buttonStyle(Bare()).focusable(false).lit()
             }
@@ -239,7 +239,7 @@ struct NoticeOver<Shown: View>: View {
             shown
             if !buttons.isEmpty {
                 Divider()
-                NoticeButtons(buttons: buttons, target: target, act: act).padding(.horizontal, 24).padding(.vertical, 14)
+                NoticeButtons(buttons: buttons, target: target, act: act).padding(.horizontal, Scale.wide).padding(.vertical, Scale.wide)
             }
         }
     }

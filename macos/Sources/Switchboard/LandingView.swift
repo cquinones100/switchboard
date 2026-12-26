@@ -10,46 +10,46 @@ struct LandingList: View {
     let mouse: (MissionControl.Row) -> ItemMouse
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Scale.wide) {
             ForEach(Array(repositories.enumerated()), id: \.offset) { _, repository in
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: Scale.space) {
                     HStack {
                         Text(repository.name).fontWeight(.semibold)
-                        Spacer(minLength: 8)
+                        Spacer(minLength: Scale.space)
                         Text(repository.way)
                     }
-                    .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).padding(.horizontal, 5)
+                    .font(.system(size: Scale.small)).foregroundStyle(.secondary).lineLimit(1).padding(.horizontal, Scale.space)
                     if let note = repository.note {
-                        Text(note).font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 5)
+                        Text(note).font(.system(size: Scale.small)).foregroundStyle(.secondary).padding(.horizontal, Scale.space)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     ForEach(Array(repository.trains.enumerated()), id: \.offset) { _, train in card(train) }
                 }
             }
         }
-        .padding(.horizontal, 4).padding(.vertical, 6)
+        .padding(.horizontal, Scale.lead).padding(.vertical, Scale.space)
     }
 
     private func card(_ train: MissionControl.LandingTrain) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 5) {
-                if train.state == .passed { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)) }
+            HStack(spacing: Scale.space) {
+                if train.state == .passed { Image(systemName: "checkmark").font(.system(size: Scale.small, weight: .bold)) }
                 Text(train.name).fontWeight(.semibold)
-                Spacer(minLength: 8)
-                Text(train.words).font(.system(size: 12)).monospacedDigit()
+                Spacer(minLength: Scale.space)
+                Text(train.words).font(.system(size: Scale.plain)).monospacedDigit()
                     .foregroundStyle(train.hasFailed ? Core.ItemState.failed.color : .secondary)
             }
-            .foregroundStyle(headColor(train.state)).lineLimit(1).padding(.horizontal, 12).frame(height: 32)
+            .foregroundStyle(headColor(train.state)).lineLimit(1).padding(.horizontal, Scale.pad).frame(height: Scale.row)
             if let progress = train.progress {
-                Progress(ended: progress, hasFailed: train.hasFailed).padding(.horizontal, 12).padding(.bottom, 6)
+                Progress(ended: progress, hasFailed: train.hasFailed).padding(.horizontal, Scale.pad).padding(.bottom, Scale.space)
             }
             ForEach(train.prs) { pr in
                 LandingRow(pr: pr, isChosen: pr.id == chosen, hasKeys: hasKeys).modifier(mouse(pr.row))
             }
         }
-        .padding(4)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
-        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.separator) }
+        .padding(Scale.lead)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: Scale.corner))
+        .overlay { RoundedRectangle(cornerRadius: Scale.corner).strokeBorder(.separator) }
     }
 
     private func headColor(_ state: Core.ItemState) -> Color {
@@ -69,7 +69,7 @@ private struct Progress: View {
                     .frame(width: room.size.width * ended)
             }
         }
-        .frame(height: 4)
+        .frame(height: Scale.meter)
         .accessibilityLabel("\(Int((ended * 100).rounded()))% of its checks ended")
     }
 }
@@ -80,19 +80,19 @@ private struct LandingRow: View {
     let hasKeys: Bool
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Scale.space) {
             Text(pr.place.map(String.init) ?? "").monospacedDigit().foregroundStyle(.secondary).frame(width: 18)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: Scale.lead) {
                 Text(pr.title).fontWeight(.medium)
-                Text(pr.about).font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(pr.about).font(.system(size: Scale.small)).foregroundStyle(.secondary)
             }
-            Spacer(minLength: 8)
-            Text(pr.waitsOn).font(.system(size: 11)).foregroundStyle(.secondary)
+            Spacer(minLength: Scale.space)
+            Text(pr.waitsOn).font(.system(size: Scale.small)).foregroundStyle(.secondary)
         }
-        .lineLimit(1).padding(.horizontal, 10).frame(height: 44)
+        .lineLimit(1).padding(.horizontal, Scale.pad).frame(height: Scale.tab)
         .background(
-            isChosen ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 8))
-        .modifier(Ring(isOn: isChosen && hasKeys, radius: 8))
+            isChosen ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: Scale.round))
+        .modifier(Ring(isOn: isChosen && hasKeys, radius: Scale.round))
     }
 }
 
@@ -110,7 +110,7 @@ struct LandingPane: View {
                 top: scroll.top, last: scroll.last, moved: { act(.scroll($0)) },
                 fits: { act(.fits(last: $0, rows: $1)) }
             ) {
-                said.font(.system(size: 13)).padding(.horizontal, 24).padding(.vertical, 20)
+                said.font(.system(size: Scale.text)).padding(.horizontal, Scale.wide).padding(.vertical, Scale.wide)
                     .frame(width: room.size.width, alignment: .topLeading)
             }
         }
@@ -120,19 +120,19 @@ struct LandingPane: View {
 
     private var said: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(pr.title).font(.system(size: 19, weight: .bold)).textSelection(.enabled)
+            Text(pr.title).font(.system(size: Scale.title, weight: .bold)).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(pr.facts).foregroundStyle(.secondary).padding(.top, 4)
-            HStack(spacing: 8) {
+            Text(pr.facts).foregroundStyle(.secondary).padding(.top, Scale.lead)
+            HStack(spacing: Scale.space) {
                 ForEach(Array(pr.chips.enumerated()), id: \.offset) { at, chip in
-                    Text(chip).font(.system(size: 11, weight: .semibold))
+                    Text(chip).font(.system(size: Scale.small, weight: .semibold))
                         .foregroundStyle(at == 0 ? Color(nsColor: .systemBlue) : .primary)
-                        .padding(.horizontal, 8).frame(height: 20).background(.quaternary, in: Capsule())
+                        .padding(.horizontal, Scale.pad).frame(height: Scale.pill).background(.quaternary, in: Capsule())
                 }
             }
-            .padding(.top, 10)
+            .padding(.top, Scale.pad)
             Text(pr.says).lineSpacing(4).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 14)
+                .padding(.top, Scale.wide)
             if !pr.steps.isEmpty {
                 title("Steps")
                 ForEach(pr.steps, id: \.name) { Line(mark: $0.state.mark, name: $0.name, words: $0.line) }
@@ -153,7 +153,7 @@ struct LandingPane: View {
                 Text(read.reading ? "Reading them…" : read.failed ?? "It has none.").foregroundStyle(.secondary)
             } else if let failed = read.failed {
                 Text(failed).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true).padding(.top, 6)
+                    .fixedSize(horizontal: false, vertical: true).padding(.top, Scale.space)
             }
         case .refused(let why):
             title("Checks on the PR")
@@ -167,11 +167,11 @@ struct LandingPane: View {
     private func title(_ name: String, _ words: String = "") -> some View {
         HStack {
             Text(name)
-            Spacer(minLength: 8)
+            Spacer(minLength: Scale.space)
             Text(words)
         }
-        .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-        .padding(.top, 20).padding(.bottom, 6)
+        .font(.system(size: Scale.small, weight: .semibold)).foregroundStyle(.secondary)
+        .padding(.top, Scale.wide).padding(.bottom, Scale.space)
     }
 }
 
@@ -187,14 +187,14 @@ private struct Line: View {
     let words: String
 
     var body: some View {
-        HStack(spacing: 7) {
-            Image(systemName: mark.symbol).font(.system(size: 10, weight: .bold)).foregroundStyle(mark.color)
+        HStack(spacing: Scale.space) {
+            Image(systemName: mark.symbol).font(.system(size: Scale.small, weight: .bold)).foregroundStyle(mark.color)
                 .frame(width: 12).accessibilityLabel(mark.says)
             Text(name)
-            Spacer(minLength: 8)
+            Spacer(minLength: Scale.space)
             Text(words).foregroundStyle(.secondary).monospacedDigit()
         }
-        .lineLimit(1).frame(height: 24).accessibilityElement(children: .combine)
+        .lineLimit(1).frame(height: Scale.row).accessibilityElement(children: .combine)
     }
 }
 

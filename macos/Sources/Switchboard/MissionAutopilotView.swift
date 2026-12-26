@@ -7,18 +7,18 @@ struct MissionAutopilotView: View {
     let control: MissionControl
     let listing: MissionControl.Listing
     let act: (MissionControlView.Act) -> Void
-    private static let (gap, narrowest) = (10.0, 92.0)
+    private static let narrowest = 92.0
 
     var body: some View {
         let board = AutopilotBoard(listing.sections)
         let says = control.says(MissionControl.autopilot)
         let count = Double(board.columns.count)
-        let narrowest = Self.narrowest * count + Self.gap * (count - 1) + 28
+        let narrowest = Self.narrowest * count + Scale.gap * (count - 1) + 2 * Scale.pad
         GeometryReader { room in
             let isCut = room.size.width < narrowest
             ScrollViewReader { scroll in
                 ScrollView(isCut ? [.horizontal, .vertical] : .vertical) {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: Scale.pad) {
                         // The bar's line has these last, where it is cut short.
                         ForEach(stops, id: \.self) {
                             Text($0).fontWeight(.medium).foregroundStyle(Core.ItemState.needsYou.color)
@@ -34,7 +34,7 @@ struct MissionAutopilotView: View {
                             if !board.skipped.isEmpty { skipped(board.skipped) }
                         }
                     }
-                    .padding(.horizontal, 14).padding(.vertical, 16)
+                    .padding(Scale.pad)
                     .frame(width: isCut ? narrowest : nil)
                     .frame(maxWidth: .infinity, minHeight: room.size.height, alignment: .topLeading)
                     .background(RightClick { act(.viewMenu(MissionControl.autopilot)) })
@@ -43,7 +43,7 @@ struct MissionAutopilotView: View {
                     if let now { scroll.scrollTo(now) }
                 }
             }
-            .onChange(of: max(1, Int(room.size.height / 110)), initial: true) { _, now in act(.rows(now)) }
+            .onChange(of: max(1, Int(room.size.height / (Scale.card + Scale.tab))), initial: true) { _, now in act(.rows(now)) }
         }
     }
 
@@ -53,15 +53,15 @@ struct MissionAutopilotView: View {
     }
 
     private func columns(_ board: AutopilotBoard) -> some View {
-        HStack(alignment: .top, spacing: Self.gap) {
+        HStack(alignment: .top, spacing: Scale.gap) {
             ForEach(board.columns) { column in
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: Scale.gap) {
                     HStack {
                         Text(column.title).fontWeight(.semibold).lineLimit(1)
-                        Spacer(minLength: 6)
+                        Spacer(minLength: Scale.space)
                         Text("\(column.rows.count)").fontWeight(.medium)
                     }
-                    .font(.system(size: 12)).foregroundStyle(column.state.color).padding(.horizontal, 4)
+                    .font(.system(size: Scale.text)).foregroundStyle(column.state.color).padding(.horizontal, Scale.space)
                     ForEach(column.rows) { row in
                         AutopilotCard(row: row, isChosen: isChosen(row)) { act(.blocker(row: row.id, at: $0)) }
                             .modifier(mouse(row))
@@ -73,27 +73,26 @@ struct MissionAutopilotView: View {
     }
 
     private func skipped(_ rows: [MissionControl.Row]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Scale.space) {
             HStack {
                 Text("Skipped")
-                Spacer(minLength: 6)
+                Spacer(minLength: Scale.space)
                 Text("\(rows.count)").fontWeight(.medium)
             }
-            .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).padding(.horizontal, 4)
+            .font(.system(size: Scale.small, weight: .semibold)).foregroundStyle(.secondary).padding(.horizontal, Scale.space)
             VStack(spacing: 0) {
                 ForEach(rows) { row in
-                    HStack(spacing: 8) {
+                    HStack(spacing: Scale.space) {
                         Text(row.title).lineLimit(1)
-                        Spacer(minLength: 8)
+                        Spacer(minLength: Scale.space)
                         Text(row.card?.says.joined(separator: " · ") ?? "").foregroundStyle(.secondary).lineLimit(1)
                     }
-                    .font(.system(size: 12)).padding(.horizontal, 12).frame(height: 24)
-                    .modifier(Ring(isOn: isChosen(row), radius: 6)).modifier(mouse(row))
+                    .font(.system(size: Scale.text)).padding(.horizontal, Scale.pad).frame(height: Scale.row)
+                    .modifier(Ring(isOn: isChosen(row), radius: Scale.round)).modifier(mouse(row))
                 }
             }
-            .padding(.vertical, 4).modifier(CardLook(isChosen: false))
+            .padding(.vertical, Scale.lead).modifier(CardLook(isChosen: false))
         }
-        .padding(.top, 10)
     }
 
     private func isChosen(_ row: MissionControl.Row) -> Bool { listing.chosen?.id == row.id }
@@ -113,9 +112,9 @@ private struct AutopilotCard: View {
     let follow: (Int) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: Scale.lead) {
             if let card = row.card {
-                HStack(spacing: 6) {
+                HStack(spacing: Scale.space) {
                     Text(name(card)).foregroundStyle(color(card.state)).layoutPriority(1)
                     Spacer(minLength: 0)
                     TimelineView(.periodic(from: .now, by: 60)) { now in
@@ -126,21 +125,24 @@ private struct AutopilotCard: View {
                         }
                     }
                 }
-                .font(.system(size: 11)).lineLimit(1)
+                .font(.system(size: Scale.small)).lineLimit(1)
                 Text(row.title).fontWeight(.semibold).foregroundStyle(.primary).lineLimit(4)
                 if let about = card.about { Text(about) }
                 ForEach(Array(card.says.enumerated()), id: \.offset) { _, line in Text(line).lineLimit(3) }
                 ForEach(Array(card.after.enumerated()), id: \.offset) { at, on in
-                    Text("After \(on.title)").lineLimit(2).contentShape(Rectangle()).lit()
+                    Text("After \(on.title)").lineLimit(2)
+                        .padding(.vertical, Scale.track).contentShape(Rectangle()).lit()
                         .onClick { follow(at) }.accessibilityAddTraits(.isLink)
+                        // Pressed a little past its words, which take no more room.
+                        .padding(.vertical, -Scale.track)
                 }
                 if card.more > 0 { Text("and \(card.more) more") }
                 if let progress = card.progress { bar(progress, color(card.state)) }
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .font(.system(size: 12)).foregroundStyle(.secondary)
-        .padding(.horizontal, 11).padding(.vertical, 10)
+        .font(.system(size: Scale.text)).foregroundStyle(.secondary)
+        .padding(Scale.cardPad)
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(CardLook(isChosen: isChosen))
     }
@@ -161,7 +163,7 @@ private struct AutopilotCard: View {
                 Capsule().fill(color).frame(width: room.size.width * min(max(progress, 0), 1))
             }
         }
-        .frame(height: 4).padding(.top, 5)
+        .frame(height: Scale.meter).padding(.top, Scale.lead)
         .accessibilityElement().accessibilityLabel("\(Int((progress * 100).rounded()))% done")
     }
 }
@@ -171,9 +173,9 @@ private struct CardLook: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
-            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.separator) }
-            .modifier(Ring(isOn: isChosen, radius: 10))
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: Scale.corner))
+            .overlay { RoundedRectangle(cornerRadius: Scale.corner).strokeBorder(.separator) }
+            .modifier(Ring(isOn: isChosen, radius: Scale.corner))
     }
 }
 

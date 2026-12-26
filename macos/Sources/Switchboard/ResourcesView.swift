@@ -10,7 +10,6 @@ struct ResourcesView: View {
     let reply: Core.Reply?
     let act: (MissionControlView.Act) -> Void
 
-    private static let row = 26.0
 
     var body: some View {
         let table = ResourcesTable(listing, in: control.parts)
@@ -48,7 +47,7 @@ struct ResourcesView: View {
         // the list where it was scrolled.
         let chosen = table.lines.first { isChosen($0.id) }?.id
         return GeometryReader { room in
-            let columns = Columns(width: max(0, room.size.width - 24))
+            let columns = Columns(width: max(0, room.size.width - 2 * Scale.pad))
             VStack(alignment: .leading, spacing: 0) {
                 headings(columns)
                 Divider()
@@ -56,20 +55,20 @@ struct ResourcesView: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             if listing.sections.isEmpty {
-                                Text("Nothing matches").foregroundStyle(.secondary).padding(10)
+                                Text("Nothing matches").foregroundStyle(.secondary).padding(Scale.pad)
                             }
                             ForEach(Array(table.lines.enumerated()), id: \.element.id) { at, one in
                                 line(one, isStriped: at % 2 == 1, in: columns)
                             }
                         }
-                        .frame(minHeight: max(0, room.size.height - 40), alignment: .topLeading)
+                        .frame(minHeight: max(0, room.size.height - Scale.head - 2 * Scale.space), alignment: .topLeading)
                         .background(RightClick { act(.viewMenu(MissionControl.resources)) })
                     }
                     .onChange(of: chosen, initial: true) { _, now in if let now { scroll.scrollTo(now) } }
                 }
             }
-            .padding(.horizontal, 12).padding(.top, 6)
-            .onChange(of: max(1, Int((room.size.height - 40) / Self.row)), initial: true) { _, now in
+            .padding(.horizontal, Scale.pad).padding(.top, Scale.space)
+            .onChange(of: max(1, Int((room.size.height - Scale.head - 2 * Scale.space) / Scale.row)), initial: true) { _, now in
                 act(.rows(now))
             }
         }
@@ -78,11 +77,11 @@ struct ResourcesView: View {
     private func headings(_ columns: Columns) -> some View {
         columns.line { column in
             let isSorted = control.sort.column == column
-            HStack(spacing: 3) {
+            HStack(spacing: Scale.lead) {
                 Text(column.title).fontWeight(isSorted ? .semibold : .medium)
                 if isSorted {
                     Image(systemName: control.sort.isDescending ? "chevron.down" : "chevron.up")
-                        .font(.system(size: 8, weight: .bold))
+                        .font(.system(size: Scale.glyph, weight: .bold))
                 }
             }
             .foregroundStyle(isSorted ? .primary : .secondary)
@@ -90,7 +89,7 @@ struct ResourcesView: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(isSorted ? [.isButton, .isSelected] : .isButton)
         }
-        .font(.system(size: 11)).frame(height: 26)
+        .font(.system(size: Scale.small)).frame(height: Scale.row)
     }
 
     @ViewBuilder private func line(_ one: ResourcesTable.Line, isStriped: Bool, in columns: Columns) -> some View {
@@ -112,8 +111,8 @@ struct ResourcesView: View {
             }
         }
         .foregroundStyle(isLit ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-        .font(.system(size: 12.5)).monospacedDigit().frame(height: Self.row)
-        .background(fill, in: RoundedRectangle(cornerRadius: 6))
+        .font(.system(size: Scale.text)).monospacedDigit().frame(height: Scale.row)
+        .background(fill, in: RoundedRectangle(cornerRadius: Scale.round))
         if one.kind == .rest { drawn } else { drawn.modifier(mouse(one.id)) }
     }
 
@@ -122,8 +121,8 @@ struct ResourcesView: View {
         case .tab(let isOpen):
             HStack(spacing: 0) {
                 let chevron = Image(systemName: isOpen ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 8, weight: .bold)).foregroundStyle(quiet)
-                    .frame(width: 14, height: Self.row, alignment: .leading)
+                    .font(.system(size: Scale.glyph, weight: .bold)).foregroundStyle(quiet)
+                    .frame(width: Scale.pill, height: Scale.row, alignment: .leading)
                 // Otherwise a click on it is one on its row.
                 if control.canFold {
                     chevron.onClick { act(.fold(one.id)) }
@@ -133,8 +132,8 @@ struct ResourcesView: View {
                 }
                 Text(one.name)
             }
-        case .process: Text(one.name).padding(.leading, 18).help(one.name)
-        case .rest: Text(one.name).foregroundStyle(quiet).padding(.leading, 18)
+        case .process: Text(one.name).padding(.leading, 2 * Scale.pad).help(one.name)
+        case .rest: Text(one.name).foregroundStyle(quiet).padding(.leading, 2 * Scale.pad)
         }
     }
 }
@@ -158,7 +157,7 @@ private struct Columns {
         HStack(spacing: 0) {
             ForEach(ResourceSort.Column.allCases, id: \.self) { column in
                 let isFigure = [.cpu, .memory, .pid].contains(column)
-                cell(column).lineLimit(1).padding(.horizontal, 10)
+                cell(column).lineLimit(1).padding(.horizontal, Scale.pad)
                     .frame(width: size(column), alignment: isFigure ? .trailing : .leading)
             }
         }
@@ -190,7 +189,7 @@ private struct ChartView: View {
             area.fill(blue.opacity(0.22))
             line.stroke(blue, style: StrokeStyle(lineWidth: 2, lineJoin: .round))
         }
-        .frame(height: 54).accessibilityHidden(true)
+        .frame(height: Scale.tab).accessibilityHidden(true)
     }
 }
 
@@ -201,12 +200,12 @@ private struct Totals: View {
     let isChosen: (String) -> Bool
 
     var body: some View {
-        HStack(alignment: .top, spacing: 18) {
+        HStack(alignment: .top, spacing: Scale.wide) {
             ForEach(table.totals, id: \.title) { total in
                 VStack(alignment: .leading, spacing: 0) {
                     HStack {
                         Text(total.title).fontWeight(.semibold)
-                        Spacer(minLength: 6)
+                        Spacer(minLength: Scale.space)
                         Text(total.words).foregroundStyle(.secondary)
                     }
                     ChartView(chart: total.chart)
@@ -223,8 +222,8 @@ private struct Totals: View {
             }
             .frame(maxWidth: .infinity)
         }
-        .font(.system(size: 12)).monospacedDigit().lineLimit(1)
-        .padding(.horizontal, 18).padding(.vertical, 12).fixedSize(horizontal: false, vertical: true)
+        .font(.system(size: Scale.plain)).monospacedDigit().lineLimit(1)
+        .padding(.horizontal, Scale.wide).padding(.vertical, Scale.pad).fixedSize(horizontal: false, vertical: true)
     }
 
     private var scrolled: some View {
@@ -238,34 +237,34 @@ private struct Totals: View {
     private var lines: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(table.slots, id: \.name) { kind in
-                HStack(spacing: 4) {
+                HStack(spacing: Scale.lead) {
                     Text(kind.name)
-                    Spacer(minLength: 6)
+                    Spacer(minLength: Scale.space)
                     Text(kind.uses.isEmpty ? kind.held : "\(kind.held) ·").foregroundStyle(.secondary)
                     kind.uses.first.map(use)
                 }
-                .frame(height: 20)
+                .frame(height: Scale.button)
                 ForEach(kind.uses.dropFirst()) { one in
-                    use(one).frame(maxWidth: .infinity, alignment: .trailing).frame(height: 20)
+                    use(one).frame(maxWidth: .infinity, alignment: .trailing).frame(height: Scale.button)
                 }
             }
             if let own = table.own {
                 HStack {
                     Text("Switchboard itself")
-                    Spacer(minLength: 6)
+                    Spacer(minLength: Scale.space)
                     Text(own).foregroundStyle(.secondary)
                 }
-                .frame(height: 20)
+                .frame(height: Scale.button)
             }
         }
     }
 
     private func use(_ one: ResourcesTable.Slots.Use) -> some View {
-        Text(one.words.withMacKeys).foregroundStyle(.secondary).padding(.horizontal, 3)
+        Text(one.words.withMacKeys).foregroundStyle(.secondary).padding(.horizontal, Scale.lead)
             .background(
                 isChosen(one.id) ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear),
-                in: RoundedRectangle(cornerRadius: 4))
-            .modifier(Ring(isOn: isChosen(one.id), radius: 4))
+                in: RoundedRectangle(cornerRadius: Scale.round))
+            .modifier(Ring(isOn: isChosen(one.id), radius: Scale.round))
             .modifier(mouse(one.id))
     }
 }
@@ -283,7 +282,7 @@ private struct ResourcePane: View {
                 top: scroll.top, last: scroll.last, moved: { act(.scroll($0)) },
                 fits: { act(.fits(last: $0, rows: $1)) }
             ) {
-                whole.font(.system(size: 13)).padding(.horizontal, 20).padding(.vertical, 18)
+                whole.font(.system(size: Scale.text)).padding(.horizontal, Scale.wide).padding(.vertical, Scale.wide)
                     .frame(width: room.size.width, alignment: .topLeading)
             }
         }
@@ -293,38 +292,38 @@ private struct ResourcePane: View {
 
     private var whole: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(detail.title).font(.system(size: 16, weight: .bold)).lineLimit(4).textSelection(.enabled)
+            Text(detail.title).font(.system(size: Scale.title, weight: .bold)).lineLimit(4).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(detail.about).foregroundStyle(.secondary).padding(.top, 4)
+            Text(detail.about).foregroundStyle(.secondary).padding(.top, Scale.lead)
             if !detail.warnings.isEmpty {
-                HStack(spacing: 6) {
+                HStack(spacing: Scale.space) {
                     ForEach(detail.warnings, id: \.self) { warning in
-                        Text(warning).font(.system(size: 11, weight: .semibold))
+                        Text(warning).font(.system(size: Scale.small, weight: .semibold))
                             .foregroundStyle(Core.ItemState.failed.color)
-                            .padding(.horizontal, 8).frame(height: 20)
+                            .padding(.horizontal, Scale.pad).frame(height: Scale.button)
                             .background(Core.ItemState.failed.color.opacity(0.15), in: Capsule())
                     }
                 }
-                .padding(.top, 10)
+                .padding(.top, Scale.pad)
             }
             ForEach(detail.graphs, id: \.title) { graph in
                 HeadLine(title: graph.title, right: graph.words).monospacedDigit()
-                    .padding(.top, 16).padding(.bottom, 6)
-                ChartView(chart: graph.chart).padding(8).modifier(Boxed())
+                    .padding(.top, Scale.wide).padding(.bottom, Scale.space)
+                ChartView(chart: graph.chart).padding(Scale.pad).modifier(Boxed())
             }
             if !detail.facts.isEmpty {
-                HeadLine(title: "Details").padding(.top, 16).padding(.bottom, 4)
+                HeadLine(title: "Details").padding(.top, Scale.wide).padding(.bottom, Scale.lead)
                 ForEach(detail.facts, id: \.name) { fact in
                     HStack {
                         Text(fact.name).foregroundStyle(.secondary)
-                        Spacer(minLength: 12)
+                        Spacer(minLength: Scale.wide)
                         Text(fact.words).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                             .help(fact.words)
                     }
-                    .monospacedDigit().frame(height: 26)
+                    .monospacedDigit().frame(height: Scale.row)
                 }
             }
-            HStack(spacing: 8) {
+            HStack(spacing: Scale.space) {
                 button("Go to Tab\(detail.number.map { " \($0)" } ?? "")", .primary) { act(.goTo(detail.tab)) }
                 if let ending = detail.ending {
                     button(ending.words, Core.ItemState.failed.color) {
@@ -332,11 +331,11 @@ private struct ResourcePane: View {
                     }
                 }
             }
-            .padding(.top, 16)
+            .padding(.top, Scale.wide)
             if !detail.graphs.isEmpty {
                 Text("100% CPU is one core. Memory two processes share counts in both.")
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true).padding(.top, 16)
+                    .font(.system(size: Scale.small)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true).padding(.top, Scale.wide)
             }
         }
     }
@@ -344,8 +343,8 @@ private struct ResourcePane: View {
     private func button(_ words: String, _ color: Color, _ press: @escaping () -> Void) -> some View {
         Button(action: press) {
             Text(words).fontWeight(.medium).foregroundStyle(color)
-                .padding(.horizontal, 14).frame(height: 28)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
+                .padding(.horizontal, Scale.wide).frame(height: Scale.field)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: Scale.round))
         }
         .buttonStyle(Bare()).focusable(false).lit()
     }

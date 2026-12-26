@@ -14,15 +14,15 @@ private struct RunMark: View {
                         .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                 }
-                .padding(2).accessibilityLabel("Running")
+                .padding(Scale.lead).accessibilityLabel("Running")
         case .passed: mark("checkmark", "Passed")
         default: mark("xmark", "Failed")
         }
     }
 
     private func mark(_ symbol: String, _ says: String) -> some View {
-        Image(systemName: symbol).font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
-            .frame(width: 18, height: 18).background(state.color, in: Circle())
+        Image(systemName: symbol).font(.system(size: Scale.glyph, weight: .bold)).foregroundStyle(.white)
+            .frame(width: Scale.pill, height: Scale.pill).background(state.color, in: Circle())
             .accessibilityLabel(says)
     }
 }
@@ -35,31 +35,31 @@ struct CiRunRow: View {
     let hasKeys: Bool
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Scale.pad) {
             if ci.check == nil {
-                RunMark(state: row.state).frame(width: 18, height: 18)
+                RunMark(state: row.state).frame(width: Scale.pill, height: Scale.pill)
             } else {
-                Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
+                Image(systemName: "xmark").font(.system(size: Scale.small, weight: .bold))
                     .foregroundStyle(Core.ItemState.failed.color).accessibilityLabel("Failed")
             }
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: Scale.lead) {
                 Text(row.title).fontWeight(.medium).lineLimit(1)
                 ForEach(row.under, id: \.self) { line in
-                    Text(line).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(line).font(.system(size: Scale.small)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 1) {
+            Spacer(minLength: Scale.space)
+            VStack(alignment: .trailing, spacing: Scale.lead) {
                 if !row.right.isEmpty { Text(row.right).monospacedDigit() }
                 if ci.check == nil, !ci.place.isEmpty { Text(ci.place.withMacKeys) }
             }
-            .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize()
+            .font(.system(size: Scale.small)).foregroundStyle(.secondary).fixedSize()
         }
-        .padding(.leading, ci.check == nil ? 10 : 38).padding(.trailing, 10).padding(.vertical, 7)
+        .padding(.leading, ci.check == nil ? Scale.pad : Scale.pill + 2 * Scale.pad).padding(.trailing, Scale.pad).padding(.vertical, Scale.space)
         .background(
-            isChosen ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 8))
-        .modifier(Ring(isOn: isChosen && hasKeys, radius: 8))
-        .padding(.bottom, 2)
+            isChosen ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: Scale.round))
+        .modifier(Ring(isOn: isChosen && hasKeys, radius: Scale.round))
+        .padding(.bottom, Scale.lead)
     }
 }
 
@@ -75,7 +75,7 @@ struct CheckLogPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            head.padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 12)
+            head.padding(.horizontal, Scale.wide).padding(.top, Scale.wide).padding(.bottom, Scale.pad)
             Divider()
             log.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background(Color(nsColor: .textBackgroundColor))
@@ -90,14 +90,14 @@ struct CheckLogPane: View {
         if case .checkLog(let log) = reply {
             facts.append(log.step.isEmpty ? "the log's last lines" : "failed in \(log.step)")
         }
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 9) {
+        return VStack(alignment: .leading, spacing: Scale.lead) {
+            HStack(spacing: Scale.pad) {
                 RunMark(state: .failed)
-                Text(check.name).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                Spacer(minLength: 8)
-                Text(row.ran()).font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
+                Text(check.name).font(.system(size: Scale.title, weight: .semibold)).lineLimit(1)
+                Spacer(minLength: Scale.space)
+                Text(row.ran()).font(.system(size: Scale.plain)).monospacedDigit().foregroundStyle(.secondary)
             }
-            Text(facts.filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 12))
+            Text(facts.filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: Scale.plain))
                 .foregroundStyle(.secondary).lineLimit(1)
         }
         .textSelection(.enabled)
@@ -116,8 +116,8 @@ struct CheckLogPane: View {
                 }
             }
         case .refused(let why):
-            Text(why).foregroundStyle(.secondary).textSelection(.enabled).padding(20)
-        default: Text("Loading…").foregroundStyle(.secondary).padding(20)
+            Text(why).foregroundStyle(.secondary).textSelection(.enabled).padding(Scale.wide)
+        default: Text("Loading…").foregroundStyle(.secondary).padding(Scale.wide)
         }
     }
 }
@@ -135,7 +135,7 @@ private struct LogLines: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(log.lines.indices, id: \.self) { at in
                 let isWhy = why.contains(at)
-                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                HStack(alignment: .firstTextBaseline, spacing: Scale.wide) {
                     let number = String(log.first + at)
                     Text(String(repeating: " ", count: digits - number.count) + number)
                         .foregroundStyle(isWhy ? AnyShapeStyle(Core.ItemState.failed.color) : AnyShapeStyle(.tertiary))
@@ -143,19 +143,19 @@ private struct LogLines: View {
                         .textSelection(.enabled)
                     Spacer(minLength: 0)
                 }
-                .frame(minHeight: 18)
-                .padding(.horizontal, 16)
+                .frame(minHeight: Scale.button)
+                .padding(.horizontal, Scale.wide)
                 .background(isWhy ? Core.ItemState.failed.color.opacity(0.18) : .clear)
                 .background { if at == why.first { place } }
             }
         }
-        .font(.system(size: 11.5, design: .monospaced)).padding(.vertical, 12)
+        .font(.system(size: Scale.small, design: .monospaced)).padding(.vertical, Scale.pad)
         .coordinateSpace(name: Self.space)
     }
 
     private var place: some View {
         GeometryReader { line in
-            let at = Int(line.frame(in: .named(Self.space)).minY / 17)
+            let at = Int(line.frame(in: .named(Self.space)).minY / Scale.textLine)
             Color.clear.onChange(of: at, initial: true) { _, now in foundWhy(now) }
         }
     }

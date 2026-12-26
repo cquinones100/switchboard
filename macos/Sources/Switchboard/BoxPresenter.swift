@@ -277,7 +277,7 @@ private final class Card: NSView {
     init(_ content: NSView) {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 12
+        layer?.cornerRadius = Scale.corner
         layer?.borderWidth = 1
         layer?.borderColor = NSColor.separatorColor.cgColor
         layer?.masksToBounds = true

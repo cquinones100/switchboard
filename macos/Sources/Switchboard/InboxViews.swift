@@ -9,28 +9,28 @@ struct InboxRowView: View {
     let hasKeys: Bool
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: Scale.pad) {
             // The Inbox holds only what is unread.
-            Circle().fill(Color.accentColor).frame(width: 8, height: 8).padding(.top, 6)
+            Circle().fill(Color.accentColor).frame(width: Scale.dot, height: Scale.dot).padding(.top, Scale.space)
                 .accessibilityLabel("Unread")
-            Face(name: inbox.news.by, size: 30)
-            VStack(alignment: .leading, spacing: 1) {
+            Face(name: inbox.news.by, size: Scale.face)
+            VStack(alignment: .leading, spacing: Scale.lead) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(inbox.news.by).fontWeight(.bold)
-                    Spacer(minLength: 8)
-                    Text(row.right).font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
+                    Spacer(minLength: Scale.space)
+                    Text(row.right).font(.system(size: Scale.small)).monospacedDigit().foregroundStyle(.secondary)
                 }
                 Text(row.title)
                 ForEach(row.under, id: \.self) { line in
-                    Text(line).font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text(line).font(.system(size: Scale.plain)).foregroundStyle(.secondary)
                 }
             }
             .lineLimit(1)
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
+        .padding(.horizontal, Scale.pad).padding(.vertical, Scale.pad)
         .background(
-            isChosen ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 8))
-        .modifier(Ring(isOn: isChosen && hasKeys, radius: 8))
+            isChosen ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: Scale.round))
+        .modifier(Ring(isOn: isChosen && hasKeys, radius: Scale.round))
         .overlay(alignment: .bottom) { if !isChosen { Divider() } }
     }
 }
@@ -63,17 +63,17 @@ struct InboxTicketPane: View {
                             Rectangle().fill(.separator).frame(width: 1)
                             ScrollView {
                                 WorkPageFacts(page: page, chosen: nil, isPaired: false, open: open)
-                                    .padding(.horizontal, 16).padding(.vertical, 18)
+                                    .padding(.horizontal, Scale.wide).padding(.vertical, Scale.wide)
                             }
                             .frame(width: Self.factsWidth)
                         }
                     }
                 }
             } else {
-                Text(words).foregroundStyle(.secondary).textSelection(.enabled).padding(20)
+                Text(words).foregroundStyle(.secondary).textSelection(.enabled).padding(Scale.wide)
             }
         }
-        .font(.system(size: 13)).foregroundStyle(look.text)
+        .font(.system(size: Scale.text)).foregroundStyle(look.text)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .modifier(Ring(isOn: hasKeys, radius: 0))
         .contentShape(Rectangle()).onTapGesture { act(.read) }
@@ -85,7 +85,7 @@ struct InboxTicketPane: View {
             top: scroll.top, last: scroll.last, moved: { act(.scroll($0)) },
             fits: { act(.fits(last: $0, rows: $1)) }
         ) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Scale.pad) {
                 if page.missing == nil, page.read.reading || page.read.failed != nil {
                     Text(page.readLine(.now)).foregroundStyle(look.dim).help(page.read.failed ?? "")
                 }
@@ -97,10 +97,10 @@ struct InboxTicketPane: View {
                     page: page, chosen: nil, isWide: isWide, isPaired: true, diagrams: [], pictures: pictures,
                     menu: nil, open: open, foundNew: { act(.startAt($0)) })
             }
-            .font(.system(size: 13)).foregroundStyle(look.text)
+            .font(.system(size: Scale.text)).foregroundStyle(look.text)
             // A hosting view of its own, which takes none of these.
             .environment(\.look, look).environment(\.openURL, openURL)
-            .padding(.horizontal, 20).padding(.vertical, 18)
+            .padding(.horizontal, Scale.wide).padding(.vertical, Scale.wide)
             .frame(width: width, alignment: .topLeading)
             .coordinateSpace(name: WorkPageColumn.space)
         }

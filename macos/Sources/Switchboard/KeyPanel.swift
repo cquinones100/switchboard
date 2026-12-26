@@ -133,11 +133,11 @@ struct KeyMark: View {
 
     var body: some View {
         Text(key)
-            .font(.system(size: 11, weight: .medium))
+            .font(.system(size: Scale.small, weight: .medium))
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 5))
+            .padding(.horizontal, Scale.space)
+            .padding(.vertical, Scale.lead)
+            .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: Scale.round))
     }
 }
 
@@ -154,17 +154,17 @@ struct PanelButton: View {
 
     var body: some View {
         Button(action: act) {
-            HStack(spacing: 6) {
+            HStack(spacing: Scale.space) {
                 Text(words)
                 if let key { Text(key).opacity(0.7) }
             }
-            .padding(.horizontal, 14)
-            .frame(height: 28)
+            .padding(.horizontal, Scale.wide)
+            .frame(height: Scale.field)
             .foregroundStyle(isFilled ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-            .background(fill, in: RoundedRectangle(cornerRadius: 7))
-            .padding(2)
+            .background(fill, in: RoundedRectangle(cornerRadius: Scale.round))
+            .padding(Scale.lead)
             .overlay(
-                RoundedRectangle(cornerRadius: 9)
+                RoundedRectangle(cornerRadius: Scale.corner)
                     .strokeBorder(Color.accentColor.opacity(hasKeys ? 0.9 : 0), lineWidth: 2))
             .contentShape(Rectangle())
         }

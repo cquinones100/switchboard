@@ -14,7 +14,7 @@ final class StatusView: NSView {
     init(act: @escaping (Status.Remedy) -> Void) {
         self.act = act
         super.init(frame: .zero)
-        heading.font = .preferredFont(forTextStyle: .title2)
+        heading.font = .systemFont(ofSize: Scale.title, weight: .semibold)
         detail.textColor = .secondaryLabelColor
         detail.isSelectable = true
         button.target = self
@@ -24,7 +24,7 @@ final class StatusView: NSView {
         let stack = NSStackView(views: [heading, detail, button])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 12
+        stack.spacing = Scale.wide
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([

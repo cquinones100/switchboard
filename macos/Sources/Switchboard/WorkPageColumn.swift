@@ -23,7 +23,7 @@ struct WorkPageColumn: View {
     static let space = "the page"
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Scale.wide) {
             head
             if let missing = page.missing { Text(missing).foregroundStyle(look.dim) }
             if let text = page.text {
@@ -37,10 +37,10 @@ struct WorkPageColumn: View {
     }
 
     private var head: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(AttributedString(page.title).marking(sought, in: look)).font(.system(size: isWide ? 20 : 17, weight: .bold))
+        VStack(alignment: .leading, spacing: Scale.lead) {
+            Text(AttributedString(page.title).marking(sought, in: look)).font(.system(size: Scale.title, weight: .bold))
                 .textSelection(.enabled).id(WorkPage.top)
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: Scale.space) {
                 LinkedText((try? AttributedString(markdown: page.line)) ?? AttributedString(page.line))
                     .foregroundStyle(look.dim)
                 if let lines = page.lines {
@@ -49,22 +49,22 @@ struct WorkPageColumn: View {
                 }
             }
             if !page.chips.isEmpty {
-                HStack(spacing: 8) {
+                HStack(spacing: Scale.space) {
                     ForEach(Array(page.chips.enumerated()), id: \.offset) { _, one in ToneChip(words: one.words, tone: one.tone) }
                     Text(page.why).foregroundStyle(look.dim)
                 }
-                .padding(.top, 8)
+                .padding(.top, Scale.space)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.bottom, 4)
+        .padding(.bottom, Scale.lead)
     }
 
     private func card(_ card: WorkPage.Card) -> some View {
         let isChosen = card.id == chosen
         let isNew = page.new == card.id
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 7) {
+        return VStack(alignment: .leading, spacing: Scale.space) {
+            HStack(spacing: Scale.space) {
                 by(card.name, card.said)
                 if card.isAuthor { ToneChip(words: "Author", tone: .plain) }
                 if card.isBot { ToneChip(words: "Bot", tone: .dim) }
@@ -72,18 +72,18 @@ struct WorkPageColumn: View {
                 if isNew { NewChip() }
                 if let menu {
                     Button { menu(card.id) } label: {
-                        Text(isChosen ? "↩" : "•••").font(.system(size: 11)).foregroundStyle(look.dim)
-                            .frame(width: 24, height: 20)
+                        Text(isChosen ? "↩" : "•••").font(.system(size: Scale.small)).foregroundStyle(look.dim)
+                            .frame(width: Scale.field, height: Scale.button)
                     }
                     .buttonStyle(Bare()).focusable(false).lit().accessibilityLabel("What to do with it")
                 }
             }
             if let code = card.code {
-                Text(code).font(.system(size: 11.5, design: .monospaced)).lineLimit(1)
+                Text(code).font(.system(size: Scale.small, design: .monospaced)).lineLimit(1)
                     .foregroundStyle(code.hasPrefix("+") ? look.green : code.hasPrefix("-") ? look.red : look.text)
-                    .padding(.horizontal, 9).padding(.vertical, 6)
+                    .padding(.horizontal, Scale.pad).padding(.vertical, Scale.space)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(look.window, in: RoundedRectangle(cornerRadius: 6))
+                    .background(look.window, in: RoundedRectangle(cornerRadius: Scale.round))
             }
             MarkdownView(text: card.text, diagrams: diagrams, pictures: pictures, place: card.id)
             if card.earlier > 0 {
@@ -92,13 +92,13 @@ struct WorkPageColumn: View {
             }
             ForEach(Array(card.replies.enumerated()), id: \.offset) { at, one in reply(one, place: "\(card.id)/\(at)") }
         }
-        .padding(.horizontal, 14).padding(.vertical, 12)
+        .padding(.horizontal, Scale.wide).padding(.vertical, Scale.pad)
         .background(look.card)
         .overlay(alignment: .leading) { if isNew { Rectangle().fill(look.ring).frame(width: 3) } }
-        .clipShape(RoundedRectangle(cornerRadius: 11))
+        .clipShape(RoundedRectangle(cornerRadius: Scale.corner))
         .background { if isNew { place } }
         .overlay {
-            RoundedRectangle(cornerRadius: 11)
+            RoundedRectangle(cornerRadius: Scale.corner)
                 .strokeBorder(isChosen ? look.accent : look.line, lineWidth: isChosen ? 2 : 0.5)
         }
         .modifier(CardMenu(id: card.id, menu: menu))
@@ -106,8 +106,8 @@ struct WorkPageColumn: View {
 
     private func reply(_ reply: WorkPage.Reply, place at: String) -> some View {
         let isNew = reply.id != nil && reply.id == page.new
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 7) {
+        return VStack(alignment: .leading, spacing: Scale.space) {
+            HStack(spacing: Scale.space) {
                 by(reply.name, reply.said)
                 if reply.isBot { ToneChip(words: "Bot", tone: .dim) }
                 if isNew {
@@ -117,7 +117,7 @@ struct WorkPageColumn: View {
             }
             MarkdownView(text: reply.text, diagrams: diagrams, pictures: pictures, place: at)
         }
-        .padding(.leading, 11)
+        .padding(.leading, Scale.pad)
         .overlay(alignment: .leading) { Rectangle().fill(isNew ? look.ring : look.line).frame(width: 2) }
         .background { if isNew { place } }
     }
@@ -125,13 +125,13 @@ struct WorkPageColumn: View {
     /// Says where what it is behind starts.
     private var place: some View {
         GeometryReader { place in
-            let line = Int(place.frame(in: .named(Self.space)).minY / 17)
+            let line = Int(place.frame(in: .named(Self.space)).minY / Scale.textLine)
             Color.clear.onChange(of: line, initial: true) { foundNew(line) }
         }
     }
 
     @ViewBuilder private func by(_ name: String, _ said: String) -> some View {
-        Face(name: name, size: 20)
+        Face(name: name, size: Scale.button)
         Text(name).fontWeight(.semibold).lineLimit(1)
         Text(said).foregroundStyle(look.dim).lineLimit(1).truncationMode(.middle)
     }
@@ -154,7 +154,7 @@ struct WorkPageFacts: View {
     let open: (WorkPage.Row) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: Scale.wide) {
             ForEach(page.facts) { part in
                 // Only its fields, which have no title over them, are short.
                 WorkPagePart(part: part, chosen: chosen, isPaired: isPaired && part.title.isEmpty, open: open)
@@ -180,14 +180,14 @@ private struct WorkPagePart: View {
                     Spacer(minLength: 0)
                     Text(part.count.withMacKeys).fontWeight(.medium)
                 }
-                .font(.system(size: 11)).foregroundStyle(look.dim).padding(.bottom, 5)
+                .font(.system(size: Scale.small)).foregroundStyle(look.dim).padding(.bottom, Scale.space)
             }
             ForEach(Array(part.groups.enumerated()), id: \.offset) { _, group in
                 if !group.title.isEmpty {
-                    Text(group.title).font(.system(size: 11)).foregroundStyle(look.dim).padding(.top, 4)
+                    Text(group.title).font(.system(size: Scale.small)).foregroundStyle(look.dim).padding(.top, Scale.lead)
                 }
                 if isPaired {
-                    let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible())]
+                    let columns = [GridItem(.flexible(), spacing: Scale.wide), GridItem(.flexible())]
                     LazyVGrid(columns: columns, alignment: .leading, spacing: 0) {
                         ForEach(group.rows) { row($0).id($0.id) }
                     }
@@ -195,9 +195,9 @@ private struct WorkPagePart: View {
                     ForEach(group.rows) { row($0).id($0.id) }
                 }
             }
-            if let more = part.more { Text(more).foregroundStyle(look.dim).frame(height: 24) }
+            if let more = part.more { Text(more).foregroundStyle(look.dim).frame(height: Scale.row) }
         }
-        .font(.system(size: 12))
+        .font(.system(size: Scale.plain))
     }
 
     @ViewBuilder private func row(_ row: WorkPage.Row) -> some View {
@@ -211,12 +211,12 @@ private struct WorkPagePart: View {
 
     private func words(_ row: WorkPage.Row) -> some View {
         let isPath = if case .lines = row.end { true } else { false }
-        return HStack(spacing: 7) {
+        return HStack(spacing: Scale.space) {
             switch row.lead {
             case .none: EmptyView()
             case .mark(let mark, let tone):
                 Text(mark).fontWeight(.bold).foregroundStyle(look.color(tone)).frame(width: 12)
-            case .face: Face(name: row.words, size: 20)
+            case .face: Face(name: row.words, size: Scale.button)
             case .name(let name): Text(name).foregroundStyle(look.dim).frame(width: 66, alignment: .leading)
             }
             Text(AttributedString(row.words).marking(sought, in: look)).foregroundStyle(look.color(row.tone)).lineLimit(1)
@@ -228,9 +228,9 @@ private struct WorkPagePart: View {
             case .lines(let added, let removed): Changed(added: added, removed: removed)
             }
         }
-        .frame(height: 24).padding(.horizontal, 4)
-        .background(row.id == chosen ? look.chosen : .clear, in: RoundedRectangle(cornerRadius: 5))
-        .padding(.horizontal, -4)
+        .frame(height: Scale.row).padding(.horizontal, Scale.lead)
+        .background(row.id == chosen ? look.chosen : .clear, in: RoundedRectangle(cornerRadius: Scale.round))
+        .padding(.horizontal, -Scale.lead)
         .contentShape(Rectangle())
     }
 }
@@ -241,8 +241,8 @@ private struct ToneChip: View {
     let tone: WorkPage.Tone
 
     var body: some View {
-        Text(words).font(.system(size: 11, weight: .semibold)).foregroundStyle(look.color(tone)).lineLimit(1)
-            .padding(.horizontal, 8).frame(height: 20).background(look.chosen, in: Capsule())
+        Text(words).font(.system(size: Scale.small, weight: .semibold)).foregroundStyle(look.color(tone)).lineLimit(1)
+            .padding(.horizontal, Scale.pad).frame(height: Scale.pill).background(look.chosen, in: Capsule())
     }
 }
 
@@ -251,8 +251,8 @@ private struct NewChip: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        Text("New").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
-            .padding(.horizontal, 8).frame(height: 20).background(look.ring, in: Capsule())
+        Text("New").font(.system(size: Scale.small, weight: .semibold)).foregroundStyle(.white)
+            .padding(.horizontal, Scale.pad).frame(height: Scale.pill).background(look.ring, in: Capsule())
     }
 }
 
@@ -263,7 +263,7 @@ private struct Changed: View {
     let removed: Int
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: Scale.space) {
             Text(verbatim: "+\(added)").foregroundStyle(look.green)
             Text(verbatim: "−\(removed)").foregroundStyle(look.red)
         }

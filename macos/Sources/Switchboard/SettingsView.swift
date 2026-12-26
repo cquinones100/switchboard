@@ -12,7 +12,7 @@ struct SettingsView: View {
 
     /// An option's with a line under it, which the keys that go half a page
     /// count by.
-    private static let row = 56.0
+    private static let row = Scale.tab + Scale.wide
 
     var body: some View {
         HStack(spacing: 0) {
@@ -25,16 +25,16 @@ struct SettingsView: View {
     private var categories: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(form.headings.enumerated()), id: \.offset) { _, heading in
                         if let title = heading.title {
-                            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                                .padding(.horizontal, 10).frame(height: 26).padding(.top, 4)
+                            Text(title).font(.system(size: Scale.small, weight: .semibold)).foregroundStyle(.secondary)
+                                .padding(.horizontal, Scale.pad).frame(height: Scale.head).padding(.top, Scale.headGap)
                         }
                         ForEach(heading.categories) { row($0) }
                     }
                 }
-                .padding(.horizontal, 10).padding(.vertical, 8)
+                .padding(.horizontal, Scale.pad).padding(.vertical, Scale.space)
             }
             .onChange(of: front, initial: true) { _, now in if let now { scroll.scrollTo(now) } }
         }
@@ -45,24 +45,24 @@ struct SettingsView: View {
 
     private func row(_ category: SettingsForm.Category) -> some View {
         let hasKeys = category.isFront && control.focus == .categories
-        return HStack(spacing: 8) {
+        return HStack(spacing: Scale.space) {
             Text(category.title).fontWeight(category.isFront ? .semibold : .regular).lineLimit(1)
-            Spacer(minLength: 4)
+            Spacer(minLength: Scale.lead)
             if category.needsYou > 0 {
                 Chip(words: category.needsYou == 1 ? "1 needs you" : "\(category.needsYou) need you", color: Core.ItemState.needsYou.color)
             }
             if category.changed > 0 {
                 Chip(words: "\(category.changed) changed", color: hasKeys ? .white : .accentColor)
             }
-            Text("\(category.count)").font(.system(size: 11)).opacity(0.6)
+            Text("\(category.count)").font(.system(size: Scale.small)).opacity(0.6)
         }
         .foregroundStyle(hasKeys ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
         .opacity(category.isFound ? 1 : 0.4)
-        .padding(.horizontal, 10).frame(height: 28)
+        .padding(.horizontal, Scale.pad).frame(height: Scale.row)
         .background(
             hasKeys
                 ? AnyShapeStyle(Color.accentColor) : category.isFront ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear),
-            in: RoundedRectangle(cornerRadius: 8))
+            in: RoundedRectangle(cornerRadius: Scale.round))
         .contentShape(Rectangle()).lit().id(category.id)
         .onTapGesture { if category.isFound { act(.category(category.id)) } }.pointed(when: category.isFound)
         .accessibilityElement(children: .combine)
@@ -77,19 +77,19 @@ struct SettingsView: View {
                         if form.panels.isEmpty {
                             Text("Nothing matches").foregroundStyle(.secondary)
                         } else {
-                            Text(form.title).font(.system(size: 19, weight: .bold))
-                            Text(form.line).foregroundStyle(.secondary).padding(.top, 4).padding(.bottom, 12)
+                            Text(form.title).font(.system(size: Scale.title, weight: .bold))
+                            Text(form.line).foregroundStyle(.secondary).padding(.top, Scale.lead).padding(.bottom, Scale.pad)
                         }
                         ForEach(Array(form.panels.enumerated()), id: \.offset) { _, panel in
                             if let title = panel.title {
-                                Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                                    .padding(.top, 10).padding(.bottom, 6)
+                                Text(title).font(.system(size: Scale.small, weight: .semibold)).foregroundStyle(.secondary)
+                                    .padding(.top, Scale.pad).padding(.bottom, Scale.space)
                             }
                             self.panel(panel)
                         }
                     }
                     .frame(maxWidth: 760, alignment: .leading)
-                    .padding(.horizontal, 26).padding(.vertical, 16)
+                    .padding(.horizontal, Scale.wide).padding(.vertical, Scale.wide)
                     .frame(minWidth: room.size.width, minHeight: room.size.height, alignment: .topLeading)
                     .background(RightClick { act(.viewMenu(MissionControl.settings)) })
                 }
@@ -106,13 +106,13 @@ struct SettingsView: View {
                 OptionRow(option: option, isChosen: isChosen, act: act)
                     .background(isChosen ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear))
                     .overlay(alignment: .bottom) { if option.id != panel.options.last?.id { Divider() } }
-                    .modifier(Ring(isOn: isChosen && control.focus == .list, radius: 9))
+                    .modifier(Ring(isOn: isChosen && control.focus == .list, radius: Scale.corner))
                     .id(option.id)
             }
         }
         .background(Color(nsColor: .controlBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.separator) }
+        .clipShape(RoundedRectangle(cornerRadius: Scale.corner))
+        .overlay { RoundedRectangle(cornerRadius: Scale.corner).strokeBorder(.separator) }
     }
 }
 
@@ -124,13 +124,13 @@ private struct OptionRow: View {
     let act: (MissionControlView.Act) -> Void
 
     var body: some View {
-        HStack(spacing: 18) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 8) {
+        HStack(spacing: Scale.wide) {
+            VStack(alignment: .leading, spacing: Scale.lead) {
+                HStack(spacing: Scale.space) {
                     Text(option.title.withMacKeys).fontWeight(.medium).lineLimit(1)
                     if option.isChanged { Chip(words: "Changed", color: .accentColor) }
                 }
-                Text(option.detail.withMacKeys).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                Text(option.detail.withMacKeys).font(.system(size: Scale.small)).foregroundStyle(.secondary)
                     .lineLimit(isChosen ? nil : 2).fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -140,7 +140,7 @@ private struct OptionRow: View {
             .accessibilityAddTraits(isChosen ? [.isButton, .isSelected] : .isButton)
             control
         }
-        .padding(.leading, option.isNested ? 32 : 14).padding(.trailing, 14).padding(.vertical, 10)
+        .padding(.leading, option.isNested ? 3 * Scale.wide : Scale.wide).padding(.trailing, Scale.wide).padding(.vertical, Scale.space)
     }
 
     @ViewBuilder private var control: some View {
@@ -150,29 +150,29 @@ private struct OptionRow: View {
                 .labelsHidden().toggleStyle(.switch).controlSize(.small).tint(.green).focusable(false).pointed()
         case .menu:
             button {
-                HStack(spacing: 8) {
+                HStack(spacing: Scale.space) {
                     value
-                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .semibold))
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: Scale.glyph, weight: .semibold))
                 }
-                .padding(.leading, 9).padding(.trailing, 6).frame(height: 22)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                .padding(.leading, Scale.pad).padding(.trailing, Scale.space).frame(height: Scale.button)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: Scale.round))
             }
         case .field:
             button {
-                value.foregroundStyle(.secondary).padding(.horizontal, 8).frame(height: 22)
-                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 5))
-                    .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.separator) }
+                value.foregroundStyle(.secondary).padding(.horizontal, Scale.pad).frame(height: Scale.button)
+                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: Scale.round))
+                    .overlay { RoundedRectangle(cornerRadius: Scale.round).strokeBorder(.separator) }
             }
         case .file:
             button {
-                value.padding(.horizontal, 10).frame(height: 22)
-                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                value.padding(.horizontal, Scale.pad).frame(height: Scale.button)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: Scale.round))
             }
         }
     }
 
     private var value: some View {
-        Text(option.value.withMacKeys).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
+        Text(option.value.withMacKeys).font(.system(size: Scale.plain)).lineLimit(1).truncationMode(.middle)
             .frame(maxWidth: 220).fixedSize()
     }
 
@@ -188,7 +188,7 @@ private struct Chip: View {
     let color: Color
 
     var body: some View {
-        Text(words).font(.system(size: 11, weight: .semibold)).foregroundStyle(color).lineLimit(1).fixedSize()
-            .padding(.horizontal, 8).frame(height: 16).background(.quaternary, in: Capsule())
+        Text(words).font(.system(size: Scale.small, weight: .semibold)).foregroundStyle(color).lineLimit(1).fixedSize()
+            .padding(.horizontal, Scale.pad).frame(height: Scale.pill).background(.quaternary, in: Capsule())
     }
 }

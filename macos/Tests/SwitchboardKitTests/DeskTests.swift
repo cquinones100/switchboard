@@ -41,17 +41,17 @@ final class DeskTests: XCTestCase {
         XCTAssertEqual(its.panes, [1, 2, 3])
         XCTAssertEqual(its.focused, 1)
         var places = its.places(in: room)
-        XCTAssertEqual(places.panes[1], CGRect(x: 0, y: 0, width: 500, height: 610))
-        XCTAssertEqual(places.panes[2], CGRect(x: 510, y: 0, width: 500, height: 300))
-        XCTAssertEqual(places.panes[3], CGRect(x: 510, y: 310, width: 500, height: 300))
+        XCTAssertEqual(places.panes[1], CGRect(x: 0, y: 0, width: 502, height: 610))
+        XCTAssertEqual(places.panes[2], CGRect(x: 508, y: 0, width: 502, height: 302))
+        XCTAssertEqual(places.panes[3], CGRect(x: 508, y: 308, width: 502, height: 302))
         its.move(places.dividers[0], by: 100)
         places = its.places(in: room)
-        XCTAssertEqual(places.panes[1]?.width, 600)
-        XCTAssertEqual(places.panes[3]?.width, 400)
+        XCTAssertEqual(places.panes[1]?.width, 602)
+        XCTAssertEqual(places.panes[3]?.width, 402)
         // The last pane's edge is the one before it.
         its.focus(3)
         its.resize(.up, by: 60, in: room)
-        XCTAssertEqual(its.places(in: room).panes[3]?.height, 360)
+        XCTAssertEqual(its.places(in: room).panes[3]?.height, 362)
         its.move(its.places(in: room).dividers[0], by: 10_000)
         XCTAssertEqual(its.places(in: room).panes[2]?.width ?? 0, 90, accuracy: 1)
 
@@ -67,10 +67,10 @@ final class DeskTests: XCTestCase {
         var its = Arrangement()
         its.focus(1)
         its.show(2, .beside(1, .right, share: 0.75))
-        XCTAssertEqual(its.places(in: room).panes[2]?.width, 750)
+        XCTAssertEqual(its.places(in: room).panes[2]?.width, 753)
         its.show(3, .beside(2, .right, share: 0.2))
-        XCTAssertEqual(its.places(in: room).panes[1]?.width ?? 0, 247.5, accuracy: 1)
-        XCTAssertEqual(its.places(in: room).panes[3]?.width ?? 0, 148.5, accuracy: 1)
+        XCTAssertEqual(its.places(in: room).panes[1]?.width ?? 0, 250, accuracy: 1)
+        XCTAssertEqual(its.places(in: room).panes[3]?.width ?? 0, 149.5, accuracy: 1)
     }
 
     func testTheKeysGoToThePaneOnASide() {

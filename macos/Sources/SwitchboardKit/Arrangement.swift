@@ -88,7 +88,7 @@ public struct Arrangement: Codable, Equatable {
     /// The pane each tool stands in for, which may be back beside it.
     private var standsFor: [Core.PaneId: Core.PaneId] = [:]
 
-    public static let gap = 10.0
+    public static let gap = 6.0
     /// The least of a pane's room a drag or a key leaves it.
     private static let least = 90.0
 

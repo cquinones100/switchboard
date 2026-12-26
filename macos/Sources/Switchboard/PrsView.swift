@@ -1,9 +1,6 @@
 import SwiftUI
 import SwitchboardKit
 
-/// Between two cards, or two columns.
-private let gap = 10.0
-
 /// Mission control's PRs (board 270): a column for each place a PR stands, and
 /// under them the ones merged this week.
 struct PrsBoardView<Mouse: ViewModifier>: View {
@@ -15,35 +12,35 @@ struct PrsBoardView<Mouse: ViewModifier>: View {
 
     var body: some View {
         let count = Double(board.columns.count)
-        let column = max(118, (room - gap * (count - 1)) / count)
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .top, spacing: gap) {
+        let column = max(118, (room - Scale.gap * (count - 1)) / count)
+        VStack(alignment: .leading, spacing: Scale.pad) {
+            HStack(alignment: .top, spacing: Scale.gap) {
                 ForEach(board.columns, id: \.place) { one in
-                    VStack(alignment: .leading, spacing: gap) {
+                    VStack(alignment: .leading, spacing: Scale.gap) {
                         Heading(title: one.place.title, count: one.cards.count)
-                            .font(.system(size: 12)).foregroundStyle(one.place.color)
+                            .font(.system(size: Scale.text)).foregroundStyle(one.place.color)
                         ForEach(one.cards) { card($0, isPast: false) }
                     }
                     .frame(width: column)
                 }
             }
             if !board.merged.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: Scale.space) {
                     Heading(title: Core.PrColumn.merged.title, count: board.merged.count)
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                        .font(.system(size: Scale.small)).foregroundStyle(.secondary)
                     LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 140), spacing: gap, alignment: .top)], spacing: gap
+                        columns: [GridItem(.adaptive(minimum: 140), spacing: Scale.gap, alignment: .top)], spacing: Scale.gap
                     ) {
                         ForEach(board.merged) { card($0, isPast: true) }
                     }
                 }
-                .frame(width: column * count + gap * (count - 1))
+                .frame(width: column * count + Scale.gap * (count - 1))
             }
         }
     }
 
     private func card(_ card: PrsBoard.Card, isPast: Bool) -> some View {
-        PrCardView(card: card, isPast: isPast).modifier(Ring(isOn: card.id == chosen, radius: 10))
+        PrCardView(card: card, isPast: isPast).modifier(Ring(isOn: card.id == chosen, radius: Scale.corner))
             .modifier(mouse(card.id))
     }
 }
@@ -55,10 +52,10 @@ private struct Heading: View {
     var body: some View {
         HStack {
             Text(title).fontWeight(.semibold).lineLimit(1)
-            Spacer(minLength: 4)
+            Spacer(minLength: Scale.lead)
             Text("\(count)").fontWeight(.medium)
         }
-        .padding(.horizontal, 4)
+        .padding(.horizontal, Scale.space)
     }
 }
 
@@ -67,27 +64,27 @@ private struct PrCardView: View {
     let isPast: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: Scale.lead) {
             HStack {
                 Text(card.name).fontWeight(isPast ? .regular : .semibold)
                     .foregroundStyle(isPast ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color(nsColor: .systemBlue)))
-                Spacer(minLength: 6)
+                Spacer(minLength: Scale.space)
                 if !isPast {
                     let mark = card.checks.mark
                     Text(mark.sign).fontWeight(.bold).foregroundStyle(mark.color).accessibilityLabel(mark.says)
                 }
             }
-            .font(.system(size: 11))
+            .font(.system(size: Scale.small))
             Text(card.title).fontWeight(.semibold).foregroundStyle(.primary).lineLimit(isPast ? 1 : 3)
                 .fixedSize(horizontal: false, vertical: true).help(card.title)
             line(card.about)
             if let foot = card.foot { line(foot).foregroundStyle(card.footState?.color ?? .secondary) }
         }
-        .font(.system(size: 12)).foregroundStyle(.secondary)
-        .padding(.horizontal, 11).padding(.vertical, 10)
+        .font(.system(size: Scale.text)).foregroundStyle(.secondary)
+        .padding(Scale.cardPad)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
-        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.separator) }
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: Scale.corner))
+        .overlay { RoundedRectangle(cornerRadius: Scale.corner).strokeBorder(.separator) }
         .opacity(isPast ? 0.72 : 1)
     }
 
@@ -141,7 +138,7 @@ struct PrPane: View {
                         top: scroll.top, last: scroll.last, moved: { act(.scroll($0)) },
                         fits: { act(.fits(last: $0, rows: $1)) }
                     ) {
-                        VStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: Scale.pad) {
                             if page.missing == nil, page.read.reading || page.read.failed != nil {
                                 Text(page.readLine(.now)).foregroundStyle(look.dim).help(page.read.failed ?? "")
                             }
@@ -150,15 +147,15 @@ struct PrPane: View {
                                 pictures: pictures, menu: nil,
                                 open: { if let url = $0.url.flatMap(WebLink.url) { act(.open(url)) } })
                         }
-                        .font(.system(size: 13)).foregroundStyle(look.text)
+                        .font(.system(size: Scale.text)).foregroundStyle(look.text)
                         // A hosting view of its own, which takes none of these.
                         .environment(\.look, look).environment(\.openURL, openURL)
-                        .padding(.horizontal, 20).padding(.vertical, 18)
+                        .padding(.horizontal, Scale.wide).padding(.vertical, Scale.wide)
                         .frame(width: room.size.width, alignment: .topLeading)
                     }
                 }
             } else {
-                Text(words).foregroundStyle(.secondary).textSelection(.enabled).padding(20)
+                Text(words).foregroundStyle(.secondary).textSelection(.enabled).padding(Scale.wide)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
