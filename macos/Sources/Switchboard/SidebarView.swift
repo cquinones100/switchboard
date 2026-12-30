@@ -63,9 +63,8 @@ private struct NumberPill: View {
 }
 
 /// The sidebar at the window's left (boards 242 to 245, and 271 for the tabs'
-/// colors): the session's tabs in
-/// their groups, each with its state and the key that goes to it, the panes of
-/// the one in front, the notifications, which stay in view as the tabs scroll,
+/// colors): the session's tabs in their groups, each with its state and the key
+/// that goes to it, the notifications, which stay in view as the tabs scroll,
 /// and the buttons over and under them.
 struct SidebarView: View {
     enum Act {
@@ -100,9 +99,6 @@ struct SidebarView: View {
     /// leaves the row lit grey.
     let isWindowKey: Bool
     let front: Core.TabId?
-    /// The panes of the tab in front, by what they run, and those on screen.
-    let panes: [Core.PaneId: String]
-    let shown: [Core.PaneId]
     /// None with the notifications off, and so no bell.
     let unread: Int?
     let keys: Keys
@@ -139,7 +135,7 @@ struct SidebarView: View {
                         if sidebar.leftOut > 0 { reminders }
                         ForEach(sidebar.sections) { section in
                             heading(section).id(Sidebar.Row.group(section.id))
-                            if !section.isFolded { ForEach(section.tabs) { rows($0, in: section) } }
+                            if !section.isFolded { ForEach(section.tabs) { row($0, in: section).id(Sidebar.Row.tab($0.id)) } }
                         }
                         if sidebar.filter != nil, sidebar.sections.isEmpty {
                             Text("Nothing matches").font(.system(size: Scale.plain)).foregroundStyle(look.quiet)
@@ -304,12 +300,8 @@ struct SidebarView: View {
         .accessibilityLabel("\(line.title), \(line.count), \(line.words)")
     }
 
-    @ViewBuilder private func rows(_ tab: Core.Tab, in section: Sidebar.Section) -> some View {
-        row(tab, from: section.namesRepository ? tab.repository : nil).id(Sidebar.Row.tab(tab.id))
-        ForEach(sidebar.panes(of: tab), id: \.self) { row($0, of: tab.id).id(Sidebar.Row.pane($0, of: tab.id)) }
-    }
-
-    private func row(_ tab: Core.Tab, from repository: String?) -> some View {
+    private func row(_ tab: Core.Tab, in section: Sidebar.Section) -> some View {
+        let repository = section.namesRepository ? tab.repository : nil
         let isChosen = sidebar.chosen == .tab(tab.id), isLit = isChosen && isWindowKey
         let quiet = isLit ? .white.opacity(0.8) : look.quiet
         return Button { act(.does(sidebar.go(.tab(tab.id)))) } label: {
@@ -346,30 +338,6 @@ struct SidebarView: View {
             let at = room.frame(in: .global)
             Color.clear.onChange(of: at, initial: true) { lit.rect = at }
         }
-    }
-
-    private func row(_ pane: Core.PaneId, of tab: Core.TabId) -> some View {
-        let isShown = shown.contains(pane)
-        let isChosen = sidebar.chosen == .pane(pane, of: tab), isLit = isChosen && isWindowKey
-        return HStack(spacing: Scale.space) {
-            Button { act(.does(sidebar.go(.pane(pane, of: tab)))) } label: {
-                HStack(spacing: Scale.space) {
-                    Image(systemName: isShown ? "rectangle.fill" : "rectangle").font(.system(size: Scale.glyph))
-                    Text(panes[pane] ?? "").font(.system(size: Scale.plain))
-                    Spacer(minLength: 0)
-                }
-                .foregroundStyle(isLit ? .white : isShown ? look.text : look.quiet)
-                .frame(height: Scale.row)
-            }
-            .buttonStyle(Bare()).focusable(false)
-            .help(isShown ? "On the screen" : "Put it on the screen")
-            if isShown, shown.count > 1 {
-                icon("minus", "Take off the screen, left running") { act(.does(.takeOff(pane))) }
-            }
-        }
-        .lineLimit(1).padding(.leading, Scale.pill + 2 * Scale.pad).padding(.trailing, Scale.space).frame(height: Scale.row)
-        .background(isLit ? look.ring : isChosen ? look.lit : .clear, in: RoundedRectangle(cornerRadius: Scale.round))
-        .background { if isChosen { place } }
     }
 
     private func mark(_ tab: Core.Tab, isLit: Bool) -> some View {

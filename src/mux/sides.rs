@@ -242,6 +242,7 @@ const FRONTEND: &[&str] = &[
     "sidebar-repo",
     "sidebar-select",
     "tab-trail",
+    "take-pane-off",
     "tool-alone",
     "tool-beside",
 ];

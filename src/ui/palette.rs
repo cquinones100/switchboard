@@ -265,6 +265,14 @@ pub struct Here<Listed: Fn(&Action) -> bool> {
     pub again: bool,
     /// The note autopilot works, by its path, while it is on.
     pub working: Option<String>,
+    /// The client is the macOS app.
+    pub in_app: bool,
+}
+
+/// Whether only the macOS app does a command, which a terminal's palette
+/// hides.
+pub fn is_the_apps_alone(action: &Action) -> bool {
+    *action == Action::part(crate::extras::commands::TAKE_PANE_OFF)
 }
 
 /// Every command for a client, each with its words, its key and whether it
@@ -290,7 +298,8 @@ pub fn commands<Listed: Fn(&Action) -> bool>(
         e.hidden |= !(here.diff_lists)(&e.action)
             || (e.action == Action::ReviewPr && !here.reviews)
             || e.action == here.pin_not_offered
-            || (e.action == again && !here.again);
+            || (e.action == again && !here.again)
+            || (!here.in_app && is_the_apps_alone(&e.action));
     }
     if let Some(note) = &here.working {
         autopilot_on(&mut entries, note);
@@ -689,6 +698,7 @@ mod tests {
             pin_not_offered: Action::UnpinTabNumber,
             again: true,
             working: None,
+            in_app: true,
         }
     }
 
@@ -736,6 +746,14 @@ mod tests {
             }),
             [Action::Zoom.name()],
             "what the diff doesn't list"
+        );
+        assert_eq!(
+            hides(Here {
+                in_app: false,
+                ..here()
+            }),
+            ["take-pane-off"],
+            "a terminal"
         );
         let mut from_a_release = hides(Here {
             from_clone: false,

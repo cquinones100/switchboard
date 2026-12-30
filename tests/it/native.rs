@@ -990,6 +990,20 @@ fn a_command_from_the_app_acts_on_the_apps_tab() {
     native.wait_text("$");
     let evens = native.commands.iter().find(|c| c.name == "default-width");
     assert_eq!(evens.unwrap().words, "Even out this tab's panes");
+    let off = native.commands.iter().find(|c| c.name == "take-pane-off");
+    assert!(off.is_some_and(|c| c.own && !c.hidden), "in its palette");
+    // A terminal shows every pane of a tab, so its palette has none.
+    terminal.type_text("\x1bp");
+    terminal.wait_text("Actions");
+    terminal.type_text("pane zoom");
+    terminal.wait_text("Zoom the pane in or out");
+    for _ in 0.."zoom".len() {
+        terminal.send(b"\x7f");
+    }
+    terminal.type_text("layout");
+    let screen = terminal.wait_text("pane layout");
+    assert!(!screen.iter().any(|l| l.contains("Take this pane off")));
+    terminal.send(b"\x1b");
     native.run("toggle-pin");
     native.wait("it flagged", |c| {
         c.tabs.iter().any(|t| t.id.0 == other.0 && t.flagged)

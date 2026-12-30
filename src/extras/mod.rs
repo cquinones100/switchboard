@@ -62,6 +62,8 @@ pub mod commands {
     pub const MISSION_VIEWS: &str = "mission-views";
     pub const DEFAULT_WIDTH: &str = "default-width";
     pub const SIDEBAR_DEFAULT_WIDTH: &str = "sidebar-default-width";
+    /// The macOS app's alone, hidden from a terminal's palette.
+    pub const TAKE_PANE_OFF: &str = "take-pane-off";
 }
 
 use commands::*;
@@ -243,6 +245,13 @@ pub fn manifest() -> Manifest {
         )
         // The sidebar's width, which mission control's list shares.
         .in_mission(When::Always)
+        .palette(
+            TAKE_PANE_OFF,
+            "Take this pane off the screen, left running",
+            "In the macOS app alone, whose panes are arranged apart from a terminal's: the tab's other panes take its room, and its program goes on. The only pane on the screen stays.",
+            &["panes", "layout"],
+            None,
+        )
 }
 
 /// The view a "Mission control: <view>" command opens.
