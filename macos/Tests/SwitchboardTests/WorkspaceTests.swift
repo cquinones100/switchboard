@@ -287,22 +287,33 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(panes().map(\.pane), [first.pane])
         workspace.take(.perform("zoom"))
 
-        // Left of them all is the sidebar, which puts a pane back on the screen.
-        workspace.take(.perform("select-pane-left"))
+        // The palette's command, by way of the server, takes one off.
+        workspace.outside.send(.run("take-pane-off", on: workspace.on))
+        try wait("the first off the screen") { self.panes().map(\.pane) == [second.pane] }
+        XCTAssertEqual(workspace.client?.inOrder.first?.panes.count, 2, "left running")
+        workspace.go(to: try XCTUnwrap(workspace.on).tab, first.pane)
+        XCTAssertEqual(panes().count, 2)
+
+        // The sidebar has no row for a pane, so a step is to the next tab.
+        workspace.take(.perform("focus-sidebar"))
         XCTAssertNil(workspace.on?.pane)
+        let tabInFront = workspace.on?.tab
         press("j")
-        workspace.take(.perform("zoom"))
-        workspace.take(.perform("focus-sidebar"))
-        press("j")
-        press("j")
-        XCTAssertEqual(panes().map(\.pane), [second.pane], "zoomed as the last one was")
+        XCTAssertNotEqual(workspace.on?.tab, tabInFront)
         press("k")
-        XCTAssertEqual(panes().map(\.pane), [first.pane])
-        workspace.take(.perform("zoom"))
-        workspace.take(.perform("focus-sidebar"))
-        press("j")
-        press("x")
+        XCTAssertEqual(workspace.on?.tab, tabInFront)
+        XCTAssertEqual(panes().count, 2)
+        // A pane header's menu takes one off, the sidebar keeping the keys.
+        let menu = workspace.menu(for: first.pane)
+        menu.performActionForItem(at: menu.indexOfItem(withTitle: "Take Off the Screen"))
         XCTAssertEqual(panes().map(\.pane), [second.pane], "the first is left running")
+        // The only one there stays, the sidebar still with the keys.
+        let sound = Beep.play
+        Beep.play = {}
+        workspace.take(.perform("take-pane-off"))
+        Beep.play = sound
+        XCTAssertEqual(panes().map(\.pane), [second.pane])
+        XCTAssertTrue(workspace.sidebar.hasKeys)
         // A command there is for the pane in front, named before it alone.
         let inFront = try XCTUnwrap(workspace.on).tab, noPane = On(tab: inFront, pane: nil)
         let key = Key(.char("Q"))
@@ -311,7 +322,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(
             Array(sent.suffix(3)), [.here(On(tab: inFront, pane: second.pane)), .here(noPane), .key(key, on: noPane)])
         try picture("sidebar")
-        workspace.sendKey(.key(Key(.named("Enter"))))
+        workspace.go(to: inFront, first.pane)
         XCTAssertEqual(workspace.on?.pane, first.pane)
         XCTAssertEqual(panes().count, 2)
 

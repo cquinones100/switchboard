@@ -526,6 +526,12 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
             changed()
         case "sidebar-default-width": setWidth(Self.usualWidth)
         case "default-width": !sidebar.hasKeys ? arrange { $0.evenOut() } : setWidth(Self.usualWidth)
+        case "take-pane-off":
+            guard !isOnWork, let arrangement, let pane = arrangement.focused, arrangement.panes.count > 1 else {
+                return Beep.play()
+            }
+            sidebar.leave()
+            arrange { $0.takeOff(pane) }
         case "tool-beside": arrange { $0.putBeside(true) }
         case "tool-alone": arrange { $0.putBeside(false) }
         case "sidebar-repo":
@@ -600,19 +606,11 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         switch what {
         case .notIts, .moved: break
         case .leave: sidebar.leave()
-        case .go(let tab, let pane):
+        case .go(let tab):
             sidebar.leave()
             sidebar.reveal(tab)
-            pane.map(work.reveal)
-            desk.go(to: tab, pane)
-        case .bring(let tab, let pane):
-            // A tool in the pane's place or a view over it stays, stepped past.
-            let isZoomed = arrangement?.isZoomed == true
-            desk.go(to: tab, pane.map { arrangement?.tool(inPlaceOf: $0) ?? $0 })
-            // The next pane has the room the last one had.
-            if pane != nil, isZoomed, arrangement?.isZoomed == false { desk.arrange { $0.zoom() } }
-            if pane != nil, workBeside != nil { give(workKeys: false) }
-        case .takeOff(let pane): desk.arrange { $0.takeOff(pane) }
+            desk.go(to: tab)
+        case .bring(let tab): desk.go(to: tab)
         case .menu(let tab, let toGo): outside.openTabMenu(tab, toGo, besideLitRow)
         case .notifications(let item): outside.openNotifications(item)
         case .restart: return sidebar.areStepsOpen ? closeRestartSteps() : openRestartSteps()
@@ -892,8 +890,6 @@ final class WorkspaceView: TypingView, NSMenuItemValidation, NSFontChanging, Pan
         sidebarView.show(
             SidebarView(
                 sidebar: sidebar, isWindowKey: hasKeys, front: desk.front,
-                panes: Dictionary((front?.panes ?? []).map { ($0, name(of: $0)) }) { _, last in last },
-                shown: arrangement?.shown ?? [],
                 unread: unread,
                 keys: SidebarView.Keys(
                     tabs: Dictionary(tabs.map { ($0.number, tabKey($0.number)) }) { _, last in last }

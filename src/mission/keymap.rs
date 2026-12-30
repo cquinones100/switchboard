@@ -192,7 +192,9 @@ fn shared_keys(bindings: &Bindings, e: &palette::Entry) -> Vec<String> {
 fn workspace(bindings: &Bindings, shown: Shown, counts: &HashMap<String, u64>) -> Vec<Item> {
     let mut entries = palette::entries(bindings, shown.github, shown.linear, &[]);
     palette::for_this_build(&mut entries, crate::dev::build_is_from_clone());
-    entries.retain(|e| !e.hidden);
+    // The view is one for the terminals and the app: what no key runs, and a
+    // terminal's M-p leaves out, isn't reached through it there.
+    entries.retain(|e| !e.hidden && !(e.keys.is_empty() && palette::is_the_apps_alone(&e.action)));
     // M-p itself, which the palette leaves out of its own list.
     if let Some((words, tags)) = Action::Palette.palette_note() {
         entries.push(palette::Entry {
@@ -448,6 +450,12 @@ mod tests {
             .find(|i| press_of(i) == Some(Action::ToggleTheme))
             .unwrap();
         assert_eq!(key_of(theme), Some("M-p"));
+        assert!(
+            !items
+                .iter()
+                .any(|i| press_of(i).is_some_and(|a| a.name() == "take-pane-off")),
+            "a terminal's M-p has none of the app's own"
+        );
         // A prefix key is written after the prefix.
         let detach = items
             .iter()

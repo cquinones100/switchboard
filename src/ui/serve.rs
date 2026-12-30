@@ -1502,6 +1502,7 @@ impl Server {
             pin_not_offered: self.pin_not_offered(client),
             again: crate::views::Views::again_listed(self, client),
             working: mode.on.then(|| mode.note.clone()),
+            in_app: self.is_native(client),
         };
         let plugins = self.part::<crate::usage::Usage>().plugin_views();
         let front = front.map(|(app, front, _)| (*app, front));

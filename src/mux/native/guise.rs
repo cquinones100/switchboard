@@ -24,7 +24,7 @@ use tokio::sync::mpsc;
 
 use super::wire::{On, Place, ToNative};
 use crate::extras::commands::{
-    DEFAULT_WIDTH, SIDEBAR_ALL, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_REPO, SIDEBAR_SELECT,
+    DEFAULT_WIDTH, SIDEBAR_ALL, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_REPO, SIDEBAR_SELECT, TAKE_PANE_OFF,
 };
 use crate::mux::keys::Action;
 use crate::mux::proto::ServerMsg;
@@ -119,6 +119,7 @@ pub(crate) fn is_the_apps(action: &Action) -> bool {
             SIDEBAR_DEFAULT_WIDTH,
             SIDEBAR_REPO,
             SIDEBAR_SELECT,
+            TAKE_PANE_OFF,
             crate::diff::commands::TOOL_BESIDE,
             crate::diff::commands::TOOL_ALONE,
         ]

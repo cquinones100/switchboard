@@ -1,12 +1,10 @@
 import Foundation
 
 /// The sidebar at the window's left (board 242): the tabs of the session in
-/// front in the server's groups, and under the one in front its panes, so one
-/// opened elsewhere can be put on the screen, then the notifications, a line a
-/// source, with Switchboard's own restart over them all while there is one.
-/// While it has the keys one row is
-/// lit, and it is moved through, searched and folded as the terminal's
-/// sidebar is.
+/// front in the server's groups, then the notifications, a line a source, with
+/// Switchboard's own restart over them all while there is one. While it has the
+/// keys one row is lit, and it is moved through, searched and folded as the
+/// terminal's sidebar is.
 public struct Sidebar: Equatable {
     public struct Section: Equatable, Identifiable {
         public let group: Core.Group
@@ -35,7 +33,6 @@ public struct Sidebar: Equatable {
     public enum Row: Hashable {
         case group(String)
         case tab(Core.TabId)
-        case pane(Core.PaneId, of: Core.TabId)
         /// The notifications of a source, by its name.
         case notices(String)
         case restart
@@ -43,11 +40,10 @@ public struct Sidebar: Equatable {
 
     public enum Does: Equatable {
         case notIts, moved, leave
-        case go(Core.TabId, Core.PaneId?)
-        /// Brings the tab moved onto to the front, or a pane in it, the keys
-        /// staying in the sidebar.
-        case bring(Core.TabId, Core.PaneId?)
-        case takeOff(Core.PaneId)
+        case go(Core.TabId)
+        /// Brings the tab moved onto to the front, the keys staying in the
+        /// sidebar.
+        case bring(Core.TabId)
         /// Opens mission control's Notifications on one of them.
         case notifications(Core.ItemId)
         /// Opens the menu of a tab, going to it chosen or what comes first.
@@ -267,7 +263,7 @@ public struct Sidebar: Equatable {
         rows = sections.flatMap { section -> [Row] in
             if filter != nil { return section.tabs.map { .tab($0.id) } }
             let tabs = section.isFolded ? [] : section.tabs
-            return [.group(section.id)] + tabs.flatMap { tab in [.tab(tab.id)] + panes(of: tab).map { .pane($0, of: tab.id) } }
+            return [.group(section.id)] + tabs.map { .tab($0.id) }
         }
         // Finding a tab goes through the tabs alone.
         if filter == nil {
@@ -292,12 +288,6 @@ public struct Sidebar: Equatable {
         }
     }
 
-    /// The panes listed under a tab: those of the one in front, with more
-    /// than one.
-    public func panes(of tab: Core.Tab) -> [Core.PaneId] {
-        tab.id == front && tab.panes.count > 1 && filter == nil ? tab.panes : []
-    }
-
     /// The heading of the folded group a row is in.
     private func heading(over row: Row) -> Row? {
         guard let tab = Self.tab(of: row), let its = section(of: tab), its.isFolded else { return nil }
@@ -311,7 +301,7 @@ public struct Sidebar: Equatable {
     private static func tab(of row: Row) -> Core.TabId? {
         switch row {
         case .group, .notices, .restart: nil
-        case .tab(let tab), .pane(_, let tab): tab
+        case .tab(let tab): tab
         }
     }
 
@@ -377,14 +367,8 @@ public struct Sidebar: Equatable {
         chosen = chosen ?? rows.first
     }
 
-    /// What the row lit lists.
-    public var on: On? {
-        switch chosen {
-        case .tab(let tab): On(tab: tab, pane: nil)
-        case .pane(let pane, let tab): On(tab: tab, pane: pane)
-        case .group, .notices, .restart, nil: nil
-        }
-    }
+    /// The tab of the row lit.
+    public var on: On? { chosen.flatMap(Self.tab).map { On(tab: $0, pane: nil) } }
 
     public mutating func press(_ key: Key) -> Does {
         guard hasKeys else { return .notIts }
@@ -393,10 +377,10 @@ public struct Sidebar: Equatable {
         return does == .moved ? landed(from: before) : does
     }
 
-    /// What moving to the row lit does: a tab's or a pane's comes to the front.
+    /// What moving to the row lit does: a tab's comes to the front.
     private func landed(from before: Row?) -> Does {
         guard chosen != before, let on else { return .moved }
-        return .bring(on.tab, on.pane)
+        return .bring(on.tab)
     }
 
     private mutating func take(_ key: Key) -> Does {
@@ -427,7 +411,7 @@ public struct Sidebar: Equatable {
             switch chosen {
             case .group(let group): fold(group)
             case .tab: return menu(toGo: true)
-            case .pane, .notices, .restart, nil: return chosen.map(go) ?? .moved
+            case .notices, .restart, nil: return chosen.map(go) ?? .moved
             }
         case (.char("l"), Mods()), (.named("Right"), Mods()):
             guard case .group(let group) = chosen else { return chosen.map(go) ?? .moved }
@@ -438,8 +422,6 @@ public struct Sidebar: Equatable {
             } else if let its = chosen.flatMap(Self.tab).flatMap(section) {
                 fold(its.id)
             }
-        case (.char("x"), Mods()):
-            if case .pane(let pane, _) = chosen { return .takeOff(pane) }
         case (.char("m"), Mods()): return menu(toGo: false)
         default: return .notIts
         }
@@ -455,13 +437,12 @@ public struct Sidebar: Equatable {
 
     private func menu(toGo: Bool) -> Does { chosen.flatMap(Self.tab).map { .menu($0, toGo: toGo) } ?? .moved }
 
-    /// What a click on a tab's row, a pane's, a source's or the restart's does.
+    /// What a click on a tab's row, a source's or the restart's does.
     public func go(_ row: Row) -> Does {
         switch row {
         case .group: .moved
         case .restart: .restart
-        case .tab(let tab): .go(tab, nil)
-        case .pane(let pane, let tab): .go(tab, pane)
+        case .tab(let tab): .go(tab)
         case .notices(let source): notices.first { $0.id == source }.map { .notifications($0.newest) } ?? .moved
         }
     }

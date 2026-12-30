@@ -321,6 +321,11 @@ impl Extras {
                 };
                 ctx.say(Some(client), words);
             }
+            // Reached only from a terminal, by a key bound to it.
+            TAKE_PANE_OFF => ctx.say(
+                Some(client),
+                "Only the macOS app takes a pane off the screen.",
+            ),
             SIDEBAR_ALL => {
                 if let Some(session) = ctx.clients().get(&client).map(|c| c.session.clone()) {
                     ctx.sidebar_set_repo(&session, None);
